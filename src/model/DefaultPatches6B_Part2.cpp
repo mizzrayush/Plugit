@@ -1,0 +1,235 @@
+#include "plugit/model/PatchDocument.h"
+#include <algorithm>
+
+namespace plugit::model::detail {
+namespace {
+
+SceneWidgetModel makeKnob6B2(uint64_t wid, std::string label, float x, float y, uint32_t accent,
+                             uint64_t nodeId, std::string paramName, std::string exposedId,
+                             int32_t slot, float minV, float maxV, float defV, float skew, std::string unit)
+{
+    SceneWidgetModel w;
+    w.id = wid;
+    w.kind = SceneWidgetKind::RotaryKnob;
+    w.label = std::move(label);
+    w.x = x; w.y = y; w.w = 96.0f; w.h = 112.0f;
+    w.accentColor = accent;
+    w.binding = {wid, nodeId, std::move(paramName), std::move(exposedId), w.label, slot, minV, maxV, defV, skew, std::move(unit)};
+    return w;
+}
+
+void addPanelChrome6B2(PatchDocument& doc, std::string title, uint32_t accent, bool includeKeyboard)
+{
+    doc.scene().panelTitle = std::move(title);
+    doc.scene().accentColor = accent;
+    if (includeKeyboard) {
+        SceneWidgetModel kb;
+        kb.id = doc.allocateId();
+        kb.kind = SceneWidgetKind::Keyboard;
+        kb.label = "Keys";
+        kb.x = 36.0f; kb.y = 408.0f; kb.w = 844.0f; kb.h = 84.0f;
+        doc.addSceneWidget(std::move(kb), false);
+    }
+}
+
+} // namespace
+
+bool loadShowcasePart2(PatchDocument& doc, const std::string& id, const nodes::NodeRegistry& reg)
+{
+    if (id == "groove_circle_drums") {
+        doc.meta() = {"fac6b_groove_drums", "Groove Circle Analog Kit", "Plugit 6B Pro", "Drums", "instrument"};
+        doc.exportConfig().pluginName = "GrooveCircleKit";
+        doc.exportConfig().isSynth = true;
+
+        const uint64_t clkId = doc.addNode(reg, "seq.swing_clock", 60.0f, 160.0f, false);
+        const uint64_t grvId = doc.addNode(reg, "comp.groove_circle", 240.0f, 120.0f, false);
+        const uint64_t kckId = doc.addNode(reg, "inst.drum_kick", 460.0f, 80.0f, false);
+        const uint64_t snrId = doc.addNode(reg, "inst.drum_snare", 460.0f, 220.0f, false);
+        const uint64_t hatId = doc.addNode(reg, "inst.drum_hihat", 460.0f, 360.0f, false);
+        const uint64_t mixId = doc.addNode(reg, "util.mixer4", 700.0f, 160.0f, false);
+        const uint64_t shpId = doc.addNode(reg, "fx.transient_shaper", 900.0f, 160.0f, false);
+        const uint64_t outId = doc.addNode(reg, "core.audio_out", 1120.0f, 160.0f, false);
+
+        doc.addCable(core::SignalType::CV, clkId, 0, grvId, 0, false);
+        doc.addCable(core::SignalType::CV, grvId, 2, kckId, 0, false);
+        doc.addCable(core::SignalType::CV, clkId, 0, snrId, 0, false);
+        doc.addCable(core::SignalType::CV, clkId, 0, hatId, 0, false);
+        doc.addCable(core::SignalType::Audio, kckId, 0, mixId, 0, false);
+        doc.addCable(core::SignalType::Audio, snrId, 0, mixId, 1, false);
+        doc.addCable(core::SignalType::Audio, hatId, 0, mixId, 2, false);
+        doc.addCable(core::SignalType::Audio, mixId, 0, shpId, 0, false);
+        doc.addCable(core::SignalType::Audio, mixId, 0, shpId, 1, false);
+        doc.addCable(core::SignalType::Audio, shpId, 0, outId, 0, false);
+        doc.addCable(core::SignalType::Audio, shpId, 1, outId, 1, false);
+
+        constexpr uint32_t kAcc = 0xfff59e0bu;
+        doc.addSceneWidget(makeKnob6B2(doc.allocateId(), "Pulses", 36, 68, kAcc, grvId, "pulses", "pulses", 0, 1.0f, 16.0f, 5.0f, 1.0f, ""), false);
+        doc.addSceneWidget(makeKnob6B2(doc.allocateId(), "Attack", 148, 68, kAcc, shpId, "attack", "atk", 1, -1.0f, 1.0f, 0.35f, 1.0f, ""), false);
+        addPanelChrome6B2(doc, "GROOVE CIRCLE ANALOG KIT — Euclidean Circle + 909 Drums", kAcc, false);
+        return true;
+    }
+
+    if (id == "buchla_westcoast_lpg") {
+        doc.meta() = {"fac6b_buchla", "Buchla West-Coast LPG", "Plugit 6B Pro", "Pluck", "instrument"};
+        doc.exportConfig().pluginName = "BuchlaWestCoastLPG";
+        doc.exportConfig().isSynth = true;
+
+        const uint64_t turId = doc.addNode(reg, "midi.turing_machine", 60.0f, 160.0f, false);
+        const uint64_t cvId = doc.addNode(reg, "midi.note_to_cv", 240.0f, 160.0f, false);
+        const uint64_t oscId = doc.addNode(reg, "osc.basic", 420.0f, 160.0f, false);
+        const uint64_t fldId = doc.addNode(reg, "fx.wavefolder_pro", 600.0f, 160.0f, false);
+        const uint64_t lpgId = doc.addNode(reg, "flt.lpg_vactrol", 790.0f, 160.0f, false);
+        const uint64_t bbdId = doc.addNode(reg, "fx.bbd_delay", 980.0f, 160.0f, false);
+        const uint64_t outId = doc.addNode(reg, "core.audio_out", 1180.0f, 160.0f, false);
+
+        doc.addCable(core::SignalType::Midi, turId, 0, cvId, 0, false);
+        doc.addCable(core::SignalType::CV, cvId, 0, oscId, 0, false);
+        doc.addCable(core::SignalType::Audio, oscId, 0, fldId, 0, false);
+        doc.addCable(core::SignalType::Audio, fldId, 0, lpgId, 0, false);
+        doc.addCable(core::SignalType::CV, turId, 1, lpgId, 1, false);
+        doc.addCable(core::SignalType::Audio, lpgId, 0, bbdId, 0, false);
+        doc.addCable(core::SignalType::Audio, lpgId, 0, bbdId, 1, false);
+        doc.addCable(core::SignalType::Audio, bbdId, 0, outId, 0, false);
+        doc.addCable(core::SignalType::Audio, bbdId, 1, outId, 1, false);
+
+        constexpr uint32_t kAcc = 0xff22d3eeu;
+        doc.addSceneWidget(makeKnob6B2(doc.allocateId(), "Turing Lock", 36, 68, kAcc, turId, "probOrRule", "lock", 0, 0.0f, 1.0f, 0.72f, 1.0f, ""), false);
+        doc.addSceneWidget(makeKnob6B2(doc.allocateId(), "Wavefolds", 148, 68, kAcc, fldId, "folds", "folds", 1, 1.0f, 10.0f, 3.2f, 1.0f, ""), false);
+        doc.addSceneWidget(makeKnob6B2(doc.allocateId(), "LPG Ring", 260, 68, kAcc, lpgId, "resOrRing", "lpgRing", 2, 0.0f, 0.98f, 0.55f, 1.0f, ""), false);
+        addPanelChrome6B2(doc, "BUCHLA WEST-COAST LPG — Turing + Wavefolder + Vactrol", kAcc, true);
+        return true;
+    }
+
+    if (id == "mastering_lr4_console") {
+        doc.meta() = {"fac6b_master_lr4", "Mastering LR4 Console", "Plugit 6B Pro", "Mastering", "effect"};
+        doc.exportConfig().pluginName = "MasteringLR4Console";
+        doc.exportConfig().isSynth = false;
+
+        const uint64_t inId = doc.addNode(reg, "core.audio_in", 60.0f, 160.0f, false);
+        const uint64_t eqId = doc.addNode(reg, "flt.parametric_eq4", 250.0f, 160.0f, false);
+        const uint64_t mbId = doc.addNode(reg, "fx.multiband_comp", 460.0f, 160.0f, false);
+        const uint64_t tapId = doc.addNode(reg, "fx.tape_sat", 670.0f, 160.0f, false);
+        const uint64_t limId = doc.addNode(reg, "fx.brickwall_limiter", 870.0f, 160.0f, false);
+        const uint64_t lufsId = doc.addNode(reg, "ana.lufs_meter", 1070.0f, 160.0f, false);
+        const uint64_t dithId = doc.addNode(reg, "sys.dither_tpdf", 1270.0f, 160.0f, false);
+        const uint64_t outId = doc.addNode(reg, "core.audio_out", 1470.0f, 160.0f, false);
+
+        doc.addCable(core::SignalType::Audio, inId, 0, eqId, 0, false);
+        doc.addCable(core::SignalType::Audio, inId, 1, eqId, 1, false);
+        doc.addCable(core::SignalType::Audio, eqId, 0, mbId, 0, false);
+        doc.addCable(core::SignalType::Audio, eqId, 1, mbId, 1, false);
+        doc.addCable(core::SignalType::Audio, mbId, 0, tapId, 0, false);
+        doc.addCable(core::SignalType::Audio, mbId, 1, tapId, 1, false);
+        doc.addCable(core::SignalType::Audio, tapId, 0, limId, 0, false);
+        doc.addCable(core::SignalType::Audio, tapId, 1, limId, 1, false);
+        doc.addCable(core::SignalType::Audio, limId, 0, lufsId, 0, false);
+        doc.addCable(core::SignalType::Audio, limId, 1, lufsId, 1, false);
+        doc.addCable(core::SignalType::Audio, lufsId, 0, dithId, 0, false);
+        doc.addCable(core::SignalType::Audio, lufsId, 1, dithId, 1, false);
+        doc.addCable(core::SignalType::Audio, dithId, 0, outId, 0, false);
+        doc.addCable(core::SignalType::Audio, dithId, 1, outId, 1, false);
+
+        constexpr uint32_t kAcc = 0xff34d399u;
+        doc.addSceneWidget(makeKnob6B2(doc.allocateId(), "Low Shelf", 36, 68, kAcc, eqId, "g1", "lowDb", 0, -15.0f, 15.0f, 0.0f, 1.0f, "dB"), false);
+        doc.addSceneWidget(makeKnob6B2(doc.allocateId(), "High Shelf", 148, 68, kAcc, eqId, "g4", "hiDb", 1, -15.0f, 15.0f, 0.0f, 1.0f, "dB"), false);
+        doc.addSceneWidget(makeKnob6B2(doc.allocateId(), "Limiter", 260, 68, kAcc, limId, "drive", "limDrive", 2, 1.0f, 12.0f, 1.5f, 1.0f, ""), false);
+        addPanelChrome6B2(doc, "MASTERING LR4 CONSOLE — 4-Band EQ + Multiband + LUFS + TPDF", kAcc, false);
+        return true;
+    }
+
+    if (id == "clip_track_live_rig") {
+        doc.meta() = {"fac6b_clip_rig", "Clip Track 64-Slot Live Rig", "Plugit 6B Pro", "Live", "instrument"};
+        doc.exportConfig().pluginName = "ClipTrackLiveRig";
+        doc.exportConfig().isSynth = true;
+
+        const uint64_t clpId = doc.addNode(reg, "sampler.clip_track", 80.0f, 140.0f, false);
+        const uint64_t slcId = doc.addNode(reg, "sampler.slicer", 80.0f, 320.0f, false);
+        const uint64_t xfId = doc.addNode(reg, "route.crossfader_eq", 340.0f, 180.0f, false);
+        const uint64_t tdId = doc.addNode(reg, "fx.tape_damage", 560.0f, 180.0f, false);
+        const uint64_t outId = doc.addNode(reg, "core.audio_out", 780.0f, 180.0f, false);
+
+        doc.addCable(core::SignalType::Audio, clpId, 0, xfId, 0, false);
+        doc.addCable(core::SignalType::Audio, clpId, 1, xfId, 1, false);
+        doc.addCable(core::SignalType::Audio, slcId, 0, xfId, 2, false);
+        doc.addCable(core::SignalType::Audio, slcId, 0, xfId, 3, false);
+        doc.addCable(core::SignalType::Audio, xfId, 0, tdId, 0, false);
+        doc.addCable(core::SignalType::Audio, xfId, 1, tdId, 1, false);
+        doc.addCable(core::SignalType::Audio, tdId, 0, outId, 0, false);
+        doc.addCable(core::SignalType::Audio, tdId, 1, outId, 1, false);
+
+        constexpr uint32_t kAcc = 0xff22d3eeu;
+        doc.addSceneWidget(makeKnob6B2(doc.allocateId(), "Clip Slot", 36, 68, kAcc, clpId, "activeSlot", "slot", 0, 0.0f, 63.0f, 0.0f, 1.0f, ""), false);
+        doc.addSceneWidget(makeKnob6B2(doc.allocateId(), "Crossfader", 148, 68, kAcc, xfId, "select", "xfade", 1, 0.0f, 1.0f, 0.25f, 1.0f, ""), false);
+        addPanelChrome6B2(doc, "CLIP TRACK LIVE RIG — 64-Slot Matrix + Beat Slicer + Tape Wear", kAcc, true);
+        return true;
+    }
+
+    if (id == "vocoder_16_choir") {
+        doc.meta() = {"fac6b_vocoder", "Vocoder 16-Channel Choir", "Plugit 6B Pro", "Vocal", "instrument"};
+        doc.exportConfig().pluginName = "Vocoder16Choir";
+        doc.exportConfig().isSynth = true;
+
+        const uint64_t oscId = doc.addNode(reg, "osc.supersaw", 80.0f, 140.0f, false);
+        const uint64_t modIn = doc.addNode(reg, "core.audio_in", 80.0f, 320.0f, false);
+        const uint64_t vocId = doc.addNode(reg, "fx.vocoder_16", 320.0f, 160.0f, false);
+        const uint64_t phsId = doc.addNode(reg, "fx.phaser_allpass", 540.0f, 160.0f, false);
+        const uint64_t dlyId = doc.addNode(reg, "fx.multitap_delay", 740.0f, 160.0f, false);
+        const uint64_t outId = doc.addNode(reg, "core.audio_out", 960.0f, 160.0f, false);
+
+        doc.addCable(core::SignalType::Audio, oscId, 0, vocId, 0, false);
+        doc.addCable(core::SignalType::Audio, modIn, 0, vocId, 1, false);
+        doc.addCable(core::SignalType::Audio, vocId, 0, phsId, 0, false);
+        doc.addCable(core::SignalType::Audio, phsId, 0, dlyId, 0, false);
+        doc.addCable(core::SignalType::Audio, phsId, 0, dlyId, 1, false);
+        doc.addCable(core::SignalType::Audio, dlyId, 0, outId, 0, false);
+        doc.addCable(core::SignalType::Audio, dlyId, 1, outId, 1, false);
+
+        constexpr uint32_t kAcc = 0xffa78bfau;
+        doc.addSceneWidget(makeKnob6B2(doc.allocateId(), "Supersaw Det", 36, 68, kAcc, oscId, "detune", "det", 0, 0.0f, 1.0f, 0.4f, 1.0f, ""), false);
+        doc.addSceneWidget(makeKnob6B2(doc.allocateId(), "Delay Mix", 148, 68, kAcc, dlyId, "mix", "dlyMix", 1, 0.0f, 1.0f, 0.35f, 1.0f, ""), false);
+        addPanelChrome6B2(doc, "VOCODER 16-CHANNEL CHOIR — Supersaw + 16-Band + 8-Stage Phaser", kAcc, true);
+        return true;
+    }
+
+    if (id == "eurorack_19param_studio") {
+        doc.meta() = {"fac6b_eurorack", "Eurorack 19-Param Studio", "Plugit 6B Pro", "Modular", "instrument"};
+        doc.exportConfig().pluginName = "Eurorack19Param";
+        doc.exportConfig().isSynth = true;
+
+        const uint64_t rckNode = doc.addNode(reg, "mod.rack_canvas", 80.0f, 340.0f, false);
+        const uint64_t lfoId = doc.addNode(reg, "mod.lfo_wide", 80.0f, 160.0f, false);
+        const uint64_t oscId = doc.addNode(reg, "osc.basic", 280.0f, 160.0f, false);
+        const uint64_t fltId = doc.addNode(reg, "flt.diode_ladder", 480.0f, 160.0f, false);
+        const uint64_t outId = doc.addNode(reg, "core.audio_out", 700.0f, 160.0f, false);
+        (void)rckNode;
+
+        doc.addCable(core::SignalType::CV, lfoId, 0, fltId, 1, false);
+        doc.addCable(core::SignalType::Audio, oscId, 0, fltId, 0, false);
+        doc.addCable(core::SignalType::Audio, fltId, 0, outId, 0, false);
+        doc.addCable(core::SignalType::Audio, fltId, 0, outId, 1, false);
+
+        SceneWidgetModel rackW;
+        rackW.id = doc.allocateId();
+        rackW.kind = SceneWidgetKind::RackCanvas;
+        rackW.label = "Eurorack Modular Bay";
+        rackW.x = 36.0f; rackW.y = 64.0f; rackW.w = 844.0f; rackW.h = 320.0f;
+        rackW.rackState.rows = 2;
+        rackW.rackState.hpPerRow = 64;
+        rackW.rackState.snapToHp = true;
+        rackW.rackState.autoPushOverlap = true;
+        rackW.rackState.cableDroop = 0.42f;
+        rackW.rackState.modules.push_back({1, "osc.basic", "VCO Basic", "Oscillator", 0, 0, 12, 0xff16202cu, 0xff22d3eeu, oscId,
+                                           {{"out", "Out", 0, true, 0.5f, 0.85f}}, {{"freqHz", 110.0f}}, false});
+        rackW.rackState.modules.push_back({2, "flt.diode_ladder", "Acid Diode 303", "Filter", 0, 14, 14, 0xff16202cu, 0xfff59e0bu, fltId,
+                                           {{"in", "In", 0, false, 0.25f, 0.85f}, {"out", "Out", 0, true, 0.75f, 0.85f}},
+                                           {{"cutoffHz", 900.0f}}, false});
+        rackW.rackState.cables.push_back({1, 1, "out", 2, "in", 0, 0xff22d3eeu});
+        doc.addSceneWidget(std::move(rackW), false);
+        addPanelChrome6B2(doc, "EURORACK 19-PARAM STUDIO — Live Perform Patching + Undo", 0xff22d3eeu, true);
+        return true;
+    }
+
+    return false;
+}
+
+} // namespace plugit::model::detail

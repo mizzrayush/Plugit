@@ -1,0 +1,483 @@
+#include "plugit/core/datit/DatitCppTranspiler.h"
+#include "plugit/export/ExportBuilder.h"
+
+namespace plugit::cli {
+int runExportShowcasesCommand(const std::string& outDir);
+int runExportDocsCommand(const std::string& outDir);
+int runBenchmarkCommand(const std::string& outFile);
+}
+#include "plugit/export/ExportValidator.h"
+#include "plugit/export/ManifestCodegen.h"
+#include "plugit/model/FactoryModuleLibrary6B.h"
+#include "plugit/model/GraphDoctor6B.h"
+#include "plugit/model/McpbArchiveWriter.h"
+#include "plugit/model/ModulePackager.h"
+#include "plugit/model/PatchDiffEngine6B.h"
+#include "plugit/nodes/CoreNodes.h"
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <sstream>
+#include <string>
+#include <vector>
+
+namespace {
+
+using namespace plugit;
+
+std::vector<exporter::ExportFormat> parseFormats(const std::string& csv)
+{
+    std::vector<exporter::ExportFormat> out;
+    std::stringstream ss(csv);
+    std::string tok;
+    while (std::getline(ss, tok, ',')) {
+        if (tok == "Standalone" || tok == "standalone") out.push_back(exporter::ExportFormat::Standalone);
+        else if (tok == "VST3" || tok == "vst3")      out.push_back(exporter::ExportFormat::VST3);
+        else if (tok == "CLAP" || tok == "clap")      out.push_back(exporter::ExportFormat::CLAP);
+        else if (tok == "AU" || tok == "au")          out.push_back(exporter::ExportFormat::AU);
+    }
+    return out;
+}
+
+void printUsage()
+{
+    std::cout << "plugit-cli — Direct Standalone / VST3 / CLAP / AU Exporter\n"
+              << "Usage:\n"
+              << "  plugit-cli list-presets\n"
+              << "  plugit-cli validate (--preset <id> | --patch <file.plugit>)\n"
+              << "  plugit-cli transpile --in <file.datit> --out <file.h> --class <ClassName> [--ns <Namespace>] [--type-id <TypeId>]\n"
+              << "  plugit-cli pack-mod --patch <file.plugit> --out <file.plugmodpack> [--name <PackName>] [--author <Author>]\n"
+              << "  plugit-cli export-factory-pack --out <dir>\n"
+              << "  plugit-cli doctor (<patch.plugit> | --preset <id>)\n"
+              << "  plugit-cli diff (--preset-a <id> --preset-b <id> | <a.plugit> <b.plugit>)\n"
+              << "  plugit-cli gen-help-patches [--out <dir>]\n"
+              << "  plugit-cli build-mcpb --out <file.mcpb>\n"
+              << "  plugit-cli export (--preset <id> | --patch <file.plugit>) --out <dir>\n"
+              << "             [--formats Standalone,VST3,CLAP] [--name MyPlugin] [--company MyCo]\n"
+              << "             [--sdk <dir>] [--deps <dir>] [--build-type RelWithDebInfo|Release] [--codegen-only]\n";
+}
+
+} // namespace
+
+int main(int argc, char** argv)
+{
+    if (argc < 2) {
+        printUsage();
+        return 1;
+    }
+
+    const std::string cmd = argv[1];
+    if (cmd == "list-presets") {
+        for (const auto& p : model::PatchDocument::factoryPresets())
+            std::cout << p.id << " | " << p.name << " [" << p.category << "] - " << p.description << "\n";
+        return 0;
+    }
+
+    if (cmd == "build-mcpb") {
+        std::string outMcpb = "tools/plugit_mcp/plugit-docs.mcpb";
+        for (int i = 2; i < argc; ++i) {
+            if (std::string(argv[i]) == "--out" && i + 1 < argc)
+                outMcpb = argv[++i];
+        }
+        nodes::NodeRegistry reg;
+        nodes::registerAllBuiltinNodes(reg);
+        std::string err;
+        if (!model::McpbArchiveWriter::buildPlugitDocsMcpb(outMcpb, reg, "plugit-mcp", &err)) {
+            std::cerr << err << "\n";
+            return 2;
+        }
+        std::cout << "Built .mcpb bundle: " << outMcpb << "\n";
+        return 0;
+    }
+
+    if (cmd == "gen-help-patches") {
+        std::string outDir = "assets/help";
+        for (int i = 2; i < argc; ++i) {
+            if (std::string(argv[i]) == "--out" && i + 1 < argc)
+                outDir = argv[++i];
+        }
+        std::error_code ec;
+        std::filesystem::create_directories(outDir, ec);
+        nodes::NodeRegistry reg;
+        nodes::registerAllBuiltinNodes(reg);
+        int written = 0;
+        for (const auto* meta : reg.allMetadata()) {
+            if (!meta) continue;
+            model::PatchDocument doc;
+            doc.setName("Help: " + meta->displayName);
+            const uint64_t outId = doc.addNode(reg, "core.audio_out", 760.0f, 180.0f, false);
+            const uint64_t tgtId = doc.addNode(reg, meta->typeId, 420.0f, 180.0f, false);
+            bool hasAudIn = false, hasAudOut = false, hasCvOut = false, hasMidiIn = false, hasMidiOut = false;
+            uint32_t firstAudIn = 0, firstAudOut = 0, firstCvOut = 0, firstMidiIn = 0, firstMidiOut = 0;
+            uint32_t inIdx = 0, outIdx = 0;
+            for (const auto& p : meta->ports) {
+                if (!p.isOutput) {
+                    if (p.type == core::SignalType::Audio && !hasAudIn) { hasAudIn = true; firstAudIn = inIdx; }
+                    if (p.type == core::SignalType::Midi && !hasMidiIn) { hasMidiIn = true; firstMidiIn = inIdx; }
+                    ++inIdx;
+                } else {
+                    if (p.type == core::SignalType::Audio && !hasAudOut) { hasAudOut = true; firstAudOut = outIdx; }
+                    if (p.type == core::SignalType::CV && !hasCvOut) { hasCvOut = true; firstCvOut = outIdx; }
+                    if (p.type == core::SignalType::Midi && !hasMidiOut) { hasMidiOut = true; firstMidiOut = outIdx; }
+                    ++outIdx;
+                }
+            }
+            if (hasMidiIn) {
+                const uint64_t mId = doc.addNode(reg, "core.midi_in", 80.0f, 120.0f, false);
+                doc.addCable(core::SignalType::Midi, mId, 0, tgtId, firstMidiIn, false);
+            }
+            if (hasAudIn && hasAudOut) {
+                const uint64_t oscId = doc.addNode(reg, "osc.basic", 120.0f, 220.0f, false);
+                doc.addCable(core::SignalType::Audio, oscId, 0, tgtId, firstAudIn, false);
+                doc.addCable(core::SignalType::Audio, tgtId, firstAudOut, outId, 0, false);
+                doc.addCable(core::SignalType::Audio, tgtId, firstAudOut, outId, 1, false);
+            } else if (hasAudOut) {
+                doc.addCable(core::SignalType::Audio, tgtId, firstAudOut, outId, 0, false);
+                doc.addCable(core::SignalType::Audio, tgtId, firstAudOut, outId, 1, false);
+            } else if (hasCvOut) {
+                const uint64_t oscId = doc.addNode(reg, "osc.basic", 220.0f, 300.0f, false);
+                const uint64_t svfId = doc.addNode(reg, "flt.svf", 560.0f, 240.0f, false);
+                doc.addCable(core::SignalType::Audio, oscId, 0, svfId, 0, false);
+                doc.addCable(core::SignalType::CV, tgtId, firstCvOut, svfId, 1, false);
+                doc.addCable(core::SignalType::Audio, svfId, 0, outId, 0, false);
+                doc.addCable(core::SignalType::Audio, svfId, 0, outId, 1, false);
+            } else if (hasMidiOut) {
+                const uint64_t cvId = doc.addNode(reg, "midi.note_to_cv", 520.0f, 220.0f, false);
+                const uint64_t oscId = doc.addNode(reg, "osc.basic", 640.0f, 180.0f, false);
+                doc.addCable(core::SignalType::Midi, tgtId, firstMidiOut, cvId, 0, false);
+                doc.addCable(core::SignalType::CV, cvId, 0, oscId, 0, false);
+                doc.addCable(core::SignalType::Audio, oscId, 0, outId, 0, false);
+                doc.addCable(core::SignalType::Audio, oscId, 0, outId, 1, false);
+            } else {
+                const uint64_t oscId = doc.addNode(reg, "osc.basic", 120.0f, 320.0f, false);
+                doc.addCable(core::SignalType::Audio, oscId, 0, outId, 0, false);
+                doc.addCable(core::SignalType::Audio, oscId, 0, outId, 1, false);
+            }
+            model::GraphGroupFrame frame;
+            frame.title = "Help: " + meta->displayName + " (" + meta->typeId + ")";
+            frame.x = 40.0f; frame.y = 60.0f; frame.w = 820.0f; frame.h = 340.0f;
+            doc.addGroupFrame(std::move(frame), false);
+            const auto outFile = std::filesystem::path(outDir) / (meta->typeId + ".plugit");
+            if (doc.saveToFile(outFile.string()))
+                ++written;
+        }
+        std::cout << "Generated " << written << " playable .plugit help patches in " << outDir << "\n";
+        return written > 0 ? 0 : 6;
+    }
+
+    if (cmd == "pack-mod") {
+        std::string patchPath;
+        std::string outPath = "./modules.plugmodpack";
+        std::string packName = "Custom Pack";
+        std::string author = "Plugit User";
+        for (int i = 2; i < argc; ++i) {
+            const std::string arg = argv[i];
+            if (arg == "--patch" && i + 1 < argc) patchPath = argv[++i];
+            else if (arg == "--out" && i + 1 < argc) outPath = argv[++i];
+            else if (arg == "--name" && i + 1 < argc) packName = argv[++i];
+            else if (arg == "--author" && i + 1 < argc) author = argv[++i];
+        }
+        if (patchPath.empty()) { std::cerr << "pack-mod requires --patch\n"; return 1; }
+        nodes::NodeRegistry reg;
+        nodes::registerAllBuiltinNodes(reg);
+        model::PatchDocument doc;
+        std::string err;
+        if (!doc.loadFromFile(patchPath, reg, &err)) { std::cerr << err << "\n"; return 2; }
+        model::ModulePackBundle bundle;
+        bundle.packMeta.name = packName;
+        bundle.packMeta.author = author;
+        for (const auto& n : doc.nodes()) {
+            if (n.typeId == "core.audio_out" || n.typeId == "core.midi_in" || n.typeId == "core.audio_in") continue;
+            model::ModuleArchiveMetadata m = bundle.packMeta;
+            m.name = n.label.empty() ? n.typeId : n.label;
+            bundle.modules.push_back(model::ModulePackager::captureNodeAsModule(n, doc, std::move(m)));
+        }
+        if (!model::ModulePackager::saveModulePack(bundle, std::filesystem::path(outPath), &err)) {
+            std::cerr << err << "\n"; return 4;
+        }
+        std::cout << "Packed " << bundle.modules.size() << " module(s) -> " << outPath << "\n";
+        return 0;
+    }
+
+    if (cmd == "export-factory-pack") {
+        std::string outDir = "./FactoryModules6B";
+        for (int i = 2; i < argc; ++i) {
+            if (std::string(argv[i]) == "--out" && i + 1 < argc) outDir = argv[++i];
+        }
+        nodes::NodeRegistry reg;
+        nodes::registerAllBuiltinNodes(reg);
+        std::string err;
+        if (!model::FactoryModuleLibrary6B::exportFactoryLibraryToDirectory(std::filesystem::path(outDir), reg, &err)) {
+            std::cerr << "export-factory-pack failed: " << err << "\n";
+            return 4;
+        }
+        std::cout << "Exported " << model::FactoryModuleLibrary6B::allSpecs().size()
+                  << " factory modules across " << model::FactoryModuleLibrary6B::allPacks().size()
+                  << " packs + presets to " << outDir << "\n";
+        return 0;
+    }
+
+    if (cmd == "doctor") {
+        std::string presetId;
+        std::string patchPath;
+        bool autoFix = false;
+        for (int i = 2; i < argc; ++i) {
+            const std::string a = argv[i];
+            if (a == "--preset" && i + 1 < argc) presetId = argv[++i];
+            else if (a == "--patch" && i + 1 < argc) patchPath = argv[++i];
+            else if (a == "--fix") autoFix = true;
+            else if (patchPath.empty() && a.rfind("--", 0) != 0) patchPath = a;
+        }
+        nodes::NodeRegistry reg;
+        nodes::registerAllBuiltinNodes(reg);
+        model::PatchDocument doc;
+        if (!presetId.empty()) {
+            if (!doc.loadFactoryPreset(presetId, reg)) {
+                std::cerr << "Unknown preset: " << presetId << "\n";
+                return 2;
+            }
+        } else if (!patchPath.empty()) {
+            std::string err;
+            if (!doc.loadFromFile(patchPath, reg, &err)) {
+                std::cerr << "Failed to load patch: " << err << "\n";
+                return 2;
+            }
+        } else {
+            printUsage();
+            return 1;
+        }
+        if (autoFix) {
+            const auto fx = model::GraphDoctor6B::applyAutoFixes(doc, reg, false);
+            if (fx.modified && !patchPath.empty())
+                doc.saveToFile(patchPath);
+        }
+        const auto rep = model::GraphDoctor6B::analyze(doc, reg);
+        std::cout << rep.formatTextReport();
+        return rep.errorCount == 0 ? 0 : 3;
+    }
+
+    if (cmd == "export-showcases") {
+        std::string outDir = "./assets/showcase";
+        for (int i = 2; i < argc; ++i)
+            if (std::string(argv[i]) == "--out" && i + 1 < argc) outDir = argv[++i];
+        return plugit::cli::runExportShowcasesCommand(outDir);
+    }
+
+    if (cmd == "export-docs") {
+        std::string outDir = "./docs/site";
+        for (int i = 2; i < argc; ++i)
+            if (std::string(argv[i]) == "--out" && i + 1 < argc) outDir = argv[++i];
+        return plugit::cli::runExportDocsCommand(outDir);
+    }
+
+    if (cmd == "benchmark") {
+        std::string outFile = "./docs/BENCHMARKS.md";
+        for (int i = 2; i < argc; ++i)
+            if (std::string(argv[i]) == "--out" && i + 1 < argc) outFile = argv[++i];
+        return plugit::cli::runBenchmarkCommand(outFile);
+    }
+
+    if (cmd == "diff") {
+        std::string preA, preB, fileA, fileB;
+        bool jsonMode = false;
+        for (int i = 2; i < argc; ++i) {
+            const std::string a = argv[i];
+            if (a == "--preset-a" && i + 1 < argc) preA = argv[++i];
+            else if (a == "--preset-b" && i + 1 < argc) preB = argv[++i];
+            else if (a == "--json") jsonMode = true;
+            else if (fileA.empty()) fileA = a;
+            else if (fileB.empty()) fileB = a;
+        }
+        nodes::NodeRegistry reg;
+        nodes::registerAllBuiltinNodes(reg);
+        model::PatchDocument docA, docB;
+        if (!preA.empty() && !preB.empty()) {
+            if (!docA.loadFactoryPreset(preA, reg) || !docB.loadFactoryPreset(preB, reg)) {
+                std::cerr << "Unknown factory preset in diff command\n";
+                return 2;
+            }
+        } else if (!fileA.empty() && !fileB.empty()) {
+            std::string err;
+            if (!docA.loadFromFile(fileA, reg, &err) || !docB.loadFromFile(fileB, reg, &err)) {
+                std::cerr << "Failed to load diff patch: " << err << "\n";
+                return 2;
+            }
+        } else {
+            printUsage();
+            return 1;
+        }
+        const auto d = model::PatchDiffEngine6B::diff(docA, docB);
+        std::cout << (jsonMode ? d.toJson().dump(2) : d.formatSummary());
+        return 0;
+    }
+
+    if (cmd == "transpile") {
+        std::string inPath;
+        std::string outPath;
+        std::string className = "DatitTranspiledNode";
+        std::string nsName = "plugit::generated";
+        std::string typeId;
+        for (int i = 2; i < argc; ++i) {
+            const std::string arg = argv[i];
+            auto nextVal = [&](std::string& dst) -> bool {
+                if (i + 1 >= argc) return false;
+                dst = argv[++i];
+                return true;
+            };
+            if (arg == "--in") nextVal(inPath);
+            else if (arg == "--out") nextVal(outPath);
+            else if (arg == "--class") nextVal(className);
+            else if (arg == "--ns") nextVal(nsName);
+            else if (arg == "--type-id") nextVal(typeId);
+        }
+        if (inPath.empty() || outPath.empty()) {
+            std::cerr << "transpile requires --in <file.datit> and --out <file.h>\n";
+            return 1;
+        }
+        std::ifstream ifs(inPath, std::ios::binary);
+        if (!ifs) {
+            std::cerr << "Failed to open Datit source: " << inPath << "\n";
+            return 2;
+        }
+        std::ostringstream ss;
+        ss << ifs.rdbuf();
+        const std::string src = ss.str();
+        if (typeId.empty())
+            typeId = "datit.tx." + className;
+
+        core::datit::TranspileOptions opts;
+        opts.className = className;
+        opts.namespaceName = nsName;
+        opts.typeId = typeId;
+        opts.emitHeaderIncludes = true;
+        const auto tx = core::datit::DatitCppTranspiler::transpileSource(src, opts);
+        if (!tx.success) {
+            std::cerr << "Transpile error:\n" << tx.diagnostics.format(src) << "\n";
+            return 3;
+        }
+        std::error_code ec;
+        const auto outFs = std::filesystem::path(outPath);
+        if (outFs.has_parent_path())
+            std::filesystem::create_directories(outFs.parent_path(), ec);
+        std::ofstream ofs(outFs, std::ios::binary | std::ios::trunc);
+        if (!ofs) {
+            std::cerr << "Failed to open output header: " << outPath << "\n";
+            return 4;
+        }
+        ofs << "#pragma once\n" << tx.cppCode;
+        if (!ofs.good()) {
+            std::cerr << "Failed writing output header: " << outPath << "\n";
+            return 4;
+        }
+        std::cout << "Transpiled " << inPath << " -> " << outPath << " (" << className << ")\n";
+        return 0;
+    }
+
+    std::string presetId;
+    std::string patchPath;
+    std::string outDir = "./exported";
+    std::string formatsCsv = "Standalone,VST3,CLAP";
+    std::string pluginName;
+    std::string companyName;
+    std::string sdkDir;
+    std::string depsDir;
+    std::string buildType = "RelWithDebInfo";
+    bool codegenOnly = false;
+
+    for (int i = 2; i < argc; ++i) {
+        const std::string arg = argv[i];
+        auto nextVal = [&](std::string& dst) -> bool {
+            if (i + 1 >= argc) return false;
+            dst = argv[++i];
+            return true;
+        };
+        if (arg == "--preset") nextVal(presetId);
+        else if (arg == "--patch") nextVal(patchPath);
+        else if (arg == "--out") nextVal(outDir);
+        else if (arg == "--formats") nextVal(formatsCsv);
+        else if (arg == "--name") nextVal(pluginName);
+        else if (arg == "--company") nextVal(companyName);
+        else if (arg == "--sdk") nextVal(sdkDir);
+        else if (arg == "--deps") nextVal(depsDir);
+        else if (arg == "--build-type") nextVal(buildType);
+        else if (arg == "--codegen-only") codegenOnly = true;
+    }
+
+    nodes::NodeRegistry reg;
+    nodes::registerAllBuiltinNodes(reg);
+    model::PatchDocument doc;
+
+    if (!presetId.empty()) {
+        if (!doc.loadFactoryPreset(presetId, reg)) {
+            std::cerr << "Unknown factory preset: " << presetId << "\n";
+            return 2;
+        }
+    } else if (!patchPath.empty()) {
+        std::string err;
+        if (!doc.loadFromFile(patchPath, reg, &err)) {
+            std::cerr << "Failed to load patch: " << err << "\n";
+            return 2;
+        }
+    } else {
+        printUsage();
+        return 1;
+    }
+
+    exporter::ExportRequest req;
+    req.outputDir = outDir;
+    req.sdkRootDir = sdkDir;
+    req.depsCacheDir = depsDir;
+    req.formats = parseFormats(formatsCsv);
+    req.buildType = buildType;
+    if (!pluginName.empty() || !companyName.empty()) {
+        auto cfg = doc.exportConfig();
+        if (!pluginName.empty()) cfg.pluginName = pluginName;
+        if (!companyName.empty()) cfg.companyName = companyName;
+        req.overrideConfig = cfg;
+    }
+
+    if (cmd == "validate") {
+        const auto rep = exporter::ExportValidator::validate(doc, req);
+        std::cout << "Valid: " << (rep.valid ? "YES" : "NO")
+                  << " | Used Nodes: " << rep.usedNodeTypeIds.size()
+                  << " | Exposed Params: " << rep.exposedParameters.size() << "\n";
+        for (const auto& iss : rep.issues)
+            std::cout << "  [" << (iss.severity == exporter::ExportValidationIssue::Severity::Error ? "ERR" : "WARN")
+                      << "] " << iss.code << ": " << iss.message << "\n";
+        return rep.valid ? 0 : 3;
+    }
+
+    if (cmd == "export") {
+        if (codegenOnly) {
+            if (req.sdkRootDir.empty()) req.sdkRootDir = exporter::ExportBuilder::detectSdkRoot();
+            if (req.depsCacheDir.empty()) req.depsCacheDir = exporter::ExportBuilder::detectDepsCache(req.sdkRootDir);
+            const auto rep = exporter::ExportValidator::validate(doc, req);
+            if (!rep.valid) {
+                for (const auto& iss : rep.issues) std::cerr << iss.code << ": " << iss.message << "\n";
+                return 3;
+            }
+            const auto gen = exporter::ManifestCodegen::generate(doc, rep, req);
+            if (!gen.success) {
+                std::cerr << gen.errorMessage << "\n";
+                return 4;
+            }
+            std::cout << "Generated project at: " << gen.stagingDir.string() << "\n";
+            return 0;
+        }
+
+        const auto res = exporter::ExportBuilder::build(doc, req);
+        if (!res.success) {
+            std::cerr << "Export failed: " << res.errorMessage << "\n";
+            if (!res.buildLog.empty())
+                std::cerr << res.buildLog << "\n";
+            return 5;
+        }
+        std::cout << "Export succeeded! Artifacts:\n";
+        for (const auto& a : res.artifactPaths)
+            std::cout << "  " << a.string() << "\n";
+        return 0;
+    }
+
+    printUsage();
+    return 1;
+}

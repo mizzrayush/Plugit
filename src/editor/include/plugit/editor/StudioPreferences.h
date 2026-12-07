@@ -1,0 +1,169 @@
+#pragma once
+#include <juce_core/juce_core.h>
+#include <array>
+#include <optional>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+
+namespace plugit::editor {
+
+struct RecentPatchItem {
+    bool isFactory = false;
+    std::string idOrPath;
+    std::string name;
+    std::string category;
+    int64_t timestampSec = 0;
+};
+
+struct UserNodePreset {
+    std::string name;
+    std::unordered_map<std::string, float> params;
+    bool isFavorite = false;
+    bool isDefaultForNode = false;
+};
+
+class StudioPreferences {
+public:
+    static constexpr size_t kMaxRecentPatches = 200;
+    static constexpr size_t kThemeTokenCount = 22;
+    static constexpr size_t kCustomSwatchCount = 14;
+
+    StudioPreferences();
+
+    void load();
+    void save() const;
+    void resetToDefaults();
+    void resetThemeToFactory();
+
+    // Workspace, Startup & Canvas prefs (Settings PDF parity)
+    bool skipWelcomeOnStartup = false;
+    bool openInPerformDefault = false;
+    std::string startWithTemplate{"init_poly_sub"};
+    bool middleC4Convention = false; // false: C3 = MIDI 60 (261.63 Hz), true: C4 = MIDI 60
+    bool showTooltips = true;
+    bool showCableTooltips = true;
+    bool snapToGrid = true;
+    bool snapNodesToCables = true;
+    bool cablesOnTop = false;
+    bool highlightSelectedCables = false;
+    float fadedCableOpacity = 0.22f;
+    float cableTension = 0.0f; // 0 = Bezier curve, 1 = straight
+    bool scrollbarsOnCanvas = true;
+    bool gridLinesMode = false;
+    int gridStep = 24;
+    bool showMinimap = true;
+    bool showGraphStats = true;
+    bool showNodeCpu = false;
+    bool showNodeLatency = false;
+    bool showSplitFrontPanel = true;
+    bool showRightInspector = true;
+    bool showKeyboardBar = false;
+    int splitPanelHeight = 232;
+    int explorerWidth = 284;
+    int inspectorWidth = 308;
+    float uiScale = 1.0f;
+    float fontScale = 1.0f;
+    bool highContrastMode = false;
+    bool reducedMotion = false;
+    bool screenReaderAnnouncements = true;
+    float textContrast = 1.0f;
+    int detachedPanelX = -1;
+    int detachedPanelY = -1;
+    int detachedPanelW = 920;
+    int detachedPanelH = 560;
+    bool detachedPanelInspectorOpen = false;
+
+    // Library & Version Control prefs
+    bool keepVersionsOnSave = true;
+    bool readableProjectFiles = false;
+    std::string codeEditorPath;
+    std::string customFolderProjects;
+    std::string customFolderNodePresets;
+    std::string customFolderSubgraphs;
+    std::string customFolderModules;
+    std::string customFolderFonts;
+
+    // Mouse & Navigation prefs (Settings -> Shortcuts)
+    bool panWithAltDrag = false;     // false: Middle-drag, true: Alt+left-drag
+    bool mouseWheelZooms = false;    // false: Scroll (Ctrl zooms), true: Zoom (Ctrl scrolls)
+
+    // Layers Palette persisted geometry
+    int layersPaletteX = -1;
+    int layersPaletteY = -1;
+    int layersPaletteW = 248;
+    int layersPaletteH = 380;
+    int layersRowHeight = 26;
+
+    // Datit & Direct Export defaults
+    int datitDebounceMs = 220;
+    std::string defaultSdkDir;
+    std::string defaultDepsDir;
+
+    // Phase 6A Out-of-Process VST3 Hosting defaults
+    std::vector<std::string> vst3SearchFolders;
+    int vst3IsolationMode = 0; // 0 = Isolated Per-Plugin, 1 = Shared Worker Pool
+    bool vst3AutoRecoverOnCrash = true;
+
+    // Phase 6C The Lab & AI Assist / Style / MCP defaults
+    int labMode = 0;
+    int labVoicing = 0;
+    int labVoices = 0;
+    int labGlide = 0;
+    int labSource = 0;
+    std::vector<std::string> labInstrumentFlavourTags;
+    std::vector<std::string> labFxTags;
+    int labInstrumentComplexity = 52;
+    int labFxComplexity = 48;
+    int labCreativity = 60;
+    int labPanelTheme = 0;
+    bool labWrapFxInSubgraph = false;
+    bool assistStyleEnabled = true;
+    std::string assistStyleFolder;
+    int assistEffortTier = 1; // 0=Quick, 1=Standard, 2=Crafted
+    std::string assistByokProvider{"Offline"};
+    std::string assistByokEndpoint;
+    std::string assistByokModel;
+    std::string assistByokApiKey;
+    bool mcpLiveSyncEnabled = true;
+
+    // 22 Appearance Colour Tokens + 14 Custom Swatches
+    std::array<uint32_t, kThemeTokenCount> themeColors{};
+    std::array<uint32_t, kCustomSwatchCount> customSwatches{};
+    std::unordered_map<std::string, std::string> customShortcuts;
+
+    // History, Favorites & Per-Node Presets
+    std::vector<RecentPatchItem> recentPatches;
+    std::unordered_set<std::string> favoriteIds;
+    std::unordered_map<std::string, std::vector<UserNodePreset>> nodePresets;
+
+    void recordRecentPatch(bool isFactory, const std::string& idOrPath, const std::string& name, const std::string& category);
+    void clearRecentPatches();
+    [[nodiscard]] bool isFavorite(const std::string& idOrPath) const;
+    void toggleFavorite(const std::string& idOrPath);
+
+    void saveNodePreset(const std::string& typeId, const std::string& presetName,
+                        std::unordered_map<std::string, float> params, bool setAsDefault = false);
+    [[nodiscard]] std::vector<UserNodePreset> presetsForNode(const std::string& typeId) const;
+    [[nodiscard]] std::optional<UserNodePreset> defaultPresetForNode(const std::string& typeId) const;
+    bool renameNodePreset(const std::string& typeId, const std::string& oldName, const std::string& newName);
+    bool deleteNodePreset(const std::string& typeId, const std::string& presetName);
+    bool toggleNodePresetFavorite(const std::string& typeId, const std::string& presetName);
+    bool setNodePresetAsDefault(const std::string& typeId, const std::string& presetName);
+    void rescanDiskNodePresets();
+
+    [[nodiscard]] static juce::File prefsFile();
+    [[nodiscard]] static juce::File userPresetsDir();
+    [[nodiscard]] static juce::File libraryRootDir();
+    [[nodiscard]] static juce::File logsDir();
+    [[nodiscard]] static juce::File crashReportsDir();
+    [[nodiscard]] juce::File resolvedProjectsDir() const;
+    [[nodiscard]] juce::File resolvedNodePresetsDir() const;
+    [[nodiscard]] juce::File resolvedSubgraphsDir() const;
+    [[nodiscard]] juce::File resolvedModulesDir() const;
+    [[nodiscard]] juce::File resolvedFontsDir() const;
+    [[nodiscard]] juce::File nodePresetFile(const std::string& typeId, const std::string& presetName) const;
+};
+
+} // namespace plugit::editor

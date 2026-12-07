@@ -1,0 +1,460 @@
+#include "plugit/editor/StudioPreferences.h"
+#include "plugit/editor/StudioTheme.h"
+#include <nlohmann/json.hpp>
+#include <algorithm>
+#include <chrono>
+#include <fstream>
+
+namespace plugit::editor {
+
+StudioPreferences::StudioPreferences()
+{
+    resetThemeToFactory();
+    load();
+    rescanDiskNodePresets();
+}
+
+void StudioPreferences::resetThemeToFactory()
+{
+    themeColors = StudioTheme::factoryDefaults();
+    customSwatches = StudioTheme::factoryCustomSwatches();
+    textContrast = 1.0f;
+}
+
+juce::File StudioPreferences::prefsFile()
+{
+    return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
+        .getChildFile("Plugit")
+        .getChildFile("studio_prefs.json");
+}
+
+juce::File StudioPreferences::userPresetsDir()
+{
+    return libraryRootDir().getChildFile("Projects").getChildFile("User");
+}
+
+juce::File StudioPreferences::libraryRootDir()
+{
+    return juce::File::getSpecialLocation(juce::File::userDocumentsDirectory)
+        .getChildFile("Plugit")
+        .getChildFile("Library");
+}
+
+juce::File StudioPreferences::logsDir()
+{
+    return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
+        .getChildFile("Plugit")
+        .getChildFile("Logs");
+}
+
+juce::File StudioPreferences::crashReportsDir()
+{
+    return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
+        .getChildFile("Plugit")
+        .getChildFile("CrashReports");
+}
+
+juce::File StudioPreferences::resolvedProjectsDir() const
+{
+    return customFolderProjects.empty() ? libraryRootDir().getChildFile("Projects") : juce::File(customFolderProjects);
+}
+
+juce::File StudioPreferences::resolvedNodePresetsDir() const
+{
+    return customFolderNodePresets.empty() ? libraryRootDir().getChildFile("Node Presets") : juce::File(customFolderNodePresets);
+}
+
+juce::File StudioPreferences::resolvedSubgraphsDir() const
+{
+    return customFolderSubgraphs.empty() ? libraryRootDir().getChildFile("Subgraphs") : juce::File(customFolderSubgraphs);
+}
+
+juce::File StudioPreferences::resolvedModulesDir() const
+{
+    return customFolderModules.empty() ? libraryRootDir().getChildFile("Modules") : juce::File(customFolderModules);
+}
+
+juce::File StudioPreferences::resolvedFontsDir() const
+{
+    return customFolderFonts.empty() ? libraryRootDir().getChildFile("Fonts") : juce::File(customFolderFonts);
+}
+
+void StudioPreferences::resetToDefaults()
+{
+    skipWelcomeOnStartup = false;
+    openInPerformDefault = false;
+    startWithTemplate = "init_poly_sub";
+    middleC4Convention = false;
+    showTooltips = true;
+    showCableTooltips = true;
+    snapToGrid = true;
+    snapNodesToCables = true;
+    cablesOnTop = false;
+    highlightSelectedCables = false;
+    fadedCableOpacity = 0.22f;
+    cableTension = 0.0f;
+    scrollbarsOnCanvas = true;
+    gridLinesMode = false;
+    gridStep = 24;
+    showMinimap = true;
+    showGraphStats = true;
+    showNodeCpu = false;
+    showNodeLatency = false;
+    showSplitFrontPanel = true;
+    showRightInspector = true;
+    showKeyboardBar = false;
+    splitPanelHeight = 232;
+    explorerWidth = 284;
+    inspectorWidth = 308;
+    uiScale = 1.0f;
+    fontScale = 1.0f;
+    highContrastMode = false;
+    reducedMotion = false;
+    screenReaderAnnouncements = true;
+    detachedPanelX = -1;
+    detachedPanelY = -1;
+    detachedPanelW = 920;
+    detachedPanelH = 560;
+    detachedPanelInspectorOpen = false;
+    keepVersionsOnSave = true;
+    readableProjectFiles = false;
+    codeEditorPath.clear();
+    customFolderProjects.clear();
+    customFolderNodePresets.clear();
+    customFolderSubgraphs.clear();
+    customFolderModules.clear();
+    customFolderFonts.clear();
+    panWithAltDrag = false;
+    mouseWheelZooms = false;
+    layersPaletteX = -1;
+    layersPaletteY = -1;
+    layersPaletteW = 248;
+    layersPaletteH = 380;
+    layersRowHeight = 26;
+    datitDebounceMs = 220;
+    defaultSdkDir.clear();
+    defaultDepsDir.clear();
+    customShortcuts.clear();
+    resetThemeToFactory();
+    save();
+}
+
+void StudioPreferences::load()
+{
+    const auto f = prefsFile();
+    if (!f.existsAsFile()) return;
+    try {
+        std::ifstream is(f.getFullPathName().toStdString());
+        nlohmann::json j;
+        is >> j;
+        if (!j.is_object()) return;
+
+        skipWelcomeOnStartup = j.value("skipWelcomeOnStartup", false);
+        openInPerformDefault = j.value("openInPerformDefault", false);
+        startWithTemplate = j.value("startWithTemplate", std::string{"init_poly_sub"});
+        middleC4Convention = j.value("middleC4Convention", false);
+        showTooltips = j.value("showTooltips", true);
+        showCableTooltips = j.value("showCableTooltips", true);
+        snapToGrid = j.value("snapToGrid", true);
+        snapNodesToCables = j.value("snapNodesToCables", true);
+        cablesOnTop = j.value("cablesOnTop", false);
+        highlightSelectedCables = j.value("highlightSelectedCables", false);
+        fadedCableOpacity = std::clamp(j.value("fadedCableOpacity", 0.22f), 0.05f, 1.0f);
+        cableTension = std::clamp(j.value("cableTension", 0.0f), 0.0f, 1.0f);
+        scrollbarsOnCanvas = j.value("scrollbarsOnCanvas", true);
+        gridLinesMode = j.value("gridLinesMode", false);
+        gridStep = std::clamp(j.value("gridStep", 24), 8, 64);
+        showMinimap = j.value("showMinimap", true);
+        showGraphStats = j.value("showGraphStats", true);
+        showNodeCpu = j.value("showNodeCpu", false);
+        showNodeLatency = j.value("showNodeLatency", false);
+        showSplitFrontPanel = j.value("showSplitFrontPanel", true);
+        showRightInspector = j.value("showRightInspector", true);
+        showKeyboardBar = j.value("showKeyboardBar", false);
+        splitPanelHeight = std::clamp(j.value("splitPanelHeight", 232), 110, 440);
+        explorerWidth = std::clamp(j.value("explorerWidth", 284), 264, 420);
+        inspectorWidth = std::clamp(j.value("inspectorWidth", 308), 288, 440);
+        uiScale = std::clamp(j.value("uiScale", 1.0f), 0.90f, 2.0f);
+        fontScale = std::clamp(j.value("fontScale", 1.0f), 0.85f, 1.50f);
+        highContrastMode = j.value("highContrastMode", false);
+        reducedMotion = j.value("reducedMotion", false);
+        screenReaderAnnouncements = j.value("screenReaderAnnouncements", true);
+        detachedPanelX = j.value("detachedPanelX", -1);
+        detachedPanelY = j.value("detachedPanelY", -1);
+        detachedPanelW = std::clamp(j.value("detachedPanelW", 920), 420, 3840);
+        detachedPanelH = std::clamp(j.value("detachedPanelH", 560), 280, 2160);
+        detachedPanelInspectorOpen = j.value("detachedPanelInspectorOpen", false);
+        textContrast = std::clamp(j.value("textContrast", 1.0f), 0.2f, 1.0f);
+        keepVersionsOnSave = j.value("keepVersionsOnSave", true);
+        readableProjectFiles = j.value("readableProjectFiles", false);
+        codeEditorPath = j.value("codeEditorPath", std::string{});
+        customFolderProjects = j.value("customFolderProjects", std::string{});
+        customFolderNodePresets = j.value("customFolderNodePresets", std::string{});
+        customFolderSubgraphs = j.value("customFolderSubgraphs", std::string{});
+        customFolderModules = j.value("customFolderModules", std::string{});
+        customFolderFonts = j.value("customFolderFonts", std::string{});
+        panWithAltDrag = j.value("panWithAltDrag", false);
+        mouseWheelZooms = j.value("mouseWheelZooms", false);
+        layersPaletteX = j.value("layersPaletteX", -1);
+        layersPaletteY = j.value("layersPaletteY", -1);
+        layersPaletteW = std::clamp(j.value("layersPaletteW", 248), 180, 420);
+        layersPaletteH = std::clamp(j.value("layersPaletteH", 380), 200, 760);
+        layersRowHeight = std::clamp(j.value("layersRowHeight", 26), 18, 48);
+        datitDebounceMs = std::clamp(j.value("datitDebounceMs", 220), 60, 1000);
+        defaultSdkDir = j.value("defaultSdkDir", std::string{});
+        defaultDepsDir = j.value("defaultDepsDir", std::string{});
+        vst3IsolationMode = std::clamp(j.value("vst3IsolationMode", 0), 0, 1);
+        vst3AutoRecoverOnCrash = j.value("vst3AutoRecoverOnCrash", true);
+        labMode = std::clamp(j.value("labMode", 0), 0, 1);
+        labVoicing = std::clamp(j.value("labVoicing", 0), 0, 2);
+        labVoices = j.value("labVoices", 0);
+        labGlide = std::clamp(j.value("labGlide", 0), 0, 2);
+        labSource = std::clamp(j.value("labSource", 0), 0, 6);
+        labInstrumentComplexity = std::clamp(j.value("labInstrumentComplexity", 52), 1, 100);
+        labFxComplexity = std::clamp(j.value("labFxComplexity", 48), 1, 100);
+        labCreativity = std::clamp(j.value("labCreativity", 60), 1, 100);
+        labPanelTheme = std::clamp(j.value("labPanelTheme", 0), 0, 1);
+        labWrapFxInSubgraph = j.value("labWrapFxInSubgraph", false);
+        labInstrumentFlavourTags.clear();
+        if (j.contains("labInstrumentFlavourTags") && j["labInstrumentFlavourTags"].is_array()) {
+            for (const auto& t : j["labInstrumentFlavourTags"]) if (t.is_string()) labInstrumentFlavourTags.push_back(t.get<std::string>());
+        }
+        labFxTags.clear();
+        if (j.contains("labFxTags") && j["labFxTags"].is_array()) {
+            for (const auto& t : j["labFxTags"]) if (t.is_string()) labFxTags.push_back(t.get<std::string>());
+        }
+        assistStyleEnabled = j.value("assistStyleEnabled", true);
+        assistStyleFolder = j.value("assistStyleFolder", std::string{});
+        assistEffortTier = std::clamp(j.value("assistEffortTier", 1), 0, 2);
+        assistByokProvider = j.value("assistByokProvider", std::string{"Offline"});
+        assistByokEndpoint = j.value("assistByokEndpoint", std::string{});
+        assistByokModel = j.value("assistByokModel", std::string{});
+        assistByokApiKey = j.value("assistByokApiKey", std::string{});
+        mcpLiveSyncEnabled = j.value("mcpLiveSyncEnabled", true);
+        vst3SearchFolders.clear();
+        if (j.contains("vst3SearchFolders") && j["vst3SearchFolders"].is_array()) {
+            for (const auto& vf : j["vst3SearchFolders"]) {
+                if (vf.is_string()) vst3SearchFolders.push_back(vf.get<std::string>());
+            }
+        }
+
+        if (j.contains("themeColors") && j["themeColors"].is_array()) {
+            const size_t n = std::min(themeColors.size(), j["themeColors"].size());
+            for (size_t i = 0; i < n; ++i)
+                themeColors[i] = j["themeColors"][i].get<uint32_t>();
+        }
+        if (j.contains("customSwatches") && j["customSwatches"].is_array()) {
+            const size_t n = std::min(customSwatches.size(), j["customSwatches"].size());
+            for (size_t i = 0; i < n; ++i)
+                customSwatches[i] = j["customSwatches"][i].get<uint32_t>();
+        }
+        if (j.contains("customShortcuts") && j["customShortcuts"].is_object()) {
+            customShortcuts.clear();
+            for (const auto& [k, v] : j["customShortcuts"].items())
+                if (v.is_string()) customShortcuts[k] = v.get<std::string>();
+        }
+
+        recentPatches.clear();
+        if (j.contains("recentPatches") && j["recentPatches"].is_array()) {
+            for (const auto& r : j["recentPatches"]) {
+                RecentPatchItem item;
+                item.isFactory = r.value("isFactory", false);
+                item.idOrPath = r.value("idOrPath", std::string{});
+                item.name = r.value("name", std::string{});
+                item.category = r.value("category", std::string{});
+                item.timestampSec = r.value("timestampSec", int64_t{0});
+                if (!item.idOrPath.empty())
+                    recentPatches.push_back(std::move(item));
+            }
+        }
+
+        favoriteIds.clear();
+        if (j.contains("favoriteIds") && j["favoriteIds"].is_array()) {
+            for (const auto& fid : j["favoriteIds"])
+                if (fid.is_string()) favoriteIds.insert(fid.get<std::string>());
+        }
+
+        nodePresets.clear();
+        if (j.contains("nodePresets") && j["nodePresets"].is_object()) {
+            for (const auto& [typeId, arr] : j["nodePresets"].items()) {
+                if (!arr.is_array()) continue;
+                auto& vec = nodePresets[typeId];
+                for (const auto& jp : arr) {
+                    UserNodePreset p;
+                    p.name = jp.value("name", "Preset");
+                    p.isFavorite = jp.value("isFavorite", false);
+                    p.isDefaultForNode = jp.value("isDefaultForNode", false);
+                    if (jp.contains("params") && jp["params"].is_object()) {
+                        for (const auto& [pk, pv] : jp["params"].items())
+                            p.params[pk] = pv.get<float>();
+                    }
+                    vec.push_back(std::move(p));
+                }
+            }
+        }
+    } catch (...) {}
+}
+
+void StudioPreferences::save() const
+{
+    const auto f = prefsFile();
+    f.getParentDirectory().createDirectory();
+
+    nlohmann::json jRecent = nlohmann::json::array();
+    for (const auto& r : recentPatches) {
+        jRecent.push_back({
+            {"isFactory", r.isFactory}, {"idOrPath", r.idOrPath},
+            {"name", r.name}, {"category", r.category}, {"timestampSec", r.timestampSec},
+        });
+    }
+
+    nlohmann::json jFavs = nlohmann::json::array();
+    for (const auto& fId : favoriteIds) jFavs.push_back(fId);
+
+    nlohmann::json jNodePresets = nlohmann::json::object();
+    for (const auto& [typeId, vec] : nodePresets) {
+        nlohmann::json arr = nlohmann::json::array();
+        for (const auto& p : vec) {
+            nlohmann::json pm = nlohmann::json::object();
+            for (const auto& [pk, pv] : p.params) pm[pk] = pv;
+            arr.push_back({
+                {"name", p.name}, {"isFavorite", p.isFavorite},
+                {"isDefaultForNode", p.isDefaultForNode}, {"params", pm}
+            });
+        }
+        jNodePresets[typeId] = std::move(arr);
+    }
+
+    nlohmann::json jTheme = nlohmann::json::array();
+    for (uint32_t c : themeColors) jTheme.push_back(c);
+
+    nlohmann::json jSwatches = nlohmann::json::array();
+    for (uint32_t c : customSwatches) jSwatches.push_back(c);
+
+    nlohmann::json root = {
+        {"skipWelcomeOnStartup", skipWelcomeOnStartup},
+        {"openInPerformDefault", openInPerformDefault},
+        {"startWithTemplate", startWithTemplate},
+        {"middleC4Convention", middleC4Convention},
+        {"showTooltips", showTooltips},
+        {"showCableTooltips", showCableTooltips},
+        {"snapToGrid", snapToGrid},
+        {"snapNodesToCables", snapNodesToCables},
+        {"cablesOnTop", cablesOnTop},
+        {"highlightSelectedCables", highlightSelectedCables},
+        {"fadedCableOpacity", fadedCableOpacity},
+        {"cableTension", cableTension},
+        {"scrollbarsOnCanvas", scrollbarsOnCanvas},
+        {"gridLinesMode", gridLinesMode},
+        {"gridStep", gridStep},
+        {"showMinimap", showMinimap},
+        {"showGraphStats", showGraphStats},
+        {"showNodeCpu", showNodeCpu},
+        {"showNodeLatency", showNodeLatency},
+        {"showSplitFrontPanel", showSplitFrontPanel},
+        {"showRightInspector", showRightInspector},
+        {"showKeyboardBar", showKeyboardBar},
+        {"splitPanelHeight", splitPanelHeight},
+        {"explorerWidth", explorerWidth},
+        {"inspectorWidth", inspectorWidth},
+        {"uiScale", uiScale},
+        {"fontScale", fontScale},
+        {"highContrastMode", highContrastMode},
+        {"reducedMotion", reducedMotion},
+        {"screenReaderAnnouncements", screenReaderAnnouncements},
+        {"detachedPanelX", detachedPanelX},
+        {"detachedPanelY", detachedPanelY},
+        {"detachedPanelW", detachedPanelW},
+        {"detachedPanelH", detachedPanelH},
+        {"detachedPanelInspectorOpen", detachedPanelInspectorOpen},
+        {"textContrast", textContrast},
+        {"keepVersionsOnSave", keepVersionsOnSave},
+        {"readableProjectFiles", readableProjectFiles},
+        {"codeEditorPath", codeEditorPath},
+        {"customFolderProjects", customFolderProjects},
+        {"customFolderNodePresets", customFolderNodePresets},
+        {"customFolderSubgraphs", customFolderSubgraphs},
+        {"customFolderModules", customFolderModules},
+        {"customFolderFonts", customFolderFonts},
+        {"panWithAltDrag", panWithAltDrag},
+        {"mouseWheelZooms", mouseWheelZooms},
+        {"layersPaletteX", layersPaletteX},
+        {"layersPaletteY", layersPaletteY},
+        {"layersPaletteW", layersPaletteW},
+        {"layersPaletteH", layersPaletteH},
+        {"layersRowHeight", layersRowHeight},
+        {"datitDebounceMs", datitDebounceMs},
+        {"defaultSdkDir", defaultSdkDir},
+        {"defaultDepsDir", defaultDepsDir},
+        {"vst3SearchFolders", vst3SearchFolders},
+        {"vst3IsolationMode", vst3IsolationMode},
+        {"vst3AutoRecoverOnCrash", vst3AutoRecoverOnCrash},
+        {"labMode", labMode},
+        {"labVoicing", labVoicing},
+        {"labVoices", labVoices},
+        {"labGlide", labGlide},
+        {"labSource", labSource},
+        {"labInstrumentFlavourTags", labInstrumentFlavourTags},
+        {"labFxTags", labFxTags},
+        {"labInstrumentComplexity", labInstrumentComplexity},
+        {"labFxComplexity", labFxComplexity},
+        {"labCreativity", labCreativity},
+        {"labPanelTheme", labPanelTheme},
+        {"labWrapFxInSubgraph", labWrapFxInSubgraph},
+        {"assistStyleEnabled", assistStyleEnabled},
+        {"assistStyleFolder", assistStyleFolder},
+        {"assistEffortTier", assistEffortTier},
+        {"assistByokProvider", assistByokProvider},
+        {"assistByokEndpoint", assistByokEndpoint},
+        {"assistByokModel", assistByokModel},
+        {"assistByokApiKey", assistByokApiKey},
+        {"mcpLiveSyncEnabled", mcpLiveSyncEnabled},
+        {"themeColors", jTheme},
+        {"customSwatches", jSwatches},
+        {"customShortcuts", customShortcuts},
+        {"recentPatches", jRecent},
+        {"favoriteIds", jFavs},
+        {"nodePresets", jNodePresets},
+    };
+
+    try {
+        std::ofstream os(f.getFullPathName().toStdString());
+        os << root.dump(2);
+    } catch (...) {}
+}
+
+void StudioPreferences::recordRecentPatch(
+    bool isFactory, const std::string& idOrPath, const std::string& name, const std::string& category)
+{
+    if (idOrPath.empty()) return;
+    recentPatches.erase(
+        std::remove_if(recentPatches.begin(), recentPatches.end(),
+                       [&](const RecentPatchItem& item) { return item.idOrPath == idOrPath; }),
+        recentPatches.end());
+    const auto nowSec = std::chrono::duration_cast<std::chrono::seconds>(
+        std::chrono::system_clock::now().time_since_epoch()).count();
+    recentPatches.insert(recentPatches.begin(), RecentPatchItem{isFactory, idOrPath, name, category, nowSec});
+    if (recentPatches.size() > kMaxRecentPatches)
+        recentPatches.resize(kMaxRecentPatches);
+    save();
+}
+
+void StudioPreferences::clearRecentPatches()
+{
+    recentPatches.clear();
+    save();
+}
+
+bool StudioPreferences::isFavorite(const std::string& idOrPath) const
+{
+    return favoriteIds.contains(idOrPath);
+}
+
+void StudioPreferences::toggleFavorite(const std::string& idOrPath)
+{
+    if (favoriteIds.contains(idOrPath)) favoriteIds.erase(idOrPath);
+    else favoriteIds.insert(idOrPath);
+    save();
+}
+
+} // namespace plugit::editor

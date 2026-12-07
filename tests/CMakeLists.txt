@@ -1,0 +1,164 @@
+add_subdirectory(crash_dummy)
+
+set(DATIT_EQUIV_GEN_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
+set(DATIT_EQUIV_DSP_HDR "${DATIT_EQUIV_GEN_DIR}/DatitEquivDspNode.h")
+set(DATIT_EQUIV_SPEC_HDR "${DATIT_EQUIV_GEN_DIR}/DatitEquivSpectralNode.h")
+
+add_custom_command(
+    OUTPUT "${DATIT_EQUIV_DSP_HDR}"
+    COMMAND $<TARGET_FILE:plugit-cli> transpile
+        --in "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/datit_v2_equiv_dsp.datit"
+        --out "${DATIT_EQUIV_DSP_HDR}"
+        --class DatitEquivDspNode
+        --ns plugit::generated
+        --type-id datit.tx.equiv_dsp
+    DEPENDS plugit-cli "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/datit_v2_equiv_dsp.datit"
+    COMMENT "Build-time transpiling datit_v2_equiv_dsp.datit -> DatitEquivDspNode.h"
+    VERBATIM
+)
+
+add_custom_command(
+    OUTPUT "${DATIT_EQUIV_SPEC_HDR}"
+    COMMAND $<TARGET_FILE:plugit-cli> transpile
+        --in "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/datit_v2_equiv_spectral.datit"
+        --out "${DATIT_EQUIV_SPEC_HDR}"
+        --class DatitEquivSpectralNode
+        --ns plugit::generated
+        --type-id datit.tx.equiv_spectral
+    DEPENDS plugit-cli "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/datit_v2_equiv_spectral.datit"
+    COMMENT "Build-time transpiling datit_v2_equiv_spectral.datit -> DatitEquivSpectralNode.h"
+    VERBATIM
+)
+
+add_executable(plugit_tests
+    test_smoke.cpp
+    test_graph_compiler.cpp
+    test_core_nodes.cpp
+    test_patch_document.cpp
+    test_polyphony.cpp
+    test_export_codegen.cpp
+    test_datit_frontend.cpp
+    test_datit_vm.cpp
+    test_datit_v2.cpp
+    test_datit_v2_equivalence.cpp
+    test_datit_sync_and_transpiler.cpp
+    test_datit_optimizer_and_library.cpp
+    test_phase4d_dsp.cpp
+    test_phase5a_workspace.cpp
+    test_phase5b_ui_and_assets.cpp
+    test_phase5_parity_ux.cpp
+    test_phase5_parity_remediation.cpp
+    test_phase5d_scene2d.cpp
+    test_phase5d_scene3d_pbr.cpp
+    test_phase6a_ipc_and_catalog.cpp
+    test_phase6b_containers_and_buses.cpp
+    test_phase6b_560_nodes_matrix.cpp
+    test_phase6b_dsp_flagships.cpp
+    test_phase6b_factory_and_export.cpp
+    test_phase6b_edge_cases_and_cli.cpp
+    test_phase6b_graph_doctor_and_presets3.cpp
+    test_phase6b_dsp_stress_matrix.cpp
+    test_phase6b_diff_spectral_presets.cpp
+    test_phase6c_lab_engine.cpp
+    test_phase6c_style_validator_assist.cpp
+    test_phase6c_surgical_and_scene.cpp
+    test_phase6c_validator_and_datit.cpp
+    test_phase6c_mcp_server.cpp
+    test_phase6c_rectification_verify.cpp
+    test_phase6d_modules_and_packs.cpp
+    test_phase6d_deep_rig_and_help_smoke.cpp
+    test_phase6e_stress_and_ci_gates.cpp
+    "${DATIT_EQUIV_DSP_HDR}"
+    "${DATIT_EQUIV_SPEC_HDR}"
+)
+
+target_include_directories(plugit_tests
+    PRIVATE
+        "${DATIT_EQUIV_GEN_DIR}"
+)
+
+target_compile_definitions(plugit_tests
+    PRIVATE
+        PLUGIT_TEST_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
+)
+
+target_link_libraries(plugit_tests
+    PRIVATE
+        plugit_core
+        plugit_nodes
+        plugit_model
+        plugit_export
+        plugit_mcp_core
+        Catch2::Catch2WithMain
+)
+
+include(Catch)
+catch_discover_tests(plugit_tests)
+
+add_executable(plugit_runtime_tests
+    test_exported_processor.cpp
+    test_phase5a_runtime_probe.cpp
+    test_phase5c_shaders_and_skins.cpp
+    test_phase5_layout_runtime.cpp
+    test_phase5d_pbr_runtime.cpp
+    test_phase5d_jolt_spatial.cpp
+    test_phase5d_live_scene.cpp
+    test_phase5d_opengl_pbr.cpp
+    test_phase5d_quickjs_game.cpp
+    test_phase5d_studio_editors.cpp
+    test_hardening_wave1_audio_theme.cpp
+    test_hardening_wave2_widgets_rack.cpp
+    test_hardening_wave3_subgraphs_inspector.cpp
+    test_hardening_wave4_gpu_pbr.cpp
+    test_hardening_wave5_scene_nodes.cpp
+    test_hardening_wave6_script_studios.cpp
+    test_hardening_wave7_pre6a_closure.cpp
+    test_runtime_ui_polish.cpp
+    test_phase6a_sandbox_host.cpp
+    test_phase6b_ui_rack_tutorials.cpp
+    test_phase6b_bus_and_search.cpp
+    test_phase6b_serialization_and_undo.cpp
+    test_phase6b_runtime_audio_stress.cpp
+    test_phase6c_ui_and_layout.cpp
+    test_phase6c_ui_modals_and_deep.cpp
+    test_phase6c_runtime_verify.cpp
+    test_phase6d_ui_hidpi_a11y.cpp
+    test_phase6d_commercial_ui_matrix.cpp
+    test_pre6e_hardening.cpp
+    test_pre6e_5caveats.cpp
+    test_phase6e_showcases_and_export.cpp
+)
+
+target_include_directories(plugit_runtime_tests
+    PRIVATE
+        ${CMAKE_SOURCE_DIR}/src/editor/include
+)
+
+target_compile_definitions(plugit_runtime_tests
+    PRIVATE
+        JUCE_STANDALONE_APPLICATION=0
+        JUCE_WEB_BROWSER=0
+        JUCE_USE_CURL=0
+        JUCE_DISPLAY_SPLASH_SCREEN=0
+)
+
+target_link_libraries(plugit_runtime_tests
+    PRIVATE
+        plugit_editor
+        plugit_runtime
+        plugit_export
+        plugit_mcp_core
+        Catch2::Catch2WithMain
+        juce::juce_recommended_config_flags
+)
+
+if(TARGET PlugitHostWorker AND TARGET PlugitCrashDummy_VST3)
+    add_dependencies(plugit_runtime_tests PlugitHostWorker PlugitCrashDummy_VST3)
+    target_compile_definitions(plugit_runtime_tests
+        PRIVATE
+            PLUGIT_HOST_WORKER_EXE_PATH="$<TARGET_FILE:PlugitHostWorker>"
+            PLUGIT_CRASH_DUMMY_VST3_PATH="$<TARGET_FILE:PlugitCrashDummy_VST3>"
+    )
+endif()
+
+catch_discover_tests(plugit_runtime_tests)

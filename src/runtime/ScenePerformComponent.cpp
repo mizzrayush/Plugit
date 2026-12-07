@@ -1,0 +1,1115 @@
+#include "plugit/runtime/ScenePerformComponent.h"
+#include "plugit/runtime/LiveSceneRuntime.h"
+#include <algorithm>
+#include <cmath>
+#include <random>
+
+namespace plugit::runtime {
+
+ScenePerformComponent::ScenePerformComponent(PlugitAudioProcessor& processor)
+    : processor_(processor)
+    , gpuRenderer_(processor)
+{
+    setWantsKeyboardFocus(true);
+    setOpaque(false);
+    startTimerHz(30);
+}
+
+ScenePerformComponent::~ScenePerformComponent()
+{
+    stopTimer();
+    endActiveGestures();
+    gpuRenderer_.detach();
+}
+
+void ScenePerformComponent::endActiveGestures()
+{
+    for (const auto& b : activeGestureBindings_)
+        processor_.endWidgetParamGesture(b);
+    activeGestureBindings_.clear();
+}
+
+void ScenePerformComponent::resized()
+{
+    const float scale = resolveEffectiveScaleFactor();
+    gpuRenderer_.updateViewportSize(getWidth(), getHeight(), scale);
+    if (devicePresetOverlay_ && devicePresetOverlay_->isVisible()) {
+        devicePresetOverlay_->setBounds(getLocalBounds());
+        devicePresetOverlay_->toFront(false);
+    }
+    refreshUiNow();
+}
+
+void ScenePerformComponent::parentHierarchyChanged()
+{
+    if (!isShowing() || getPeer() == nullptr) {
+        endActiveGestures();
+        gpuRenderer_.detach();
+        return;
+    }
+    visibilityChanged();
+}
+
+void ScenePerformComponent::visibilityChanged()
+{
+    if (!isShowing() || getPeer() == nullptr) {
+        endActiveGestures();
+        gpuRenderer_.detach();
+        return;
+    }
+    bool wantGpu = false;
+    {
+        std::lock_guard<std::mutex> lock(processor_.modelMutex());
+        wantGpu = processor_.patchDocument().scene().gpuShaderEnabled;
+    }
+    if (wantGpu) {
+        const float scale = resolveEffectiveScaleFactor();
+        gpuRenderer_.updateViewportSize(getWidth(), getHeight(), scale);
+        gpuRenderer_.attachIfReady(*this);
+        refreshUiNow();
+    }
+}
+
+void ScenePerformComponent::timerCallback()
+{
+    if (!reducedMotion_)
+        animPhaseSec_ += timerDtSec_;
+    processor_.readVisualTelemetry(latestTelemetry_);
+    applyLiveAppearanceChangers();
+
+    auto& liveScene = processor_.liveSceneRuntime();
+    if (isShowing() && getWidth() > 0 && getHeight() > 0) {
+        liveScene.setPausedWhenHidden(false);
+        liveScene.tickAndRender(
+            processor_,
+            latestTelemetry_,
+            std::max(160, getWidth()),
+            std::max(120, getHeight()),
+            timerDtSec_,
+            gpuRenderer_.isGl3DPbrActive());
+    }
+    activeTimerHz_ = 30;
+    timerDtSec_ = 1.0f / 30.0f;
+
+    bool wantGpu = false;
+    std::string presetId, customGlsl;
+    uint32_t acc = 0xff38bdf8u;
+    float orbX = 0.5f, orbY = 0.5f;
+    {
+        std::lock_guard<std::mutex> lock(processor_.modelMutex());
+        const auto& doc = processor_.patchDocument();
+        const auto& sc = doc.scene();
+        wantGpu = sc.gpuShaderEnabled;
+        presetId = sc.shaderPresetId;
+        customGlsl = sc.customFragmentShader;
+        acc = sc.accentColor;
+        for (const auto& w : sc.widgets) {
+            if (w.kind == model::SceneWidgetKind::ShaderOrb || w.kind == model::SceneWidgetKind::XYPad) {
+                orbX = resolveBindingNormalized(processor_, doc, w.binding);
+                orbY = resolveBindingNormalized(processor_, doc, w.bindingY);
+                break;
+            }
+        }
+    }
+    const std::string nodeShaderCode = liveScene.getActiveShaderCode();
+    if (!nodeShaderCode.empty()) {
+        wantGpu = true;
+        presetId = "custom";
+        customGlsl = nodeShaderCode;
+    }
+
+    if (wantGpu && isShowing() && getPeer() != nullptr) {
+        gpuRenderer_.attachIfReady(*this);
+        const float scale = resolveEffectiveScaleFactor();
+        gpuRenderer_.updateViewportSize(getWidth(), getHeight(), scale);
+        gpuRenderer_.updateShaderConfig(presetId, customGlsl, acc, orbX, orbY);
+        paintOverlayAndUpload();
+        gpuRenderer_.updateTelemetry(latestTelemetry_);
+    } else {
+        if (gpuRenderer_.isContextActive())
+            gpuRenderer_.detach();
+        repaint();
+    }
+}
+
+juce::Point<float> ScenePerformComponent::toSceneCoords(juce::Point<float> p) const noexcept
+{
+    float sw = 920.0f, sh = 520.0f;
+    {
+        std::lock_guard<std::mutex> lock(processor_.modelMutex());
+        sw = std::max(100.0f, processor_.patchDocument().scene().width);
+        sh = std::max(100.0f, processor_.patchDocument().scene().height);
+    }
+    const float sx = static_cast<float>(std::max(1, getWidth())) / sw;
+    const float sy = static_cast<float>(std::max(1, getHeight())) / sh;
+    const float scale = std::min(sx, sy);
+    const float offX = (static_cast<float>(getWidth()) - sw * scale) * 0.5f;
+    const float offY = (static_cast<float>(getHeight()) - sh * scale) * 0.5f;
+    return {(p.x - offX) / scale, (p.y - offY) / scale};
+}
+
+void ScenePerformComponent::paintOverlayLocked(
+    juce::Graphics& g,
+    const model::PatchDocument& doc,
+    const model::SceneModel& scene,
+    bool gpuBackdropActive)
+{
+    if (gpuBackdropActive && processor_.liveSceneRuntime().hasLiveSceneContent()
+        && processor_.liveSceneRuntime().has2DOverlay())
+    {
+        const auto& hudImg = processor_.liveSceneRuntime().get2DOverlayImage();
+        if (hudImg.isValid()) {
+            g.drawImage(hudImg, getLocalBounds().toFloat(),
+                        juce::RectanglePlacement::stretchToFit, false);
+        }
+    }
+
+    const float sx = static_cast<float>(std::max(1, getWidth())) / std::max(100.0f, scene.width);
+    const float sy = static_cast<float>(std::max(1, getHeight())) / std::max(100.0f, scene.height);
+    const float scale = std::min(sx, sy);
+    const float offX = (static_cast<float>(getWidth()) - scene.width * scale) * 0.5f;
+    const float offY = (static_cast<float>(getHeight()) - scene.height * scale) * 0.5f;
+
+    g.saveState();
+    g.addTransform(juce::AffineTransform::scale(scale).translated(offX, offY));
+
+    const auto title = scene.panelTitle.empty() ? juce::String(doc.name()) : juce::String(scene.panelTitle);
+    HardwareSkinRenderer::paintPanelHeaderAndChrome(g, scene, title);
+
+    ScenePaintContext ctx{
+        processor_, doc, false, activeWidgetId_, activeMidiNote_,
+        &latestTelemetry_, animPhaseSec_, activeKind_ == model::SceneWidgetKind::DiceButton,
+        nullptr, focusedTabWidgetId_, focusedTabAxis_
+    };
+    for (const auto& w : scene.widgets) {
+        if (!scene.isWidgetEffectivelyVisible(w))
+            continue;
+        ctx.rackOverlay = (w.kind == model::SceneWidgetKind::RackCanvas
+                           && (activeWidgetId_ == 0 || activeWidgetId_ == w.id))
+            ? &rackOverlay_ : nullptr;
+        paintSceneWidget(g, w, ctx);
+        if (focusedTabWidgetId_ != 0 && w.id == focusedTabWidgetId_) {
+            const auto fwRect = juce::Rectangle<float>(w.x, w.y, w.w, w.h).expanded(2.0f);
+            const auto ringCol = (focusedTabAxis_ == 1) ? juce::Colour(0xfff59e0bu) : juce::Colour(0xff22d3eeu);
+            g.setColour(ringCol);
+            g.drawRoundedRectangle(fwRect, 6.0f, 1.8f);
+            if (w.kind == model::SceneWidgetKind::XYPad || w.kind == model::SceneWidgetKind::StateMorpher
+                || w.kind == model::SceneWidgetKind::ShaderOrb || w.kind == model::SceneWidgetKind::RangeSlider)
+            {
+                g.setFont(8.5f);
+                g.drawText(focusedTabAxis_ == 1 ? "Y" : "X", fwRect.withWidth(14.0f).withHeight(12.0f), juce::Justification::centred);
+            }
+        }
+    }
+
+    paintPanelJackWires(g, scene, jackDragSrcId_, jackDragCursorScene_, hoveredWidgetId_, jackDragHoverDstId_);
+
+    g.restoreState();
+
+    if (hoveredTooltip_.isNotEmpty()) {
+        const auto tipRect = juce::Rectangle<float>(12.0f, static_cast<float>(getHeight()) - 30.0f,
+                                                    std::min(360.0f, static_cast<float>(getWidth()) - 24.0f), 22.0f);
+        g.setColour(juce::Colour(scene.tooltipBgColor));
+        g.fillRoundedRectangle(tipRect, 5.0f);
+        g.setColour(juce::Colour(0xff22d3ee));
+        g.drawRoundedRectangle(tipRect, 5.0f, 1.0f);
+        g.setColour(juce::Colour(scene.tooltipTextColor));
+        g.setFont(11.0f);
+        g.drawText(hoveredTooltip_, tipRect.reduced(8.0f, 0.0f), juce::Justification::centredLeft, true);
+    }
+
+    if (onRequestExitPerform && hoverPerformHeader_) {
+        const juce::Rectangle<float> hdrPill(static_cast<float>(getWidth()) - 154.0f, 8.0f, 142.0f, 24.0f);
+        g.setColour(juce::Colour(0xeb0e1822));
+        g.fillRoundedRectangle(hdrPill, 6.0f);
+        g.setColour(juce::Colour(0xff22d3ee));
+        g.drawRoundedRectangle(hdrPill, 6.0f, 1.2f);
+        g.setColour(juce::Colours::white);
+        g.setFont(juce::FontOptions(11.0f, juce::Font::bold));
+        g.drawText("Edit Panel (Ctrl+P)", hdrPill, juce::Justification::centred);
+    }
+}
+
+void ScenePerformComponent::paintOverlayAndUpload()
+{
+    const int w = getWidth();
+    const int h = getHeight();
+    if (w <= 0 || h <= 0)
+        return;
+
+    const float scale = resolveEffectiveScaleFactor();
+    const int pxW = std::clamp(static_cast<int>(std::lround(static_cast<float>(w) * scale)), 1, 4096);
+    const int pxH = std::clamp(static_cast<int>(std::lround(static_cast<float>(h) * scale)), 1, 4096);
+
+    if (!uiOverlayImage_.isValid() || uiOverlayImage_.getWidth() != pxW || uiOverlayImage_.getHeight() != pxH)
+        uiOverlayImage_ = juce::Image(juce::Image::ARGB, pxW, pxH, true);
+    else
+        uiOverlayImage_.clear(uiOverlayImage_.getBounds(), juce::Colours::transparentBlack);
+
+    {
+        std::lock_guard<std::mutex> lock(processor_.modelMutex());
+        juce::Graphics og(uiOverlayImage_);
+        og.addTransform(juce::AffineTransform::scale(scale));
+        paintOverlayLocked(og, processor_.patchDocument(), processor_.patchDocument().scene(), true);
+    }
+    gpuRenderer_.uploadUiOverlay(uiOverlayImage_);
+}
+
+void ScenePerformComponent::refreshUiNow()
+{
+    if (gpuRenderer_.isContextActive()) {
+        paintOverlayAndUpload();
+        gpuRenderer_.updateTelemetry(latestTelemetry_);
+    } else {
+        repaint();
+    }
+}
+
+void ScenePerformComponent::paint(juce::Graphics& g)
+{
+    // When OpenGLContext owns presentation (setComponentPaintingEnabled(false)),
+    // GPU thread renders both backdrop and UI overlay texture directly.
+    if (gpuRenderer_.isContextActive())
+        return;
+
+    std::lock_guard<std::mutex> lock(processor_.modelMutex());
+    const auto& doc = processor_.patchDocument();
+    const auto& scene = doc.scene();
+
+    SceneGpuRenderer::paintSoftwareShaderBackdrop(
+        g, getLocalBounds().toFloat(), scene, latestTelemetry_, animPhaseSec_);
+
+    if (processor_.liveSceneRuntime().hasLiveSceneContent()) {
+        const auto& liveImg = processor_.liveSceneRuntime().getPrimarySceneImage();
+        if (liveImg.isValid()) {
+            g.drawImage(liveImg, getLocalBounds().toFloat(),
+                        juce::RectanglePlacement::stretchToFit, false);
+        }
+    }
+
+    paintOverlayLocked(g, doc, scene, false);
+}
+
+void ScenePerformComponent::mouseMove(const juce::MouseEvent& e)
+{
+    const bool nextHdr = (onRequestExitPerform != nullptr && e.position.y <= 36.0f);
+    const auto sp = toSceneCoords(e.position);
+    juce::String tip;
+    uint64_t hovId = 0;
+    {
+        std::lock_guard<std::mutex> lock(processor_.modelMutex());
+        const auto& scene = processor_.patchDocument().scene();
+        for (auto it = scene.widgets.rbegin(); it != scene.widgets.rend(); ++it) {
+            if (!scene.isWidgetEffectivelyVisible(*it)) continue;
+            if (juce::Rectangle<float>(it->x, it->y, it->w, it->h).contains(sp)) {
+                tip = juce::String(it->tooltip);
+                hovId = it->id;
+                break;
+            }
+        }
+    }
+    bool liveHoverDirty = false;
+    if (hovId == 0 && processor_.liveSceneRuntime().hasLiveSceneContent()) {
+        liveHoverDirty = processor_.liveSceneRuntime().handleMouseMove(
+            processor_, e.position, getLocalBounds().toFloat());
+    }
+    if (nextHdr != hoverPerformHeader_ || tip != hoveredTooltip_ || hovId != hoveredWidgetId_ || liveHoverDirty) {
+        hoverPerformHeader_ = nextHdr;
+        hoveredTooltip_ = tip;
+        hoveredWidgetId_ = hovId;
+        refreshUiNow();
+    }
+}
+
+void ScenePerformComponent::mouseExit(const juce::MouseEvent&)
+{
+    if (hoverPerformHeader_ || hoveredTooltip_.isNotEmpty()) {
+        hoverPerformHeader_ = false;
+        hoveredTooltip_.clear();
+        refreshUiNow();
+    }
+}
+
+void ScenePerformComponent::triggerKeyboardAt(const model::SceneWidgetModel& w, float sceneX)
+{
+    const float rel = (sceneX - w.x) / std::max(1.0f, w.w);
+    const int idx = std::clamp(static_cast<int>(rel * 24.0f), 0, 23);
+    const int note = 48 + idx;
+    if (note != activeMidiNote_) {
+        if (activeMidiNote_ >= 0)
+            processor_.pushEditorMidi(0x80u, static_cast<uint8_t>(activeMidiNote_), 0);
+        activeMidiNote_ = note;
+        processor_.pushEditorMidi(0x90u, static_cast<uint8_t>(activeMidiNote_), 112);
+        refreshUiNow();
+    }
+}
+
+void ScenePerformComponent::mouseDown(const juce::MouseEvent& e)
+{
+    endActiveGestures();
+
+    if (onRequestExitPerform && hoverPerformHeader_
+        && juce::Rectangle<float>(static_cast<float>(getWidth()) - 154.0f, 8.0f, 142.0f, 24.0f).contains(e.position))
+    {
+        onRequestExitPerform();
+        return;
+    }
+
+    const auto sp = toSceneCoords(e.position);
+    dragStartScene_ = sp;
+
+    model::SceneWidgetModel hitWidget{};
+    bool found = false;
+    {
+        std::lock_guard<std::mutex> lock(processor_.modelMutex());
+        const auto& doc = processor_.patchDocument();
+        const auto& scene = doc.scene();
+        const auto& widgets = scene.widgets;
+        for (auto it = widgets.rbegin(); it != widgets.rend(); ++it) {
+            if (!scene.isWidgetEffectivelyVisible(*it))
+                continue;
+            if (juce::Rectangle<float>(it->x, it->y, it->w, it->h).contains(sp)) {
+                hitWidget = *it;
+                startNormX_ = resolveBindingNormalized(processor_, doc, it->binding);
+                startNormY_ = resolveBindingNormalized(processor_, doc, it->bindingY);
+                found = true;
+                break;
+            }
+        }
+    }
+
+    if (!found) {
+        if (processor_.liveSceneRuntime().hasLiveSceneContent()
+            && processor_.liveSceneRuntime().handleMouseDown(
+                processor_, e.position, getLocalBounds().toFloat(),
+                e.mods.isRightButtonDown(), e.mods.isShiftDown()))
+        {
+            grabKeyboardFocus();
+            repaint();
+        }
+        return;
+    }
+
+    activeWidgetId_ = hitWidget.id;
+    activeKind_ = hitWidget.kind;
+    midiDragStarted_ = false;
+    grabKeyboardFocus();
+
+    if (onWidgetClicked) {
+        const uint64_t linkedNid = hitWidget.binding.targetNodeId != 0
+            ? hitWidget.binding.targetNodeId
+            : (hitWidget.scopeNodeId != 0 ? hitWidget.scopeNodeId : hitWidget.appearanceNodeId);
+        onWidgetClicked(hitWidget.id, linkedNid);
+    }
+
+    if (hitWidget.kind == model::SceneWidgetKind::RackCanvas) {
+        if (handleRackMouseDown(hitWidget, e, sp))
+            return;
+    }
+
+    if (e.mods.isRightButtonDown()
+        && (hitWidget.kind == model::SceneWidgetKind::JackIn || hitWidget.kind == model::SceneWidgetKind::JackOut)) {
+        struct WireEntry { uint64_t wireId; juce::String label; };
+        std::vector<WireEntry> attached;
+        {
+            std::lock_guard<std::mutex> lock(processor_.modelMutex());
+            const auto& sc = processor_.patchDocument().scene();
+            for (const auto& pw : sc.panelWires) {
+                if (pw.srcWidgetId == hitWidget.id || pw.dstWidgetId == hitWidget.id) {
+                    const auto* sW = sc.findWidget(pw.srcWidgetId);
+                    const auto* dW = sc.findWidget(pw.dstWidgetId);
+                    attached.push_back({pw.id,
+                        juce::String(sW ? sW->label : "Out") + " -> " + juce::String(dW ? dW->label : "In")});
+                }
+            }
+        }
+        if (!attached.empty()) {
+            juce::PopupMenu m;
+            for (size_t i = 0; i < attached.size(); ++i)
+                m.addItem(100 + static_cast<int>(i), "Disconnect: " + attached[i].label);
+            m.addSeparator();
+            m.addItem(1, "Disconnect All Cables");
+            juce::Component::SafePointer<ScenePerformComponent> safeThis(this);
+            const uint64_t targetId = hitWidget.id;
+            const bool isOut = (hitWidget.kind == model::SceneWidgetKind::JackOut);
+            m.showMenuAsync(juce::PopupMenu::Options(), [safeThis, attached, targetId, isOut](int r) {
+                if (!safeThis || r == 0) return;
+                bool changed = false;
+                {
+                    std::lock_guard<std::mutex> lock(safeThis->processor_.modelMutex());
+                    auto& doc = safeThis->processor_.patchDocument();
+                    if (r == 1) {
+                        changed = isOut ? doc.disconnectPanelJacksBySrc(targetId, true)
+                                        : doc.disconnectPanelJacksByDst(targetId, true);
+                    } else if (r >= 100 && static_cast<size_t>(r - 100) < attached.size()) {
+                        changed = doc.disconnectPanelWire(attached[static_cast<size_t>(r - 100)].wireId, true);
+                    }
+                }
+                if (changed) {
+                    safeThis->processor_.recompileGraph();
+                    safeThis->refreshUiNow();
+                }
+            });
+        }
+        return;
+    }
+
+    if (hitWidget.kind == model::SceneWidgetKind::JackOut) {
+        jackDragSrcId_ = hitWidget.id;
+        jackDragMovingWireId_ = 0;
+        jackDragCursorScene_ = sp;
+        refreshUiNow();
+        return;
+    }
+    if (hitWidget.kind == model::SceneWidgetKind::JackIn) {
+        // MNodes Patch Cables parity: dragging FROM a connected JackIn moves or unplugs its cable!
+        uint64_t srcOfExisting = 0;
+        uint64_t existingWireId = 0;
+        {
+            std::lock_guard<std::mutex> lock(processor_.modelMutex());
+            const auto& wires = processor_.patchDocument().scene().panelWires;
+            for (auto it = wires.rbegin(); it != wires.rend(); ++it) {
+                if (it->dstWidgetId == hitWidget.id) {
+                    srcOfExisting = it->srcWidgetId;
+                    existingWireId = it->id;
+                    break;
+                }
+            }
+            if (e.mods.isShiftDown() && existingWireId != 0) {
+                processor_.patchDocument().disconnectPanelJacksByDst(hitWidget.id, true);
+                processor_.recompileGraph();
+                refreshUiNow();
+                return;
+            }
+        }
+        if (srcOfExisting != 0) {
+            jackDragSrcId_ = srcOfExisting;
+            jackDragMovingWireId_ = existingWireId;
+            jackDragCursorScene_ = sp;
+            refreshUiNow();
+            return;
+        }
+    }
+
+    const bool isContinuousGesture =
+        (hitWidget.kind == model::SceneWidgetKind::RotaryKnob
+         || hitWidget.kind == model::SceneWidgetKind::VerticalSlider
+         || hitWidget.kind == model::SceneWidgetKind::HorizontalSlider
+         || hitWidget.kind == model::SceneWidgetKind::SliderThumbH
+         || hitWidget.kind == model::SceneWidgetKind::SliderThumbV
+         || hitWidget.kind == model::SceneWidgetKind::LoopRing
+         || hitWidget.kind == model::SceneWidgetKind::StateMorpher
+         || hitWidget.kind == model::SceneWidgetKind::RangeSlider
+         || hitWidget.kind == model::SceneWidgetKind::XYPad
+         || hitWidget.kind == model::SceneWidgetKind::ShaderOrb
+         || hitWidget.kind == model::SceneWidgetKind::SampleView);
+    if (isContinuousGesture) {
+        if (hitWidget.binding.targetNodeId != 0 && !hitWidget.binding.targetParamName.empty()) {
+            processor_.beginWidgetParamGesture(hitWidget.binding);
+            activeGestureBindings_.push_back(hitWidget.binding);
+        }
+        if ((hitWidget.kind == model::SceneWidgetKind::RangeSlider
+             || hitWidget.kind == model::SceneWidgetKind::XYPad
+             || hitWidget.kind == model::SceneWidgetKind::ShaderOrb
+             || hitWidget.kind == model::SceneWidgetKind::SampleView)
+            && hitWidget.bindingY.targetNodeId != 0 && !hitWidget.bindingY.targetParamName.empty())
+        {
+            processor_.beginWidgetParamGesture(hitWidget.bindingY);
+            activeGestureBindings_.push_back(hitWidget.bindingY);
+        }
+    }
+
+    if (hitWidget.kind == model::SceneWidgetKind::Keyboard) {
+        triggerKeyboardAt(hitWidget, sp.x);
+    } else if (hitWidget.kind == model::SceneWidgetKind::ToggleButton) {
+        const float nextNorm = (startNormX_ >= 0.5f) ? 0.0f : 1.0f;
+        processor_.applyWidgetParamChange(hitWidget.binding, normalizedToPlainWithSkew(nextNorm, hitWidget.binding));
+    } else if (hitWidget.kind == model::SceneWidgetKind::MomentaryButton) {
+        processor_.applyWidgetParamChange(hitWidget.binding, normalizedToPlainWithSkew(1.0f, hitWidget.binding));
+    } else if (hitWidget.kind == model::SceneWidgetKind::RadioGroup) {
+        juce::StringArray opts;
+        opts.addTokens(hitWidget.tabLabels.empty() ? "Sine|Tri|Saw|Square" : juce::String(hitWidget.tabLabels), "|", "");
+        const int n = std::max(1, opts.size());
+        const int idx = std::clamp(static_cast<int>(((sp.x - hitWidget.x) / std::max(1.0f, hitWidget.w)) * static_cast<float>(n)), 0, n - 1);
+        const float norm = (n > 1) ? (static_cast<float>(idx) / static_cast<float>(n - 1)) : 0.0f;
+        processor_.applyWidgetParamChange(hitWidget.binding, normalizedToPlainWithSkew(norm, hitWidget.binding));
+    } else if (hitWidget.kind == model::SceneWidgetKind::ComboBox) {
+        juce::StringArray opts;
+        opts.addTokens(hitWidget.tabLabels.empty() ? "Option A|Option B|Option C" : juce::String(hitWidget.tabLabels), "|", "");
+        const int n = std::max(1, opts.size());
+        const int cur = std::clamp(static_cast<int>(std::round(startNormX_ * static_cast<float>(n - 1))), 0, n - 1);
+        if (isShowing() && !e.mods.isRightButtonDown()) {
+            juce::PopupMenu menu;
+            for (int i = 0; i < n; ++i)
+                menu.addItem(i + 1, opts[i].trim(), true, i == cur);
+            juce::Component::SafePointer<ScenePerformComponent> safeThis(this);
+            const auto binding = hitWidget.binding;
+            const auto screenPt = localPointToGlobal(e.getPosition());
+            const auto targetScreen = juce::Rectangle<int>(screenPt.x, screenPt.y, 120, 24);
+            menu.showMenuAsync(juce::PopupMenu::Options().withTargetScreenArea(targetScreen),
+                [safeThis, binding, n](int picked) {
+                    if (!safeThis || picked <= 0) return;
+                    const int idx = std::clamp(picked - 1, 0, n - 1);
+                    const float norm = (n > 1) ? (static_cast<float>(idx) / static_cast<float>(n - 1)) : 0.0f;
+                    safeThis->processor_.applyWidgetParamChange(binding, normalizedToPlainWithSkew(norm, binding));
+                    safeThis->refreshUiNow();
+                });
+            return;
+        }
+        const int nxt = (cur + 1) % n;
+        const float norm = (n > 1) ? (static_cast<float>(nxt) / static_cast<float>(n - 1)) : 0.0f;
+        processor_.applyWidgetParamChange(hitWidget.binding, normalizedToPlainWithSkew(norm, hitWidget.binding));
+    } else if (hitWidget.kind == model::SceneWidgetKind::States) {
+        handleStatesWidgetClick(hitWidget, sp, e.mods.isRightButtonDown());
+        return;
+    } else if (hitWidget.kind == model::SceneWidgetKind::StateMorpher) {
+        if (e.mods.isRightButtonDown()) {
+            handleStateMorpherRightClick(hitWidget, sp);
+            return;
+        }
+        handleStateMorpherInteraction(hitWidget, sp, false, e.mods.isAltDown());
+        refreshUiNow();
+        return;
+    } else if (hitWidget.kind == model::SceneWidgetKind::TabRack) {
+        juce::StringArray tabs;
+        tabs.addTokens(juce::String(hitWidget.tabLabels.empty() ? "REVERB|DELAY|TONE" : hitWidget.tabLabels), "|", "");
+        const int numTabs = std::max(1, tabs.size());
+        const int picked = std::clamp(static_cast<int>(((sp.x - hitWidget.x) / std::max(1.0f, hitWidget.w)) * static_cast<float>(numTabs)), 0, numTabs - 1);
+        const int grp = std::clamp(hitWidget.tabGroupIndex, 0, 3);
+        std::lock_guard<std::mutex> lock(processor_.modelMutex());
+        processor_.patchDocument().scene().activeTabByGroup[grp] = picked;
+    } else if (hitWidget.kind == model::SceneWidgetKind::DiceButton) {
+        randomizeSceneParameters();
+    } else if (hitWidget.kind == model::SceneWidgetKind::PresetManager) {
+        handlePresetManagerClick(hitWidget, sp.x);
+    } else if (hitWidget.kind == model::SceneWidgetKind::TextInput) {
+        openPerformTextInput(hitWidget.id);
+    } else if (hitWidget.kind == model::SceneWidgetKind::ShaderOrb) {
+        const float dia = std::max(36.0f, std::min(hitWidget.w, hitWidget.h - 18.0f));
+        const float left = hitWidget.x + (hitWidget.w - dia) * 0.5f;
+        const float top = hitWidget.y + 2.0f;
+        const float nx = std::clamp(((sp.x - left) / dia - 0.15f) / 0.70f, 0.0f, 1.0f);
+        const float ny = std::clamp((((top + dia) - sp.y) / dia - 0.15f) / 0.70f, 0.0f, 1.0f);
+        processor_.setWidgetParamValueDuringGesture(hitWidget.binding, normalizedToPlainWithSkew(nx, hitWidget.binding));
+        processor_.setWidgetParamValueDuringGesture(hitWidget.bindingY, normalizedToPlainWithSkew(ny, hitWidget.bindingY));
+    } else if (hitWidget.kind == model::SceneWidgetKind::MseEditor) {
+        const auto presetRow = juce::Rectangle<float>(hitWidget.x, hitWidget.y, hitWidget.w, hitWidget.h)
+            .withTop(hitWidget.y + hitWidget.h - 22.0f).reduced(8.0f, 3.0f);
+        const uint64_t nid = (hitWidget.binding.targetNodeId != 0) ? hitWidget.binding.targetNodeId : hitWidget.scopeNodeId;
+        if (presetRow.contains(sp) && nid != 0) {
+            const int pIdx = std::clamp(static_cast<int>(((sp.x - presetRow.getX()) / std::max(1.0f, presetRow.getWidth())) * 4.0f), 0, 3);
+            std::lock_guard<std::mutex> lock(processor_.modelMutex());
+            auto& doc = processor_.patchDocument();
+            doc.commitHistoryCheckpoint();
+            if (pIdx == 0) {
+                doc.setNodeParam(nid, "attack", 0.02f); doc.setNodeParam(nid, "decay", 0.18f);
+                doc.setNodeParam(nid, "breakLvl", 0.8f); doc.setNodeParam(nid, "sustain", 0.55f);
+                doc.setNodeParam(nid, "release", 0.35f);
+            } else if (pIdx == 1) {
+                doc.setNodeParam(nid, "attack", 0.002f); doc.setNodeParam(nid, "decay", 0.22f);
+                doc.setNodeParam(nid, "breakLvl", 0.35f); doc.setNodeParam(nid, "sustain", 0.0f);
+                doc.setNodeParam(nid, "release", 0.12f);
+            } else if (pIdx == 2) {
+                doc.setNodeParam(nid, "attack", 0.65f); doc.setNodeParam(nid, "decay", 0.90f);
+                doc.setNodeParam(nid, "breakLvl", 0.88f); doc.setNodeParam(nid, "sustain", 0.78f);
+                doc.setNodeParam(nid, "release", 1.40f);
+            } else {
+                doc.setNodeParam(nid, "attack", 0.004f); doc.setNodeParam(nid, "decay", 0.05f);
+                doc.setNodeParam(nid, "breakLvl", 1.0f); doc.setNodeParam(nid, "sustain", 1.0f);
+                doc.setNodeParam(nid, "release", 0.03f);
+            }
+        } else {
+            const float relX = std::clamp((sp.x - hitWidget.x) / std::max(10.0f, hitWidget.w), 0.0f, 1.0f);
+            if (relX < 0.25f) mseHandleIndex_ = 0;      // Attack
+            else if (relX < 0.48f) mseHandleIndex_ = 1; // Break
+            else if (relX < 0.75f) mseHandleIndex_ = 2; // Decay / Sustain
+            else mseHandleIndex_ = 3;                   // Release
+        }
+    }
+    refreshUiNow();
+}
+
+void ScenePerformComponent::mouseDrag(const juce::MouseEvent& e)
+{
+    if (activeWidgetId_ == 0) {
+        if (processor_.liveSceneRuntime().hasLiveSceneContent()
+            && processor_.liveSceneRuntime().handleMouseDrag(
+                processor_, e.position, getLocalBounds().toFloat(), e.mods.isShiftDown()))
+        {
+            refreshUiNow();
+        }
+        return;
+    }
+
+    const auto sp = toSceneCoords(e.position);
+    if (jackDragSrcId_ != 0) {
+        jackDragCursorScene_ = sp;
+        jackDragHoverDstId_ = 0;
+        {
+            std::lock_guard<std::mutex> lock(processor_.modelMutex());
+            const auto& scene = processor_.patchDocument().scene();
+            for (auto it = scene.widgets.rbegin(); it != scene.widgets.rend(); ++it) {
+                if (!scene.isWidgetEffectivelyVisible(*it) || it->id == jackDragSrcId_) continue;
+                const bool droppable = (it->kind == model::SceneWidgetKind::JackIn
+                    || it->kind == model::SceneWidgetKind::RotaryKnob
+                    || it->kind == model::SceneWidgetKind::VerticalSlider
+                    || it->kind == model::SceneWidgetKind::HorizontalSlider
+                    || it->kind == model::SceneWidgetKind::XYPad
+                    || it->kind == model::SceneWidgetKind::RangeSlider);
+                if (droppable && juce::Rectangle<float>(it->x, it->y, it->w, it->h).contains(sp)) {
+                    jackDragHoverDstId_ = it->id;
+                    break;
+                }
+            }
+        }
+        refreshUiNow();
+        return;
+    }
+
+    model::SceneWidgetModel w{};
+    {
+        std::lock_guard<std::mutex> lock(processor_.modelMutex());
+        if (const auto* found = processor_.patchDocument().scene().findWidget(activeWidgetId_))
+            w = *found;
+        else
+            return;
+    }
+
+    if (w.kind == model::SceneWidgetKind::RackCanvas) {
+        if (handleRackMouseDrag(w, e, sp))
+            return;
+    }
+
+    if (w.kind == model::SceneWidgetKind::Keyboard) {
+        triggerKeyboardAt(w, sp.x);
+        return;
+    }
+
+    if (w.kind == model::SceneWidgetKind::MidiDragExporter) {
+        if (!midiDragStarted_ && e.getDistanceFromDragStart() > 6) {
+            midiDragStarted_ = true;
+            startExternalMidiFileDrag(w);
+        }
+        return;
+    }
+
+    if (w.kind == model::SceneWidgetKind::SampleView) {
+        const float nx = std::clamp((sp.x - w.x) / std::max(20.0f, w.w), 0.0f, 1.0f);
+        if (e.mods.isShiftDown() && w.bindingY.targetNodeId != 0)
+            processor_.setWidgetParamValueDuringGesture(w.bindingY, normalizedToPlainWithSkew(nx, w.bindingY));
+        else if (w.binding.targetNodeId != 0)
+            processor_.setWidgetParamValueDuringGesture(w.binding, normalizedToPlainWithSkew(nx, w.binding));
+        refreshUiNow();
+        return;
+    }
+
+    const float sens = e.mods.isShiftDown() ? 0.25f : 1.0f;
+    if (w.kind == model::SceneWidgetKind::RotaryKnob && w.modulationDisplay && e.mods.isShiftDown()) {
+        const float relScale = w.knobRelativeDepth ? std::max(0.15f, 1.0f - startNormX_) : 1.0f;
+        const float nextMod = std::clamp(w.knobModAmount + ((dragStartScene_.y - sp.y) / 140.0f) * relScale, 0.0f, 1.0f);
+        std::lock_guard<std::mutex> lock(processor_.modelMutex());
+        if (auto* mw = processor_.patchDocument().scene().findWidget(w.id))
+            mw->knobModAmount = nextMod;
+    } else if (w.kind == model::SceneWidgetKind::RotaryKnob || w.kind == model::SceneWidgetKind::VerticalSlider
+               || w.kind == model::SceneWidgetKind::SliderThumbV || w.kind == model::SceneWidgetKind::LoopRing) {
+        const float delta = (dragStartScene_.y - sp.y) / 140.0f * sens;
+        const float norm = std::clamp(startNormX_ + delta, 0.0f, 1.0f);
+        processor_.setWidgetParamValueDuringGesture(w.binding, normalizedToPlainWithSkew(norm, w.binding));
+    } else if (w.kind == model::SceneWidgetKind::HorizontalSlider || w.kind == model::SceneWidgetKind::SliderThumbH) {
+        const float delta = (sp.x - dragStartScene_.x) / std::max(40.0f, w.w) * sens;
+        const float norm = std::clamp(startNormX_ + delta, 0.0f, 1.0f);
+        processor_.setWidgetParamValueDuringGesture(w.binding, normalizedToPlainWithSkew(norm, w.binding));
+    } else if (w.kind == model::SceneWidgetKind::StateMorpher) {
+        handleStateMorpherInteraction(w, sp, true, e.mods.isAltDown());
+    } else if (w.kind == model::SceneWidgetKind::RangeSlider) {
+        const float nx = std::clamp((sp.x - w.x) / std::max(20.0f, w.w), 0.0f, 1.0f);
+        if (std::abs(nx - startNormY_) < std::abs(nx - startNormX_))
+            processor_.setWidgetParamValueDuringGesture(w.bindingY, normalizedToPlainWithSkew(nx, w.bindingY));
+        else
+            processor_.setWidgetParamValueDuringGesture(w.binding, normalizedToPlainWithSkew(nx, w.binding));
+    } else if (w.kind == model::SceneWidgetKind::XYPad) {
+        const float nx = std::clamp((sp.x - w.x) / std::max(10.0f, w.w), 0.0f, 1.0f);
+        const float ny = std::clamp(1.0f - (sp.y - w.y) / std::max(10.0f, w.h - 18.0f), 0.0f, 1.0f);
+        processor_.setWidgetParamValueDuringGesture(w.binding, normalizedToPlainWithSkew(nx, w.binding));
+        processor_.setWidgetParamValueDuringGesture(w.bindingY, normalizedToPlainWithSkew(ny, w.bindingY));
+    } else if (w.kind == model::SceneWidgetKind::ShaderOrb) {
+        const float dia = std::max(36.0f, std::min(w.w, w.h - 18.0f));
+        const float left = w.x + (w.w - dia) * 0.5f;
+        const float top = w.y + 2.0f;
+        const float nx = std::clamp(((sp.x - left) / dia - 0.15f) / 0.70f, 0.0f, 1.0f);
+        const float ny = std::clamp((((top + dia) - sp.y) / dia - 0.15f) / 0.70f, 0.0f, 1.0f);
+        processor_.setWidgetParamValueDuringGesture(w.binding, normalizedToPlainWithSkew(nx, w.binding));
+        processor_.setWidgetParamValueDuringGesture(w.bindingY, normalizedToPlainWithSkew(ny, w.bindingY));
+    } else if (w.kind == model::SceneWidgetKind::MseEditor) {
+        const uint64_t nid = (w.binding.targetNodeId != 0) ? w.binding.targetNodeId : w.scopeNodeId;
+        if (nid != 0) {
+            const auto grid = juce::Rectangle<float>(w.x, w.y, w.w, w.h).withTrimmedTop(24.0f).withTrimmedBottom(24.0f).reduced(8.0f, 4.0f);
+            const float tx = std::clamp((sp.x - grid.getX()) / std::max(1.0f, grid.getWidth()), 0.0f, 1.0f);
+            const float ty = std::clamp((grid.getBottom() - sp.y) / std::max(1.0f, grid.getHeight()), 0.0f, 1.0f);
+            std::lock_guard<std::mutex> lock(processor_.modelMutex());
+            auto& doc = processor_.patchDocument();
+            if (mseHandleIndex_ == 0) doc.setNodeParam(nid, "attack", std::max(0.002f, tx * 4.0f));
+            else if (mseHandleIndex_ == 1) doc.setNodeParam(nid, "breakLvl", ty);
+            else if (mseHandleIndex_ == 2) { doc.setNodeParam(nid, "decay", std::max(0.005f, tx * 3.0f)); doc.setNodeParam(nid, "sustain", ty); }
+            else doc.setNodeParam(nid, "release", std::max(0.005f, (1.0f - tx) * 6.0f));
+        }
+    }
+    refreshUiNow();
+}
+
+void ScenePerformComponent::mouseUp(const juce::MouseEvent& e)
+{
+    endActiveGestures();
+
+    if (jackDragSrcId_ != 0) {
+        const auto sp = toSceneCoords(e.position);
+        bool graphDirty = false;
+        {
+            std::lock_guard<std::mutex> lock(processor_.modelMutex());
+            auto& doc = processor_.patchDocument();
+            uint64_t droppedDstId = 0;
+            const auto& widgets = doc.scene().widgets;
+            for (auto it = widgets.rbegin(); it != widgets.rend(); ++it) {
+                if (!doc.scene().isWidgetEffectivelyVisible(*it) || it->id == jackDragSrcId_)
+                    continue;
+                const bool droppableTarget = (it->kind == model::SceneWidgetKind::JackIn
+                                            || it->kind == model::SceneWidgetKind::RotaryKnob
+                                            || it->kind == model::SceneWidgetKind::VerticalSlider
+                                            || it->kind == model::SceneWidgetKind::HorizontalSlider
+                                            || it->kind == model::SceneWidgetKind::XYPad
+                                            || it->kind == model::SceneWidgetKind::RangeSlider);
+                if (droppableTarget && juce::Rectangle<float>(it->x, it->y, it->w, it->h).contains(sp)) {
+                    droppedDstId = it->id;
+                    break;
+                }
+            }
+            if (jackDragMovingWireId_ != 0) {
+                doc.disconnectPanelWire(jackDragMovingWireId_, true);
+                graphDirty = true;
+            }
+            if (droppedDstId != 0) {
+                if (doc.connectPanelJacks(jackDragSrcId_, droppedDstId, jackDragMovingWireId_ == 0) != 0)
+                    graphDirty = true;
+            }
+        }
+        jackDragSrcId_ = 0;
+        jackDragMovingWireId_ = 0;
+        jackDragHoverDstId_ = 0;
+        activeWidgetId_ = 0;
+        if (graphDirty)
+            processor_.recompileGraph();
+        refreshUiNow();
+        return;
+    }
+
+    if (activeKind_ == model::SceneWidgetKind::RackCanvas && activeWidgetId_ != 0) {
+        model::SceneWidgetModel rw{};
+        bool foundR = false;
+        {
+            std::lock_guard<std::mutex> lock(processor_.modelMutex());
+            if (const auto* f = processor_.patchDocument().scene().findWidget(activeWidgetId_)) {
+                rw = *f;
+                foundR = true;
+            }
+        }
+        if (foundR && handleRackMouseUp(rw, toSceneCoords(e.position))) {
+            activeWidgetId_ = 0;
+            return;
+        }
+    }
+
+    if (activeKind_ == model::SceneWidgetKind::Keyboard && activeMidiNote_ >= 0) {
+        processor_.pushEditorMidi(0x80u, static_cast<uint8_t>(activeMidiNote_), 0);
+        activeMidiNote_ = -1;
+    } else if (activeKind_ == model::SceneWidgetKind::MomentaryButton && activeWidgetId_ != 0) {
+        model::ParameterBindingModel b{};
+        {
+            std::lock_guard<std::mutex> lock(processor_.modelMutex());
+            if (const auto* found = processor_.patchDocument().scene().findWidget(activeWidgetId_))
+                b = found->binding;
+        }
+        processor_.applyWidgetParamChange(b, normalizedToPlainWithSkew(0.0f, b));
+    }
+    activeWidgetId_ = 0;
+    processor_.liveSceneRuntime().handleMouseUp(processor_, false);
+    refreshUiNow();
+}
+
+void ScenePerformComponent::mouseDoubleClick(const juce::MouseEvent& e)
+{
+    const auto sp = toSceneCoords(e.position);
+    model::ParameterBindingModel b{};
+    model::ParameterBindingModel bY{};
+    bool found = false;
+    bool hasSecondAxis = false;
+    {
+        std::lock_guard<std::mutex> lock(processor_.modelMutex());
+        for (auto it = processor_.patchDocument().scene().widgets.rbegin();
+             it != processor_.patchDocument().scene().widgets.rend(); ++it) {
+            const auto& w = *it;
+            if (!processor_.patchDocument().scene().isWidgetEffectivelyVisible(w))
+                continue;
+            if (juce::Rectangle<float>(w.x, w.y, w.w, w.h).contains(sp)
+                && (w.kind == model::SceneWidgetKind::RotaryKnob
+                    || w.kind == model::SceneWidgetKind::VerticalSlider
+                    || w.kind == model::SceneWidgetKind::HorizontalSlider
+                    || w.kind == model::SceneWidgetKind::SliderThumbV
+                    || w.kind == model::SceneWidgetKind::SliderThumbH
+                    || w.kind == model::SceneWidgetKind::XYPad
+                    || w.kind == model::SceneWidgetKind::ShaderOrb))
+            {
+                b = w.binding;
+                found = true;
+                if ((w.kind == model::SceneWidgetKind::XYPad || w.kind == model::SceneWidgetKind::ShaderOrb)
+                    && w.bindingY.targetNodeId != 0 && !w.bindingY.targetParamName.empty())
+                {
+                    bY = w.bindingY;
+                    hasSecondAxis = true;
+                }
+                break;
+            }
+        }
+    }
+    if (found) {
+        if (b.targetNodeId != 0 && !b.targetParamName.empty())
+            processor_.applyWidgetParamChange(b, b.defaultValue);
+        if (hasSecondAxis)
+            processor_.applyWidgetParamChange(bY, bY.defaultValue);
+        refreshUiNow();
+    } else if (processor_.liveSceneRuntime().hasLiveSceneContent()
+               && processor_.liveSceneRuntime().handleMouseDoubleClick(
+                   processor_, e.position, getLocalBounds().toFloat()))
+    {
+        refreshUiNow();
+    }
+}
+
+void ScenePerformComponent::mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel)
+{
+    const auto sp = toSceneCoords(e.position);
+    {
+        std::lock_guard<std::mutex> lock(processor_.modelMutex());
+        for (auto it = processor_.patchDocument().scene().widgets.rbegin();
+             it != processor_.patchDocument().scene().widgets.rend(); ++it)
+        {
+            if (it->kind == model::SceneWidgetKind::RackCanvas
+                && juce::Rectangle<float>(it->x, it->y, it->w, it->h).contains(sp))
+            {
+                const float dz = wheel.deltaY * 0.14f;
+                it->rackState.zoom = std::clamp(it->rackState.zoom + dz, 0.35f, 2.5f);
+                refreshUiNow();
+                return;
+            }
+        }
+    }
+    if (processor_.liveSceneRuntime().hasLiveSceneContent()
+        && processor_.liveSceneRuntime().handleMouseWheel(
+            processor_, e.position, getLocalBounds().toFloat(), wheel.deltaY, e.mods.isShiftDown()))
+    {
+        refreshUiNow();
+        return;
+    }
+    Component::mouseWheelMove(e, wheel);
+}
+
+void ScenePerformComponent::randomizeSceneParameters()
+{
+    std::vector<std::pair<model::ParameterBindingModel, float>> updates;
+    {
+        std::lock_guard<std::mutex> lock(processor_.modelMutex());
+        auto& doc = processor_.patchDocument();
+        doc.commitHistoryCheckpoint();
+        static thread_local std::mt19937 rng{std::random_device{}()};
+        std::uniform_real_distribution<float> dist(0.15f, 0.85f);
+        for (const auto& w : doc.scene().widgets) {
+            if (w.kind == model::SceneWidgetKind::RotaryKnob || w.kind == model::SceneWidgetKind::VerticalSlider
+                || w.kind == model::SceneWidgetKind::HorizontalSlider || w.kind == model::SceneWidgetKind::XYPad
+                || w.kind == model::SceneWidgetKind::ShaderOrb)
+            {
+                if (w.binding.targetNodeId != 0 && !w.binding.targetParamName.empty())
+                    updates.emplace_back(w.binding, normalizedToPlainWithSkew(dist(rng), w.binding));
+                if ((w.kind == model::SceneWidgetKind::XYPad || w.kind == model::SceneWidgetKind::ShaderOrb)
+                    && w.bindingY.targetNodeId != 0 && !w.bindingY.targetParamName.empty())
+                {
+                    updates.emplace_back(w.bindingY, normalizedToPlainWithSkew(dist(rng), w.bindingY));
+                }
+            }
+        }
+    }
+    for (const auto& [b, val] : updates)
+        processor_.applyWidgetParamChange(b, val);
+    refreshUiNow();
+}
+
+void ScenePerformComponent::applyLiveAppearanceChangers()
+{
+    std::lock_guard<std::mutex> lock(processor_.modelMutex());
+    auto& doc = processor_.patchDocument();
+    auto& sc = doc.scene();
+    for (auto& w : sc.widgets) {
+        if (w.appearanceNodeId == 0) continue;
+        const auto* nm = doc.findNode(w.appearanceNodeId);
+        if (!nm) continue;
+        if (nm->typeId == "ui.appearance_changer") {
+            auto getP = [&](const char* k, float def) {
+                const auto it = nm->params.find(k);
+                return it != nm->params.end() ? it->second : def;
+            };
+            const float px = getP("panelX", -1.0f);
+            const float py = getP("panelY", -1.0f);
+            const float pw = getP("panelW", -1.0f);
+            const float ph = getP("panelH", -1.0f);
+            if (px >= 0.0f) w.x = px;
+            if (py >= 0.0f) w.y = py;
+            if (pw >= 16.0f) w.w = pw;
+            if (ph >= 16.0f) w.h = ph;
+            if (nm->state.is_object()) {
+                if (nm->state.contains("accent") && nm->state["accent"].is_number_unsigned())
+                    w.accentColor = nm->state["accent"].get<uint32_t>();
+                if (nm->state.contains("bg") && nm->state["bg"].is_number_unsigned())
+                    w.bgColor = nm->state["bg"].get<uint32_t>();
+                if (nm->state.contains("cornerRadius") && nm->state["cornerRadius"].is_number())
+                    w.cornerRadius = nm->state["cornerRadius"].get<float>();
+            }
+        } else if (nm->typeId == "ui.colour") {
+            const float h = nm->params.contains("hue") ? nm->params.at("hue") : 0.55f;
+            const float s = nm->params.contains("sat") ? nm->params.at("sat") : 0.85f;
+            const float v = nm->params.contains("val") ? nm->params.at("val") : 0.92f;
+            w.accentColor = juce::Colour::fromHSV(std::clamp(h, 0.0f, 1.0f),
+                                                  std::clamp(s, 0.0f, 1.0f),
+                                                  std::clamp(v, 0.0f, 1.0f), 1.0f).getARGB();
+        } else if (nm->typeId == "ui.box_shadow") {
+            if (nm->params.contains("blur")) w.shadowBlur = std::clamp(nm->params.at("blur"), 0.0f, 40.0f);
+        } else if (nm->typeId == "ui.shape") {
+            if (nm->params.contains("radius")) w.cornerRadius = std::clamp(nm->params.at("radius"), 0.0f, 48.0f);
+        } else if (nm->typeId == "ui.widget_text") {
+            if (nm->state.is_object() && nm->state.contains("text") && nm->state["text"].is_string())
+                w.label = nm->state["text"].get<std::string>();
+        }
+    }
+}
+
+void ScenePerformComponent::startExternalMidiFileDrag(const model::SceneWidgetModel& w)
+{
+    juce::MidiFile mf;
+    mf.setTicksPerQuarterNote(480);
+    juce::MidiMessageSequence seq;
+
+    const auto captured = processor_.snapshotCapturedMidi();
+    if (!captured.empty()) {
+        const double sr = std::max(8000.0, processor_.currentSampleRateHz());
+        const double ticksPerSample = (480.0 * 2.0) / sr; // 120 BPM equivalent
+        const uint64_t basePos = captured.front().samplePos;
+        for (const auto& ev : captured) {
+            const double tTicks = static_cast<double>(ev.samplePos >= basePos ? (ev.samplePos - basePos) : 0) * ticksPerSample;
+            const uint8_t kind = ev.status & 0xF0u;
+            const int ch = std::clamp(static_cast<int>(ev.status & 0x0Fu) + 1, 1, 16);
+            if (kind == 0x90u && ev.data2 > 0)
+                seq.addEvent(juce::MidiMessage::noteOn(ch, ev.data1 & 0x7Fu, ev.data2), tTicks);
+            else
+                seq.addEvent(juce::MidiMessage::noteOff(ch, ev.data1 & 0x7Fu), tTicks);
+        }
+    } else {
+        const int baseNote = 60;
+        const int notes[4] = {baseNote, baseNote + 4, baseNote + 7, baseNote + 12};
+        for (int i = 0; i < 4; ++i) {
+            seq.addEvent(juce::MidiMessage::noteOn(1, notes[i], 0.82f), i * 480.0);
+            seq.addEvent(juce::MidiMessage::noteOff(1, notes[i]), i * 480.0 + 360.0);
+        }
+    }
+    seq.updateMatchedPairs();
+    mf.addTrack(seq);
+
+    const auto safeName = juce::File::createLegalFileName(w.label.empty() ? "PlugitPattern" : juce::String(w.label));
+    const auto outFile = juce::File::getSpecialLocation(juce::File::tempDirectory)
+        .getChildFile(safeName + ".mid");
+    if (auto os = outFile.createOutputStream()) {
+        os->setPosition(0);
+        os->truncate();
+        mf.writeTo(*os);
+        os->flush();
+    }
+    if (outFile.existsAsFile()) {
+        juce::DragAndDropContainer::performExternalDragDropOfFiles({outFile.getFullPathName()}, false, this);
+    }
+}
+
+void ScenePerformComponent::openPerformTextInput(uint64_t widgetId)
+{
+    juce::String currentText;
+    {
+        std::lock_guard<std::mutex> lock(processor_.modelMutex());
+        if (const auto* w = processor_.patchDocument().scene().findWidget(widgetId))
+            currentText = w->label;
+        else
+            return;
+    }
+    auto* aw = new juce::AlertWindow("Text Input", "Enter widget text:", juce::AlertWindow::NoIcon);
+    aw->addTextEditor("txt", currentText, "Text:");
+    aw->addButton("Apply", 1, juce::KeyPress(juce::KeyPress::returnKey));
+    aw->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
+    juce::Component::SafePointer<ScenePerformComponent> safeThis(this);
+    aw->enterModalState(true, juce::ModalCallbackFunction::create([safeThis, aw, widgetId](int r) {
+        std::unique_ptr<juce::AlertWindow> cleanup(aw);
+        if (r != 1 || !safeThis) return;
+        const auto txt = aw->getTextEditorContents("txt").toStdString();
+        model::ParameterBindingModel b{};
+        {
+            std::lock_guard<std::mutex> lock(safeThis->processor_.modelMutex());
+            if (auto* w = safeThis->processor_.patchDocument().scene().findWidget(widgetId)) {
+                w->label = txt;
+                b = w->binding;
+            }
+        }
+        if (b.targetNodeId != 0)
+            safeThis->processor_.applyWidgetParamChange(b, 1.0f);
+        safeThis->refreshUiNow();
+    }));
+}
+
+bool ScenePerformComponent::keyPressed(const juce::KeyPress& key)
+{
+    if (devicePresetOverlay_ && devicePresetOverlay_->isVisible()) {
+        if (key == juce::KeyPress::escapeKey) {
+            closeDevicePresetOverlay();
+            return true;
+        }
+        if (devicePresetOverlay_->keyPressed(key))
+            return true;
+    }
+    if (handlePerformAccessibilityKeyPress(key))
+        return true;
+    if (key == juce::KeyPress::escapeKey) {
+        processor_.liveSceneRuntime().handleMouseUp(processor_, true);
+        processor_.liveSceneRuntime().handleKeyEvent(processor_, 27, true);
+        return true;
+    }
+    if (processor_.liveSceneRuntime().hasLiveSceneContent()) {
+        int code = key.getKeyCode();
+        if (key == juce::KeyPress::leftKey) code = 37;
+        else if (key == juce::KeyPress::upKey) code = 38;
+        else if (key == juce::KeyPress::rightKey) code = 39;
+        else if (key == juce::KeyPress::downKey) code = 40;
+        else if (code >= 'a' && code <= 'z') code = code - 'a' + 'A';
+        if (code >= 0 && code < 256 && processor_.liveSceneRuntime().handleKeyEvent(processor_, code, true))
+            return true;
+    }
+    return false;
+}
+
+bool ScenePerformComponent::keyStateChanged(bool)
+{
+    if (!processor_.liveSceneRuntime().hasLiveSceneContent())
+        return false;
+    const int watchedKeys[] = { 'W', 'A', 'S', 'D', 'Q', 'E', 'R', ' ',
+                                juce::KeyPress::leftKey, juce::KeyPress::upKey,
+                                juce::KeyPress::rightKey, juce::KeyPress::downKey };
+    const int mappedCodes[] = { 'W', 'A', 'S', 'D', 'Q', 'E', 'R', 32, 37, 38, 39, 40 };
+    for (size_t i = 0; i < std::size(watchedKeys); ++i) {
+        const bool down = juce::KeyPress::isKeyCurrentlyDown(watchedKeys[i]);
+        processor_.liveSceneRuntime().handleKeyEvent(processor_, mappedCodes[i], down);
+    }
+    return true;
+}
+
+} // namespace plugit::runtime

@@ -1,0 +1,382 @@
+#include "plugit/runtime/ScenePerformComponent.h"
+#include "plugit/model/ModulePackager.h"
+#include "plugit/runtime/WidgetImageCache.h"
+#include <algorithm>
+#include <cmath>
+
+namespace plugit::runtime {
+
+bool ScenePerformComponent::isInterestedInFileDrag(const juce::StringArray& files)
+{
+    for (const auto& f : files) {
+        const auto ext = juce::File(f).getFileExtension().toLowerCase();
+        if (ext == ".wav" || ext == ".aiff" || ext == ".aif" || ext == ".flac"
+            || ext == ".scl" || ext == ".png" || ext == ".jpg" || ext == ".jpeg"
+            || ext == ".plugdevpreset")
+            return true;
+    }
+    return false;
+}
+
+void ScenePerformComponent::filesDropped(const juce::StringArray& files, int x, int y)
+{
+    if (files.isEmpty()) return;
+    const juce::File file(files[0]);
+    if (!file.existsAsFile()) return;
+    const auto ext = file.getFileExtension().toLowerCase();
+    if (ext == ".plugdevpreset") {
+        model::DevicePresetArchive arc;
+        std::string err;
+        if (model::ModulePackager::loadDevicePreset(std::filesystem::path(file.getFullPathName().toStdString()), arc, &err)) {
+            std::lock_guard<std::mutex> lock(processor_.modelMutex());
+            if (!model::ModulePackager::applyDevicePresetToScene(processor_.patchDocument(), arc, true, &err))
+                hoveredTooltip_ = err;
+        }
+        refreshUiNow();
+        return;
+    }
+    const bool isImg = (ext == ".png" || ext == ".jpg" || ext == ".jpeg");
+    const auto sp = toSceneCoords({static_cast<float>(x), static_cast<float>(y)});
+
+    bool recompile = false;
+    {
+        std::lock_guard<std::mutex> lock(processor_.modelMutex());
+        auto& doc = processor_.patchDocument();
+        auto& widgets = doc.scene().widgets;
+        for (auto it = widgets.rbegin(); it != widgets.rend(); ++it) {
+            if (!doc.scene().isWidgetEffectivelyVisible(*it)) continue;
+            if (!juce::Rectangle<float>(it->x, it->y, it->w, it->h).contains(sp)) continue;
+            if (it->kind == model::SceneWidgetKind::Image || it->kind == model::SceneWidgetKind::FilmStrip
+                || it->kind == model::SceneWidgetKind::FileDrop || it->kind == model::SceneWidgetKind::SampleView
+                || it->kind == model::SceneWidgetKind::Sampler)
+            {
+                doc.commitHistoryCheckpoint("Drop Media File onto Front Panel Widget");
+                it->imagePath = file.getFullPathName().toStdString();
+                if (isImg) {
+                    (void)WidgetImageCache::instance().getImage(it->imagePath);
+                } else {
+                    const uint64_t nid = it->scopeNodeId != 0 ? it->scopeNodeId : it->binding.targetNodeId;
+                    if (auto* nm = doc.findNodeRecursive(nid)) {
+                        nm->state["assetPath"] = it->imagePath;
+                        nm->state["filePath"] = it->imagePath;
+                        if (nm->processor)
+                            nm->processor->setProgramSource(it->imagePath);
+                        recompile = true;
+                    }
+                }
+                break;
+            }
+        }
+    }
+    if (recompile)
+        processor_.recompileGraph();
+    repaint();
+}
+
+void ScenePerformComponent::handlePresetManagerClick(const model::SceneWidgetModel& w, float sceneX)
+{
+    const float localX = sceneX - w.x;
+    if (localX > w.w - 24.0f) {
+        juce::PopupMenu ov;
+        ov.addItem(1, "Browse Device Presets (.plugdevpreset)...");
+        ov.addItem(2, "Save Device Preset...");
+        ov.addItem(3, "Rescan Device Presets");
+        juce::Component::SafePointer<ScenePerformComponent> safeThis(this);
+        ov.showMenuAsync(juce::PopupMenu::Options(), [safeThis, w](int r) {
+            if (!safeThis) return;
+            if (r == 1) safeThis->openDevicePresetBrowserModal(w);
+            else if (r == 2) safeThis->openSaveDevicePresetDialog(w);
+            else if (r == 3) safeThis->refreshUiNow();
+        });
+        return;
+    }
+    if (localX > w.w - 64.0f) {
+        openSaveDevicePresetDialog(w);
+        return;
+    }
+    if (localX > 24.0f && localX < w.w - 86.0f) {
+        openDevicePresetBrowserModal(w);
+        return;
+    }
+
+    const auto presets = model::PatchDocument::factoryPresets();
+    if (presets.empty()) return;
+
+    const float relX = std::clamp((sceneX - w.x) / std::max(1.0f, w.w), 0.0f, 1.0f);
+    std::string curName;
+    {
+        std::lock_guard<std::mutex> lock(processor_.modelMutex());
+        curName = processor_.patchDocument().name();
+    }
+
+    int curIdx = 0;
+    for (size_t i = 0; i < presets.size(); ++i) {
+        if (presets[i].name == curName) { curIdx = static_cast<int>(i); break; }
+    }
+
+    auto loadByIndex = [this, &presets](int idx) {
+        const auto& fp = presets[static_cast<size_t>(idx)];
+        {
+            std::lock_guard<std::mutex> lock(processor_.modelMutex());
+            processor_.patchDocument().loadFactoryPreset(fp.id, processor_.registry());
+        }
+        processor_.recompileGraph();
+        if (processor_.onPatchReloaded)
+            processor_.onPatchReloaded();
+        repaint();
+    };
+
+    if (relX < 0.22f) {
+        loadByIndex((curIdx + static_cast<int>(presets.size()) - 1) % static_cast<int>(presets.size()));
+    } else if (relX > 0.78f) {
+        loadByIndex((curIdx + 1) % static_cast<int>(presets.size()));
+    } else {
+        juce::PopupMenu m;
+        for (size_t i = 0; i < presets.size(); ++i)
+            m.addItem(static_cast<int>(i) + 1, presets[i].name + " (" + presets[i].category + ")",
+                      true, static_cast<int>(i) == curIdx);
+        juce::Component::SafePointer<ScenePerformComponent> safeThis(this);
+        m.showMenuAsync(juce::PopupMenu::Options(), [safeThis, presets](int r) {
+            if (!safeThis || r <= 0 || static_cast<size_t>(r - 1) >= presets.size()) return;
+            const auto& fp = presets[static_cast<size_t>(r - 1)];
+            {
+                std::lock_guard<std::mutex> lock(safeThis->processor_.modelMutex());
+                safeThis->processor_.patchDocument().loadFactoryPreset(fp.id, safeThis->processor_.registry());
+            }
+            safeThis->processor_.recompileGraph();
+            if (safeThis->processor_.onPatchReloaded)
+                safeThis->processor_.onPatchReloaded();
+            safeThis->repaint();
+        });
+    }
+}
+
+bool ScenePerformComponent::handleRackMouseDown(
+    const model::SceneWidgetModel& w, const juce::MouseEvent& e, juce::Point<float> sp)
+{
+    const juce::Rectangle<float> rb(w.x, w.y, w.w, w.h);
+    const auto hit = RackCanvasRuntime::hitTest(rb, w.rackState, sp, true);
+
+    if (hit.kind == RackHitResult::Kind::ToolbarAddMod && w.rackState.allowPerformAdd) {
+        const auto screenAnchor = localAreaToGlobal(rb.withHeight(28.0f).toNearestInt());
+        juce::Component::SafePointer<ScenePerformComponent> safeThis(this);
+        const uint64_t wid = w.id;
+        RackCanvasRuntime::launchModuleBrowser(this, screenAnchor, w.rackState,
+            [safeThis, wid](const std::string& typeId) {
+                if (!safeThis) return;
+                {
+                    std::lock_guard<std::mutex> lock(safeThis->processor_.modelMutex());
+                    auto& doc = safeThis->processor_.patchDocument();
+                    if (auto* rw = doc.scene().findWidget(wid)) {
+                        safeThis->rackUndo_.push(rw->rackState);
+                        const uint64_t mid = RackCanvasRuntime::instantiateModule(typeId, 0, 0, rw->rackState);
+                        safeThis->rackOverlay_.selectedModuleIds.clear();
+                        safeThis->rackOverlay_.selectedModuleIds.insert(mid);
+                        RackCanvasRuntime::syncRackToPatchGraph(rw->rackState, doc, safeThis->processor_.registry());
+                    }
+                }
+                safeThis->processor_.recompileGraph();
+                safeThis->repaint();
+            });
+        return true;
+    }
+
+    if (hit.kind == RackHitResult::Kind::ToolbarFit) {
+        std::lock_guard<std::mutex> lock(processor_.modelMutex());
+        if (auto* rw = processor_.patchDocument().scene().findWidget(w.id))
+            RackCanvasRuntime::fitRackView(rb, rw->rackState);
+        repaint();
+        return true;
+    }
+
+    if (hit.kind == RackHitResult::Kind::ToolbarUndo || hit.kind == RackHitResult::Kind::ToolbarRedo) {
+        bool did = false;
+        {
+            std::lock_guard<std::mutex> lock(processor_.modelMutex());
+            auto& doc = processor_.patchDocument();
+            if (auto* rw = doc.scene().findWidget(w.id)) {
+                did = (hit.kind == RackHitResult::Kind::ToolbarUndo)
+                    ? rackUndo_.undo(rw->rackState) : rackUndo_.redo(rw->rackState);
+                if (did) RackCanvasRuntime::syncRackToPatchGraph(rw->rackState, doc, processor_.registry());
+            }
+        }
+        if (did) processor_.recompileGraph();
+        repaint();
+        return true;
+    }
+
+    if (hit.kind == RackHitResult::Kind::ModuleBody && e.mods.isRightButtonDown()) {
+        juce::PopupMenu m;
+        m.addItem(1, "Duplicate Module", w.rackState.allowPerformAdd);
+        m.addItem(2, "Delete Module", w.rackState.allowPerformRemove);
+        juce::Component::SafePointer<ScenePerformComponent> safeThis(this);
+        const uint64_t wid = w.id;
+        const uint64_t modId = hit.moduleId;
+        m.showMenuAsync(juce::PopupMenu::Options(), [safeThis, wid, modId](int res) {
+            if (!safeThis || res <= 0) return;
+            bool changed = false;
+            {
+                std::lock_guard<std::mutex> lock(safeThis->processor_.modelMutex());
+                auto& doc = safeThis->processor_.patchDocument();
+                if (auto* rw = doc.scene().findWidget(wid)) {
+                    safeThis->rackUndo_.push(rw->rackState);
+                    if (res == 1) {
+                        if (const auto* src = rw->rackState.findModule(modId))
+                            RackCanvasRuntime::instantiateModule(src->moduleTypeId, src->row, src->colHp + src->widthHp, rw->rackState);
+                        changed = true;
+                    } else if (res == 2) {
+                        changed = rw->rackState.removeModule(modId);
+                    }
+                    if (changed) RackCanvasRuntime::syncRackToPatchGraph(rw->rackState, doc, safeThis->processor_.registry());
+                }
+            }
+            if (changed) safeThis->processor_.recompileGraph();
+            safeThis->repaint();
+        });
+        return true;
+    }
+
+    if (hit.kind == RackHitResult::Kind::ModuleJack) {
+        rackOverlay_.cableDragging = true;
+        rackOverlay_.dragCableSrcModId = hit.moduleId;
+        rackOverlay_.dragCableSrcJackId = hit.jackId;
+        rackOverlay_.dragCableSignal = hit.signalType;
+        rackOverlay_.dragCableCursor = sp;
+        repaint();
+        return true;
+    }
+
+    if (hit.kind == RackHitResult::Kind::ModuleKnob && hit.moduleId != 0) {
+        rackKnobModId_ = hit.moduleId;
+        rackKnobParamKey_ = hit.paramKey;
+        if (const auto* m = w.rackState.findModule(hit.moduleId)) {
+            const auto it = m->params.find(hit.paramKey);
+            rackKnobStartVal_ = (it != m->params.end()) ? it->second : 0.5f;
+        }
+        return true;
+    }
+
+    if (hit.kind == RackHitResult::Kind::ModuleBody && w.rackState.allowPerformMove) {
+        if (!e.mods.isShiftDown()) rackOverlay_.selectedModuleIds.clear();
+        rackOverlay_.selectedModuleIds.insert(hit.moduleId);
+        rackDraggingModId_ = hit.moduleId;
+        if (const auto* m = w.rackState.findModule(hit.moduleId)) {
+            rackDragStartColHp_ = m->colHp;
+            rackDragStartRow_ = m->row;
+            rackUndo_.push(w.rackState);
+        }
+        repaint();
+        return true;
+    }
+
+    rackDraggingPan_ = true;
+    rackPanStartX_ = w.rackState.panX;
+    rackPanStartY_ = w.rackState.panY;
+    return true;
+}
+
+bool ScenePerformComponent::handleRackMouseDrag(
+    const model::SceneWidgetModel& w, const juce::MouseEvent&, juce::Point<float> sp)
+{
+    if (rackOverlay_.cableDragging) {
+        rackOverlay_.dragCableCursor = sp;
+        repaint();
+        return true;
+    }
+    if (rackKnobModId_ != 0) {
+        const float dy = dragStartScene_.y - sp.y;
+        std::lock_guard<std::mutex> lock(processor_.modelMutex());
+        auto& doc = processor_.patchDocument();
+        if (auto* rw = doc.scene().findWidget(w.id)) {
+            if (auto* rm = rw->rackState.findModule(rackKnobModId_)) {
+                float minV = 0.0f, maxV = 1.0f;
+                bool hasRange = false;
+                if (rm->backingNodeId != 0) {
+                    if (const auto* bn = doc.findNode(rm->backingNodeId); bn && bn->processor) {
+                        for (const auto& pd : bn->processor->getParameters()) {
+                            if (pd.id && rackKnobParamKey_ == pd.id) {
+                                minV = pd.minValue;
+                                maxV = pd.maxValue;
+                                hasRange = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+                const float span = hasRange ? std::max(1.0e-4f, maxV - minV) : std::max(1.0f, std::abs(rackKnobStartVal_) * 2.0f);
+                const float next = hasRange
+                    ? std::clamp(rackKnobStartVal_ + (dy / 140.0f) * span, minV, maxV)
+                    : std::max(0.0f, rackKnobStartVal_ + (dy / 140.0f) * span);
+                rm->params[rackKnobParamKey_] = next;
+                if (rm->backingNodeId != 0)
+                    doc.setNodeParam(rm->backingNodeId, rackKnobParamKey_, next, false);
+            }
+        }
+        repaint();
+        return true;
+    }
+    if (rackDraggingModId_ != 0) {
+        const float z = std::clamp(w.rackState.zoom, w.rackState.minZoom, w.rackState.maxZoom);
+        const int dHp = static_cast<int>(std::round((sp.x - dragStartScene_.x) / (w.rackState.pxPerHp * z)));
+        const int dRow = static_cast<int>(std::round((sp.y - dragStartScene_.y) / ((w.rackState.rowHeightPx + w.rackState.railGapPx) * z)));
+        std::lock_guard<std::mutex> lock(processor_.modelMutex());
+        if (auto* rw = processor_.patchDocument().scene().findWidget(w.id)) {
+            if (auto* rm = rw->rackState.findModule(rackDraggingModId_)) {
+                rm->row = std::clamp(rackDragStartRow_ + dRow, 0, std::max(0, rw->rackState.rows - 1));
+                rm->colHp = std::clamp(rackDragStartColHp_ + dHp, 0, std::max(0, rw->rackState.hpPerRow - rm->widthHp));
+                if (rw->rackState.autoPushOverlap)
+                    rw->rackState.resolveHorizontalOverlap(rm->id);
+            }
+        }
+        repaint();
+        return true;
+    }
+    if (rackDraggingPan_) {
+        std::lock_guard<std::mutex> lock(processor_.modelMutex());
+        if (auto* rw = processor_.patchDocument().scene().findWidget(w.id)) {
+            rw->rackState.panX = rackPanStartX_ + (sp.x - dragStartScene_.x);
+            rw->rackState.panY = rackPanStartY_ + (sp.y - dragStartScene_.y);
+        }
+        repaint();
+        return true;
+    }
+    return false;
+}
+
+bool ScenePerformComponent::handleRackMouseUp(const model::SceneWidgetModel& w, juce::Point<float> sp)
+{
+    bool handled = false;
+    bool graphDirty = false;
+    if (rackOverlay_.cableDragging) {
+        const juce::Rectangle<float> rb(w.x, w.y, w.w, w.h);
+        const auto dst = RackCanvasRuntime::hitTest(rb, w.rackState, sp, true);
+        if (dst.kind == RackHitResult::Kind::ModuleJack && dst.moduleId != rackOverlay_.dragCableSrcModId) {
+            std::lock_guard<std::mutex> lock(processor_.modelMutex());
+            auto& doc = processor_.patchDocument();
+            if (auto* rw = doc.scene().findWidget(w.id)) {
+                rackUndo_.push(rw->rackState);
+                if (rw->rackState.addCable(rackOverlay_.dragCableSrcModId, rackOverlay_.dragCableSrcJackId,
+                                           dst.moduleId, dst.jackId, rackOverlay_.dragCableSignal) != 0)
+                {
+                    RackCanvasRuntime::syncRackToPatchGraph(rw->rackState, doc, processor_.registry());
+                    graphDirty = true;
+                }
+            }
+        }
+        rackOverlay_.cableDragging = false;
+        handled = true;
+    }
+    if (rackDraggingModId_ != 0 || rackDraggingPan_ || rackKnobModId_ != 0)
+        handled = true;
+
+    rackDraggingModId_ = 0;
+    rackDraggingPan_ = false;
+    rackKnobModId_ = 0;
+    if (graphDirty)
+        processor_.recompileGraph();
+    if (handled)
+        repaint();
+    return handled;
+}
+
+} // namespace plugit::runtime

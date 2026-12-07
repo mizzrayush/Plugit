@@ -1,0 +1,58 @@
+name: Plugit Commercial CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build_and_test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure (Windows Release)
+        if: runner.os == 'Windows'
+        run: >
+          cmake -B build -G Ninja
+          -DCMAKE_BUILD_TYPE=RelWithDebInfo
+          -DPLUGIT_BUILD_TESTS=ON
+
+      - name: Configure (macOS Universal arm64;x86_64)
+        if: runner.os == 'macOS'
+        run: >
+          cmake -B build -G Ninja
+          -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
+          -DPLUGIT_BUILD_TESTS=ON
+
+      - name: Build Studio, CLI, MCP & Tests
+        run: >
+          cmake --build build --parallel
+          --target PlugitStudio PlugitHostWorker plugit-cli plugit-mcp plugit_tests plugit_runtime_tests
+
+      - name: Run Catch2 Unit & Stress Gates (6.127 - 6.129)
+        run: ctest --test-dir build --output-on-failure
+
+      - name: Verify MCP Server Self-Test
+        run: |
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            ./build/tools/plugit_mcp/plugit-mcp.exe --self-test
+          else
+            ./build/tools/plugit_mcp/plugit-mcp --self-test
+          fi
+        shell: bash
+
+      - name: Export Showcases & Docs Artifact Smoke
+        run: |
+          CLI="./build/src/cli/plugit-cli"
+          if [ "${{ runner.os }}" = "Windows" ]; then CLI="./build/src/cli/plugit-cli.exe"; fi
+          "$CLI" export-showcases --out ./build/ci_showcase
+          "$CLI" export-docs --out ./build/ci_docs
+        shell: bash

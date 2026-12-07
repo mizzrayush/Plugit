@@ -1,0 +1,454 @@
+#pragma once
+#include <juce_gui_basics/juce_gui_basics.h>
+#include "plugit/core/VisualTelemetry.h"
+#include "plugit/model/SceneModel.h"
+#include "plugit/runtime/HardwareSkinRenderer.h"
+#include "plugit/runtime/PlugitAudioProcessor.h"
+#include <algorithm>
+#include <array>
+#include <cmath>
+
+namespace plugit::runtime {
+
+struct RackInteractionOverlay;
+
+struct ScenePaintContext {
+    const PlugitAudioProcessor& processor;
+    const model::PatchDocument& doc;
+    bool editMode = false;
+    uint64_t selectedWidgetId = 0;
+    int activeMidiNote = -1;
+    const core::VisualTelemetryFrame* telemetry = nullptr;
+    float animPhaseSec = 0.0f;
+    bool dicePressed = false;
+    const RackInteractionOverlay* rackOverlay = nullptr;
+    uint64_t focusedWidgetId = 0;
+    int focusedAxis = 0;
+};
+
+[[nodiscard]] inline float resolveBindingNormalized(
+    const PlugitAudioProcessor& proc, const model::PatchDocument& doc, const model::ParameterBindingModel& b)
+{
+    float plain = b.defaultValue;
+    if (b.targetNodeId != 0 && !b.targetParamName.empty()) {
+        if (const auto* nm = doc.findNodeRecursive(b.targetNodeId)) {
+            if (const auto it = nm->params.find(b.targetParamName); it != nm->params.end())
+                plain = it->second;
+        }
+    }
+    const int32_t resolvedSlot = proc.resolveSlotForBinding(b);
+    const float slotNorm = proc.getSlotNormalizedValue(resolvedSlot);
+    if (slotNorm >= 0.0f && resolvedSlot >= 0) {
+        const float safeSkew = std::max(0.05f, b.skew);
+        const float slotPlain = b.minValue + (b.maxValue - b.minValue) * std::pow(slotNorm, 1.0f / safeSkew);
+        plain = slotPlain;
+    }
+    const float range = std::max(1.0e-6f, b.maxValue - b.minValue);
+    const float prop = std::clamp((plain - b.minValue) / range, 0.0f, 1.0f);
+    return std::pow(prop, std::max(0.05f, b.skew));
+}
+
+[[nodiscard]] inline float normalizedToPlainWithSkew(float norm, const model::ParameterBindingModel& b) noexcept
+{
+    const float clamped = std::clamp(norm, 0.0f, 1.0f);
+    const float safeSkew = std::max(0.05f, b.skew);
+    return b.minValue + (b.maxValue - b.minValue) * std::pow(clamped, 1.0f / safeSkew);
+}
+
+} // namespace plugit::runtime
+
+#include "plugit/runtime/WidgetRendererExtra.h"
+
+namespace plugit::runtime {
+
+struct ResolvedWidgetStyle {
+    juce::Colour accent;
+    juce::Colour bg;
+    juce::Colour text;
+    float cornerRadius = 8.0f;
+    float shadowBlur = 0.0f;
+    juce::String customText;
+};
+
+[[nodiscard]] inline ResolvedWidgetStyle resolveWidgetStyle(
+    const model::SceneWidgetModel& w, const ScenePaintContext& ctx)
+{
+    ResolvedWidgetStyle st{
+        juce::Colour(w.accentColor),
+        juce::Colour(w.bgColor),
+        juce::Colour(w.textColor),
+        w.cornerRadius,
+        w.shadowBlur,
+        juce::String(w.label),
+    };
+
+    const uint64_t appId = (w.appearanceNodeId != 0) ? w.appearanceNodeId : w.binding.targetNodeId;
+    if (appId != 0) {
+        if (const auto* nm = ctx.doc.findNodeRecursive(appId); nm && nm->processor) {
+            core::NodeVisualTelemetry tele{};
+            if (nm->processor->readVisualTelemetry(tele)) {
+                if (tele.packedColor != 0u && (nm->typeId == "ui.colour" || nm->typeId == "ui.appearance_changer"
+                    || nm->typeId == "ui.box_shadow" || nm->typeId == "ui.shape"))
+                    st.accent = juce::Colour(tele.packedColor);
+                if (nm->typeId == "ui.box_shadow")
+                    st.shadowBlur = std::clamp(tele.primaryValue, 0.0f, 32.0f);
+                else if (nm->typeId == "ui.shape")
+                    st.cornerRadius = std::clamp(tele.secondaryValue, 0.0f, 32.0f);
+            }
+            if (nm->typeId == "ui.widget_text") {
+                const auto txtSrc = nm->processor->getProgramSource();
+                if (!txtSrc.empty())
+                    st.customText = juce::String(std::string(txtSrc));
+            }
+        }
+    }
+    return st;
+}
+
+inline void paintSceneWidget(juce::Graphics& g, const model::SceneWidgetModel& w, const ScenePaintContext& ctx)
+{
+    const juce::Rectangle<float> r(w.x, w.y, w.w, w.h);
+    const auto st = resolveWidgetStyle(w, ctx);
+    const juce::Colour& accent = st.accent;
+    const juce::Colour& bg = st.bg;
+    const juce::Colour& txt = st.text;
+
+    if (st.shadowBlur > 0.5f) {
+        for (int pass = 3; pass >= 1; --pass) {
+            const float spread = st.shadowBlur * (static_cast<float>(pass) * 0.25f);
+            g.setColour(accent.withAlpha(0.08f));
+            g.fillRoundedRectangle(r.expanded(spread), st.cornerRadius + spread * 0.5f);
+        }
+    }
+
+    switch (w.kind) {
+    case model::SceneWidgetKind::RotaryKnob: {
+        const float norm = resolveBindingNormalized(ctx.processor, ctx.doc, w.binding);
+        const float plain = normalizedToPlainWithSkew(norm, w.binding);
+        const auto valStr = (ctx.doc.scene().skin == model::SceneSkinPreset::NacrePearl && w.binding.unit.empty())
+            ? (juce::String(static_cast<int>(std::round(norm * 100.0f))) + "%")
+            : (juce::String(plain, (plain >= 100.0f ? 0 : 2)) + (w.binding.unit.empty() ? "" : (" " + juce::String(w.binding.unit))));
+        HardwareSkinRenderer::paintSkinnedKnob(g, r, ctx.doc.scene().skin, accent, bg, txt, w.label, valStr, norm, &ctx.doc.scene());
+
+        // Modulation Ring + Relative Depth (Shift-drag mod amount)
+        if (w.modulationDisplay || (w.knobRangeWhileMoving && ctx.selectedWidgetId == w.id)) {
+            constexpr float kStartAng = -2.35619f;
+            constexpr float kEndAng   =  2.35619f;
+            const float cx = r.getCentreX();
+            const float cy = r.getY() + std::min(r.getWidth(), r.getHeight() - 18.0f) * 0.5f + 2.0f;
+            const float rad = std::max(14.0f, std::min(r.getWidth(), r.getHeight() - 18.0f) * 0.5f - 2.0f);
+            const float baseAng = kStartAng + norm * (kEndAng - kStartAng);
+            const float span = w.knobModAmount * (kEndAng - kStartAng) * 0.45f;
+            const float a1 = w.knobRelativeDepth ? std::clamp(baseAng - span * 0.5f, kStartAng, kEndAng) : kStartAng;
+            const float a2 = w.knobRelativeDepth ? std::clamp(baseAng + span * 0.5f, kStartAng, kEndAng)
+                                                 : std::clamp(baseAng + span, kStartAng, kEndAng);
+            juce::Path modArc;
+            modArc.addCentredArc(cx, cy, rad, rad, 0.0f, a1, a2, true);
+            g.setColour(juce::Colour(0xff82dca0u).withAlpha(0.85f));
+            g.strokePath(modArc, juce::PathStrokeType(2.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        }
+        break;
+    }
+    case model::SceneWidgetKind::VerticalSlider:
+    case model::SceneWidgetKind::HorizontalSlider: {
+        const float norm = resolveBindingNormalized(ctx.processor, ctx.doc, w.binding);
+        HardwareSkinRenderer::paintSkinnedSlider(
+            g, r, ctx.doc.scene().skin, accent, bg, txt, w.label, norm,
+            w.kind == model::SceneWidgetKind::VerticalSlider, &ctx.doc.scene());
+        break;
+    }
+    case model::SceneWidgetKind::XYPad: {
+        g.setColour(bg);
+        g.fillRoundedRectangle(r, 8.0f);
+        g.setColour(accent.withAlpha(0.45f));
+        g.drawRoundedRectangle(r, 8.0f, 1.5f);
+
+        const float nx = resolveBindingNormalized(ctx.processor, ctx.doc, w.binding);
+        const float ny = resolveBindingNormalized(ctx.processor, ctx.doc, w.bindingY);
+        const auto pad = r.reduced(8.0f, 8.0f).withTrimmedBottom(18.0f);
+        g.setColour(accent.withAlpha(0.09f));
+        for (int gi = 1; gi < 4; ++gi) {
+            const float f = static_cast<float>(gi) * 0.25f;
+            g.drawHorizontalLine(static_cast<int>(pad.getY() + pad.getHeight() * f), pad.getX(), pad.getRight());
+            g.drawVerticalLine(static_cast<int>(pad.getX() + pad.getWidth() * f), pad.getY(), pad.getBottom());
+        }
+        const float cx = pad.getX() + nx * pad.getWidth();
+        const float cy = pad.getBottom() - ny * pad.getHeight();
+
+        g.setColour(accent.withAlpha(0.32f));
+        g.drawHorizontalLine(static_cast<int>(cy), pad.getX(), pad.getRight());
+        g.drawVerticalLine(static_cast<int>(cx), pad.getY(), pad.getBottom());
+        g.setColour(accent.withAlpha(0.24f));
+        g.fillEllipse(cx - 12.0f, cy - 12.0f, 24.0f, 24.0f);
+        g.setColour(accent);
+        g.fillEllipse(cx - 6.5f, cy - 6.5f, 13.0f, 13.0f);
+        g.setColour(juce::Colours::white);
+        g.fillEllipse(cx - 2.2f, cy - 2.2f, 4.4f, 4.4f);
+
+        g.setColour(txt);
+        g.setFont(11.5f);
+        g.drawText(w.label, r.withTop(r.getBottom() - 18.0f), juce::Justification::centred);
+        break;
+    }
+    case model::SceneWidgetKind::ToggleButton:
+    case model::SceneWidgetKind::MomentaryButton: {
+        const float norm = resolveBindingNormalized(ctx.processor, ctx.doc, w.binding);
+        const bool on = norm >= 0.5f;
+        g.setColour(on ? accent.withAlpha(0.24f) : bg);
+        g.fillRoundedRectangle(r, 6.0f);
+        g.setColour(on ? accent : accent.withAlpha(0.35f));
+        g.drawRoundedRectangle(r, 6.0f, 1.3f);
+        // Hardware LED indicator dot
+        g.setColour(on ? accent : juce::Colour(0xff2c3543));
+        g.fillEllipse(r.getX() + 10.0f, r.getCentreY() - 3.5f, 7.0f, 7.0f);
+        g.setColour(juce::Colours::white);
+        g.setFont(w.fontSize);
+        g.drawText(w.label, r.withTrimmedLeft(12.0f), juce::Justification::centred);
+        break;
+    }
+    case model::SceneWidgetKind::Label:
+        g.setColour(txt);
+        g.setFont(juce::FontOptions(w.fontSize, juce::Font::bold));
+        g.drawText(st.customText, r, juce::Justification::centredLeft);
+        break;
+    case model::SceneWidgetKind::Keyboard: {
+        g.setColour(juce::Colour(0xff0b1016));
+        g.fillRoundedRectangle(r, 6.0f);
+        g.setColour(accent.withAlpha(0.25f));
+        g.drawRoundedRectangle(r, 6.0f, 1.0f);
+        const int numKeys = 24;
+        const float kw = r.getWidth() / static_cast<float>(numKeys);
+        for (int i = 0; i < numKeys; ++i) {
+            const int note = 48 + i;
+            const int pc = note % 12;
+            const bool isBlack = (pc == 1 || pc == 3 || pc == 6 || pc == 8 || pc == 10);
+            const bool active = (note == ctx.activeMidiNote);
+            const auto kr = juce::Rectangle<float>(r.getX() + static_cast<float>(i) * kw + 1.0f, r.getY() + 3.0f, kw - 2.0f, r.getHeight() - 6.0f);
+            if (active) {
+                g.setColour(accent.withAlpha(0.35f));
+                g.fillRoundedRectangle(kr.expanded(1.5f), 4.0f);
+                g.setColour(accent);
+            } else {
+                g.setColour(isBlack ? juce::Colour(0xff1e242c) : juce::Colour(0xffe2e8f0));
+            }
+            g.fillRoundedRectangle(kr, 3.0f);
+            if (!active && !isBlack) {
+                g.setColour(juce::Colour(0x40ffffff));
+                g.fillRect(kr.getX() + 1.0f, kr.getY() + 1.0f, kr.getWidth() - 2.0f, 3.0f);
+            }
+        }
+        break;
+    }
+    case model::SceneWidgetKind::LevelMeter: {
+        const float l = std::clamp(ctx.processor.masterPeakLeft(), 0.0f, 1.0f);
+        const float rLvl = std::clamp(ctx.processor.masterPeakRight(), 0.0f, 1.0f);
+        if (ctx.doc.scene().meterStyle == "needle_vu") {
+            HardwareSkinRenderer::paintNeedleVuMeter(
+                g, r, accent, bg, txt, l, rLvl, w.label, juce::String(ctx.doc.scene().fontName));
+            break;
+        }
+        g.setColour(juce::Colour(0xff0a0f15));
+        g.fillRoundedRectangle(r, 5.0f);
+        g.setColour(accent.withAlpha(0.25f));
+        g.drawRoundedRectangle(r, 5.0f, 1.0f);
+        auto inner = r.reduced(4.0f);
+        auto leftBar = inner.removeFromLeft(inner.getWidth() * 0.46f);
+        inner.removeFromLeft(3.0f);
+
+        auto drawSegmented = [&g, &accent](juce::Rectangle<float> col, float lvl) {
+            constexpr int kSegs = 14;
+            const float gap = 2.0f;
+            const float sh = (col.getHeight() - gap * (kSegs - 1)) / static_cast<float>(kSegs);
+            const int litCount = static_cast<int>(std::round(lvl * kSegs));
+            for (int s = 0; s < kSegs; ++s) {
+                const float y = col.getBottom() - static_cast<float>(s + 1) * sh - static_cast<float>(s) * gap;
+                const bool lit = (s < litCount);
+                const auto segCol = (s >= kSegs - 2) ? juce::Colour(0xffef4444)
+                                  : ((s >= kSegs - 5) ? juce::Colour(0xfff59e0b) : accent);
+                g.setColour(lit ? segCol : juce::Colour(0xff151e28));
+                g.fillRoundedRectangle(col.getX(), y, col.getWidth(), sh, 1.5f);
+            }
+        };
+        drawSegmented(leftBar, l);
+        drawSegmented(inner, rLvl);
+        break;
+    }
+    case model::SceneWidgetKind::ScopeDisplay: {
+        g.setColour(juce::Colour(0xff0b1016));
+        g.fillRoundedRectangle(r, st.cornerRadius);
+        g.setColour(accent.withAlpha(0.35f));
+        g.drawRoundedRectangle(r, st.cornerRadius, 1.2f);
+        const auto waveRect = r.reduced(8.0f, 10.0f);
+        g.setColour(juce::Colour(0xff16212e));
+        g.drawHorizontalLine(static_cast<int>(waveRect.getCentreY()), waveRect.getX(), waveRect.getRight());
+        g.drawVerticalLine(static_cast<int>(waveRect.getCentreX()), waveRect.getY(), waveRect.getBottom());
+        if (const auto* nm = ctx.doc.findNodeRecursive(w.scopeNodeId); nm && nm->processor) {
+            std::array<float, 192> samples{};
+            const size_t got = nm->processor->readScopePreview(samples);
+            if (got > 1) {
+                juce::Path path;
+                for (size_t s = 0; s < got; ++s) {
+                    const float px = waveRect.getX() + (static_cast<float>(s) / static_cast<float>(got - 1)) * waveRect.getWidth();
+                    const float py = waveRect.getCentreY() - std::clamp(samples[s], -1.0f, 1.0f) * (waveRect.getHeight() * 0.45f);
+                    if (s == 0) path.startNewSubPath(px, py);
+                    else path.lineTo(px, py);
+                }
+                g.setColour(accent.withAlpha(0.28f));
+                g.strokePath(path, juce::PathStrokeType(4.2f));
+                g.setColour(accent);
+                g.strokePath(path, juce::PathStrokeType(1.7f));
+            }
+        }
+        break;
+    }
+    case model::SceneWidgetKind::MseEditor: {
+        g.setColour(juce::Colour(0xff0a1118));
+        g.fillRoundedRectangle(r, st.cornerRadius);
+        g.setColour(accent.withAlpha(0.4f));
+        g.drawRoundedRectangle(r, st.cornerRadius, 1.2f);
+
+        auto header = r.withHeight(22.0f).reduced(8.0f, 2.0f);
+        g.setColour(txt);
+        g.setFont(juce::FontOptions(11.5f, juce::Font::bold));
+        g.drawText(st.customText.isEmpty() ? "MULTI ENVELOPE" : st.customText, header, juce::Justification::centredLeft);
+
+        auto presetRow = r.withTop(r.getBottom() - 22.0f).reduced(8.0f, 3.0f);
+        auto grid = r.withTrimmedTop(24.0f).withTrimmedBottom(24.0f).reduced(8.0f, 4.0f);
+
+        const int div = std::clamp(w.gridDiv, 2, 12);
+        g.setColour(juce::Colour(0xff14222f));
+        for (int i = 1; i < div; ++i) {
+            const float gx = grid.getX() + grid.getWidth() * (static_cast<float>(i) / static_cast<float>(div));
+            g.drawVerticalLine(static_cast<int>(gx), grid.getY(), grid.getBottom());
+            const float gy = grid.getY() + grid.getHeight() * (static_cast<float>(i) / static_cast<float>(div));
+            g.drawHorizontalLine(static_cast<int>(gy), grid.getX(), grid.getRight());
+        }
+
+        const uint64_t nid = (w.binding.targetNodeId != 0) ? w.binding.targetNodeId : w.scopeNodeId;
+        float a = 0.02f, d = 0.18f, brk = 0.8f, s = 0.55f, rel = 0.35f, crv = 0.0f;
+        core::NodeVisualTelemetry tele{};
+        bool hasTele = false;
+        if (const auto* nm = ctx.doc.findNodeRecursive(nid)) {
+            auto getP = [&](const char* k, float fb) {
+                const auto it = nm->params.find(k);
+                return (it != nm->params.end()) ? it->second : fb;
+            };
+            a = std::clamp(getP("attack", a), 0.002f, 4.0f);
+            d = std::clamp(getP("decay", d), 0.005f, 4.0f);
+            brk = std::clamp(getP("breakLvl", brk), 0.0f, 1.0f);
+            s = std::clamp(getP("sustain", s), 0.0f, 1.0f);
+            rel = std::clamp(getP("release", rel), 0.005f, 6.0f);
+            crv = std::clamp(getP("curve", crv), -1.0f, 1.0f);
+            if (nm->processor) hasTele = nm->processor->readVisualTelemetry(tele);
+        }
+
+        const float x0 = grid.getX();
+        const float y0 = grid.getBottom();
+        const float aW = std::clamp(std::sqrt(a) * 0.14f, 0.06f, 0.28f) * grid.getWidth();
+        const float dW = std::clamp(std::sqrt(d) * 0.18f, 0.08f, 0.32f) * grid.getWidth();
+        const float rW = std::clamp(std::sqrt(rel) * 0.16f, 0.08f, 0.30f) * grid.getWidth();
+        const float xA = x0 + aW;
+        const float yPeak = grid.getY() + 3.0f;
+        const float xB = xA + dW * 0.45f;
+        const float yB = grid.getBottom() - brk * (grid.getHeight() - 4.0f);
+        const float xD = xA + dW;
+        const float yS = grid.getBottom() - s * (grid.getHeight() - 4.0f);
+        const float xS = std::max(xD + 8.0f, grid.getRight() - rW);
+        const float xR = grid.getRight();
+
+        juce::Path env;
+        env.startNewSubPath(x0, y0);
+        const float bend = crv * 18.0f;
+        env.quadraticTo((x0 + xA) * 0.5f, (y0 + yPeak) * 0.5f - bend, xA, yPeak);
+        env.lineTo(xB, yB);
+        env.quadraticTo((xB + xD) * 0.5f, (yB + yS) * 0.5f + bend * 0.5f, xD, yS);
+        env.lineTo(xS, yS);
+        env.quadraticTo((xS + xR) * 0.5f, (yS + y0) * 0.5f + bend, xR, y0);
+
+        juce::Path fill(env);
+        fill.closeSubPath();
+        g.setColour(accent.withAlpha(0.16f));
+        g.fillPath(fill);
+        g.setColour(accent);
+        g.strokePath(env, juce::PathStrokeType(2.0f));
+
+        auto dot = [&](float px, float py, const char* lbl) {
+            g.setColour(accent.withAlpha(0.35f));
+            g.fillEllipse(px - 6.0f, py - 6.0f, 12.0f, 12.0f);
+            g.setColour(juce::Colours::white);
+            g.fillEllipse(px - 3.2f, py - 3.2f, 6.4f, 6.4f);
+            g.setColour(juce::Colour(0xff94a3b8));
+            g.setFont(9.0f);
+            g.drawText(lbl, static_cast<int>(px) - 8, static_cast<int>(py) - 15, 16, 11, juce::Justification::centred);
+        };
+        dot(xA, yPeak, "A");
+        dot(xB, yB, "B");
+        dot(xD, yS, "S");
+        dot(xS, yS, "R");
+
+        if (hasTele && tele.stage > 0) {
+            float liveX = x0;
+            if (tele.stage == 1) liveX = x0 + (xA - x0) * tele.phase;
+            else if (tele.stage == 2) liveX = xA + (xD - xA) * tele.phase;
+            else if (tele.stage == 3) liveX = (xD + xS) * 0.5f;
+            else if (tele.stage == 4) liveX = xS + (xR - xS) * tele.phase;
+            const float liveY = grid.getBottom() - std::clamp(tele.primaryValue, 0.0f, 1.0f) * (grid.getHeight() - 4.0f);
+            g.setColour(juce::Colour(0xfff59e0b));
+            g.fillEllipse(liveX - 4.5f, liveY - 4.5f, 9.0f, 9.0f);
+        }
+
+        static constexpr const char* kPresets[4] = {"Init", "Pluck", "Pad", "Gate"};
+        const float pw = presetRow.getWidth() / 4.0f;
+        for (int p = 0; p < 4; ++p) {
+            const auto pr = juce::Rectangle<float>(presetRow.getX() + static_cast<float>(p) * pw + 2.0f,
+                                                   presetRow.getY(), pw - 4.0f, presetRow.getHeight());
+            g.setColour(juce::Colour(0xff16212d));
+            g.fillRoundedRectangle(pr, 3.0f);
+            g.setColour(accent.withAlpha(0.75f));
+            g.setFont(9.5f);
+            g.drawText(kPresets[p], pr, juce::Justification::centred);
+        }
+        break;
+    }
+    case model::SceneWidgetKind::ShaderOrb: {
+        const float nx = resolveBindingNormalized(ctx.processor, ctx.doc, w.binding);
+        const float ny = resolveBindingNormalized(ctx.processor, ctx.doc, w.bindingY);
+        const core::VisualTelemetryFrame emptyTele{};
+        const auto& tele = ctx.telemetry ? *ctx.telemetry : emptyTele;
+        HardwareSkinRenderer::paintShaderOrbWidget(g, r, accent, nx, ny, tele, ctx.animPhaseSec, w.label);
+        break;
+    }
+    case model::SceneWidgetKind::SpectrumAnalyzer: {
+        const core::VisualTelemetryFrame emptyTele{};
+        const auto& tele = ctx.telemetry ? *ctx.telemetry : emptyTele;
+        HardwareSkinRenderer::paintSpectrumAnalyzerWidget(g, r, accent, tele, w.label);
+        break;
+    }
+    case model::SceneWidgetKind::TabRack: {
+        const int grp = std::clamp(w.tabGroupIndex, 0, 3);
+        const int activePg = ctx.doc.scene().activeTabByGroup[grp];
+        HardwareSkinRenderer::paintTabRackWidget(g, w, activePg, accent, bg);
+        break;
+    }
+    case model::SceneWidgetKind::DiceButton: {
+        HardwareSkinRenderer::paintDiceButtonWidget(g, r, accent, ctx.dicePressed && ctx.selectedWidgetId == w.id);
+        break;
+    }
+    default: {
+        const float normX = resolveBindingNormalized(ctx.processor, ctx.doc, w.binding);
+        const float normY = resolveBindingNormalized(ctx.processor, ctx.doc, w.bindingY);
+        paintExtraSceneWidget(g, w, ctx, accent, bg, txt, st.customText, st.cornerRadius, normX, normY,
+                              ctx.doc.isPanelJackFedByGraph(w.id));
+        break;
+    }
+    }
+
+    if (ctx.editMode && ctx.selectedWidgetId == w.id) {
+        g.setColour(juce::Colours::white);
+        g.drawRoundedRectangle(r.expanded(2.0f), 6.0f, 1.6f);
+        // Bottom-right resize handle
+        g.fillRect(r.getRight() - 7.0f, r.getBottom() - 7.0f, 8.0f, 8.0f);
+    }
+}
+
+} // namespace plugit::runtime

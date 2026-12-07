@@ -1,0 +1,188 @@
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/catch_approx.hpp>
+#include "plugit/model/AssistEngine.h"
+#include "plugit/model/PatchValidator.h"
+#include "plugit/model/StyleProfile.h"
+#include "plugit/nodes/CoreNodes.h"
+#include <filesystem>
+#include <fstream>
+#include <vector>
+
+using namespace plugit::core;
+using namespace plugit::model;
+using namespace plugit::nodes;
+
+namespace {
+
+void writeTestPpm(const std::filesystem::path& p, uint8_t r, uint8_t g, uint8_t b, uint8_t ar, uint8_t ag, uint8_t ab)
+{
+    std::ofstream ofs(p, std::ios::binary | std::ios::trunc);
+    ofs << "P3\n8 8\n255\n";
+    for (int y = 0; y < 8; ++y) {
+        for (int x = 0; x < 8; ++x) {
+            const bool acc = (x >= 2 && x <= 5 && y >= 2 && y <= 5);
+            ofs << static_cast<int>(acc ? ar : r) << ' '
+                << static_cast<int>(acc ? ag : g) << ' '
+                << static_cast<int>(acc ? ab : b) << '\n';
+        }
+    }
+}
+
+} // namespace
+
+TEST_CASE("Phase 6C StyleProfile: parses plain header keys, strips HTML comments, caps 6000 chars & rejects YAML fences", "[phase6c][style]")
+{
+    // 1. Plain header-first style.md with partial colors & HTML comment
+    const std::string md =
+        "<!-- hidden draft notes -->\n"
+        "background: #0A1410\n"
+        "light: #10B981\n"
+        "font: JetBrains Mono\n"
+        "\n"
+        "Use emerald hardware aesthetics <!-- ignore this comment --> with tactile plates.\n";
+    const auto p = StyleProfileParser::parseStyleMarkdown(md, "EmeraldStyle");
+    REQUIRE(p.hasExplicitBackground);
+    REQUIRE(p.hasExplicitLight);
+    REQUIRE(p.backgroundColor == 0xff0a1410u);
+    REQUIRE(p.lightColor == 0xff10b981u);
+    REQUIRE(p.fontName == "JetBrains Mono");
+    REQUIRE(p.rulesText.find("ignore this comment") == std::string::npos);
+    REQUIRE(p.rulesText.find("emerald hardware aesthetics") != std::string::npos);
+    // Harmonious derived plates & readable text when omitted
+    REQUIRE_FALSE(p.hasExplicitPlates);
+    REQUIRE(p.textColor == 0xffe6edf3u);
+
+    // 2. Rejects YAML frontmatter fences explicitly
+    const auto yamlWarn = StyleProfileParser::parseStyleMarkdown("---\nbackground: #111111\n---\nBody text");
+    REQUIRE_FALSE(yamlWarn.warnings.empty());
+    REQUIRE_FALSE(yamlWarn.hasExplicitBackground);
+
+    // 3. Caps prose rules at 6,000 chars
+    std::string huge = "background: #101010\n\n" + std::string(7200, 'x');
+    const auto capped = StyleProfileParser::parseStyleMarkdown(huge);
+    REQUIRE(capped.rulesTruncated);
+    REQUIRE(capped.rulesText.size() <= StyleProfile::kMaxRulesChars);
+
+    // 4. Built-in 3 starter examples exist
+    REQUIRE(StyleProfileParser::builtInExamples().size() == 3);
+}
+
+TEST_CASE("Phase 6C References Analyzer: loads max 4 sorted images (ignores 5th & examples/) & extracts K-Means palette", "[phase6c][references]")
+{
+    const auto tmp = std::filesystem::temp_directory_path() / "plugit_test_style_6c";
+    std::error_code ec;
+    std::filesystem::remove_all(tmp, ec);
+    REQUIRE(StyleProfileParser::createStyleFolderWithExample(tmp, "warm_hardware"));
+    std::filesystem::create_directories(tmp / "references", ec);
+    std::filesystem::create_directories(tmp / "examples", ec);
+
+    // Write 5 sorted reference images (only first 4 alphabetically may be loaded; #5 bright red ignored!)
+    writeTestPpm(tmp / "references" / "01_a.ppm", 16, 28, 22, 16, 185, 129);
+    writeTestPpm(tmp / "references" / "02_b.ppm", 18, 30, 24, 34, 211, 238);
+    writeTestPpm(tmp / "references" / "03_c.ppm", 14, 24, 20, 16, 185, 129);
+    writeTestPpm(tmp / "references" / "04_d.ppm", 20, 32, 26, 56, 189, 248);
+    writeTestPpm(tmp / "references" / "05_e_ignored.ppm", 255, 0, 0, 255, 255, 0);
+    writeTestPpm(tmp / "examples" / "ignored_example.ppm", 255, 0, 255, 0, 255, 0);
+
+    const auto sorted = ReferenceImageAnalyzer::findSortedReferenceImages(tmp);
+    REQUIRE(sorted.size() == 4);
+    REQUIRE(sorted.back().filename() == "04_d.ppm");
+
+    const auto prof = StyleProfileParser::loadFromStyleFolder(tmp);
+    REQUIRE(prof.folderExists);
+    REQUIRE(prof.styleFileFound);
+    REQUIRE(prof.referenceAnalysis.valid);
+    REQUIRE(prof.referenceAnalysis.imagesAnalyzed == 4);
+    REQUIRE(prof.referenceAnalysis.dominantColorsArgb.size() >= 2);
+
+    std::filesystem::remove_all(tmp, ec);
+}
+
+TEST_CASE("Phase 6C PatchValidator: catches missed-clock-pulse, unclosed env, bad GLSL/JS & auto-repairs cleanly", "[phase6c][validator]")
+{
+    NodeRegistry reg;
+    registerAllBuiltinNodes(reg);
+
+    PatchDocument doc;
+    const uint64_t metroId = doc.addNode(reg, "data.metro", 60.0f, 100.0f, false);
+    const uint64_t adsrId = doc.addNode(reg, "mod.adsr", 260.0f, 100.0f, false);
+    const uint64_t oscId = doc.addNode(reg, "osc.basic", 260.0f, 240.0f, false);
+    const uint64_t vcaId = doc.addNode(reg, "util.gain", 480.0f, 180.0f, false);
+    const uint64_t outId = doc.addNode(reg, "core.audio_out", 700.0f, 180.0f, false);
+    const uint64_t jsId = doc.addNode(reg, "scene.script", 100.0f, 400.0f, false);
+    const uint64_t glslId = doc.addNode(reg, "scene.shader_code", 300.0f, 400.0f, false);
+
+    // Deliberate defects:
+    // 1. Out-of-range param (raw malformed JSON/preset injection before clamping)
+    if (auto* oscNode = doc.findNode(oscId))
+        oscNode->params["freqHz"] = 99999.0f;
+    // 2. Unclosed VCA gain >= 0.8 with no CV wire to modCv
+    doc.setNodeParam(vcaId, "gain", 0.9f, false);
+    // 3. MISSED_CLOCK_PULSE: clock Data output (data.metro bangOut) wired directly into adsr (CV gate)
+    doc.addCable(SignalType::Data, metroId, 0, adsrId, 0, false);
+    doc.addCable(SignalType::Audio, oscId, 0, vcaId, 0, false);
+    // 4. Disconnected audio out (no wire from vcaId to outId!)
+    // 5. Broken QuickJS + GLSL syntax
+    doc.findNode(jsId)->state["source"] = "function onTick( { broken ;";
+    doc.findNode(glslId)->state["source"] = "#pass A\nvoid mainImage() { unmatched();\n";
+
+    const auto pre = PatchValidator::inspectOnly(doc, reg);
+    bool hasOutOfRange = false, hasUnclosed = false, hasMissedClock = false, hasDisconnected = false, hasJsErr = false, hasGlslErr = false;
+    for (const auto& d : pre.diagnostics) {
+        if (d.code == "PARAM_OUT_OF_RANGE") hasOutOfRange = true;
+        if (d.code == "UNCLOSED_ENV") hasUnclosed = true;
+        if (d.code == "MISSED_CLOCK_PULSE") hasMissedClock = true;
+        if (d.code == "DISCONNECTED_AUDIO_OUT") hasDisconnected = true;
+        if (d.code == "JS_SYNTAX") hasJsErr = true;
+        if (d.code == "GLSL_SYNTAX") hasGlslErr = true;
+    }
+    REQUIRE(hasOutOfRange);
+    REQUIRE(hasUnclosed);
+    REQUIRE(hasMissedClock);
+    REQUIRE(hasDisconnected);
+    REQUIRE(hasJsErr);
+    REQUIRE(hasGlslErr);
+
+    // Clear script/shader syntax errors and run auto-repair -> cures range, missed clock, unclosed VCA & out wire
+    doc.findNode(jsId)->state["source"] = "function onTick(dt) { return dt; }";
+    doc.findNode(glslId)->state["source"] = "void mainImage(out vec4 c, in vec2 uv) { c = vec4(uv, 0.5, 1.0); }";
+    const auto rep = PatchValidator::validateAndRepair(doc, reg, true, 3);
+    REQUIRE(rep.valid);
+    REQUIRE(rep.autoFixedCount >= 3);
+    REQUIRE(rep.sanity.compiledOk);
+    REQUIRE(rep.sanity.finiteOutput);
+    REQUIRE(rep.sanity.withinBounds);
+}
+
+TEST_CASE("Phase 6C AssistEngine: offline Quick/Standard/Crafted + emerald style prompt & surgical delta edit", "[phase6c][assist]")
+{
+    NodeRegistry reg;
+    registerAllBuiltinNodes(reg);
+
+    PatchDocument doc;
+    AssistExecutionOptions opts;
+    opts.effort = AssistEffortTier::Crafted;
+    opts.applyStyle = true;
+
+    const auto rec1 = AssistEngine::executeOffline(
+        doc, "Build a warm tape lo-fi keys synth with deep emerald hardware panel", opts, reg);
+    REQUIRE(rec1.appliedToDocument);
+    REQUIRE(rec1.validation.valid);
+    REQUIRE(rec1.validation.sanity.nonSilent);
+    REQUIRE(doc.scene().accentColor == 0xff10b981u);
+    REQUIRE_FALSE(doc.scene().states.empty()); // Crafted adds States + ShaderOrb
+
+    // Surgical Edit preserves manual node coordinates while adding chorus!
+    const float origX = doc.nodes().front().x;
+    const size_t beforeNodes = doc.nodes().size();
+    const auto rec2 = AssistEngine::executeOffline(doc, "add chorus to current patch", opts, reg);
+    REQUIRE(rec2.appliedToDocument);
+    REQUIRE(rec2.parsed.action == AssistActionIntent::SurgicalEdit);
+    REQUIRE(doc.nodes().size() > beforeNodes);
+    REQUIRE(doc.nodes().front().x == Catch::Approx(origX));
+
+    // Restyle explicit command changes panel accents cleanly
+    const auto rec3 = AssistEngine::executeOffline(doc, "restyle this open project in #F59E0B amber", opts, reg);
+    REQUIRE(rec3.appliedToDocument);
+    REQUIRE(doc.scene().accentColor == 0xfff59e0bu);
+}

@@ -1,0 +1,712 @@
+#include "plugit/editor/ExportDialogComponent.h"
+#include "plugit/editor/PlugitLookAndFeel.h"
+#include "plugit/editor/StudioAccessibility.h"
+#include <algorithm>
+#include <cmath>
+#include <filesystem>
+#include <sstream>
+
+namespace plugit::editor {
+
+ExportDialogComponent::ExportDialogComponent(runtime::PlugitAudioProcessor& processor, const StudioPreferences* prefs)
+    : processor_(processor)
+    , prefs_(prefs)
+{
+    headerLabel_.setText("Direct Plugin Exporter (Standalone / VST3 / CLAP / AU CI)", juce::dontSendNotification);
+    headerLabel_.setColour(juce::Label::textColourId, theme::live(ThemeToken::MainAccent));
+    headerLabel_.setFont(juce::FontOptions(16.0f, juce::Font::bold));
+    addAndMakeVisible(headerLabel_);
+
+    closeBtn_.setColour(juce::TextButton::buttonColourId, theme::live(ThemeToken::NodeBody));
+    closeBtn_.onClick = [this]() {
+        if (!building_.load() && onClose)
+            onClose();
+    };
+    addAndMakeVisible(closeBtn_);
+
+    auto setupEdit = [this](juce::Label& lbl, juce::TextEditor& ed) {
+        lbl.setColour(juce::Label::textColourId, theme::live(ThemeToken::SecondaryText));
+        lbl.setFont(juce::FontOptions(12.0f));
+        addAndMakeVisible(lbl);
+
+        ed.setColour(juce::TextEditor::backgroundColourId, theme::live(ThemeToken::Background));
+        ed.setColour(juce::TextEditor::textColourId, theme::live(ThemeToken::InterfaceText));
+        ed.setColour(juce::TextEditor::outlineColourId, theme::live(ThemeToken::Borders));
+        ed.onTextChange = [this]() {
+            saveConfigToDocument();
+            refreshValidation();
+        };
+        addAndMakeVisible(ed);
+    };
+
+    setupEdit(pluginNameLbl_, pluginNameEdit_);
+    setupEdit(companyLbl_, companyEdit_);
+    setupEdit(bundleIdLbl_, bundleIdEdit_);
+    setupEdit(manufLbl_, manufCodeEdit_);
+    setupEdit(codeLbl_, pluginCodeEdit_);
+    setupEdit(versionLbl_, versionEdit_);
+    setupEdit(outputDirLbl_, outputDirEdit_);
+
+    browseBtn_.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff21262d));
+    browseBtn_.onClick = [this]() { browseOutputDir(); };
+    addAndMakeVisible(browseBtn_);
+
+    StudioAccessibility::configureControlMetadata(pluginNameEdit_, "Plugin Name", "Display name of exported plugin binary", true);
+    StudioAccessibility::configureControlMetadata(companyEdit_, "Manufacturer Company", "Vendor name in DAW plugin metadata", true);
+    StudioAccessibility::configureControlMetadata(bundleIdEdit_, "Bundle Identifier", "Reverse-DNS unique identifier (e.g. com.vendor.plugin)", true);
+    StudioAccessibility::configureControlMetadata(manufCodeEdit_, "Manufacturer 4-Char Code", "4-character VST3/AU manufacturer code", true);
+    StudioAccessibility::configureControlMetadata(pluginCodeEdit_, "Plugin 4-Char Code", "4-character unique plugin ID", true);
+    StudioAccessibility::configureControlMetadata(versionEdit_, "Semantic Version", "Major.Minor.Patch version string", true);
+    StudioAccessibility::configureControlMetadata(outputDirEdit_, "Export Output Folder", "Target build directory", true);
+    StudioAccessibility::configureControlMetadata(diagnosticsBox_, "Export Build & Validation Log", "Validation warnings and CMake/Ninja output", true);
+    StudioAccessibility::configureButton(closeBtn_, "Close Export Dialog", "Dismiss Direct Plugin Exporter");
+    StudioAccessibility::configureButton(browseBtn_, "Browse Export Folder", "Choose output directory for exported plugin");
+    StudioAccessibility::configureButton(validateBtn_, "Re-Validate Export Config", "Check all IDs, codes, SDK and compiler availability");
+    StudioAccessibility::configureButton(generateBtn_, "Generate Export Project", "Write CMake project and embedded patch manifest");
+    StudioAccessibility::configureButton(buildBtn_, "Build Exported Binaries", "Compile Standalone/VST3/CLAP targets");
+    StudioAccessibility::configureButton(cancelBtn_, "Cancel Export Build", "Abort ongoing export compilation");
+    StudioAccessibility::configureButton(openFolderBtn_, "Open Export Folder", "Reveal output directory in file explorer");
+
+    auto setupToggle = [this](juce::ToggleButton& tb, bool initial) {
+        tb.setToggleState(initial, juce::dontSendNotification);
+        tb.setColour(juce::ToggleButton::textColourId, juce::Colour(0xffc9d1d9));
+        tb.onClick = [this]() {
+            saveConfigToDocument();
+            refreshValidation();
+        };
+        addAndMakeVisible(tb);
+    };
+    setupToggle(synthToggle_, true);
+    setupToggle(midiInToggle_, true);
+    setupToggle(midiOutToggle_, false);
+    setupToggle(fmtStandalone_, true);
+    setupToggle(fmtVst3_, true);
+    setupToggle(fmtClap_, true);
+    setupToggle(fmtAuCi_, true);
+
+    diagnosticsBox_.setMultiLine(true);
+    diagnosticsBox_.setReadOnly(true);
+    diagnosticsBox_.setScrollbarsShown(true);
+    diagnosticsBox_.setFont(juce::FontOptions(juce::Font::getDefaultMonospacedFontName(), 12.5f, juce::Font::plain));
+    diagnosticsBox_.setColour(juce::TextEditor::backgroundColourId, juce::Colour(0xff0d1117));
+    diagnosticsBox_.setColour(juce::TextEditor::textColourId, juce::Colour(0xffc9d1d9));
+    diagnosticsBox_.setColour(juce::TextEditor::outlineColourId, juce::Colour(0xff30363d));
+    addAndMakeVisible(diagnosticsBox_);
+
+    statusLabel_.setColour(juce::Label::textColourId, juce::Colour(0xff8b949e));
+    statusLabel_.setFont(juce::FontOptions(12.5f));
+    addAndMakeVisible(statusLabel_);
+
+    validateBtn_.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff21262d));
+    generateBtn_.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff1f6feb));
+    buildBtn_.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff238636));
+    cancelBtn_.setColour(juce::TextButton::buttonColourId, juce::Colour(0xffb91c1c));
+    openFolderBtn_.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff1f6feb));
+
+    validateBtn_.onClick = [this]() { refreshValidation(); };
+    generateBtn_.onClick = [this]() { runGenerateOnly(); };
+    buildBtn_.onClick = [this]() { runFullBuildAsync(); };
+    cancelBtn_.onClick = [this]() {
+        cancelRequested_.store(true, std::memory_order_release);
+        cancelBtn_.setEnabled(false);
+        statusLabel_.setText("Cancelling export build...", juce::dontSendNotification);
+    };
+    openFolderBtn_.onClick = [this]() { openOutputFolder(); };
+
+    addAndMakeVisible(validateBtn_);
+    addAndMakeVisible(generateBtn_);
+    addAndMakeVisible(buildBtn_);
+    addChildComponent(cancelBtn_);
+    openFolderBtn_.setEnabled(false);
+    addAndMakeVisible(openFolderBtn_);
+
+    loadFromDocument();
+    refreshValidation();
+}
+
+ExportDialogComponent::~ExportDialogComponent()
+{
+    stopTimer();
+    cancelRequested_.store(true, std::memory_order_release);
+    if (buildThread_.joinable())
+        buildThread_.join();
+}
+
+void ExportDialogComponent::loadFromDocument()
+{
+    model::ExportConfig cfg;
+    std::string patchName;
+    {
+        std::lock_guard<std::mutex> lock(processor_.modelMutex());
+        cfg = processor_.patchDocument().exportConfig();
+        patchName = processor_.patchDocument().name();
+    }
+
+    if (cfg.pluginName.empty() || cfg.pluginName == "PlugitPatch") {
+        if (!patchName.empty() && patchName != "Untitled Patch")
+            cfg.pluginName = patchName;
+    }
+
+    pluginNameEdit_.setText(cfg.pluginName, juce::dontSendNotification);
+    companyEdit_.setText(cfg.companyName, juce::dontSendNotification);
+    bundleIdEdit_.setText(cfg.bundleId, juce::dontSendNotification);
+    manufCodeEdit_.setText(cfg.manufacturerCode, juce::dontSendNotification);
+    pluginCodeEdit_.setText(cfg.pluginCode, juce::dontSendNotification);
+    versionEdit_.setText(cfg.version, juce::dontSendNotification);
+
+    synthToggle_.setToggleState(cfg.isSynth, juce::dontSendNotification);
+    midiInToggle_.setToggleState(cfg.needsMidiInput, juce::dontSendNotification);
+    midiOutToggle_.setToggleState(cfg.needsMidiOutput, juce::dontSendNotification);
+
+    const auto defaultOut = juce::File::getSpecialLocation(juce::File::userDocumentsDirectory)
+                                .getChildFile("PlugitExports");
+    outputDirEdit_.setText(defaultOut.getFullPathName(), juce::dontSendNotification);
+}
+
+void ExportDialogComponent::saveConfigToDocument()
+{
+    std::lock_guard<std::mutex> lock(processor_.modelMutex());
+    auto& cfg = processor_.patchDocument().exportConfig();
+    cfg.pluginName = pluginNameEdit_.getText().trim().toStdString();
+    cfg.companyName = companyEdit_.getText().trim().toStdString();
+    cfg.bundleId = bundleIdEdit_.getText().trim().toStdString();
+    cfg.manufacturerCode = manufCodeEdit_.getText().trim().toStdString();
+    cfg.pluginCode = pluginCodeEdit_.getText().trim().toStdString();
+    cfg.version = versionEdit_.getText().trim().toStdString();
+    cfg.isSynth = synthToggle_.getToggleState();
+    cfg.needsMidiInput = midiInToggle_.getToggleState();
+    cfg.needsMidiOutput = midiOutToggle_.getToggleState();
+    cfg.isMidiEffect = false;
+}
+
+exporter::ExportRequest ExportDialogComponent::buildRequest() const
+{
+    exporter::ExportRequest req;
+    req.outputDir = std::filesystem::path(outputDirEdit_.getText().trim().toStdString());
+    if (prefs_ != nullptr && !prefs_->defaultSdkDir.empty())
+        req.sdkRootDir = std::filesystem::path(prefs_->defaultSdkDir);
+    else
+        req.sdkRootDir = exporter::ExportBuilder::detectSdkRoot();
+
+    if (prefs_ != nullptr && !prefs_->defaultDepsDir.empty())
+        req.depsCacheDir = std::filesystem::path(prefs_->defaultDepsDir);
+    else
+        req.depsCacheDir = exporter::ExportBuilder::detectDepsCache(req.sdkRootDir);
+
+    req.generateCiWorkflow = fmtAuCi_.getToggleState();
+    req.formats.clear();
+    if (fmtStandalone_.getToggleState()) req.formats.push_back(exporter::ExportFormat::Standalone);
+    if (fmtVst3_.getToggleState()) req.formats.push_back(exporter::ExportFormat::VST3);
+    if (fmtClap_.getToggleState()) req.formats.push_back(exporter::ExportFormat::CLAP);
+    if (fmtAuCi_.getToggleState()) req.formats.push_back(exporter::ExportFormat::AU);
+    return req;
+}
+
+void ExportDialogComponent::refreshValidation()
+{
+    exporter::ExportValidationReport report;
+    const auto req = buildRequest();
+    {
+        std::lock_guard<std::mutex> lock(processor_.modelMutex());
+        report = exporter::ExportValidator::validate(processor_.patchDocument(), req);
+    }
+
+    std::ostringstream os;
+    os << "Status: " << (report.valid ? "READY TO EXPORT" : "VALIDATION BLOCKED") << "\n"
+       << "Plugin Slug: " << report.pluginSlug << "\n"
+       << "SDK Root: " << (req.sdkRootDir.empty() ? "<not detected>" : req.sdkRootDir.string()) << "\n"
+       << "Deps Cache: " << (req.depsCacheDir.empty() ? "<online FetchContent>" : req.depsCacheDir.string()) << "\n"
+       << "Selective Nodes (" << report.usedNodeTypeIds.size() << "): ";
+
+    bool first = true;
+    for (const auto& t : report.usedNodeTypeIds) {
+        if (!first) os << ", ";
+        os << t;
+        first = false;
+    }
+    os << "\nExposed DAW Parameters (" << report.exposedParameters.size() << "): ";
+    first = true;
+    for (const auto& p : report.exposedParameters) {
+        if (!first) os << ", ";
+        os << p.exposedParamId;
+        first = false;
+    }
+    os << "\n";
+
+    if (!report.issues.empty()) {
+        os << "\nDiagnostics:\n";
+        for (const auto& issue : report.issues) {
+            const char* sev = (issue.severity == exporter::ExportValidationIssue::Severity::Error) ? "[ERROR]" : "[WARN]";
+            os << "  " << sev << " " << issue.code << ": " << issue.message << "\n";
+        }
+    }
+
+    diagnosticsBox_.setText(os.str(), juce::dontSendNotification);
+    statusLabel_.setText(
+        report.valid ? "Validation passed cleanly." : "Fix validation errors before exporting.",
+        juce::dontSendNotification);
+    generateBtn_.setEnabled(report.valid && !building_.load());
+    buildBtn_.setEnabled(report.valid && !req.sdkRootDir.empty() && !building_.load());
+}
+
+void ExportDialogComponent::runGenerateOnly()
+{
+    saveConfigToDocument();
+    const auto req = buildRequest();
+
+    exporter::ExportValidationReport report;
+    exporter::GeneratedExportProject gen;
+    {
+        std::lock_guard<std::mutex> lock(processor_.modelMutex());
+        report = exporter::ExportValidator::validate(processor_.patchDocument(), req);
+        if (report.valid)
+            gen = exporter::ManifestCodegen::generate(processor_.patchDocument(), report, req);
+    }
+
+    if (!report.valid) {
+        refreshValidation();
+        return;
+    }
+
+    if (!gen.success) {
+        statusLabel_.setText("Codegen failed: " + juce::String(gen.errorMessage), juce::dontSendNotification);
+        return;
+    }
+
+    std::ostringstream os;
+    os << "Generated self-contained C++20 CMake project at:\n"
+       << "  " << gen.stagingDir.string() << "\n\n"
+       << "Files:\n"
+       << "  - " << gen.manifestHeaderPath.filename().string() << "\n"
+       << "  - " << gen.nodesRegisterPath.filename().string() << "\n"
+       << "  - " << gen.patchDataPath.filename().string() << "\n"
+       << "  - " << gen.entryCppPath.filename().string() << "\n"
+       << "  - " << gen.cmakeListsPath.filename().string() << "\n";
+    if (!gen.ciWorkflowPath.empty())
+        os << "  - " << gen.ciWorkflowPath.string() << "\n";
+
+    diagnosticsBox_.setText(os.str(), juce::dontSendNotification);
+    statusLabel_.setText("Project generated.", juce::dontSendNotification);
+    lastArtifactDir_ = gen.stagingDir;
+    openFolderBtn_.setEnabled(!lastArtifactDir_.empty());
+}
+
+void ExportDialogComponent::runFullBuildAsync()
+{
+    if (building_.load())
+        return;
+    if (buildThread_.joinable())
+        buildThread_.join();
+
+    saveConfigToDocument();
+    const auto req = buildRequest();
+
+    model::PatchDocument snapshotDoc;
+    {
+        std::lock_guard<std::mutex> lock(processor_.modelMutex());
+        const auto json = processor_.patchDocument().toJson();
+        if (!snapshotDoc.fromJson(json, processor_.registry())) {
+            statusLabel_.setText("Failed to snapshot patch document.", juce::dontSendNotification);
+            return;
+        }
+    }
+
+    cancelRequested_.store(false, std::memory_order_release);
+    building_.store(true, std::memory_order_release);
+    {
+        std::lock_guard<std::mutex> lock(progressMutex_);
+        latestProgress_ = {0.02f, "Validating", "Preparing C++20 export...", 0, 0, {}};
+        pendingLogLines_.clear();
+        rollingLogLines_.clear();
+    }
+    displayedProgress_ = 0.02f;
+    shimmerPhase_ = 0.0f;
+    buildStartTimeSec_ = juce::Time::getMillisecondCounterHiRes() * 0.001;
+    buildElapsedSec_ = 0.0;
+    buildFinishedOk_ = false;
+    buildFinishedCancelled_ = false;
+    buildFinishedFailed_ = false;
+    lastArtifactDir_.clear();
+
+    setControlsEnabled(false);
+    buildBtn_.setVisible(false);
+    cancelBtn_.setVisible(true);
+    cancelBtn_.setEnabled(true);
+    openFolderBtn_.setEnabled(false);
+    statusLabel_.setText("Starting export build...", juce::dontSendNotification);
+    diagnosticsBox_.setText(
+        "Export build started...\nSDK: " + juce::String(req.sdkRootDir.string())
+        + "\nOutput: " + juce::String(req.outputDir.string()) + "\n",
+        juce::dontSendNotification);
+    startTimerHz(30);
+    repaint();
+
+    juce::Component::SafePointer<ExportDialogComponent> safeThis(this);
+    buildThread_ = std::thread([safeThis, doc = std::move(snapshotDoc), req]() {
+        auto progressCb = [safeThis](const exporter::ExportProgressInfo& info) {
+            if (safeThis == nullptr)
+                return;
+            std::lock_guard<std::mutex> lock(safeThis->progressMutex_);
+            safeThis->latestProgress_ = info;
+            if (!info.logLine.empty())
+                safeThis->pendingLogLines_.push_back(info.logLine);
+        };
+        const auto res = exporter::ExportBuilder::build(doc, req, std::move(progressCb), &safeThis->cancelRequested_);
+        juce::MessageManager::callAsync([safeThis, res]() {
+            if (safeThis == nullptr)
+                return;
+            safeThis->stopTimer();
+            safeThis->building_.store(false, std::memory_order_release);
+            safeThis->setControlsEnabled(true);
+            safeThis->cancelBtn_.setVisible(false);
+            safeThis->buildBtn_.setVisible(true);
+            safeThis->buildElapsedSec_ = (juce::Time::getMillisecondCounterHiRes() * 0.001) - safeThis->buildStartTimeSec_;
+            safeThis->buildFinishedOk_ = res.success;
+            safeThis->buildFinishedCancelled_ = res.cancelled;
+            safeThis->buildFinishedFailed_ = (!res.success && !res.cancelled);
+
+            {
+                std::lock_guard<std::mutex> lock(safeThis->progressMutex_);
+                safeThis->pendingLogLines_.clear();
+                if (res.success) {
+                    safeThis->displayedProgress_ = 1.0f;
+                    safeThis->latestProgress_.progress = 1.0f;
+                    safeThis->latestProgress_.stage = "Complete";
+                    safeThis->latestProgress_.detail = "Built " + std::to_string(res.artifactPaths.size()) + " artifact(s)";
+                } else if (res.cancelled) {
+                    safeThis->latestProgress_.stage = "Cancelled";
+                    safeThis->latestProgress_.detail = "Export cancelled by user";
+                } else {
+                    safeThis->latestProgress_.stage = "Failed";
+                    safeThis->latestProgress_.detail = res.errorMessage;
+                }
+            }
+
+            if (!res.artifactPaths.empty()) {
+                safeThis->lastArtifactDir_ = res.artifactPaths.front().parent_path();
+                safeThis->openFolderBtn_.setEnabled(true);
+            } else if (!res.buildDir.empty()) {
+                safeThis->lastArtifactDir_ = res.buildDir;
+                safeThis->openFolderBtn_.setEnabled(true);
+            }
+
+            std::ostringstream os;
+            if (res.success)
+                os << "BUILD SUCCEEDED (" << juce::String(safeThis->buildElapsedSec_, 1).toStdString() << "s)\n\n";
+            else if (res.cancelled)
+                os << "BUILD CANCELLED BY USER\n\n";
+            else
+                os << "BUILD FAILED: " << res.errorMessage << "\n\n";
+
+            if (!res.artifactPaths.empty()) {
+                os << "Exported Artifacts (" << res.artifactPaths.size() << "):\n";
+                for (const auto& p : res.artifactPaths)
+                    os << "  * " << p.string() << "\n";
+                os << "\n";
+            }
+            if (!res.buildLog.empty()) {
+                constexpr size_t kMaxTail = 16384u;
+                const auto logView = (res.buildLog.size() > kMaxTail)
+                    ? res.buildLog.substr(res.buildLog.size() - kMaxTail)
+                    : res.buildLog;
+                os << "--- Build Log ---\n" << logView;
+            }
+
+            safeThis->diagnosticsBox_.setText(os.str(), juce::dontSendNotification);
+            if (!res.success && !res.cancelled)
+                safeThis->diagnosticsBox_.setCaretPosition(safeThis->diagnosticsBox_.getTotalNumChars());
+            safeThis->statusLabel_.setText(
+                res.success
+                    ? ("Built " + juce::String(res.artifactPaths.size()) + " plugin artifacts cleanly.")
+                    : (res.cancelled ? "Export cancelled." : ("Build failed: " + juce::String(res.errorMessage))),
+                juce::dontSendNotification);
+            safeThis->repaint();
+        });
+    });
+}
+
+void ExportDialogComponent::timerCallback()
+{
+    shimmerPhase_ = std::fmod(shimmerPhase_ + 0.032f, 1.0f);
+    buildElapsedSec_ = std::max(0.0, (juce::Time::getMillisecondCounterHiRes() * 0.001) - buildStartTimeSec_);
+
+    exporter::ExportProgressInfo snap;
+    std::vector<std::string> newLines;
+    {
+        std::lock_guard<std::mutex> lock(progressMutex_);
+        snap = latestProgress_;
+        newLines.swap(pendingLogLines_);
+    }
+
+    const float target = std::clamp(snap.progress, 0.02f, 0.99f);
+    displayedProgress_ += (target - displayedProgress_) * 0.18f;
+    if (target - displayedProgress_ < 0.001f)
+        displayedProgress_ = target;
+
+    if (!newLines.empty()) {
+        for (auto& ln : newLines) {
+            rollingLogLines_.push_back(std::move(ln));
+            if (rollingLogLines_.size() > 250u)
+                rollingLogLines_.erase(rollingLogLines_.begin());
+        }
+        juce::String combined;
+        for (const auto& ln : rollingLogLines_) {
+            combined += juce::String(ln);
+            combined += "\n";
+        }
+        diagnosticsBox_.setText(combined, juce::dontSendNotification);
+        diagnosticsBox_.setCaretPosition(diagnosticsBox_.getTotalNumChars());
+    }
+
+    const int secs = static_cast<int>(buildElapsedSec_);
+    const int pct = std::clamp(static_cast<int>(std::lround(displayedProgress_ * 100.0f)), 0, 99);
+    const juce::String elapsedStr = juce::String(secs / 60).paddedLeft('0', 2) + ":" + juce::String(secs % 60).paddedLeft('0', 2);
+    statusLabel_.setText(
+        juce::String(snap.stage) + " (" + juce::String(pct) + "% | " + elapsedStr + ")",
+        juce::dontSendNotification);
+
+    if (!progressBannerBounds_.isEmpty())
+        repaint(progressBannerBounds_.toNearestInt().expanded(2));
+}
+
+void ExportDialogComponent::openOutputFolder()
+{
+    std::filesystem::path target = lastArtifactDir_;
+    if (target.empty())
+        target = std::filesystem::path(outputDirEdit_.getText().trim().toStdString());
+    if (!target.empty()) {
+        const juce::File f(target.string());
+        if (f.exists())
+            f.revealToUser();
+    }
+}
+
+void ExportDialogComponent::browseOutputDir()
+{
+    const juce::File initial(outputDirEdit_.getText().trim());
+    folderChooser_ = std::make_unique<juce::FileChooser>(
+        "Select Export Output Folder",
+        initial.exists() ? initial : juce::File::getSpecialLocation(juce::File::userDocumentsDirectory));
+
+    juce::Component::SafePointer<ExportDialogComponent> safeThis(this);
+    folderChooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
+        [safeThis](const juce::FileChooser& fc) {
+            if (safeThis == nullptr)
+                return;
+            const auto dir = fc.getResult();
+            if (dir.getFullPathName().isNotEmpty()) {
+                safeThis->outputDirEdit_.setText(dir.getFullPathName(), juce::dontSendNotification);
+                safeThis->refreshValidation();
+            }
+        });
+}
+
+void ExportDialogComponent::setControlsEnabled(bool enabled)
+{
+    pluginNameEdit_.setEnabled(enabled);
+    companyEdit_.setEnabled(enabled);
+    bundleIdEdit_.setEnabled(enabled);
+    manufCodeEdit_.setEnabled(enabled);
+    pluginCodeEdit_.setEnabled(enabled);
+    versionEdit_.setEnabled(enabled);
+    outputDirEdit_.setEnabled(enabled);
+    browseBtn_.setEnabled(enabled);
+    synthToggle_.setEnabled(enabled);
+    midiInToggle_.setEnabled(enabled);
+    midiOutToggle_.setEnabled(enabled);
+    fmtStandalone_.setEnabled(enabled);
+    fmtVst3_.setEnabled(enabled);
+    fmtClap_.setEnabled(enabled);
+    fmtAuCi_.setEnabled(enabled);
+    validateBtn_.setEnabled(enabled);
+    generateBtn_.setEnabled(enabled);
+    buildBtn_.setEnabled(enabled);
+    closeBtn_.setEnabled(enabled);
+}
+
+void ExportDialogComponent::paintProgressBanner(juce::Graphics& g, juce::Rectangle<float> area) const
+{
+    if (area.isEmpty())
+        return;
+
+    const bool isBuilding = building_.load(std::memory_order_acquire);
+    const juce::Colour accent = buildFinishedOk_ ? juce::Colour(0xff22c55e)
+        : (buildFinishedCancelled_ ? juce::Colour(0xfff59e0b)
+           : (buildFinishedFailed_ ? juce::Colour(0xffef4444) : juce::Colour(0xff22d3ee)));
+
+    g.setColour(juce::Colour(0xff0b111b));
+    g.fillRoundedRectangle(area, 8.0f);
+    g.setColour(isBuilding ? accent.withAlpha(0.55f) : theme::live(ThemeToken::Borders));
+    g.drawRoundedRectangle(area, 8.0f, 1.0f);
+
+    auto inner = area.reduced(12.0f, 8.0f);
+    auto topRow = inner.removeFromTop(20.0f);
+
+    static constexpr const char* kStages[5] = {"Validate", "Codegen", "CMake", "Compile", "Link/Pkg"};
+    static constexpr float kThresh[5]     = {0.01f,      0.06f,     0.10f,   0.25f,     0.90f};
+    const float pctNorm = std::clamp(displayedProgress_, 0.0f, 1.0f);
+
+    float pillX = topRow.getX();
+    for (int i = 0; i < 5; ++i) {
+        const bool reached = (pctNorm >= kThresh[i]) || buildFinishedOk_;
+        const bool current = isBuilding && reached && (i == 4 || pctNorm < kThresh[i + 1]);
+        const float pw = 66.0f;
+        const juce::Rectangle<float> pr(pillX, topRow.getY(), pw, 18.0f);
+        g.setColour(current ? accent.withAlpha(0.24f) : (reached ? accent.withAlpha(0.10f) : juce::Colour(0xff131c2a)));
+        g.fillRoundedRectangle(pr, 4.0f);
+        g.setColour(current ? accent : (reached ? accent.withAlpha(0.60f) : juce::Colour(0xff253042)));
+        g.drawRoundedRectangle(pr, 4.0f, 1.0f);
+        g.setColour(reached ? juce::Colours::white : juce::Colour(0xff64748b));
+        g.setFont(juce::FontOptions(10.5f, current ? juce::Font::bold : juce::Font::plain));
+        g.drawText(kStages[i], pr, juce::Justification::centred);
+        pillX += pw + 6.0f;
+    }
+
+    const int secs = static_cast<int>(buildElapsedSec_);
+    const int pctInt = std::clamp(static_cast<int>(std::lround(pctNorm * 100.0f)), 0, 100);
+    const juce::String rightMeta = (isBuilding || buildFinishedOk_ || buildFinishedFailed_ || buildFinishedCancelled_)
+        ? (juce::String(pctInt) + "%  |  " + juce::String(secs / 60).paddedLeft('0', 2) + ":" + juce::String(secs % 60).paddedLeft('0', 2))
+        : juce::String("Ready");
+    g.setColour(isBuilding || buildFinishedOk_ ? accent : juce::Colour(0xff94a3b8));
+    g.setFont(juce::FontOptions(11.5f, juce::Font::bold));
+    g.drawText(rightMeta, topRow, juce::Justification::centredRight);
+
+    inner.removeFromTop(6.0f);
+    auto track = inner.removeFromTop(10.0f);
+    g.setColour(juce::Colour(0xff162030));
+    g.fillRoundedRectangle(track, 5.0f);
+    if (pctNorm > 0.005f) {
+        auto fillR = track.withWidth(std::max(10.0f, track.getWidth() * pctNorm));
+        juce::ColourGradient grad(accent.darker(0.15f), fillR.getX(), fillR.getY(),
+                                  accent.brighter(0.25f), fillR.getRight(), fillR.getBottom(), false);
+        g.setGradientFill(grad);
+        g.fillRoundedRectangle(fillR, 5.0f);
+        if (isBuilding) {
+            const float sx = fillR.getX() + shimmerPhase_ * fillR.getWidth();
+            const float sw = std::min(48.0f, fillR.getWidth() * 0.4f);
+            juce::Graphics::ScopedSaveState ss(g);
+            g.reduceClipRegion(fillR.toNearestInt());
+            juce::ColourGradient shim(juce::Colours::transparentWhite, sx - sw, fillR.getY(),
+                                      juce::Colour(0x70ffffff), sx, fillR.getCentreY(), false);
+            shim.addColour(1.0, juce::Colours::transparentWhite);
+            g.setGradientFill(shim);
+            g.fillRect(fillR);
+        }
+    }
+
+    inner.removeFromTop(5.0f);
+    juce::String detailText = "Configure targets and click Build Binaries to compile VST3/CLAP/Standalone";
+    {
+        std::lock_guard<std::mutex> lock(const_cast<std::mutex&>(progressMutex_));
+        if (!latestProgress_.detail.empty())
+            detailText = juce::String(latestProgress_.stage) + ": " + juce::String(latestProgress_.detail);
+    }
+    g.setColour(juce::Colour(0xffcbd5e1));
+    g.setFont(11.5f);
+    g.drawText(detailText, inner, juce::Justification::centredLeft, true);
+}
+
+void ExportDialogComponent::paint(juce::Graphics& g)
+{
+    g.fillAll(juce::Colour(0xc8090c10));
+    const auto card = (cardBounds_.isEmpty()
+                           ? getLocalBounds().withSizeKeepingCentre(
+                                 std::clamp(getWidth() - 40, 440, 880),
+                                 std::clamp(getHeight() - 40, 400, 660))
+                           : cardBounds_).toFloat();
+    g.setColour(theme::live(ThemeToken::Surfaces));
+    g.fillRoundedRectangle(card, 10.0f);
+    g.setColour(theme::live(ThemeToken::Borders));
+    g.drawRoundedRectangle(card, 10.0f, 1.5f);
+
+    paintProgressBanner(g, progressBannerBounds_);
+}
+
+void ExportDialogComponent::resized()
+{
+    const int cw = std::clamp(getWidth() - 40, 440, 880);
+    const int ch = std::clamp(getHeight() - 40, 400, 660);
+    cardBounds_ = getLocalBounds().withSizeKeepingCentre(cw, ch);
+    auto card = cardBounds_.reduced(18, 16);
+
+    auto headerRow = card.removeFromTop(30);
+    closeBtn_.setBounds(headerRow.removeFromRight(32));
+    headerRow.removeFromRight(8);
+    headerLabel_.setBounds(headerRow);
+    card.removeFromTop(10);
+
+    auto placePair = [](juce::Rectangle<int> row, juce::Label& l1, juce::TextEditor& e1,
+                         juce::Label& l2, juce::TextEditor& e2) {
+        auto left = row.removeFromLeft(row.getWidth() / 2 - 8);
+        row.removeFromLeft(16);
+        l1.setBounds(left.removeFromLeft(94));
+        e1.setBounds(left);
+        l2.setBounds(row.removeFromLeft(94));
+        e2.setBounds(row);
+    };
+
+    placePair(card.removeFromTop(26), pluginNameLbl_, pluginNameEdit_, companyLbl_, companyEdit_);
+    card.removeFromTop(6);
+    placePair(card.removeFromTop(26), bundleIdLbl_, bundleIdEdit_, versionLbl_, versionEdit_);
+    card.removeFromTop(6);
+    placePair(card.removeFromTop(26), manufLbl_, manufCodeEdit_, codeLbl_, pluginCodeEdit_);
+    card.removeFromTop(8);
+
+    auto outRow = card.removeFromTop(26);
+    outputDirLbl_.setBounds(outRow.removeFromLeft(94));
+    browseBtn_.setBounds(outRow.removeFromRight(84));
+    outRow.removeFromRight(6);
+    outputDirEdit_.setBounds(outRow);
+    card.removeFromTop(8);
+
+    auto toggleRow1 = card.removeFromTop(24);
+    synthToggle_.setBounds(toggleRow1.removeFromLeft(105));
+    midiInToggle_.setBounds(toggleRow1.removeFromLeft(110));
+    midiOutToggle_.setBounds(toggleRow1.removeFromLeft(120));
+    card.removeFromTop(4);
+
+    auto toggleRow2 = card.removeFromTop(24);
+    fmtStandalone_.setBounds(toggleRow2.removeFromLeft(115));
+    fmtVst3_.setBounds(toggleRow2.removeFromLeft(80));
+    fmtClap_.setBounds(toggleRow2.removeFromLeft(80));
+    fmtAuCi_.setBounds(toggleRow2.removeFromLeft(130));
+    card.removeFromTop(10);
+
+    progressBannerBounds_ = card.removeFromTop(74).toFloat();
+    card.removeFromTop(8);
+
+    // Status row + non-overflowing adaptive footer buttons strictly inside cardBounds_
+    auto footer = card.removeFromBottom(32);
+    const bool splitStatusRow = (footer.getWidth() < 640);
+    if (splitStatusRow) {
+        statusLabel_.setBounds(card.removeFromBottom(20));
+        card.removeFromBottom(4);
+    }
+
+    const int gap = 6;
+    const int availBtnsW = splitStatusRow ? footer.getWidth() : std::min(500, footer.getWidth() * 64 / 100);
+    const float scale = std::min(1.0f, static_cast<float>(std::max(260, availBtnsW - 3 * gap)) / 462.0f);
+    const int wBuild = std::max(72, static_cast<int>(std::round(126.0f * scale)));
+    const int wOpen = std::max(64, static_cast<int>(std::round(104.0f * scale)));
+    const int wGen = std::max(74, static_cast<int>(std::round(132.0f * scale)));
+    const int wVal = std::max(64, static_cast<int>(std::round(100.0f * scale)));
+
+    const auto primaryArea = footer.removeFromRight(std::min(wBuild, footer.getWidth()));
+    buildBtn_.setBounds(primaryArea);
+    cancelBtn_.setBounds(primaryArea);
+    footer.removeFromRight(std::min(gap, footer.getWidth()));
+    openFolderBtn_.setBounds(footer.removeFromRight(std::min(wOpen, footer.getWidth())));
+    footer.removeFromRight(std::min(gap, footer.getWidth()));
+    generateBtn_.setBounds(footer.removeFromRight(std::min(wGen, footer.getWidth())));
+    footer.removeFromRight(std::min(gap, footer.getWidth()));
+    validateBtn_.setBounds(footer.removeFromRight(std::min(wVal, footer.getWidth())));
+    if (!splitStatusRow) {
+        footer.removeFromRight(std::min(10, footer.getWidth()));
+        statusLabel_.setBounds(footer);
+    }
+
+    card.removeFromBottom(8);
+    diagnosticsBox_.setBounds(card);
+}
+
+} // namespace plugit::editor

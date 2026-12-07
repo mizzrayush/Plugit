@@ -1,0 +1,14 @@
+{
+  "accentColor": 4279080072,
+  "backgroundColor": 4293324274,
+  "format": "plugit.pluglook.v1",
+  "hasWoodCheeks": false,
+  "knobStyle": "minimal",
+  "knobsColor": 4279080072,
+  "lookMode": "Day",
+  "meterStyle": "bar",
+  "shaderPresetId": "solstice_light_porcelain",
+  "skin": "GlassLight",
+  "uppercaseLabels": false,
+  "variantName": "Solstice Light & Flat"
+}

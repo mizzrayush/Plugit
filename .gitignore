@@ -1,0 +1,38 @@
+# Build artifacts, local exports & IDE files
+/build/
+/out/
+/dist/
+/exports/
+/.vs/
+/.vscode/
+/.idea/
+*.user
+*.suo
+*.sln
+*.vcxproj*
+CMakeUserPresets.json
+
+# Compiled binaries, symbols & plugin bundles
+*.exe
+*.dll
+*.pdb
+*.obj
+*.lib
+*.a
+*.so
+*.dylib
+*.vst3/
+*.clap
+*.mcpb
+
+# External QA binaries & original reference docs (not tracked)
+/tools/pluginval/
+/Priority 0 Docs/
+/Priority 1 Docs/
+/Priority 2 Docs/
+plugit.txt
+
+# OS files
+.DS_Store
+Thumbs.db
+desktop.ini

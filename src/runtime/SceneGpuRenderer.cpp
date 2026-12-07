@@ -1,0 +1,541 @@
+#include "plugit/runtime/SceneGpuRenderer.h"
+#include "plugit/runtime/LiveSceneRuntime.h"
+#include "plugit/runtime/PlugitAudioProcessor.h"
+#include "plugit/runtime/ShaderCache.h"
+#include "plugit/runtime/ShaderPresets.h"
+#include <algorithm>
+#include <cmath>
+#include <vector>
+
+namespace plugit::runtime {
+
+SceneGpuRenderer::SceneGpuRenderer(PlugitAudioProcessor& processor)
+    : processor_(processor)
+{
+    glContext_.setOpenGLVersionRequired(juce::OpenGLContext::openGL3_2);
+    glContext_.setRenderer(this);
+    glContext_.setContinuousRepainting(false);
+    // Keep component painting strictly disabled so JUCE's OpenGL thread NEVER acquires
+    // MessageManagerLock (prevents Windows/DAW close deadlocks in Ableton Live).
+    glContext_.setComponentPaintingEnabled(false);
+}
+
+SceneGpuRenderer::~SceneGpuRenderer()
+{
+    detach();
+}
+
+void SceneGpuRenderer::updateViewportSize(int width, int height, float scale) noexcept
+{
+    viewportW_.store(std::max(1, width), std::memory_order_relaxed);
+    viewportH_.store(std::max(1, height), std::memory_order_relaxed);
+    renderScale_.store(std::clamp(scale, 0.5f, 4.0f), std::memory_order_relaxed);
+}
+
+void SceneGpuRenderer::attachIfReady(juce::Component& target)
+{
+    if (attached_ || !target.isShowing() || target.getPeer() == nullptr)
+        return;
+    const float scale = static_cast<float>(target.getPeer()->getPlatformScaleFactor());
+    updateViewportSize(target.getWidth(), target.getHeight(), scale);
+    shuttingDown_.store(false, std::memory_order_release);
+    glContext_.attachTo(target);
+    attached_ = true;
+}
+
+void SceneGpuRenderer::detach()
+{
+    shuttingDown_.store(true, std::memory_order_release);
+    if (attached_) {
+        glContext_.detach();
+        attached_ = false;
+    }
+}
+
+void SceneGpuRenderer::uploadUiOverlay(const juce::Image& image)
+{
+    if (!image.isValid() || image.getWidth() <= 0 || image.getHeight() <= 0)
+        return;
+
+    const int w = image.getWidth();
+    const int h = image.getHeight();
+    std::vector<uint8_t> rgba(static_cast<size_t>(w) * static_cast<size_t>(h) * 4u, 0u);
+    {
+        const juce::Image::BitmapData bd(image, juce::Image::BitmapData::readOnly);
+        for (int y = 0; y < h; ++y) {
+            const int srcY = h - 1 - y; // Flip top-down JUCE image to bottom-up OpenGL UV
+            const auto* srcLine = bd.getLinePointer(srcY);
+            uint8_t* dst = rgba.data() + static_cast<size_t>(y) * static_cast<size_t>(w) * 4u;
+            for (int x = 0; x < w; ++x) {
+                const auto* px = reinterpret_cast<const juce::PixelARGB*>(srcLine + x * bd.pixelStride);
+                dst[x * 4 + 0] = px->getRed();
+                dst[x * 4 + 1] = px->getGreen();
+                dst[x * 4 + 2] = px->getBlue();
+                dst[x * 4 + 3] = px->getAlpha();
+            }
+        }
+    }
+    std::lock_guard<std::mutex> lock(overlayMutex_);
+    overlayStagingRgba_.swap(rgba);
+    overlayStagingW_ = w;
+    overlayStagingH_ = h;
+    overlayDirty_ = true;
+}
+
+bool SceneGpuRenderer::hasOverlayPixelsForTest() const
+{
+    std::lock_guard<std::mutex> lock(const_cast<std::mutex&>(overlayMutex_));
+    return overlayStagingW_ > 0 && overlayStagingH_ > 0
+        && overlayStagingRgba_.size() == static_cast<size_t>(overlayStagingW_) * static_cast<size_t>(overlayStagingH_) * 4u;
+}
+
+void SceneGpuRenderer::updateShaderConfig(
+    const std::string& presetId, const std::string& customGlsl,
+    uint32_t accentArgb, float xyX, float xyY)
+{
+    accentArgb_.store(accentArgb, std::memory_order_relaxed);
+    xyX_.store(xyX, std::memory_order_relaxed);
+    xyY_.store(xyY, std::memory_order_relaxed);
+
+    std::lock_guard<std::mutex> lock(shaderMutex_);
+    if (desiredPresetId_ != presetId || desiredCustomGlsl_ != customGlsl) {
+        desiredPresetId_ = presetId;
+        desiredCustomGlsl_ = customGlsl;
+        shaderDirty_ = true;
+
+        const bool isMp = (presetId == "custom")
+            && (customGlsl.find("mainImage") != std::string::npos
+                || customGlsl.find("#pass") != std::string::npos
+                || customGlsl.find("@buffer") != std::string::npos
+                || customGlsl.find("iWave") != std::string::npos
+                || customGlsl.find("iBufferA") != std::string::npos);
+        useMultipass_.store(isMp, std::memory_order_release);
+        if (isMp)
+            multipassFbo_.setSource(customGlsl);
+    }
+}
+
+void SceneGpuRenderer::updateTelemetry(const core::VisualTelemetryFrame& frame)
+{
+    rms_.store(0.5f * (frame.rmsL + frame.rmsR), std::memory_order_relaxed);
+    peak_.store(std::max(frame.peakL, frame.peakR), std::memory_order_relaxed);
+    timeSec_.store(static_cast<float>(frame.elapsedSeconds), std::memory_order_relaxed);
+    for (size_t i = 0; i < 32; ++i)
+        spec_[i].store(0.5f * (frame.spectrumBins[i * 2] + frame.spectrumBins[i * 2 + 1]), std::memory_order_relaxed);
+    {
+        std::lock_guard<std::mutex> lock(shaderMutex_);
+        latestTelemetry_ = frame;
+    }
+    if (useMultipass_.load(std::memory_order_acquire)) {
+        std::array<float, 60> params{};
+        for (size_t i = 0; i < 60; ++i) {
+            const float v = processor_.getSlotNormalizedValue(static_cast<int32_t>(i));
+            params[i] = (v >= 0.0f) ? v : 0.5f;
+        }
+        float mx = 0.5f, my = 0.5f;
+        bool mDown = false;
+        if (auto bank = processor_.spatialAudioEngine().inputBank()) {
+            mx = bank->mouseX();
+            my = bank->mouseY();
+            mDown = (bank->mouseDown() >= 0.5f);
+        }
+        multipassFbo_.setSampleRate(static_cast<float>(processor_.currentSampleRateHz()));
+        multipassFbo_.updateAudioAndParams(
+            frame, params, mx, my, mDown,
+            processor_.liveBeat(), processor_.liveBpm(), processor_.livePlaying());
+
+        const auto& zones = processor_.liveSceneRuntime().zones().zones();
+        std::array<std::array<float, 4>, 32> zRects{};
+        std::array<std::array<float, 4>, 32> zStates{};
+        const int zCount = static_cast<int>(std::min<size_t>(zones.size(), 32u));
+        for (int zi = 0; zi < zCount; ++zi) {
+            const auto& z = zones[static_cast<size_t>(zi)];
+            zRects[static_cast<size_t>(zi)] = {z.x, z.y, z.w, z.h};
+            zStates[static_cast<size_t>(zi)] = {z.normValue, z.hovered ? 1.0f : 0.0f, z.pressed ? 1.0f : 0.0f, z.normValueY};
+        }
+        std::array<int, 4> kBits{};
+        if (auto bank = processor_.spatialAudioEngine().inputBank()) {
+            for (int code = 0; code < 128; ++code) {
+                if (bank->isKeyDown(static_cast<uint8_t>(code)))
+                    kBits[static_cast<size_t>(code >> 5)] |= (1 << (code & 31));
+            }
+        }
+        multipassFbo_.setZonesAndKeys(zRects, zStates, zCount, kBits);
+    }
+    if (attached_)
+        glContext_.triggerRepaint();
+}
+
+std::string SceneGpuRenderer::lastCompileError() const
+{
+    std::lock_guard<std::mutex> lock(const_cast<std::mutex&>(shaderMutex_));
+    return lastError_;
+}
+
+std::vector<core::scene::GlslCompileDiagnostic> SceneGpuRenderer::lastMultipassDiagnostics() const
+{
+    return multipassFbo_.lastDiagnostics();
+}
+
+void SceneGpuRenderer::newOpenGLContextCreated()
+{
+    glContext_.setSwapInterval(0);
+
+    static constexpr float kQuadVerts[8] = { -1.0f, -1.0f, 1.0f, -1.0f, -1.0f, 1.0f, 1.0f, 1.0f };
+    if (juce::gl::glGenVertexArrays != nullptr)
+        juce::gl::glGenVertexArrays(1, &quadVao_);
+    if (quadVao_ != 0 && juce::gl::glBindVertexArray != nullptr)
+        juce::gl::glBindVertexArray(quadVao_);
+
+    glContext_.extensions.glGenBuffers(1, &vbo_);
+    glContext_.extensions.glBindBuffer(juce::gl::GL_ARRAY_BUFFER, vbo_);
+    glContext_.extensions.glBufferData(juce::gl::GL_ARRAY_BUFFER, sizeof(kQuadVerts), kQuadVerts, juce::gl::GL_STATIC_DRAW);
+    glContext_.extensions.glEnableVertexAttribArray(0);
+    glContext_.extensions.glVertexAttribPointer(0, 2, juce::gl::GL_FLOAT, juce::gl::GL_FALSE, 0, nullptr);
+    glContext_.extensions.glDisableVertexAttribArray(0);
+
+    if (juce::gl::glGenVertexArrays != nullptr)
+        juce::gl::glGenVertexArrays(1, &overlayVao_);
+    if (overlayVao_ != 0 && juce::gl::glBindVertexArray != nullptr)
+        juce::gl::glBindVertexArray(overlayVao_);
+    glContext_.extensions.glGenBuffers(1, &overlayVbo_);
+    glContext_.extensions.glBindBuffer(juce::gl::GL_ARRAY_BUFFER, overlayVbo_);
+    glContext_.extensions.glBufferData(juce::gl::GL_ARRAY_BUFFER, sizeof(kQuadVerts), kQuadVerts, juce::gl::GL_STATIC_DRAW);
+    glContext_.extensions.glEnableVertexAttribArray(0);
+    glContext_.extensions.glVertexAttribPointer(0, 2, juce::gl::GL_FLOAT, juce::gl::GL_FALSE, 0, nullptr);
+    if (juce::gl::glBindVertexArray != nullptr)
+        juce::gl::glBindVertexArray(0);
+
+    static constexpr const char* kOverlayVert =
+        "#version 330 core\n"
+        "layout(location=0) in vec2 aPos;\n"
+        "out vec2 vUv;\n"
+        "void main() { vUv = aPos * 0.5 + 0.5; gl_Position = vec4(aPos, 0.0, 1.0); }\n";
+    static constexpr const char* kOverlayFrag =
+        "#version 330 core\n"
+        "in vec2 vUv;\n"
+        "out vec4 fragColor;\n"
+        "uniform sampler2D uOverlayTex;\n"
+        "void main() { fragColor = texture(uOverlayTex, vUv); }\n";
+    overlayProg_ = std::make_unique<juce::OpenGLShaderProgram>(glContext_);
+    if (!overlayProg_->addVertexShader(kOverlayVert) || !overlayProg_->addFragmentShader(kOverlayFrag) || !overlayProg_->link())
+        overlayProg_.reset();
+
+    juce::gl::glGenTextures(1, &overlayTex_);
+    juce::gl::glBindTexture(juce::gl::GL_TEXTURE_2D, overlayTex_);
+    juce::gl::glTexParameteri(juce::gl::GL_TEXTURE_2D, juce::gl::GL_TEXTURE_MIN_FILTER, juce::gl::GL_LINEAR);
+    juce::gl::glTexParameteri(juce::gl::GL_TEXTURE_2D, juce::gl::GL_TEXTURE_MAG_FILTER, juce::gl::GL_LINEAR);
+    juce::gl::glTexParameteri(juce::gl::GL_TEXTURE_2D, juce::gl::GL_TEXTURE_WRAP_S, juce::gl::GL_CLAMP_TO_EDGE);
+    juce::gl::glTexParameteri(juce::gl::GL_TEXTURE_2D, juce::gl::GL_TEXTURE_WRAP_T, juce::gl::GL_CLAMP_TO_EDGE);
+    juce::gl::glBindTexture(juce::gl::GL_TEXTURE_2D, 0);
+    overlayTexW_ = overlayTexH_ = 0;
+    {
+        std::lock_guard<std::mutex> lock(overlayMutex_);
+        if (!overlayStagingRgba_.empty() && overlayStagingW_ > 0 && overlayStagingH_ > 0)
+            overlayDirty_ = true;
+    }
+
+    multipassFbo_.initialize(glContext_);
+    gl3dEngine_.initialize(glContext_);
+    std::lock_guard<std::mutex> lock(shaderMutex_);
+    shaderDirty_ = true;
+}
+
+void SceneGpuRenderer::openGLContextClosing()
+{
+    gl3dEngine_.release(glContext_);
+    multipassFbo_.release(glContext_);
+    posAttr_.reset();
+    uRes_.reset(); uTime_.reset(); uRms_.reset(); uPeak_.reset(); uAccent_.reset(); uXy_.reset(); uSpec_.reset();
+    program_.reset();
+    overlayProg_.reset();
+    if (vbo_ != 0) { glContext_.extensions.glDeleteBuffers(1, &vbo_); vbo_ = 0; }
+    if (quadVao_ != 0 && juce::gl::glDeleteVertexArrays != nullptr) {
+        juce::gl::glDeleteVertexArrays(1, &quadVao_);
+        quadVao_ = 0;
+    }
+    if (overlayVbo_ != 0) { glContext_.extensions.glDeleteBuffers(1, &overlayVbo_); overlayVbo_ = 0; }
+    if (overlayVao_ != 0 && juce::gl::glDeleteVertexArrays != nullptr) {
+        juce::gl::glDeleteVertexArrays(1, &overlayVao_);
+        overlayVao_ = 0;
+    }
+    if (overlayTex_ != 0) { juce::gl::glDeleteTextures(1, &overlayTex_); overlayTex_ = 0; }
+    overlayTexW_ = overlayTexH_ = 0;
+}
+
+void SceneGpuRenderer::rebuildShaderLocked()
+{
+    shaderDirty_ = false;
+    std::string fragSrc;
+    if (desiredPresetId_ == "custom" && !desiredCustomGlsl_.empty()) {
+        fragSrc = desiredCustomGlsl_;
+    } else if (const auto* p = ShaderPresets::find(desiredPresetId_)) {
+        fragSrc = p->fragmentSource;
+    } else {
+        fragSrc = ShaderPresets::catalog().front().fragmentSource;
+    }
+
+    const std::string vertSrc = ShaderPresets::sharedVertexShader();
+    auto safeGlStr = [](GLenum name) -> std::string {
+        const auto* s = juce::gl::glGetString(name);
+        return s ? reinterpret_cast<const char*>(s) : "unknown";
+    };
+    const ShaderCache diskCache;
+    const std::string cacheKey = ShaderCache::computeKey(
+        vertSrc, fragSrc,
+        safeGlStr(juce::gl::GL_VENDOR),
+        safeGlStr(juce::gl::GL_RENDERER),
+        safeGlStr(juce::gl::GL_VERSION));
+
+    auto prog = std::make_unique<juce::OpenGLShaderProgram>(glContext_);
+    bool loadedFromBinary = false;
+    {
+        uint32_t binFmt = 0;
+        std::vector<uint8_t> binBytes;
+        if (diskCache.tryLoad(cacheKey, binFmt, binBytes) && !binBytes.empty()) {
+            const auto pid = prog->getProgramID();
+            if (pid != 0 && juce::gl::glProgramBinary != nullptr) {
+                juce::gl::glProgramBinary(pid, static_cast<GLenum>(binFmt),
+                                          binBytes.data(), static_cast<GLsizei>(binBytes.size()));
+                GLint linkOk = 0;
+                glContext_.extensions.glGetProgramiv(pid, juce::gl::GL_LINK_STATUS, &linkOk);
+                loadedFromBinary = (linkOk == juce::gl::GL_TRUE);
+            }
+        }
+    }
+
+    if (!loadedFromBinary) {
+        if (!prog->addVertexShader(vertSrc)
+            || !prog->addFragmentShader(fragSrc)
+            || !prog->link())
+        {
+            lastError_ = prog->getLastError().toStdString();
+            return;
+        }
+        const auto pid = prog->getProgramID();
+        if (pid != 0 && juce::gl::glGetProgramBinary != nullptr) {
+            GLint binLen = 0;
+            glContext_.extensions.glGetProgramiv(pid, juce::gl::GL_PROGRAM_BINARY_LENGTH, &binLen);
+            if (binLen > 0 && binLen < 16 * 1024 * 1024) {
+                std::vector<uint8_t> binBytes(static_cast<size_t>(binLen));
+                GLsizei outLen = 0;
+                GLenum outFmt = 0;
+                juce::gl::glGetProgramBinary(pid, binLen, &outLen, &outFmt, binBytes.data());
+                if (outLen > 0)
+                    diskCache.store(cacheKey, static_cast<uint32_t>(outFmt), binBytes.data(), static_cast<size_t>(outLen));
+            }
+        }
+    }
+
+    lastError_.clear();
+    posAttr_.reset();
+    uRes_.reset(); uTime_.reset(); uRms_.reset(); uPeak_.reset(); uAccent_.reset(); uXy_.reset(); uSpec_.reset();
+    program_ = std::move(prog);
+    posAttr_ = std::make_unique<juce::OpenGLShaderProgram::Attribute>(*program_, "position");
+    uRes_    = std::make_unique<juce::OpenGLShaderProgram::Uniform>(*program_, "u_resolution");
+    uTime_   = std::make_unique<juce::OpenGLShaderProgram::Uniform>(*program_, "u_time");
+    uRms_    = std::make_unique<juce::OpenGLShaderProgram::Uniform>(*program_, "u_rms");
+    uPeak_   = std::make_unique<juce::OpenGLShaderProgram::Uniform>(*program_, "u_peak");
+    uAccent_ = std::make_unique<juce::OpenGLShaderProgram::Uniform>(*program_, "u_accent");
+    uXy_     = std::make_unique<juce::OpenGLShaderProgram::Uniform>(*program_, "u_xy");
+    uSpec_   = std::make_unique<juce::OpenGLShaderProgram::Uniform>(*program_, "u_spectrum");
+}
+
+void SceneGpuRenderer::renderPresetShader(int w, int h)
+{
+    std::lock_guard<std::mutex> lock(shaderMutex_);
+    if (shaderDirty_)
+        rebuildShaderLocked();
+
+    juce::gl::glBindFramebuffer(juce::gl::GL_FRAMEBUFFER, glContext_.getFrameBufferID());
+    juce::gl::glViewport(0, 0, w, h);
+    juce::OpenGLHelpers::clear(juce::Colour(0xff0b1016));
+    if (!program_ || !posAttr_ || vbo_ == 0)
+        return;
+
+    program_->use();
+    if (uRes_)  uRes_->set(static_cast<float>(w), static_cast<float>(h));
+    if (uTime_) uTime_->set(timeSec_.load(std::memory_order_relaxed));
+    if (uRms_)  uRms_->set(rms_.load(std::memory_order_relaxed));
+    if (uPeak_) uPeak_->set(peak_.load(std::memory_order_relaxed));
+    if (uXy_)   uXy_->set(xyX_.load(std::memory_order_relaxed), xyY_.load(std::memory_order_relaxed));
+    if (uAccent_) {
+        const juce::Colour ac(accentArgb_.load(std::memory_order_relaxed));
+        uAccent_->set(ac.getFloatRed(), ac.getFloatGreen(), ac.getFloatBlue());
+    }
+    if (uSpec_) {
+        float bins[32]{};
+        for (size_t i = 0; i < 32; ++i) bins[i] = spec_[i].load(std::memory_order_relaxed);
+        uSpec_->set(bins, 32);
+    }
+
+    if (quadVao_ != 0 && juce::gl::glBindVertexArray != nullptr)
+        juce::gl::glBindVertexArray(quadVao_);
+    glContext_.extensions.glBindBuffer(juce::gl::GL_ARRAY_BUFFER, vbo_);
+    glContext_.extensions.glVertexAttribPointer(posAttr_->attributeID, 2, juce::gl::GL_FLOAT, juce::gl::GL_FALSE, 0, nullptr);
+    glContext_.extensions.glEnableVertexAttribArray(posAttr_->attributeID);
+    juce::gl::glDrawArrays(juce::gl::GL_TRIANGLE_STRIP, 0, 4);
+    glContext_.extensions.glDisableVertexAttribArray(posAttr_->attributeID);
+    if (juce::gl::glBindVertexArray != nullptr)
+        juce::gl::glBindVertexArray(0);
+    juce::gl::glUseProgram(0);
+}
+
+void SceneGpuRenderer::compositeUiOverlay(int w, int h)
+{
+    if (!overlayProg_ || overlayTex_ == 0)
+        return;
+
+    std::vector<uint8_t> uploadBytes;
+    int upW = 0, upH = 0;
+    {
+        std::lock_guard<std::mutex> lock(overlayMutex_);
+        if (overlayDirty_ && !overlayStagingRgba_.empty()) {
+            uploadBytes = overlayStagingRgba_;
+            upW = overlayStagingW_;
+            upH = overlayStagingH_;
+            overlayDirty_ = false;
+        }
+    }
+
+    juce::gl::glActiveTexture(juce::gl::GL_TEXTURE0);
+    juce::gl::glBindTexture(juce::gl::GL_TEXTURE_2D, overlayTex_);
+    if (!uploadBytes.empty() && upW > 0 && upH > 0) {
+        juce::gl::glPixelStorei(juce::gl::GL_UNPACK_ALIGNMENT, 1);
+        if (upW != overlayTexW_ || upH != overlayTexH_) {
+            juce::gl::glTexImage2D(juce::gl::GL_TEXTURE_2D, 0, juce::gl::GL_RGBA8, upW, upH, 0,
+                                   juce::gl::GL_RGBA, juce::gl::GL_UNSIGNED_BYTE, uploadBytes.data());
+            overlayTexW_ = upW;
+            overlayTexH_ = upH;
+        } else {
+            juce::gl::glTexSubImage2D(juce::gl::GL_TEXTURE_2D, 0, 0, 0, upW, upH,
+                                      juce::gl::GL_RGBA, juce::gl::GL_UNSIGNED_BYTE, uploadBytes.data());
+        }
+    }
+
+    if (overlayTexW_ <= 0 || overlayTexH_ <= 0) {
+        juce::gl::glBindTexture(juce::gl::GL_TEXTURE_2D, 0);
+        return;
+    }
+
+    juce::gl::glBindFramebuffer(juce::gl::GL_FRAMEBUFFER, glContext_.getFrameBufferID());
+    juce::gl::glViewport(0, 0, w, h);
+    juce::gl::glDisable(juce::gl::GL_DEPTH_TEST);
+    juce::gl::glDisable(juce::gl::GL_CULL_FACE);
+    juce::gl::glDisable(juce::gl::GL_SCISSOR_TEST);
+    juce::gl::glEnable(juce::gl::GL_BLEND);
+    juce::gl::glBlendFunc(juce::gl::GL_ONE, juce::gl::GL_ONE_MINUS_SRC_ALPHA);
+
+    overlayProg_->use();
+    overlayProg_->setUniform("uOverlayTex", 0);
+    if (overlayVao_ != 0 && juce::gl::glBindVertexArray != nullptr)
+        juce::gl::glBindVertexArray(overlayVao_);
+    juce::gl::glBindBuffer(juce::gl::GL_ARRAY_BUFFER, overlayVbo_);
+    glContext_.extensions.glEnableVertexAttribArray(0);
+    glContext_.extensions.glVertexAttribPointer(0, 2, juce::gl::GL_FLOAT, juce::gl::GL_FALSE, 0, nullptr);
+    juce::gl::glDrawArrays(juce::gl::GL_TRIANGLE_STRIP, 0, 4);
+    glContext_.extensions.glDisableVertexAttribArray(0);
+    if (juce::gl::glBindVertexArray != nullptr)
+        juce::gl::glBindVertexArray(0);
+    juce::gl::glDisable(juce::gl::GL_BLEND);
+    juce::gl::glBindTexture(juce::gl::GL_TEXTURE_2D, 0);
+    juce::gl::glUseProgram(0);
+}
+
+void SceneGpuRenderer::renderOpenGL()
+{
+    if (shuttingDown_.load(std::memory_order_acquire))
+        return;
+
+    const float scale = static_cast<float>(glContext_.getRenderingScale());
+    const int w = std::max(1, static_cast<int>(std::lround(static_cast<float>(viewportW_.load(std::memory_order_relaxed)) * scale)));
+    const int h = std::max(1, static_cast<int>(std::lround(static_cast<float>(viewportH_.load(std::memory_order_relaxed)) * scale)));
+
+    bool drewBackdrop = false;
+    if (processor_.liveSceneRuntime().has3DContent() && gl3dEngine_.isInitialized()) {
+        if (processor_.liveSceneRuntime().copy3DRenderSnapshot(glSnapshot_)) {
+            gl3dEngine_.renderPacket(glContext_, glSnapshot_.packet, w, h);
+            drewBackdrop = true;
+        }
+    }
+    if (!drewBackdrop && useMultipass_.load(std::memory_order_acquire) && multipassFbo_.isInitialized()) {
+        multipassFbo_.renderFrame(glContext_, w, h);
+        if (multipassFbo_.hasValidProgram())
+            drewBackdrop = true;
+    }
+    if (!drewBackdrop)
+        renderPresetShader(w, h);
+
+    compositeUiOverlay(w, h);
+}
+
+void SceneGpuRenderer::paintSoftwareShaderBackdrop(
+    juce::Graphics& g,
+    juce::Rectangle<float> bounds,
+    const model::SceneModel& scene,
+    const core::VisualTelemetryFrame& tele,
+    float phaseSec)
+{
+    uint32_t bgHex = scene.backgroundColor;
+    uint32_t accHex = scene.accentColor;
+    switch (scene.skin) {
+    case model::SceneSkinPreset::Rhythm808Analog: bgHex = 0xff1e201du; accHex = 0xffe07b42u; break;
+    case model::SceneSkinPreset::NacrePearl:      bgHex = 0xff354544u; accHex = 0xffa7d5cbu; break;
+    case model::SceneSkinPreset::GlassLight:      bgHex = 0xffd9e5e9u; accHex = 0xff0d9488u; break;
+    case model::SceneSkinPreset::RadioDeepNavy:   bgHex = 0xff0a1724u; accHex = 0xff38bdf8u; break;
+    case model::SceneSkinPreset::ObsidianCyan:    break;
+    }
+
+    const juce::Colour bg(bgHex);
+    const juce::Colour acc(accHex);
+    const float rms = std::clamp(0.5f * (tele.rmsL + tele.rmsR), 0.0f, 1.0f);
+
+    juce::ColourGradient grad(bg.brighter(0.06f), bounds.getCentreX(), bounds.getY(),
+                              bg.darker(0.28f), bounds.getCentreX(), bounds.getBottom(), true);
+    g.setGradientFill(grad);
+    g.fillRect(bounds);
+
+    if (!scene.gpuShaderEnabled)
+        return;
+
+    // Atmospheric audio-reactive shader aura / ribbon overlay matching shader preset cleanly
+    const float pulseR = std::min(bounds.getWidth(), bounds.getHeight()) * (0.28f + rms * 0.25f);
+    juce::ColourGradient aura(acc.withAlpha(0.11f + rms * 0.14f), bounds.getCentreX(), bounds.getCentreY(),
+                              acc.withAlpha(0.0f), bounds.getCentreX() + pulseR, bounds.getCentreY() + pulseR, true);
+    g.setGradientFill(aura);
+    g.fillEllipse(bounds.getCentreX() - pulseR, bounds.getCentreY() - pulseR, pulseR * 2.0f, pulseR * 2.0f);
+
+    if (scene.shaderPresetId == "obsidian_grid" || scene.shaderPresetId == "cyber_hex_mesh" || scene.shaderPresetId == "synthwave_sun_grid") {
+        g.setColour(acc.withAlpha(0.08f + rms * 0.08f));
+        const float step = 36.0f;
+        for (float gx = bounds.getX() + step; gx < bounds.getRight(); gx += step)
+            g.drawVerticalLine(static_cast<int>(gx), bounds.getY(), bounds.getBottom());
+        for (float gy = bounds.getY() + step; gy < bounds.getBottom(); gy += step)
+            g.drawHorizontalLine(static_cast<int>(gy), bounds.getX(), bounds.getRight());
+    } else if (scene.shaderPresetId == "aurora_ribbon" || scene.shaderPresetId == "spectrum_horizon"
+               || scene.shaderPresetId == "oscilloscope_tunnel" || scene.shaderPresetId == "harmonic_lissajous") {
+        juce::Path rib;
+        for (int i = 0; i <= 40; ++i) {
+            const float t = static_cast<float>(i) / 40.0f;
+            const float sp = tele.spectrumBins[static_cast<size_t>(t * 63.0f)];
+            const float px = bounds.getX() + t * bounds.getWidth();
+            const float py = bounds.getCentreY() + std::sin(t * 7.0f + phaseSec) * 36.0f - sp * 45.0f;
+            if (i == 0) rib.startNewSubPath(px, py);
+            else rib.lineTo(px, py);
+        }
+        g.setColour(acc.withAlpha(0.28f));
+        g.strokePath(rib, juce::PathStrokeType(2.2f));
+    } else if (scene.shaderPresetId == "nebula_starfield" || scene.shaderPresetId == "radio_cosmos") {
+        g.setColour(juce::Colours::white.withAlpha(0.32f));
+        for (int s = 0; s < 24; ++s) {
+            const float fx = std::fmod(static_cast<float>(s * 173 + 29), 997.0f) / 997.0f;
+            const float fy = std::fmod(static_cast<float>(s * 317 + 71), 991.0f) / 991.0f;
+            g.fillEllipse(bounds.getX() + fx * bounds.getWidth(), bounds.getY() + fy * bounds.getHeight(), 2.0f, 2.0f);
+        }
+    }
+    // Top chassis bevel glint
+    g.setColour(juce::Colour(0x16ffffff));
+    g.drawHorizontalLine(static_cast<int>(bounds.getY()) + 1, bounds.getX(), bounds.getRight());
+}
+
+} // namespace plugit::runtime

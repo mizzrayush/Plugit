@@ -1,0 +1,337 @@
+#pragma once
+#include <juce_audio_processors/juce_audio_processors.h>
+#include "plugit/core/BusBank.h"
+#include "plugit/core/EpochReclaimer.h"
+#include "plugit/core/SignalTypes.h"
+#include "plugit/core/VisualTelemetry.h"
+#include "plugit/model/PatchDocument.h"
+#include "plugit/nodes/NodeRegistry.h"
+#include "plugit/runtime/JoltPhysicsWorld.h"
+#include "plugit/runtime/SpatialAudioEngine.h"
+#include <array>
+#include <atomic>
+#include <mutex>
+#include <vector>
+
+namespace plugit::runtime {
+class LiveSceneRuntime;
+class Vst3WorkerSupervisor;
+class Vst3PluginScanner;
+
+struct RuntimeConfig {
+    juce::String pluginName{"Plugit"};
+    bool isSynth{true};
+    bool acceptsMidi{true};
+    bool producesMidi{true};
+    bool isMidiEffect{false};
+    bool useStudio128Slots{true};
+};
+
+// Lock-free SPSC ring buffer for injecting UI keyboard MIDI into processBlock().
+class EditorMidiFifo {
+public:
+    static constexpr int kCapacity = 256;
+
+    void push(uint8_t status, uint8_t data1, uint8_t data2) noexcept
+    {
+        const auto scope = fifo_.write(1);
+        if (scope.blockSize1 > 0) {
+            buffer_[static_cast<size_t>(scope.startIndex1)] = core::MidiEvent{status, data1, data2, 0};
+        }
+    }
+
+    size_t drain(std::vector<core::MidiEvent>& dest, size_t maxEvents) noexcept
+    {
+        const int ready = fifo_.getNumReady();
+        if (ready <= 0)
+            return 0;
+        const int toRead = std::min(ready, static_cast<int>(maxEvents));
+        const auto scope = fifo_.read(toRead);
+        size_t copied = 0;
+        for (int i = 0; i < scope.blockSize1; ++i)
+            dest.push_back(buffer_[static_cast<size_t>(scope.startIndex1 + i)]);
+        copied += static_cast<size_t>(scope.blockSize1);
+        for (int i = 0; i < scope.blockSize2; ++i)
+            dest.push_back(buffer_[static_cast<size_t>(scope.startIndex2 + i)]);
+        copied += static_cast<size_t>(scope.blockSize2);
+        return copied;
+    }
+
+private:
+    juce::AbstractFifo fifo_{kCapacity};
+    std::array<core::MidiEvent, kCapacity> buffer_{};
+};
+
+// Lock-free SPSC stereo ring buffer for non-blocking Sample Preview & Node Help audition mixing.
+class PreviewAudioFifo {
+public:
+    static constexpr int kCapacity = 16384;
+
+    PreviewAudioFifo()
+        : left_(static_cast<size_t>(kCapacity), 0.0f)
+        , right_(static_cast<size_t>(kCapacity), 0.0f)
+    {}
+
+    int push(const float* left, const float* right, int numSamples) noexcept
+    {
+        if (left == nullptr || numSamples <= 0)
+            return 0;
+        const int freeSpace = fifo_.getFreeSpace();
+        const int toWrite = std::min(numSamples, freeSpace);
+        if (toWrite <= 0)
+            return 0;
+        const float* srcR = (right != nullptr) ? right : left;
+        const auto scope = fifo_.write(toWrite);
+        for (int i = 0; i < scope.blockSize1; ++i) {
+            const size_t dst = static_cast<size_t>(scope.startIndex1 + i);
+            left_[dst] = left[i];
+            right_[dst] = srcR[i];
+        }
+        for (int i = 0; i < scope.blockSize2; ++i) {
+            const size_t dst = static_cast<size_t>(scope.startIndex2 + i);
+            const int srcIdx = scope.blockSize1 + i;
+            left_[dst] = left[srcIdx];
+            right_[dst] = srcR[srcIdx];
+        }
+        return scope.blockSize1 + scope.blockSize2;
+    }
+
+    [[nodiscard]] int availableWrite() const noexcept { return fifo_.getFreeSpace(); }
+
+    void requestFlush() noexcept { flushRequested_.store(true, std::memory_order_release); }
+
+    void mixInto(float* outL, float* outR, size_t numSamples, float gain) noexcept
+    {
+        if (flushRequested_.exchange(false, std::memory_order_acquire)) {
+            const int readyAll = fifo_.getNumReady();
+            if (readyAll > 0)
+                fifo_.finishedRead(readyAll);
+            return;
+        }
+        const int ready = fifo_.getNumReady();
+        if (ready <= 0 || numSamples == 0)
+            return;
+        const int toRead = std::min(ready, static_cast<int>(numSamples));
+        const auto scope = fifo_.read(toRead);
+        if (outL != nullptr) {
+            for (int i = 0; i < scope.blockSize1; ++i)
+                outL[i] += left_[static_cast<size_t>(scope.startIndex1 + i)] * gain;
+            for (int i = 0; i < scope.blockSize2; ++i)
+                outL[scope.blockSize1 + i] += left_[static_cast<size_t>(scope.startIndex2 + i)] * gain;
+        }
+        if (outR != nullptr) {
+            for (int i = 0; i < scope.blockSize1; ++i)
+                outR[i] += right_[static_cast<size_t>(scope.startIndex1 + i)] * gain;
+            for (int i = 0; i < scope.blockSize2; ++i)
+                outR[scope.blockSize1 + i] += right_[static_cast<size_t>(scope.startIndex2 + i)] * gain;
+        }
+    }
+
+private:
+    juce::AbstractFifo fifo_{kCapacity};
+    std::vector<float> left_;
+    std::vector<float> right_;
+    std::atomic<bool> flushRequested_{false};
+};
+
+// Lock-free fixed ring capturing recent hardware/DAW NoteOn & NoteOff events for MidiDragExporter.
+struct CapturedMidiEvent {
+    uint8_t status = 0;
+    uint8_t data1 = 0;
+    uint8_t data2 = 0;
+    uint64_t samplePos = 0;
+};
+
+class CapturedMidiRing {
+public:
+    static constexpr size_t kCapacity = 128;
+
+    void push(uint8_t status, uint8_t d1, uint8_t d2, uint64_t pos) noexcept
+    {
+        const uint64_t w = writeIndex_.load(std::memory_order_relaxed);
+        ring_[w % kCapacity] = CapturedMidiEvent{status, d1, d2, pos};
+        writeIndex_.store(w + 1, std::memory_order_release);
+    }
+
+    [[nodiscard]] size_t count() const noexcept
+    {
+        return static_cast<size_t>(std::min<uint64_t>(writeIndex_.load(std::memory_order_acquire), kCapacity));
+    }
+
+    [[nodiscard]] std::vector<CapturedMidiEvent> snapshot() const
+    {
+        const uint64_t total = writeIndex_.load(std::memory_order_acquire);
+        const size_t n = static_cast<size_t>(std::min<uint64_t>(total, kCapacity));
+        std::vector<CapturedMidiEvent> out;
+        out.reserve(n);
+        const uint64_t start = total - n;
+        for (uint64_t i = start; i < total; ++i)
+            out.push_back(ring_[i % kCapacity]);
+        return out;
+    }
+
+private:
+    std::array<CapturedMidiEvent, kCapacity> ring_{};
+    std::atomic<uint64_t> writeIndex_{0};
+};
+
+class PlugitAudioProcessor : public juce::AudioProcessor,
+                             private juce::Timer {
+public:
+    explicit PlugitAudioProcessor(RuntimeConfig config = {});
+    ~PlugitAudioProcessor() override;
+
+    void prepareToPlay(double sampleRate, int samplesPerBlock) override;
+    void releaseResources() override;
+    bool isBusesLayoutSupported(const BusesLayout& layouts) const override;
+    void processBlock(juce::AudioBuffer<float>&, juce::MidiBuffer&) noexcept override;
+
+    juce::AudioProcessorEditor* createEditor() override;
+    bool hasEditor() const override { return true; }
+
+    const juce::String getName() const override { return config_.pluginName; }
+    bool acceptsMidi() const override { return config_.acceptsMidi; }
+    bool producesMidi() const override { return config_.producesMidi; }
+    bool isMidiEffect() const override { return config_.isMidiEffect; }
+    double getTailLengthSeconds() const override { return 0.0; }
+
+    int getNumPrograms() override { return 1; }
+    int getCurrentProgram() override { return 0; }
+    void setCurrentProgram(int) override {}
+    const juce::String getProgramName(int) override { return {}; }
+    void changeProgramName(int, const juce::String&) override {}
+
+    void getStateInformation(juce::MemoryBlock& destData) override;
+    void setStateInformation(const void* data, int sizeInBytes) override;
+
+    // Thread-safe model access & live graph recompilation (non-audio threads)
+    [[nodiscard]] nodes::NodeRegistry& registry() noexcept { return registry_; }
+    [[nodiscard]] const nodes::NodeRegistry& registry() const noexcept { return registry_; }
+    [[nodiscard]] model::PatchDocument& patchDocument() noexcept { return patchDoc_; }
+    [[nodiscard]] std::mutex& modelMutex() noexcept { return modelMutex_; }
+
+    void recompileGraph();
+    void pushEditorMidi(uint8_t status, uint8_t data1, uint8_t data2) noexcept;
+    int pushPreviewAudio(const float* left, const float* right, int numSamples) noexcept;
+    [[nodiscard]] int previewAudioFreeSpace() const noexcept { return previewAudioFifo_.availableWrite(); }
+    void clearPreviewAudio() noexcept { previewAudioFifo_.requestFlush(); }
+    void setPreviewGain(float gain) noexcept { previewGain_.store(std::clamp(gain, 0.0f, 2.0f), std::memory_order_relaxed); }
+    [[nodiscard]] float previewGain() const noexcept { return previewGain_.load(std::memory_order_relaxed); }
+    void setMasterVolume(float vol) noexcept { masterVolume_.store(std::clamp(vol, 0.0f, 2.0f), std::memory_order_relaxed); }
+    [[nodiscard]] float masterVolume() const noexcept { return masterVolume_.load(std::memory_order_relaxed); }
+    [[nodiscard]] size_t capturedMidiCount() const noexcept { return capturedMidiRing_.count(); }
+    [[nodiscard]] std::vector<CapturedMidiEvent> snapshotCapturedMidi() const { return capturedMidiRing_.snapshot(); }
+    void beginWidgetParamGesture(const model::ParameterBindingModel& binding);
+    void setWidgetParamValueDuringGesture(const model::ParameterBindingModel& binding, float plainValue);
+    void endWidgetParamGesture(const model::ParameterBindingModel& binding);
+    void applyWidgetParamChange(const model::ParameterBindingModel& binding, float plainValue);
+    [[nodiscard]] virtual int32_t resolveSlotForBinding(const model::ParameterBindingModel& binding) const noexcept;
+    [[nodiscard]] float getSlotNormalizedValue(int32_t slotIndex) const noexcept;
+    [[nodiscard]] float masterPeakLeft() const noexcept { return masterPeakL_.load(std::memory_order_relaxed); }
+    [[nodiscard]] float masterPeakRight() const noexcept { return masterPeakR_.load(std::memory_order_relaxed); }
+    [[nodiscard]] float audioCpuPercent() const noexcept { return audioCpuPercent_.load(std::memory_order_relaxed); }
+    [[nodiscard]] double currentSampleRateHz() const noexcept { return currentSampleRate_; }
+    [[nodiscard]] double liveBpm() const noexcept { return liveBpm_.load(std::memory_order_relaxed); }
+    [[nodiscard]] double liveBeat() const noexcept { return liveBeat_.load(std::memory_order_relaxed); }
+    [[nodiscard]] bool livePlaying() const noexcept { return livePlaying_.load(std::memory_order_relaxed); }
+    [[nodiscard]] uint32_t reportedLatencySamples() const noexcept { return reportedLatencySamples_.load(std::memory_order_relaxed); }
+    [[nodiscard]] bool findNodeLatency(uint64_t nodeId, core::CompiledExecutionTape::NodeLatencyInfo& out) const;
+
+    struct ProbeReadout {
+        bool active = false;
+        core::SignalType type = core::SignalType::Audio;
+        float instantValue = 0.0f;
+        float rmsValue = 0.0f;
+        int eventCount = 0;
+    };
+    void setProbeTarget(uint64_t nodeId, uint32_t portIndex, bool isOutput) noexcept;
+    void clearProbeTarget() noexcept;
+    [[nodiscard]] ProbeReadout getProbeReadout() const noexcept;
+    void readVisualTelemetry(core::VisualTelemetryFrame& out) const noexcept { visualTelemetry_.readLatest(out); }
+
+    [[nodiscard]] JoltPhysicsWorld& physicsWorld() noexcept { return physicsWorld_; }
+    [[nodiscard]] const JoltPhysicsWorld& physicsWorld() const noexcept { return physicsWorld_; }
+    [[nodiscard]] SpatialAudioEngine& spatialAudioEngine() noexcept { return spatialAudioEngine_; }
+    [[nodiscard]] const SpatialAudioEngine& spatialAudioEngine() const noexcept { return spatialAudioEngine_; }
+    [[nodiscard]] LiveSceneRuntime& liveSceneRuntime() noexcept { return *liveSceneRuntime_; }
+    [[nodiscard]] const LiveSceneRuntime& liveSceneRuntime() const noexcept { return *liveSceneRuntime_; }
+    [[nodiscard]] Vst3WorkerSupervisor* vst3Supervisor() noexcept { return vst3Supervisor_.get(); }
+    [[nodiscard]] const Vst3WorkerSupervisor* vst3Supervisor() const noexcept { return vst3Supervisor_.get(); }
+    [[nodiscard]] Vst3PluginScanner* vst3Scanner() noexcept { return vst3Scanner_.get(); }
+    [[nodiscard]] const Vst3PluginScanner* vst3Scanner() const noexcept { return vst3Scanner_.get(); }
+
+    // Optional callback invoked asynchronously on Message Thread when state reloads externally
+    std::function<void()> onPatchReloaded;
+
+protected:
+    void registerRuntimeParameter(juce::AudioParameterFloat* param);
+    virtual void syncRegisteredParametersFromPatch();
+    virtual void flushRegisteredParametersToPatch();
+    virtual void appendCustomTapeBindings(core::CompiledExecutionTape& tape);
+
+    nodes::NodeRegistry registry_;
+    model::PatchDocument patchDoc_;
+    std::mutex modelMutex_;
+    std::vector<juce::AudioParameterFloat*> registeredParams_;
+    std::vector<float> lastAppliedSlotValues_;
+
+private:
+    void timerCallback() override;
+    void syncDawParameters(const core::CompiledExecutionTape& tape) noexcept;
+
+    RuntimeConfig config_;
+    JoltPhysicsWorld physicsWorld_;
+    SpatialAudioEngine spatialAudioEngine_;
+    std::unique_ptr<LiveSceneRuntime> liveSceneRuntime_;
+    std::unique_ptr<core::BusBank> globalBusBank_;
+    std::unique_ptr<Vst3WorkerSupervisor> vst3Supervisor_;
+    std::unique_ptr<Vst3PluginScanner> vst3Scanner_;
+    std::atomic<bool> pendingVst3Recompile_{false};
+    core::EpochReclaimer reclaimer_;
+    EditorMidiFifo editorMidiFifo_;
+    PreviewAudioFifo previewAudioFifo_;
+    CapturedMidiRing capturedMidiRing_;
+    std::atomic<float> previewGain_{0.8f};
+    std::atomic<float> masterVolume_{1.0f};
+
+    std::atomic<uint64_t> paramSyncGen_{1};
+    uint64_t lastSeenParamSyncGen_{0};
+
+    // Pre-allocated audio-thread scratch buffers (never resized in processBlock)
+    std::vector<core::MidiEvent> subBlockMidiScratch_;
+    std::array<core::MidiEvent, core::kMaxEventsPerSubBlock> subBlockMidiOutScratch_{};
+    uint32_t subBlockMidiOutCount_ = 0;
+    std::array<core::MidiEvent, 512> blockMidiOutScratch_{};
+    size_t blockMidiOutCount_ = 0;
+    juce::MidiBuffer midiOutSwap_;
+    std::array<float, core::kSubBlockSize> subBlockAudioOutL_{};
+    std::array<float, core::kSubBlockSize> subBlockAudioOutR_{};
+    std::array<std::array<float, core::kSubBlockSize>, 6> subBlockAudioOutExtra_{};
+
+    double currentSampleRate_ = 48000.0;
+    double fallbackBeatAccum_ = 0.0;
+    uint64_t totalSamplesProcessed_ = 0;
+    std::atomic<double> liveBpm_{120.0};
+    std::atomic<double> liveBeat_{0.0};
+    std::atomic<bool> livePlaying_{false};
+    std::atomic<float> masterPeakL_{0.0f};
+    std::atomic<float> masterPeakR_{0.0f};
+    std::atomic<float> audioCpuPercent_{0.0f};
+    std::atomic<uint32_t> reportedLatencySamples_{0};
+    mutable std::mutex latencySnapshotMutex_;
+    std::vector<core::CompiledExecutionTape::NodeLatencyInfo> nodeLatencySnapshot_;
+
+    std::atomic<uint64_t> probeNodeId_{0};
+    std::atomic<uint32_t> probePortIdx_{0};
+    std::atomic<uint8_t> probeIsOutput_{1};
+    std::atomic<uint8_t> probeSigType_{0};
+    std::atomic<float> probeSampleValue_{0.0f};
+    std::atomic<float> probeRmsValue_{0.0f};
+    std::atomic<int> probeEventCount_{0};
+    core::VisualTelemetryBridge visualTelemetry_;
+    std::array<float, 16> cvTelemetryScratch_{};
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(PlugitAudioProcessor)
+};
+
+} // namespace plugit::runtime

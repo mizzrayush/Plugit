@@ -1,0 +1,436 @@
+#include "plugit/export/ManifestCodegen.h"
+#include "plugit/core/datit/DatitCppTranspiler.h"
+#include "plugit/nodes/SelectiveNodes.h"
+#include <cmath>
+#include <fstream>
+#include <iomanip>
+#include <sstream>
+
+namespace plugit::exporter {
+
+namespace {
+
+std::string escapeCppString(const std::string& in)
+{
+    std::string out;
+    out.reserve(in.size() + 8);
+    for (unsigned char c : in) {
+        switch (c) {
+        case '\\': out += "\\\\"; break;
+        case '"':  out += "\\\""; break;
+        case '\n': out += "\\n"; break;
+        case '\r': out += "\\r"; break;
+        case '\t': out += "\\t"; break;
+        default:   out.push_back(static_cast<char>(c)); break;
+        }
+    }
+    return out;
+}
+
+std::string cmakePath(const std::filesystem::path& p)
+{
+    return p.generic_string();
+}
+
+std::string formatFloatLiteral(float v)
+{
+    if (!std::isfinite(v))
+        return "0.0f";
+    std::ostringstream os;
+    os << std::setprecision(9) << v;
+    std::string s = os.str();
+    if (s.find('.') == std::string::npos && s.find('e') == std::string::npos && s.find('E') == std::string::npos)
+        s += ".0";
+    s += "f";
+    return s;
+}
+
+bool writeTextFile(const std::filesystem::path& path, const std::string& content, std::string& errOut)
+{
+    std::ofstream ofs(path, std::ios::binary | std::ios::trunc);
+    if (!ofs) {
+        errOut = "Failed to write generated file: " + path.string();
+        return false;
+    }
+    ofs << content;
+    if (!ofs.good()) {
+        errOut = "Write error on generated file: " + path.string();
+        return false;
+    }
+    return true;
+}
+
+} // namespace
+
+std::string ManifestCodegen::renderManifestHeader(const ExportValidationReport& report)
+{
+    const auto& cfg = report.resolvedConfig;
+    std::ostringstream os;
+    os << "#pragma once\n"
+       << "#include <array>\n"
+       << "#include <cstdint>\n"
+       << "#include <span>\n\n"
+       << "namespace plugit::generated {\n\n"
+       << "inline constexpr const char* kPluginName = \"" << escapeCppString(cfg.pluginName) << "\";\n"
+       << "inline constexpr const char* kCompanyName = \"" << escapeCppString(cfg.companyName) << "\";\n"
+       << "inline constexpr const char* kBundleId = \"" << escapeCppString(cfg.bundleId) << "\";\n"
+       << "inline constexpr const char* kManufacturerCode = \"" << escapeCppString(cfg.manufacturerCode) << "\";\n"
+       << "inline constexpr const char* kPluginCode = \"" << escapeCppString(cfg.pluginCode) << "\";\n"
+       << "inline constexpr const char* kVersion = \"" << escapeCppString(cfg.version) << "\";\n"
+       << "inline constexpr bool kIsSynth = " << (cfg.isSynth ? "true" : "false") << ";\n"
+       << "inline constexpr bool kNeedsMidiInput = " << (cfg.needsMidiInput ? "true" : "false") << ";\n"
+       << "inline constexpr bool kNeedsMidiOutput = " << (cfg.needsMidiOutput ? "true" : "false") << ";\n"
+       << "inline constexpr bool kIsMidiEffect = " << (cfg.isMidiEffect ? "true" : "false") << ";\n\n"
+       << "struct ExposedParamSpec {\n"
+       << "    const char* id;\n"
+       << "    const char* displayName;\n"
+       << "    uint64_t targetNodeId;\n"
+       << "    const char* targetParamName;\n"
+       << "    float minValue;\n"
+       << "    float maxValue;\n"
+       << "    float defaultValue;\n"
+       << "    float skew;\n"
+       << "    const char* unit;\n"
+       << "    float step;\n"
+       << "};\n\n";
+
+    const size_t n = report.exposedParameters.size();
+    os << "inline constexpr std::array<ExposedParamSpec, " << n << "> kExposedParameters = {{\n";
+    for (const auto& p : report.exposedParameters) {
+        os << "    {\"" << escapeCppString(p.exposedParamId) << "\", "
+           << "\"" << escapeCppString(p.label) << "\", "
+           << p.targetNodeId << "ULL, "
+           << "\"" << escapeCppString(p.targetParamName) << "\", "
+           << formatFloatLiteral(p.minValue) << ", "
+           << formatFloatLiteral(p.maxValue) << ", "
+           << formatFloatLiteral(p.defaultValue) << ", "
+           << formatFloatLiteral(p.skew) << ", "
+           << "\"" << escapeCppString(p.unit) << "\", "
+           << formatFloatLiteral(p.step) << "},\n";
+    }
+    os << "}};\n\n"
+       << "inline std::span<const ExposedParamSpec> getExposedParameters() noexcept\n"
+       << "{\n"
+       << "    return kExposedParameters;\n"
+       << "}\n\n"
+       << "} // namespace plugit::generated\n";
+    return os.str();
+}
+
+std::string ManifestCodegen::renderUsedNodesRegister(const ExportValidationReport& report, bool hasTranspiledDatit)
+{
+    std::ostringstream os;
+    os << "#include \"plugit/nodes/SelectiveNodes.h\"\n\n"
+       << "namespace plugit::generated {\n";
+    if (hasTranspiledDatit)
+        os << "void registerTranspiledDatitNodes(plugit::nodes::NodeRegistry& registry);\n";
+    os << "\nvoid registerUsedPlugitNodes(plugit::nodes::NodeRegistry& registry)\n"
+       << "{\n";
+    for (const auto& typeId : report.usedNodeTypeIds) {
+        os << "    plugit::nodes::" << nodes::typeIdToRegisterSymbol(typeId) << "(registry);\n";
+    }
+    if (hasTranspiledDatit)
+        os << "    registerTranspiledDatitNodes(registry);\n";
+    os << "}\n\n"
+       << "} // namespace plugit::generated\n";
+    return os.str();
+}
+
+std::string ManifestCodegen::renderEmbeddedPatchJsonString(const std::string& json)
+{
+    std::ostringstream os;
+    os << "#include <cstddef>\n"
+       << "#include <cstdint>\n"
+       << "#include <string_view>\n\n"
+       << "namespace plugit::generated {\n\n"
+       << "inline constexpr uint8_t kEmbeddedPatchBytes[" << json.size() << "] = {\n";
+
+    os << std::hex << std::setfill('0');
+    for (size_t i = 0; i < json.size(); ++i) {
+        if (i % 16 == 0)
+            os << "    ";
+        os << "0x" << std::setw(2) << static_cast<unsigned>(static_cast<unsigned char>(json[i]));
+        if (i + 1 < json.size())
+            os << ", ";
+        if (i % 16 == 15 || i + 1 == json.size())
+            os << "\n";
+    }
+    os << std::dec
+       << "};\n\n"
+       << "std::string_view getEmbeddedPatchJson() noexcept\n"
+       << "{\n"
+       << "    return {reinterpret_cast<const char*>(kEmbeddedPatchBytes), sizeof(kEmbeddedPatchBytes)};\n"
+       << "}\n\n"
+       << "} // namespace plugit::generated\n";
+    return os.str();
+}
+
+std::string ManifestCodegen::renderEmbeddedPatchData(const model::PatchDocument& doc)
+{
+    return renderEmbeddedPatchJsonString(doc.toJson().dump());
+}
+
+std::string ManifestCodegen::renderEntryCpp()
+{
+    return R"(#include "ExportManifest.h"
+#include "plugit/nodes/NodeRegistry.h"
+#include "plugit/runtime/PlugitExportedProcessor.h"
+#include <string_view>
+
+namespace plugit::generated {
+void registerUsedPlugitNodes(plugit::nodes::NodeRegistry& registry);
+std::string_view getEmbeddedPatchJson() noexcept;
+} // namespace plugit::generated
+
+juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
+{
+    plugit::runtime::ExportedPluginSpec spec;
+    spec.pluginName = plugit::generated::kPluginName;
+    spec.isSynth = plugit::generated::kIsSynth;
+    spec.acceptsMidi = plugit::generated::kNeedsMidiInput;
+    spec.producesMidi = plugit::generated::kNeedsMidiOutput;
+    spec.isMidiEffect = plugit::generated::kIsMidiEffect;
+    spec.patchJson = plugit::generated::getEmbeddedPatchJson();
+    spec.registerNodesFn = &plugit::generated::registerUsedPlugitNodes;
+    for (const auto& p : plugit::generated::getExposedParameters()) {
+        spec.parameters.push_back(plugit::runtime::ExportedParamDesc{
+            p.id, p.displayName, p.targetNodeId, p.targetParamName,
+            p.minValue, p.maxValue, p.defaultValue, p.skew, p.unit, p.step,
+        });
+    }
+    return new plugit::runtime::PlugitExportedProcessor(std::move(spec));
+}
+)";
+}
+
+std::string ManifestCodegen::renderCMakeLists(const ExportValidationReport& report, const ExportRequest& request, bool hasTranspiledDatit)
+{
+    const auto& cfg = report.resolvedConfig;
+    const auto& slug = report.pluginSlug;
+
+    bool wantStandalone = false, wantVst3 = false, wantClap = false, wantAu = false;
+    for (const auto fmt : request.formats) {
+        switch (fmt) {
+        case ExportFormat::Standalone: wantStandalone = true; break;
+        case ExportFormat::VST3:       wantVst3 = true; break;
+        case ExportFormat::CLAP:       wantClap = true; break;
+        case ExportFormat::AU:         wantAu = true; break;
+        }
+    }
+
+    std::string juceFormats;
+    if (wantVst3)       juceFormats += " VST3";
+    if (wantStandalone) juceFormats += " Standalone";
+    if (wantAu)         juceFormats += " AU";
+    if (juceFormats.empty()) juceFormats = " Standalone";
+
+    std::ostringstream os;
+    os << "cmake_minimum_required(VERSION 3.22)\n"
+       << "project(" << slug << " VERSION " << cfg.version << " LANGUAGES C CXX)\n\n"
+       << "set(CMAKE_CXX_STANDARD 20)\n"
+       << "set(CMAKE_CXX_STANDARD_REQUIRED ON)\n"
+       << "set(CMAKE_CXX_EXTENSIONS OFF)\n\n"
+       << "set(PLUGIT_BUILD_STUDIO OFF CACHE BOOL \"\" FORCE)\n"
+       << "set(PLUGIT_BUILD_TESTS OFF CACHE BOOL \"\" FORCE)\n\n";
+
+    if (!request.depsCacheDir.empty()) {
+        const auto cache = request.depsCacheDir;
+        os << "set(FETCHCONTENT_SOURCE_DIR_JUCE \"" << cmakePath(cache / "juce-src") << "\" CACHE PATH \"\" FORCE)\n"
+           << "set(FETCHCONTENT_SOURCE_DIR_CLAP_JUCE_EXTENSIONS \"" << cmakePath(cache / "clap_juce_extensions-src") << "\" CACHE PATH \"\" FORCE)\n"
+           << "set(FETCHCONTENT_SOURCE_DIR_NLOHMANN_JSON \"" << cmakePath(cache / "nlohmann_json-src") << "\" CACHE PATH \"\" FORCE)\n";
+        std::error_code ec;
+        if (std::filesystem::exists(cache / "joltphysics-src", ec)) {
+            os << "set(FETCHCONTENT_SOURCE_DIR_JOLTPHYSICS \"" << cmakePath(cache / "joltphysics-src") << "\" CACHE PATH \"\" FORCE)\n";
+        }
+        if (std::filesystem::exists(cache / "quickjs-src", ec)) {
+            os << "set(FETCHCONTENT_SOURCE_DIR_QUICKJS \"" << cmakePath(cache / "quickjs-src") << "\" CACHE PATH \"\" FORCE)\n";
+        }
+        os << "\n";
+    }
+
+    const std::string sdkPath = request.sdkRootDir.empty() ? "${PLUGIT_SDK_DIR}" : cmakePath(request.sdkRootDir);
+    const char* auMainType = cfg.isMidiEffect ? "kAudioUnitType_MIDIProcessor"
+                           : (cfg.isSynth ? "kAudioUnitType_MusicDevice" : "kAudioUnitType_Effect");
+    const char* clapFeatures = cfg.isMidiEffect ? "note-effect utility"
+                             : (cfg.isSynth ? "instrument synthesizer" : "audio-effect");
+
+    os << "set(PLUGIT_SDK_DIR \"" << sdkPath << "\" CACHE PATH \"Path to Plugit SDK root\")\n"
+       << "add_subdirectory(\"${PLUGIT_SDK_DIR}\" plugit_sdk EXCLUDE_FROM_ALL)\n\n"
+       << "set(TARGET_FORMATS" << juceFormats << ")\n"
+       << "if(NOT APPLE)\n"
+       << "    list(REMOVE_ITEM TARGET_FORMATS AU)\n"
+       << "endif()\n\n"
+       << "juce_add_plugin(" << slug << "\n"
+       << "    COMPANY_NAME             \"" << cfg.companyName << "\"\n"
+       << "    BUNDLE_ID                \"" << cfg.bundleId << "\"\n"
+       << "    PLUGIN_NAME              \"" << cfg.pluginName << "\"\n"
+       << "    PRODUCT_NAME             \"" << cfg.pluginName << "\"\n"
+       << "    PLUGIN_MANUFACTURER_CODE " << cfg.manufacturerCode << "\n"
+       << "    PLUGIN_CODE              " << cfg.pluginCode << "\n"
+       << "    IS_SYNTH                 " << (cfg.isSynth ? "TRUE" : "FALSE") << "\n"
+       << "    NEEDS_MIDI_INPUT         " << (cfg.needsMidiInput ? "TRUE" : "FALSE") << "\n"
+       << "    NEEDS_MIDI_OUTPUT        " << ((cfg.needsMidiOutput || cfg.isMidiEffect) ? "TRUE" : "FALSE") << "\n"
+       << "    PRODUCES_MIDI_OUT        " << ((cfg.needsMidiOutput || cfg.isMidiEffect) ? "TRUE" : "FALSE") << "\n"
+       << "    IS_MIDI_EFFECT           " << (cfg.isMidiEffect ? "TRUE" : "FALSE") << "\n"
+       << "    AU_MAIN_TYPE             " << auMainType << "\n"
+       << "    EDITOR_WANTS_KEYBOARD_FOCUS " << ((cfg.isSynth || cfg.isMidiEffect) ? "TRUE" : "FALSE") << "\n"
+       << "    COPY_PLUGIN_AFTER_BUILD  FALSE\n"
+       << "    FORMATS                  ${TARGET_FORMATS}\n"
+       << ")\n\n";
+
+    if (wantClap) {
+        os << "clap_juce_extensions_plugin(\n"
+           << "    TARGET        " << slug << "\n"
+           << "    CLAP_ID       \"" << cfg.bundleId << "\"\n"
+           << "    CLAP_FEATURES " << clapFeatures << "\n"
+           << ")\n\n";
+    }
+
+    os << "target_sources(" << slug << " PRIVATE\n"
+       << "    ExportedPluginEntry.cpp\n"
+       << "    UsedNodesRegister.cpp\n"
+       << "    EmbeddedPatchData.cpp\n";
+    if (hasTranspiledDatit)
+        os << "    TranspiledDatitNodes.cpp\n";
+    os << ")\n\n"
+       << "target_include_directories(" << slug << " PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})\n"
+       << "target_compile_definitions(" << slug << " PRIVATE\n"
+       << "    JUCE_WEB_BROWSER=0\n"
+       << "    JUCE_USE_CURL=0\n"
+       << "    JUCE_VST3_CAN_REPLACE_VST2=0\n"
+       << "    JUCE_DISPLAY_SPLASH_SCREEN=0\n"
+       << ")\n\n"
+       << "target_link_libraries(" << slug << " PRIVATE\n"
+       << "    plugit_runtime\n"
+       << "    juce::juce_recommended_config_flags\n"
+       << "    juce::juce_recommended_warning_flags\n"
+       << ")\n";
+    return os.str();
+}
+
+std::string ManifestCodegen::renderCiWorkflow(const ExportValidationReport& report)
+{
+    const auto& slug = report.pluginSlug;
+    std::ostringstream os;
+    os << "name: Build " << slug << "\n\n"
+       << "on:\n  workflow_dispatch:\n  push:\n    branches: [main]\n\n"
+       << "jobs:\n"
+       << "  build:\n"
+       << "    strategy:\n"
+       << "      matrix:\n"
+       << "        os: [windows-latest, macos-latest]\n"
+       << "    runs-on: ${{ matrix.os }}\n"
+       << "    steps:\n"
+       << "      - uses: actions/checkout@v4\n"
+       << "      - name: Configure (Windows)\n"
+       << "        if: runner.os == 'Windows'\n"
+       << "        run: cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release\n"
+       << "      - name: Configure (macOS Universal)\n"
+       << "        if: runner.os == 'macOS'\n"
+       << "        run: cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=\"arm64;x86_64\"\n"
+       << "      - name: Build\n"
+       << "        run: cmake --build build --parallel\n"
+       << "      - name: Upload Artifacts\n"
+       << "        uses: actions/upload-artifact@v4\n"
+       << "        with:\n"
+       << "          name: " << slug << "-${{ matrix.os }}\n"
+       << "          path: build/" << slug << "_artefacts/\n";
+    return os.str();
+}
+
+GeneratedExportProject ManifestCodegen::generate(
+    const model::PatchDocument& doc,
+    const ExportValidationReport& report,
+    const ExportRequest& request)
+{
+    GeneratedExportProject out;
+    if (!report.valid) {
+        out.errorMessage = "Cannot generate project from invalid ExportValidationReport";
+        return out;
+    }
+
+    std::error_code ec;
+    out.stagingDir = request.outputDir / report.pluginSlug / "build_src";
+    std::filesystem::create_directories(out.stagingDir, ec);
+    if (ec) {
+        out.errorMessage = "Failed to create staging directory: " + ec.message();
+        return out;
+    }
+
+    nlohmann::json patchedJson = doc.toJson();
+    struct TxEntry { std::string cls; std::string typeId; std::string cpp; };
+    std::vector<TxEntry> txEntries;
+
+    auto visitGraph = [&](auto& self, nlohmann::json& graphObj) -> void {
+        if (!graphObj.is_object() || !graphObj.contains("nodes") || !graphObj["nodes"].is_array())
+            return;
+        for (auto& jn : graphObj["nodes"]) {
+            if (jn.value("typeId", "") == "datit.vm"
+                && jn.contains("state") && jn["state"].is_object()
+                && jn["state"].contains("source") && jn["state"]["source"].is_string())
+            {
+                const uint64_t nid = jn.value("id", uint64_t{0});
+                const std::string src = jn["state"]["source"].get<std::string>();
+                const std::string cls = "DatitTxNode_" + std::to_string(nid);
+                const std::string txId = "datit.tx." + std::to_string(nid);
+                core::datit::TranspileOptions opts{cls, "plugit::generated", txId, false};
+                const auto tx = core::datit::DatitCppTranspiler::transpileSource(src, opts);
+                if (tx.success) {
+                    txEntries.push_back(TxEntry{cls, txId, tx.cppCode});
+                    jn["typeId"] = txId;
+                }
+            }
+            if (jn.contains("subgraph") && jn["subgraph"].is_object())
+                self(self, jn["subgraph"]);
+        }
+    };
+    if (patchedJson.contains("graph"))
+        visitGraph(visitGraph, patchedJson["graph"]);
+
+    const bool hasTranspiled = !txEntries.empty();
+    if (hasTranspiled) {
+        out.transpiledDatitPath = out.stagingDir / "TranspiledDatitNodes.cpp";
+        std::ostringstream txOs;
+        txOs << "#include \"plugit/core/NodeProcessor.h\"\n"
+             << "#include \"plugit/core/datit/DatitSharedData.h\"\n"
+             << "#include \"plugit/core/datit/DatitVmDsp.h\"\n"
+             << "#include \"plugit/core/dsp/SpectralStftRunner.h\"\n"
+             << "#include \"plugit/nodes/NodeRegistry.h\"\n"
+             << "#include <algorithm>\n#include <array>\n#include <atomic>\n#include <cmath>\n#include <cstdint>\n#include <memory>\n#include <tuple>\n\n";
+        for (const auto& e : txEntries)
+            txOs << e.cpp << "\n";
+        txOs << "namespace plugit::generated {\n\n"
+             << "void registerTranspiledDatitNodes(plugit::nodes::NodeRegistry& registry)\n{\n";
+        for (const auto& e : txEntries) {
+            txOs << "    registry.registerType<" << e.cls << ">(\"" << e.cls << "\", \"Datit\");\n";
+        }
+        txOs << "}\n\n} // namespace plugit::generated\n";
+        if (!writeTextFile(out.transpiledDatitPath, txOs.str(), out.errorMessage)) return out;
+    }
+
+    out.manifestHeaderPath = out.stagingDir / "ExportManifest.h";
+    out.nodesRegisterPath  = out.stagingDir / "UsedNodesRegister.cpp";
+    out.patchDataPath      = out.stagingDir / "EmbeddedPatchData.cpp";
+    out.entryCppPath       = out.stagingDir / "ExportedPluginEntry.cpp";
+    out.cmakeListsPath     = out.stagingDir / "CMakeLists.txt";
+
+    if (!writeTextFile(out.manifestHeaderPath, renderManifestHeader(report), out.errorMessage)) return out;
+    if (!writeTextFile(out.nodesRegisterPath,  renderUsedNodesRegister(report, hasTranspiled), out.errorMessage)) return out;
+    if (!writeTextFile(out.patchDataPath,      renderEmbeddedPatchJsonString(patchedJson.dump()), out.errorMessage)) return out;
+    if (!writeTextFile(out.entryCppPath,       renderEntryCpp(), out.errorMessage)) return out;
+    if (!writeTextFile(out.cmakeListsPath,     renderCMakeLists(report, request, hasTranspiled), out.errorMessage)) return out;
+
+    if (request.generateCiWorkflow) {
+        const auto wfDir = out.stagingDir / ".github" / "workflows";
+        std::filesystem::create_directories(wfDir, ec);
+        if (!ec) {
+            out.ciWorkflowPath = wfDir / "build_plugin.yml";
+            if (!writeTextFile(out.ciWorkflowPath, renderCiWorkflow(report), out.errorMessage)) return out;
+        }
+    }
+
+    out.success = true;
+    return out;
+}
+
+} // namespace plugit::exporter

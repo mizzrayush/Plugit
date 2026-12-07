@@ -1,0 +1,110 @@
+#pragma once
+#include <juce_gui_basics/juce_gui_basics.h>
+#include "plugit/export/ExportBuilder.h"
+#include "plugit/export/ExportValidator.h"
+#include "plugit/export/ManifestCodegen.h"
+#include "plugit/editor/StudioPreferences.h"
+#include "plugit/runtime/PlugitAudioProcessor.h"
+#include <atomic>
+#include <filesystem>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace plugit::editor {
+
+// Modal overlay for configuring, validating, generating, and compiling direct plugin exports.
+class ExportDialogComponent final : public juce::Component,
+                                    private juce::Timer {
+public:
+    explicit ExportDialogComponent(runtime::PlugitAudioProcessor& processor,
+                                   const StudioPreferences* prefs = nullptr);
+    ~ExportDialogComponent() override;
+
+    std::function<void()> onClose;
+
+    [[nodiscard]] exporter::ExportRequest buildRequest() const;
+
+    void paint(juce::Graphics& g) override;
+    void resized() override;
+
+private:
+    void timerCallback() override;
+    void paintProgressBanner(juce::Graphics& g, juce::Rectangle<float> area) const;
+    void loadFromDocument();
+    void saveConfigToDocument();
+    void refreshValidation();
+    void runGenerateOnly();
+    void runFullBuildAsync();
+    void browseOutputDir();
+    void openOutputFolder();
+    void setControlsEnabled(bool enabled);
+
+    runtime::PlugitAudioProcessor& processor_;
+    const StudioPreferences* prefs_ = nullptr;
+
+    juce::Label headerLabel_;
+    juce::TextButton closeBtn_{"X"};
+
+    juce::Label pluginNameLbl_{"", "Plugin Name"};
+    juce::Label companyLbl_{"", "Company"};
+    juce::Label bundleIdLbl_{"", "Bundle ID"};
+    juce::Label manufLbl_{"", "Manuf (4-ch)"};
+    juce::Label codeLbl_{"", "Code (4-ch)"};
+    juce::Label versionLbl_{"", "Version"};
+    juce::Label outputDirLbl_{"", "Export Folder"};
+
+    juce::TextEditor pluginNameEdit_;
+    juce::TextEditor companyEdit_;
+    juce::TextEditor bundleIdEdit_;
+    juce::TextEditor manufCodeEdit_;
+    juce::TextEditor pluginCodeEdit_;
+    juce::TextEditor versionEdit_;
+    juce::TextEditor outputDirEdit_;
+    juce::TextButton browseBtn_{"Browse..."};
+
+    juce::ToggleButton synthToggle_{"Is Synth"};
+    juce::ToggleButton midiInToggle_{"MIDI Input"};
+    juce::ToggleButton midiOutToggle_{"MIDI Output"};
+
+    juce::ToggleButton fmtStandalone_{"Standalone"};
+    juce::ToggleButton fmtVst3_{"VST3"};
+    juce::ToggleButton fmtClap_{"CLAP"};
+    juce::ToggleButton fmtAuCi_{"AU (macOS CI)"};
+
+    juce::TextEditor diagnosticsBox_;
+    juce::Label statusLabel_;
+
+    juce::TextButton validateBtn_{"Re-Validate"};
+    juce::TextButton generateBtn_{"Generate Project"};
+    juce::TextButton buildBtn_{"Build Binaries"};
+    juce::TextButton cancelBtn_{"Cancel Build"};
+    juce::TextButton openFolderBtn_{"Open Folder"};
+
+    std::unique_ptr<juce::FileChooser> folderChooser_;
+    std::atomic<bool> building_{false};
+    std::atomic<bool> cancelRequested_{false};
+    std::thread buildThread_;
+
+    std::mutex progressMutex_;
+    exporter::ExportProgressInfo latestProgress_{};
+    std::vector<std::string> pendingLogLines_;
+    std::vector<std::string> rollingLogLines_;
+    float displayedProgress_ = 0.0f;
+    float shimmerPhase_ = 0.0f;
+    double buildStartTimeSec_ = 0.0;
+    double buildElapsedSec_ = 0.0;
+    bool buildFinishedOk_ = false;
+    bool buildFinishedCancelled_ = false;
+    bool buildFinishedFailed_ = false;
+    std::filesystem::path lastArtifactDir_;
+    juce::Rectangle<float> progressBannerBounds_;
+    juce::Rectangle<int> cardBounds_;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ExportDialogComponent)
+};
+
+} // namespace plugit::editor

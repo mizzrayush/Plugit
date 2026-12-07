@@ -1,0 +1,14 @@
+{
+  "accentColor": 4294286859,
+  "backgroundColor": 4280031253,
+  "format": "plugit.pluglook.v1",
+  "hasWoodCheeks": true,
+  "knobStyle": "brushed_cap",
+  "knobsColor": 4293047925,
+  "lookMode": "hardware",
+  "meterStyle": "needle_vu",
+  "shaderPresetId": "solstice_warm_brass",
+  "skin": "Rhythm808Analog",
+  "uppercaseLabels": true,
+  "variantName": "Solstice Warm Hardware"
+}

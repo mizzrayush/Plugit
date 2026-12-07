@@ -1,0 +1,449 @@
+#include "plugit/runtime/ScriptCanvasRenderer.h"
+#include "plugit/runtime/SceneSoftwareRasterizer.h"
+#include "plugit/core/scene/MeshGeometry.h"
+#include <algorithm>
+#include <cmath>
+#include <mutex>
+#include <unordered_map>
+
+namespace plugit::runtime {
+namespace {
+
+using namespace plugit::core::scene;
+
+juce::Image lookupCachedScriptImage(const std::string& path)
+{
+    if (path.empty()) return {};
+    static std::mutex m;
+    static std::unordered_map<std::string, juce::Image> cache;
+    std::lock_guard<std::mutex> lock(m);
+    if (auto it = cache.find(path); it != cache.end())
+        return it->second;
+    const juce::File f(path);
+    juce::Image img = f.existsAsFile() ? juce::ImageFileFormat::loadFrom(f) : juce::Image{};
+    if (cache.size() > 64) cache.clear();
+    cache[path] = img;
+    return img;
+}
+
+void paintView3DElement(
+    juce::Graphics& g,
+    juce::Rectangle<float> rect,
+    const ScriptElement& el,
+    juce::Colour fillCol,
+    juce::Colour,
+    float alpha)
+{
+    g.setColour(juce::Colour(0xff0b1624).withMultipliedAlpha(alpha));
+    g.fillRoundedRectangle(rect, 6.0f);
+
+    static const MeshData kSphere = MeshGenerator::createParametric(Shape3DKind::Sphere, 1.0f, 18);
+    static const MeshData kBox    = MeshGenerator::createParametric(Shape3DKind::Box, 1.0f, 4);
+    static const MeshData kCone   = MeshGenerator::createParametric(Shape3DKind::Cone, 1.0f, 18);
+    static const MeshData kTorus  = MeshGenerator::createParametric(Shape3DKind::Torus, 1.0f, 18);
+
+    Scene3DRenderPacket pkt;
+    pkt.width = std::clamp(static_cast<int>(std::round(rect.getWidth())), 32, 640);
+    pkt.height = std::clamp(static_cast<int>(std::round(rect.getHeight())), 32, 480);
+    pkt.cameraEye = {0.0f, 1.6f, 4.5f};
+    pkt.cameraTarget = {0.0f, 0.0f, 0.0f};
+    pkt.cameraUp = {0.0f, 1.0f, 0.0f};
+    pkt.fovDeg = 48.0f;
+
+    bool hasGeo = false;
+    bool hasCustomLight = false;
+    for (const auto& p : el.scene3dPrims) {
+        if (p.kind == "cam") {
+            pkt.cameraEye = {p.x, p.y, p.z};
+            pkt.fovDeg = std::clamp(p.r, 15.0f, 120.0f);
+        } else if (p.kind == "light") {
+            Light3DDesc l;
+            l.kind = Light3DKind::Point;
+            l.position = {p.x, p.y, p.z};
+            l.direction = (Vec3{0.0f, 0.0f, 0.0f} - l.position).normalized();
+            l.intensity = std::clamp(p.r, 0.1f, 20.0f);
+            l.color = ColorRgba::fromArgb(p.colorArgb);
+            pkt.lights.push_back(l);
+            hasCustomLight = true;
+        } else {
+            hasGeo = true;
+            Scene3DRenderObject obj;
+            if (p.kind == "box") obj.mesh = &kBox;
+            else if (p.kind == "cone") obj.mesh = &kCone;
+            else if (p.kind == "torus") obj.mesh = &kTorus;
+            else obj.mesh = &kSphere;
+            const float rad = std::max(0.05f, p.r);
+            obj.model = Mat4::fromTrs({p.x, p.y, p.z}, {0.0f, 0.0f, 0.0f}, {rad, rad, rad});
+            obj.material.albedo = ColorRgba::fromArgb(p.colorArgb);
+            obj.material.metallic = std::clamp(p.metallic, 0.0f, 1.0f);
+            obj.material.roughness = std::clamp(p.roughness, 0.04f, 1.0f);
+            pkt.objects.push_back(obj);
+        }
+    }
+    if (!hasCustomLight) {
+        Light3DDesc defL;
+        defL.kind = Light3DKind::Directional;
+        defL.direction = Vec3{-0.45f, -0.75f, -0.45f}.normalized();
+        defL.intensity = 2.6f;
+        pkt.lights.push_back(defL);
+    }
+
+    g.saveState();
+    g.reduceClipRegion(rect.reduced(2.0f).toNearestInt());
+    if (hasGeo) {
+        juce::Image rasterImg(juce::Image::ARGB, pkt.width, pkt.height, true);
+        SceneSoftwareRasterizer::renderFrame(pkt, rasterImg);
+        if (alpha < 0.999f)
+            g.setOpacity(alpha);
+        g.drawImage(rasterImg, rect);
+    } else {
+        g.setColour(fillCol.withAlpha(0.55f * alpha));
+        g.setFont(11.0f);
+        g.drawText("3D View (empty scene)", rect, juce::Justification::centred, true);
+    }
+    g.restoreState();
+
+    g.setColour(fillCol.withAlpha(0.55f * alpha));
+    g.drawRoundedRectangle(rect, 6.0f, 1.3f);
+}
+
+juce::Rectangle<float> mapElementBounds(
+    const ScriptElement& el,
+    float scaleX,
+    float scaleY,
+    juce::Point<float> origin) noexcept
+{
+    const float sc = std::max(0.05f, el.scale);
+    if (std::abs(sc - 1.0f) < 1e-4f) {
+        return {
+            origin.x + el.x * scaleX,
+            origin.y + el.y * scaleY,
+            std::max(1.0f, el.w * scaleX),
+            std::max(1.0f, el.h * scaleY)
+        };
+    }
+    const float w = std::max(1.0f, el.w * sc * scaleX);
+    const float h = std::max(1.0f, el.h * sc * scaleY);
+    const float cx = origin.x + (el.x + el.w * 0.5f) * scaleX;
+    const float cy = origin.y + (el.y + el.h * 0.5f) * scaleY;
+    return {cx - w * 0.5f, cy - h * 0.5f, w, h};
+}
+
+void paintTilemapElement(
+    juce::Graphics& g,
+    juce::Rectangle<float> rect,
+    const ScriptElement& el,
+    juce::Colour fillCol,
+    juce::Colour strokeCol)
+{
+    if (!el.tilemap || el.tilemap->cols == 0 || el.tilemap->rows == 0)
+        return;
+
+    const float cw = rect.getWidth() / static_cast<float>(el.tilemap->cols);
+    const float ch = rect.getHeight() / static_cast<float>(el.tilemap->rows);
+
+    for (uint32_t row = 0; row < el.tilemap->rows; ++row) {
+        for (uint32_t col = 0; col < el.tilemap->cols; ++col) {
+            const uint8_t raw = el.tilemap->cellAt(col, row);
+            if (raw == static_cast<uint8_t>(TileShape::Empty))
+                continue;
+            const auto shape = static_cast<TileShape>(raw);
+            const juce::Rectangle<float> cell(
+                rect.getX() + static_cast<float>(col) * cw,
+                rect.getY() + static_cast<float>(row) * ch,
+                cw, ch);
+
+            const uint8_t mask = (static_cast<size_t>(row) * el.tilemap->cols + col < el.tilemap->autoTileMasks.size())
+                ? el.tilemap->autoTileMasks[static_cast<size_t>(row) * el.tilemap->cols + col] : 0u;
+
+            g.setColour(fillCol);
+            switch (shape) {
+            case TileShape::Solid:
+                g.fillRect(cell);
+                // Auto-tile exposed edge highlight (top if no North neighbor, etc.)
+                g.setColour(strokeCol.withAlpha(0.75f));
+                if ((mask & 1u) == 0u) g.fillRect(cell.withHeight(std::max(1.5f, ch * 0.14f)));
+                if ((mask & 4u) == 0u) g.fillRect(cell.withTop(cell.getBottom() - 1.5f));
+                if ((mask & 8u) == 0u) g.fillRect(cell.withWidth(1.5f));
+                if ((mask & 2u) == 0u) g.fillRect(cell.withLeft(cell.getRight() - 1.5f));
+                break;
+            case TileShape::HalfTop:
+                g.fillRect(cell.withHeight(ch * 0.5f));
+                break;
+            case TileShape::HalfBottom:
+                g.fillRect(cell.withTop(cell.getCentreY()));
+                break;
+            case TileShape::HalfLeft:
+                g.fillRect(cell.withWidth(cw * 0.5f));
+                break;
+            case TileShape::HalfRight:
+                g.fillRect(cell.withLeft(cell.getCentreX()));
+                break;
+            case TileShape::SlopeLeft: {
+                juce::Path p;
+                p.addTriangle(cell.getX(), cell.getY(), cell.getX(), cell.getBottom(), cell.getRight(), cell.getBottom());
+                g.fillPath(p);
+                break;
+            }
+            case TileShape::SlopeRight: {
+                juce::Path p;
+                p.addTriangle(cell.getRight(), cell.getY(), cell.getX(), cell.getBottom(), cell.getRight(), cell.getBottom());
+                g.fillPath(p);
+                break;
+            }
+            case TileShape::Platform:
+                g.fillRoundedRectangle(cell.withHeight(std::max(3.0f, ch * 0.28f)), 2.0f);
+                break;
+            case TileShape::Spike: {
+                juce::Path p;
+                p.addTriangle(cell.getCentreX(), cell.getY() + 1.0f, cell.getX() + 1.0f, cell.getBottom(), cell.getRight() - 1.0f, cell.getBottom());
+                g.setColour(juce::Colour(0xffef4444));
+                g.fillPath(p);
+                break;
+            }
+            case TileShape::Checker: {
+                const bool alt = ((row + col) & 1u) != 0u;
+                g.setColour(alt ? fillCol : fillCol.darker(0.35f));
+                g.fillRect(cell);
+                break;
+            }
+            case TileShape::Empty:
+            default:
+                break;
+            }
+        }
+    }
+}
+
+void paintSingleElement(
+    juce::Graphics& g,
+    const ScriptCanvasState& canvas,
+    const ScriptElement& el,
+    float sx,
+    float sy,
+    juce::Point<float> origin,
+    const core::VisualTelemetryFrame* tele)
+{
+    const auto rect = mapElementBounds(el, sx, sy, origin);
+    const float a = std::clamp(el.alpha, 0.0f, 1.0f);
+    if (a <= 1.0e-3f)
+        return;
+
+    // Inherit Group reveal mask if element belongs to a Group parent
+    float groupReveal = 1.0f;
+    std::string groupDir = "left";
+    juce::Rectangle<float> groupBounds;
+    bool hasGroupMask = false;
+    if (el.parentId != 0) {
+        for (const auto& candidate : canvas.elements) {
+            if (candidate.id == el.parentId && candidate.kind == ScriptElemKind::Group) {
+                hasGroupMask = true;
+                groupReveal = std::clamp(candidate.revealFrac, 0.0f, 1.0f);
+                groupDir = candidate.revealFrom;
+                groupBounds = mapElementBounds(candidate, sx, sy, origin);
+                break;
+            }
+        }
+    } else if (el.kind == ScriptElemKind::Group && el.revealFrac < 0.999f) {
+        hasGroupMask = true;
+        groupReveal = std::clamp(el.revealFrac, 0.0f, 1.0f);
+        groupDir = el.revealFrom;
+        groupBounds = rect;
+    }
+
+    g.saveState();
+    if (hasGroupMask) {
+        juce::Rectangle<float> clipR = groupBounds;
+        if (groupDir == "right") clipR.removeFromLeft(groupBounds.getWidth() * (1.0f - groupReveal));
+        else if (groupDir == "top") clipR.setHeight(groupBounds.getHeight() * groupReveal);
+        else if (groupDir == "bottom") clipR.removeFromTop(groupBounds.getHeight() * (1.0f - groupReveal));
+        else clipR.setWidth(groupBounds.getWidth() * groupReveal);
+        g.reduceClipRegion(clipR.toNearestInt());
+    }
+    if (std::abs(el.rotationDeg) > 0.05f) {
+        g.addTransform(juce::AffineTransform::rotation(
+            el.rotationDeg * kDegToRad, rect.getCentreX(), rect.getCentreY()));
+    }
+
+    const juce::Colour fillCol = juce::Colour(el.fillArgb).withMultipliedAlpha(a);
+    const juce::Colour strokeCol = juce::Colour(el.strokeArgb).withMultipliedAlpha(a);
+
+    switch (el.kind) {
+    case ScriptElemKind::Group:
+        break;
+    case ScriptElemKind::Rect:
+        g.setColour(fillCol);
+        g.fillRoundedRectangle(rect, std::max(0.0f, el.cornerRadius));
+        break;
+    case ScriptElemKind::Circle:
+        g.setColour(fillCol);
+        g.fillEllipse(rect);
+        break;
+    case ScriptElemKind::Triangle: {
+        juce::Path p;
+        p.addTriangle(rect.getCentreX(), rect.getY(), rect.getX(), rect.getBottom(), rect.getRight(), rect.getBottom());
+        g.setColour(fillCol);
+        g.fillPath(p);
+        break;
+    }
+    case ScriptElemKind::Star: {
+        const int nPts = std::clamp(el.points, 3, 24);
+        const float rx = rect.getWidth() * 0.5f, ry = rect.getHeight() * 0.5f;
+        const auto c = rect.getCentre();
+        juce::Path p;
+        for (int i = 0; i < nPts * 2; ++i) {
+            const float ang = static_cast<float>(i) * kPiF / static_cast<float>(nPts) - kPiF * 0.5f;
+            const float sc = ((i & 1) == 0) ? 1.0f : 0.44f;
+            const float px = c.x + std::cos(ang) * rx * sc;
+            const float py = c.y + std::sin(ang) * ry * sc;
+            if (i == 0) p.startNewSubPath(px, py);
+            else p.lineTo(px, py);
+        }
+        p.closeSubPath();
+        g.setColour(fillCol);
+        g.fillPath(p);
+        break;
+    }
+    case ScriptElemKind::Ngon: {
+        const int nPts = std::clamp(el.points, 3, 24);
+        const float rx = rect.getWidth() * 0.5f, ry = rect.getHeight() * 0.5f;
+        const auto c = rect.getCentre();
+        juce::Path p;
+        for (int i = 0; i < nPts; ++i) {
+            const float ang = static_cast<float>(i) * (2.0f * kPiF) / static_cast<float>(nPts) - kPiF * 0.5f;
+            const float px = c.x + std::cos(ang) * rx;
+            const float py = c.y + std::sin(ang) * ry;
+            if (i == 0) p.startNewSubPath(px, py);
+            else p.lineTo(px, py);
+        }
+        p.closeSubPath();
+        g.setColour(fillCol);
+        g.fillPath(p);
+        break;
+    }
+    case ScriptElemKind::Polyline: {
+        juce::Path p;
+        if (!el.polyPts.empty()) {
+            for (size_t i = 0; i < el.polyPts.size(); ++i) {
+                const float px = origin.x + el.polyPts[i].x * sx;
+                const float py = origin.y + el.polyPts[i].y * sy;
+                if (i == 0) p.startNewSubPath(px, py);
+                else p.lineTo(px, py);
+            }
+        } else {
+            p.startNewSubPath(rect.getX(), rect.getBottom());
+            p.lineTo(rect.getCentreX(), rect.getY());
+            p.lineTo(rect.getRight(), rect.getBottom());
+        }
+        g.setColour(strokeCol);
+        g.strokePath(p, juce::PathStrokeType(2.2f));
+        break;
+    }
+    case ScriptElemKind::Text:
+        g.setColour(fillCol);
+        g.setFont(juce::FontOptions(std::clamp(rect.getHeight() * 0.6f, 10.0f, 40.0f), juce::Font::bold));
+        g.drawText(el.text.empty() ? el.tag : el.text, rect, juce::Justification::centredLeft, true);
+        break;
+    case ScriptElemKind::Image: {
+        const auto img = lookupCachedScriptImage(el.text);
+        if (img.isValid()) {
+            g.setOpacity(a);
+            g.drawImage(img, rect, juce::RectanglePlacement::centred);
+        } else {
+            g.setColour(juce::Colour(0xff1e293b).withMultipliedAlpha(a));
+            g.fillRoundedRectangle(rect, 4.0f);
+            g.setColour(strokeCol.withAlpha(0.45f * a));
+            g.drawRoundedRectangle(rect, 4.0f, 1.2f);
+            g.drawLine(rect.getX() + 4.0f, rect.getY() + 4.0f, rect.getRight() - 4.0f, rect.getBottom() - 4.0f, 1.0f);
+            if (!el.text.empty() || !el.tag.empty()) {
+                g.setFont(10.0f);
+                g.drawText(el.text.empty() ? el.tag : juce::File(el.text).getFileName(), rect.reduced(4.0f), juce::Justification::centred, true);
+            }
+        }
+        break;
+    }
+    case ScriptElemKind::Meter: {
+        const float lvl = std::clamp(tele ? std::max(el.value, 0.5f * (tele->rmsL + tele->rmsR)) : el.value, 0.0f, 1.0f);
+        g.setColour(juce::Colour(0xff0f172a).withMultipliedAlpha(a));
+        g.fillRoundedRectangle(rect, 3.0f);
+        g.setColour(fillCol);
+        if (rect.getWidth() >= rect.getHeight())
+            g.fillRoundedRectangle(rect.withWidth(rect.getWidth() * lvl), 3.0f);
+        else
+            g.fillRoundedRectangle(rect.withTop(rect.getBottom() - rect.getHeight() * lvl), 3.0f);
+        break;
+    }
+    case ScriptElemKind::Steps: {
+        const int count = std::clamp(el.points, 2, 32);
+        const float sw = rect.getWidth() / static_cast<float>(count);
+        for (int i = 0; i < count; ++i) {
+            const bool active = static_cast<float>(i) / static_cast<float>(count) <= el.value;
+            g.setColour(active ? fillCol : juce::Colour(0xff1e293b).withMultipliedAlpha(a));
+            g.fillRoundedRectangle(rect.getX() + static_cast<float>(i) * sw + 1.0f, rect.getY(),
+                                   std::max(2.0f, sw - 2.0f), rect.getHeight(), 2.0f);
+        }
+        break;
+    }
+    case ScriptElemKind::Select:
+        g.setColour(juce::Colour(0xff111c28).withMultipliedAlpha(a));
+        g.fillRoundedRectangle(rect, 4.0f);
+        g.setColour(fillCol);
+        g.drawRoundedRectangle(rect, 4.0f, 1.3f);
+        g.drawText(el.text.empty() ? el.tag : el.text, rect.reduced(6.0f, 0.0f), juce::Justification::centredLeft, true);
+        break;
+    case ScriptElemKind::Tilemap:
+        paintTilemapElement(g, rect, el, fillCol, strokeCol);
+        break;
+    case ScriptElemKind::View3D:
+        paintView3DElement(g, rect, el, fillCol, strokeCol, a);
+        break;
+    }
+    g.restoreState();
+}
+
+} // namespace
+
+void ScriptCanvasRenderer::paintCanvas(
+    juce::Graphics& g,
+    juce::Rectangle<float> bounds,
+    const ScriptCanvasState& canvas,
+    const core::VisualTelemetryFrame* tele,
+    bool fillBackground)
+{
+    if (fillBackground) {
+        g.setColour(juce::Colour(canvas.bgArgb));
+        g.fillRect(bounds);
+    }
+    if (canvas.elements.empty())
+        return;
+
+    const float sx = bounds.getWidth() / std::max(16.0f, canvas.width);
+    const float sy = bounds.getHeight() / std::max(16.0f, canvas.height);
+    const auto origin = bounds.getTopLeft();
+
+    for (const auto& el : canvas.elements)
+        paintSingleElement(g, canvas, el, sx, sy, origin, tele);
+}
+
+uint64_t ScriptCanvasRenderer::hitTestElement(
+    const ScriptCanvasState& canvas,
+    juce::Point<float> localPt,
+    juce::Rectangle<float> bounds) noexcept
+{
+    if (!bounds.contains(localPt) || canvas.elements.empty())
+        return 0;
+
+    const float sx = bounds.getWidth() / std::max(16.0f, canvas.width);
+    const float sy = bounds.getHeight() / std::max(16.0f, canvas.height);
+    const auto origin = bounds.getTopLeft();
+
+    for (auto it = canvas.elements.rbegin(); it != canvas.elements.rend(); ++it) {
+        if (it->kind == ScriptElemKind::Group)
+            continue;
+        if (mapElementBounds(*it, sx, sy, origin).contains(localPt))
+            return it->id;
+    }
+    return 0;
+}
+
+} // namespace plugit::runtime

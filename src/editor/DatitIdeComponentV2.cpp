@@ -1,0 +1,368 @@
+#include "plugit/editor/DatitIdeComponent.h"
+#include "plugit/editor/PlugitLookAndFeel.h"
+#include "plugit/editor/StudioPreferences.h"
+#include "plugit/nodes/DatitVmNode.h"
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <sstream>
+
+namespace plugit::editor {
+
+DatitIdeComponent::ProfilerStripComponent::ProfilerStripComponent(DatitIdeComponent& owner)
+    : owner_(owner)
+{
+}
+
+void DatitIdeComponent::ProfilerStripComponent::paint(juce::Graphics& g)
+{
+    g.fillAll(juce::Colour(0xff0b1017));
+    g.setColour(juce::Colour(0xff1e293b));
+    g.drawLine(0.5f, 0.0f, 0.5f, static_cast<float>(getHeight()));
+
+    const int lineH = std::max(12, owner_.codeEditor_.getLineHeight());
+    const int firstLine = std::max(0, owner_.codeEditor_.getFirstLineOnScreen());
+    const int visibleLines = std::max(1, getHeight() / lineH + 1);
+    const double peakNs = std::max(10.0, owner_.maxLineNs_);
+
+    for (const auto& [line1, ns] : owner_.lineProfile_) {
+        const int idx0 = static_cast<int>(line1) - 1;
+        if (idx0 < firstLine || idx0 >= firstLine + visibleLines)
+            continue;
+        const float y = static_cast<float>((idx0 - firstLine) * lineH);
+        const float frac = static_cast<float>(std::clamp(ns / peakNs, 0.05, 1.0));
+        const juce::Colour barCol = (frac > 0.7f) ? juce::Colour(0xccf87171)
+                                  : (frac > 0.35f) ? juce::Colour(0xccfbbf24)
+                                                   : juce::Colour(0xb022d3ee);
+        g.setColour(barCol.withAlpha(0.28f));
+        g.fillRect(1.0f, y + 1.0f, static_cast<float>(getWidth() - 2) * frac, static_cast<float>(lineH - 2));
+        g.setColour(barCol);
+        g.fillRect(1.0f, y + 1.0f, 3.0f, static_cast<float>(lineH - 2));
+        g.setFont(9.5f);
+        g.drawText(juce::String(static_cast<int>(std::round(ns))) + "ns",
+                   6, static_cast<int>(y), getWidth() - 8, lineH, juce::Justification::centredRight);
+    }
+}
+
+void DatitIdeComponent::ProfilerStripComponent::mouseDown(const juce::MouseEvent& e)
+{
+    const int lineH = std::max(12, owner_.codeEditor_.getLineHeight());
+    const int firstLine = std::max(0, owner_.codeEditor_.getFirstLineOnScreen());
+    const int clickedLine1 = firstLine + static_cast<int>(e.position.y) / lineH + 1;
+    owner_.jumpToSourceLine(clickedLine1);
+}
+
+void DatitIdeComponent::visibilityChanged()
+{
+    setActiveNodeProfiling(isShowing());
+}
+
+void DatitIdeComponent::setActiveNodeProfiling(bool enabled)
+{
+    std::lock_guard<std::mutex> lock(processor_.modelMutex());
+    if (profiledNodeId_ != 0 && (profiledNodeId_ != selectedNodeId_ || !enabled)) {
+        if (auto* prev = processor_.patchDocument().findNodeRecursive(profiledNodeId_)) {
+            if (auto* vmNode = dynamic_cast<nodes::DatitVmNode*>(prev->processor.get()))
+                vmNode->setProfilingEnabled(false);
+        }
+        profiledNodeId_ = 0;
+    }
+    if (enabled && selectedNodeId_ != 0) {
+        if (auto* nm = processor_.patchDocument().findNodeRecursive(selectedNodeId_)) {
+            if (auto* vmNode = dynamic_cast<nodes::DatitVmNode*>(nm->processor.get())) {
+                vmNode->setProfilingEnabled(true);
+                profiledNodeId_ = selectedNodeId_;
+            }
+        }
+    }
+    if (!enabled) {
+        lineProfile_.clear();
+        profilerStrip_.repaint();
+    }
+}
+
+void DatitIdeComponent::pollLineProfiler()
+{
+    if (selectedNodeId_ == 0 || viewMode_ == IdeViewMode::PatchOnly)
+        return;
+
+    std::vector<std::pair<uint32_t, double>> latest;
+    {
+        std::lock_guard<std::mutex> lock(processor_.modelMutex());
+        if (const auto* nm = processor_.patchDocument().findNodeRecursive(selectedNodeId_)) {
+            if (const auto* vmNode = dynamic_cast<const nodes::DatitVmNode*>(nm->processor.get()))
+                vmNode->readLineProfile(latest);
+        }
+    }
+
+    double peak = 10.0;
+    for (const auto& [ln, ns] : latest) {
+        (void)ln;
+        peak = std::max(peak, ns);
+    }
+    maxLineNs_ = peak;
+    if (latest != lineProfile_) {
+        lineProfile_ = std::move(latest);
+        profilerStrip_.repaint();
+    }
+}
+
+void DatitIdeComponent::jumpToSourceLine(int line1Based)
+{
+    const int targetLine = std::max(0, line1Based - 1);
+    codeEditor_.moveCaretTo(juce::CodeDocument::Position(codeDoc_, targetLine, 0), false);
+    codeEditor_.scrollToLine(std::max(0, targetLine - 3));
+    codeEditor_.grabKeyboardFocus();
+    visualGraph_.highlightLineFromEditor(line1Based);
+    autocompleteLabel_.setText("Jumped to line " + juce::String(line1Based), juce::dontSendNotification);
+}
+
+void DatitIdeComponent::mouseUp(const juce::MouseEvent& e)
+{
+    if (e.eventComponent == &telemetryLabel_) {
+        if (selectedNodeId_ == 0) return;
+        uint32_t trapLine = 0;
+        {
+            std::lock_guard<std::mutex> lock(processor_.modelMutex());
+            if (const auto* nm = processor_.patchDocument().findNodeRecursive(selectedNodeId_)) {
+                if (const auto* vmNode = dynamic_cast<const nodes::DatitVmNode*>(nm->processor.get()))
+                    trapLine = vmNode->lastOffendingLoopLine();
+            }
+        }
+        if (trapLine > 0) jumpToSourceLine(static_cast<int>(trapLine));
+        return;
+    }
+
+    if (e.eventComponent == &outputBox_ && activeOutputTab_ == OutputTab::Diagnostics) {
+        const juce::String full = outputBox_.getText();
+        const int caret = std::clamp(outputBox_.getCaretPosition(), 0, full.length());
+        int lineStart = full.substring(0, caret).lastIndexOfChar('\n');
+        lineStart = (lineStart < 0) ? 0 : lineStart + 1;
+        int lineEnd = full.indexOfChar(caret, '\n');
+        if (lineEnd < 0) lineEnd = full.length();
+        const juce::String lineStr = full.substring(lineStart, lineEnd);
+
+        // Parse patterns like `line 42`, `:42:`, or `Line 42`
+        const std::string s = lineStr.toStdString();
+        for (size_t i = 0; i < s.size(); ++i) {
+            if (std::isdigit(static_cast<unsigned char>(s[i]))) {
+                const bool precededByLine = (i >= 5 && (s.substr(i - 5, 5) == "line " || s.substr(i - 5, 5) == "Line "))
+                                         || (i >= 1 && s[i - 1] == ':');
+                if (precededByLine) {
+                    int parsed = 0;
+                    size_t j = i;
+                    while (j < s.size() && std::isdigit(static_cast<unsigned char>(s[j]))) {
+                        parsed = parsed * 10 + (s[j] - '0');
+                        ++j;
+                    }
+                    if (parsed > 0) {
+                        jumpToSourceLine(parsed);
+                        return;
+                    }
+                }
+            }
+        }
+    }
+}
+
+void DatitIdeComponent::toggleEditOutside()
+{
+    if (watchingExternalFile_) {
+        watchingExternalFile_ = false;
+        editOutsideBtn_.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff1f2937));
+        editOutsideBtn_.setButtonText("Edit Outside");
+        updateAutocompleteHint();
+        return;
+    }
+
+    const auto tmpDir = juce::File::getSpecialLocation(juce::File::tempDirectory);
+    const std::string fname = "plugit_datit_node_" + std::to_string(selectedNodeId_) + ".datit";
+    watchedFile_ = tmpDir.getChildFile(fname);
+    watchedFile_.replaceWithText(codeDoc_.getAllContent());
+    watchedLastMod_ = watchedFile_.getLastModificationTime();
+    watchedLastSize_ = watchedFile_.getSize();
+    externalReloadCountdown_ = 0;
+    watchingExternalFile_ = true;
+
+    editOutsideBtn_.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff103d52));
+    editOutsideBtn_.setButtonText("Watching...");
+    autocompleteLabel_.setText("Watching external save: " + watchedFile_.getFullPathName(), juce::dontSendNotification);
+
+    StudioPreferences prefs;
+    prefs.load();
+    bool launched = false;
+    if (!prefs.codeEditorPath.empty()) {
+        const juce::File editorBin(prefs.codeEditorPath);
+        if (editorBin.existsAsFile()) {
+            juce::ChildProcess proc;
+            launched = proc.start(juce::StringArray{editorBin.getFullPathName(), watchedFile_.getFullPathName()});
+        }
+    }
+    if (!launched)
+        watchedFile_.startAsProcess();
+}
+
+void DatitIdeComponent::pollExternalFileWatcher()
+{
+    if (!watchedFile_.existsAsFile())
+        return;
+    const auto mtime = watchedFile_.getLastModificationTime();
+    const int64_t sz = watchedFile_.getSize();
+    if (mtime != watchedLastMod_ || sz != watchedLastSize_) {
+        watchedLastMod_ = mtime;
+        watchedLastSize_ = sz;
+        externalReloadCountdown_ = 3; // ~250-300ms debounce before reading
+    } else if (externalReloadCountdown_ > 0 && --externalReloadCountdown_ == 0) {
+        const juce::String diskText = watchedFile_.loadFileAsString();
+        if (diskText.isNotEmpty() && diskText != codeDoc_.getAllContent()) {
+            suppressAutoCompile_ = true;
+            codeDoc_.replaceAllContent(diskText);
+            suppressAutoCompile_ = false;
+            compileAndApply(true, false);
+            autocompleteLabel_.setText("Reloaded external edit: " + watchedFile_.getFileName(), juce::dontSendNotification);
+        }
+    }
+}
+
+void DatitIdeComponent::updateTelemetryDisplay()
+{
+    if (selectedNodeId_ == 0) {
+        telemetryLabel_.setText(lastCompileOk_ ? "Compiler: OK (unattached)" : "Compiler: ERROR", juce::dontSendNotification);
+        return;
+    }
+
+    core::datit::VmTelemetrySnapshot tel{};
+    {
+        std::lock_guard<std::mutex> lock(processor_.modelMutex());
+        if (const auto* nm = processor_.patchDocument().findNodeRecursive(selectedNodeId_)) {
+            if (const auto* vmNode = dynamic_cast<const nodes::DatitVmNode*>(nm->processor.get()))
+                tel = vmNode->readTelemetrySnapshot();
+        }
+    }
+
+    const double insPerSmp = (tel.totalSamplesProcessed > 0)
+        ? (static_cast<double>(tel.totalInstructionsExecuted) / static_cast<double>(tel.totalSamplesProcessed))
+        : 0.0;
+    std::ostringstream os;
+    os << (lastCompileOk_ ? "VM LIVE" : "ERR")
+       << " | " << static_cast<int>(std::round(insPerSmp)) << " ops/smp"
+       << " | PDC " << tel.reportedLatencySamples << "spl";
+    if (tel.offendingLoopLine > 0)
+        os << " | LOOP CAP L" << tel.offendingLoopLine << " (Click)";
+    else if (tel.trapFlags != 0)
+        os << " | TRAP";
+    telemetryLabel_.setText(os.str(), juce::dontSendNotification);
+}
+
+void DatitIdeComponent::setOutputTab(OutputTab tab)
+{
+    activeOutputTab_ = tab;
+    auto styleTab = [](juce::TextButton& b, bool active) {
+        b.setColour(juce::TextButton::buttonColourId, active ? juce::Colour(0xff1f6feb) : juce::Colour(0xff21262d));
+    };
+    styleTab(tabDiagBtn_, tab == OutputTab::Diagnostics);
+    styleTab(tabAsmBtn_, tab == OutputTab::Bytecode);
+    styleTab(tabCppBtn_, tab == OutputTab::CppTranspile);
+
+    if (tab == OutputTab::Diagnostics)  outputBox_.setText(cachedDiagnostics_, juce::dontSendNotification);
+    else if (tab == OutputTab::Bytecode) outputBox_.setText(cachedAsm_, juce::dontSendNotification);
+    else                                 outputBox_.setText(cachedCpp_, juce::dontSendNotification);
+}
+
+void DatitIdeComponent::setIdeViewMode(IdeViewMode mode)
+{
+    viewMode_ = mode;
+    auto styleTab = [](juce::TextButton& b, bool active) {
+        b.setColour(juce::TextButton::buttonColourId, active ? juce::Colour(0xff103d52) : juce::Colour(0xff16212d));
+        b.setColour(juce::TextButton::textColourOffId, active ? juce::Colour(0xff22d3ee) : juce::Colours::white);
+    };
+    styleTab(modeCodeBtn_, mode == IdeViewMode::CodeOnly);
+    styleTab(modePatchBtn_, mode == IdeViewMode::PatchOnly);
+    styleTab(modeSplitBtn_, mode == IdeViewMode::Split);
+
+    codeEditor_.setVisible(mode != IdeViewMode::PatchOnly);
+    profilerStrip_.setVisible(mode != IdeViewMode::PatchOnly);
+    visualGraph_.setVisible(mode != IdeViewMode::CodeOnly);
+    resized();
+}
+
+void DatitIdeComponent::toggleReferenceDrawer()
+{
+    showReference_ = !showReference_;
+    refBtn_.setColour(juce::TextButton::buttonColourId,
+                      juce::Colour(showReference_ ? 0xff103d52u : 0xff1f2937u));
+    referenceDrawer_.setVisible(showReference_);
+    resized();
+}
+
+void DatitIdeComponent::triggerFeedWavDialog()
+{
+    if (selectedNodeId_ == 0) {
+        autocompleteLabel_.setText("Select or create a datit.vm node before feeding a .wav file", juce::dontSendNotification);
+        return;
+    }
+
+    size_t nFeeds = 0;
+    std::vector<std::string> feedNames;
+    {
+        std::lock_guard<std::mutex> lock(processor_.modelMutex());
+        if (const auto* nm = processor_.patchDocument().findNodeRecursive(selectedNodeId_)) {
+            if (const auto* vmNode = dynamic_cast<const nodes::DatitVmNode*>(nm->processor.get())) {
+                nFeeds = vmNode->feedCount();
+                for (size_t i = 0; i < nFeeds; ++i)
+                    feedNames.push_back(vmNode->feedName(i));
+            }
+        }
+    }
+
+    if (nFeeds == 0) {
+        autocompleteLabel_.setText("Current Datit program has no `feed <name> { ... }` block", juce::dontSendNotification);
+        return;
+    }
+
+    auto launchPicker = [this](uint32_t feedIdx, const std::string& fname) {
+        feedChooser_ = std::make_unique<juce::FileChooser>(
+            "Select .wav for Feed \"" + juce::String(fname.empty() ? "source" : fname) + "\"",
+            juce::File::getSpecialLocation(juce::File::userDocumentsDirectory),
+            "*.wav");
+        juce::Component::SafePointer<DatitIdeComponent> safeThis(this);
+        const uint64_t nid = selectedNodeId_;
+        feedChooser_->launchAsync(
+            juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+            [safeThis, nid, feedIdx](const juce::FileChooser& fc) {
+                if (safeThis == nullptr) return;
+                const auto f = fc.getResult();
+                if (!f.existsAsFile()) return;
+                bool ok = false;
+                {
+                    std::lock_guard<std::mutex> lock(safeThis->processor_.modelMutex());
+                    if (auto* nm = safeThis->processor_.patchDocument().findNodeRecursive(nid); nm && nm->processor) {
+                        if (auto* vm = dynamic_cast<nodes::DatitVmNode*>(nm->processor.get())) {
+                            ok = vm->triggerFeedFile(feedIdx, f.getFullPathName().toStdString());
+                            if (ok) nm->state["lastFeedPath"] = f.getFullPathName().toStdString();
+                        }
+                    }
+                }
+                safeThis->autocompleteLabel_.setText(
+                    ok ? ("Fed .wav into feed #" + juce::String(feedIdx) + ": " + f.getFileName())
+                       : "Failed to decode or execute feed .wav",
+                    juce::dontSendNotification);
+            });
+    };
+
+    if (nFeeds == 1) {
+        launchPicker(0u, feedNames[0]);
+        return;
+    }
+
+    juce::PopupMenu menu;
+    for (size_t i = 0; i < nFeeds; ++i)
+        menu.addItem(static_cast<int>(i) + 1, "Feed \"" + juce::String(feedNames[i]) + "\"");
+    menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&feedWavBtn_),
+                       [launchPicker, feedNames](int chosen) {
+                           if (chosen > 0 && static_cast<size_t>(chosen - 1) < feedNames.size())
+                               launchPicker(static_cast<uint32_t>(chosen - 1), feedNames[static_cast<size_t>(chosen - 1)]);
+                       });
+}
+
+} // namespace plugit::editor

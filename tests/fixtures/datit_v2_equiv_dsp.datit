@@ -1,0 +1,39 @@
+@name "DatitEquivDspFixture";
+@category "Test";
+
+param cutoff(min=200.0, max=4000.0, default=1400.0, step=100.0, unit="Hz");
+param drive(min=0.5, max=4.0, default=1.5, skew=1.0);
+param dlySpl(min=4.0, max=256.0, default=32.0, step=4.0);
+
+shared data lut(64);
+delay dly(512);
+latency 64;
+
+struct StereoPair {
+    l: float;
+    r: float;
+}
+
+fn shapePair(x: float, y: float, amt: float) -> (float, float) {
+    var sL = fold(tanh(x * amt), -0.9, 0.9);
+    var sR = wrap(tanh(y * amt), -0.95, 0.95);
+    return sL, sR;
+}
+
+feed source {
+    var idx = SAMPLE_INDEX % 64;
+    lut.write(idx, in1 * 0.5);
+}
+
+sample {
+    var ph = phasor(110.0);
+    var osc = cycle(220.0) * 0.2 + lut.lookup(ph);
+    dly.write(in1 + osc);
+    var delSig = dly.cubic(dlySpl);
+    var fL = svf(delSig, cutoff, 1.4, 0);
+    var fR = onepole(in2 + osc, cutoff);
+    var outA, outB = shapePair(fL, fR, drive);
+    var sp = StereoPair{ l: outA * 0.65, r: outB * 0.65 };
+    out1 = sp.l;
+    out2 = sp.r;
+}

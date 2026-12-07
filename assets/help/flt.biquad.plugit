@@ -1,0 +1,164 @@
+{
+  "exportConfig": {
+    "bundleId": "com.plugit.patch",
+    "companyName": "Plugit",
+    "isMidiEffect": false,
+    "isSynth": true,
+    "manufacturerCode": "Plgt",
+    "needsMidiInput": true,
+    "needsMidiOutput": false,
+    "pluginCode": "PlgP",
+    "pluginName": "PlugitPatch",
+    "version": "1.0.0"
+  },
+  "graph": {
+    "cableTies": [],
+    "cables": [
+      {
+        "dstNodeId": 2,
+        "dstPort": 0,
+        "id": 4,
+        "joints": [],
+        "signalType": "Audio",
+        "srcNodeId": 3,
+        "srcPort": 0
+      },
+      {
+        "dstNodeId": 1,
+        "dstPort": 0,
+        "id": 5,
+        "joints": [],
+        "signalType": "Audio",
+        "srcNodeId": 2,
+        "srcPort": 0
+      },
+      {
+        "dstNodeId": 1,
+        "dstPort": 1,
+        "id": 6,
+        "joints": [],
+        "signalType": "Audio",
+        "srcNodeId": 2,
+        "srcPort": 0
+      }
+    ],
+    "groupFrames": [
+      {
+        "accentColor": 4280472558,
+        "bounds": {
+          "h": 340.0,
+          "w": 820.0,
+          "x": 40.0,
+          "y": 60.0
+        },
+        "comment": "",
+        "id": 7,
+        "title": "Help: Biquad EQ (flt.biquad)"
+      }
+    ],
+    "masterAudioOutNodeId": 1,
+    "nodes": [
+      {
+        "bypassed": false,
+        "customAccentColor": 0,
+        "customHeight": 0.0,
+        "explicitVisiblePins": [],
+        "hiddenUnconnected": false,
+        "id": 1,
+        "label": "Audio Out",
+        "lockedParams": [],
+        "params": {
+          "gain": 0.8500000238418579
+        },
+        "pos": {
+          "x": 760.0,
+          "y": 180.0
+        },
+        "state": {},
+        "typeId": "core.audio_out",
+        "viewMode": 0
+      },
+      {
+        "bypassed": false,
+        "customAccentColor": 0,
+        "customHeight": 0.0,
+        "explicitVisiblePins": [],
+        "hiddenUnconnected": false,
+        "id": 2,
+        "label": "Biquad EQ",
+        "lockedParams": [],
+        "params": {
+          "freqHz": 1000.0,
+          "gainDb": 0.0,
+          "mode": 0.0,
+          "q": 0.7070000171661377
+        },
+        "pos": {
+          "x": 420.0,
+          "y": 180.0
+        },
+        "state": {},
+        "typeId": "flt.biquad",
+        "viewMode": 0
+      },
+      {
+        "bypassed": false,
+        "customAccentColor": 0,
+        "customHeight": 0.0,
+        "explicitVisiblePins": [],
+        "hiddenUnconnected": false,
+        "id": 3,
+        "label": "Basic Oscillator",
+        "lockedParams": [],
+        "params": {
+          "fmAmount": 0.0,
+          "freqHz": 261.6255798339844,
+          "level": 0.800000011920929,
+          "pulseWidth": 0.5,
+          "waveform": 2.0
+        },
+        "pos": {
+          "x": 120.0,
+          "y": 220.0
+        },
+        "state": {},
+        "typeId": "osc.basic",
+        "viewMode": 0
+      }
+    ]
+  },
+  "meta": {
+    "author": "User",
+    "category": "Init",
+    "name": "Help: Biquad EQ",
+    "patchId": "",
+    "pluginRole": "instrument"
+  },
+  "scene": {
+    "accentColor": 4281908728,
+    "activeStateIndex": 0,
+    "backgroundColor": 4279375132,
+    "backgroundImageMode": 0,
+    "backgroundImagePath": "",
+    "cableAlpha": 0.7200000286102295,
+    "customFragmentShader": "",
+    "gpuShaderEnabled": true,
+    "gridInFront": false,
+    "gridSize": 16,
+    "height": 520.0,
+    "layerGroups": [],
+    "legacyBindings": [],
+    "panelLocked": false,
+    "panelTitle": "Plugit Instrument",
+    "panelWires": [],
+    "shaderPresetId": "obsidian_grid",
+    "skin": "ObsidianCyan",
+    "snapToGrid": true,
+    "states": [],
+    "tooltipBgColor": 3892973591,
+    "tooltipTextColor": 4294967295,
+    "widgets": [],
+    "width": 920.0
+  },
+  "schemaVersion": 1
+}

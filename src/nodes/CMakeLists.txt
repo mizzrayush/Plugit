@@ -1,0 +1,82 @@
+add_library(plugit_nodes STATIC
+    NodeRegistry.cpp
+    IoNodes.cpp
+    OscillatorNodes.cpp
+    OscillatorNodes2.cpp
+    FilterNodes.cpp
+    FilterNodes2.cpp
+    ModulationNodes.cpp
+    ModulationNodes2.cpp
+    UtilityMathNodes.cpp
+    UtilityMathNodes2.cpp
+    EffectNodes.cpp
+    EffectNodes2.cpp
+    MidiDataNodes.cpp
+    MidiDataNodes2.cpp
+    PolyNodes.cpp
+    SubgraphIoNodes.cpp
+    DatitVmNode.cpp
+    DatitV2Programs.cpp
+    DatitV2ProgramsPart2.cpp
+    DatitV2ProgramsPart3.cpp
+    AdvancedDspNodes.cpp
+    AdvancedDspNodes2.cpp
+    PrimitiveOpNodes.cpp
+    DatitLibraryBank1.cpp
+    DatitLibraryBank2.cpp
+    DatitLibraryBank3.cpp
+    DatitLibraryBank4.cpp
+    DatitLibraryNodes.cpp
+    UiWidgetNodes.cpp
+    UiWidgetNodes2.cpp
+    SceneNodes2D.cpp
+    SceneNodesControls.cpp
+    SceneNodes3D.cpp
+    SceneNodesSurface.cpp
+    SceneNodesPhysicsSpatial.cpp
+    SceneNodesGameWorlds.cpp
+    Vst3AudioBridge.cpp
+    Vst3HostNode.cpp
+    HostNodes.cpp
+    ModuleContainerNodes.cpp
+    BusNodes.cpp
+    AnalysisNodes6B.cpp
+    DistortionDynamicsNodes6B_Part1.cpp
+    DistortionDynamicsNodes6B_Part2.cpp
+    ConvolverAndReverbNodes6B.cpp
+    ConvolverAndReverbNodes6B_Part2.cpp
+    SpectralAndTapeFxNodes6B.cpp
+    SpecialtyFilterNodes6B.cpp
+    SpecialtyFilterNodes6B_Part2.cpp
+    InstrumentMacroNodes6B.cpp
+    InstrumentMacroNodes6B_Part2.cpp
+    SamplerClipPartialsNodes6B.cpp
+    SamplerClipPartialsNodes6B_Part2.cpp
+    ModAndMicrotonalNodes6B_Part1.cpp
+    ModAndMicrotonalNodes6B_Part2.cpp
+    MidiUtilityNodes6B_Part1.cpp
+    MidiUtilityNodes6B_Part2.cpp
+    MidiGenerativeNodes6B.cpp
+    MidiGenerativeNodes6B_Part2.cpp
+    CompositionalNodes6B.cpp
+    CompositionalNodes6B_Part2.cpp
+    ClockSequencerNodes6B.cpp
+    ClockSequencerNodes6B_Part2.cpp
+    RoutingMatrixNodes6B.cpp
+    RoutingMatrixNodes6B_Part2.cpp
+    TextLogicNodes6B_Part1.cpp
+    TextLogicNodes6B_Part2.cpp
+    SystemUtilNodes6B.cpp
+    FlagshipParityNodes6B.cpp
+    FlagshipParityNodes6B_Part2.cpp
+)
+
+target_include_directories(plugit_nodes
+    PUBLIC
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+)
+
+target_link_libraries(plugit_nodes
+    PUBLIC
+        plugit_core
+)

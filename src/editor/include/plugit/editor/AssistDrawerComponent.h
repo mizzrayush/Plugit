@@ -1,0 +1,102 @@
+#pragma once
+#include <juce_gui_basics/juce_gui_basics.h>
+#include "plugit/editor/AssistByokClient.h"
+#include "plugit/editor/PlugitLookAndFeel.h"
+#include "plugit/editor/ReferenceImageDecoder.h"
+#include "plugit/editor/StudioPreferences.h"
+#include "plugit/model/AssistEngine.h"
+#include "plugit/runtime/PlugitAudioProcessor.h"
+#include <atomic>
+#include <functional>
+#include <memory>
+#include <vector>
+
+namespace plugit::editor {
+
+class AssistDrawerComponent final : public juce::Component {
+public:
+    AssistDrawerComponent(runtime::PlugitAudioProcessor& processor, StudioPreferences& prefs);
+    ~AssistDrawerComponent() override;
+
+    void setPromptText(const juce::String& text);
+    void setEffortTier(model::AssistEffortTier tier);
+    void setStyleEnabled(bool enabled);
+    void reloadActiveStyleProfile();
+    void syncHistoryFromDocument();
+    void submitPrompt(bool dryRunDiffOnly = false);
+    void validateCurrentPatch();
+    void copyLastDiagnostics();
+
+    [[nodiscard]] const std::vector<model::AssistTurnRecord>& history() const noexcept { return history_; }
+    [[nodiscard]] const model::StyleProfile& activeStyle() const noexcept { return loadedStyle_; }
+    [[nodiscard]] bool showsFolderNotFoundWarning() const noexcept;
+    [[nodiscard]] juce::String styleStatusText() const { return styleStatusLbl_.getText(); }
+
+    void paint(juce::Graphics& g) override;
+    void resized() override;
+    void mouseDown(const juce::MouseEvent& e) override;
+
+    [[nodiscard]] size_t renderedSwatchCount() const noexcept { return swatchChips_.size(); }
+    bool clickSwatchAtIndex(size_t index, bool applyRestyleNow);
+    [[nodiscard]] juce::String lastSwatchActionText() const { return lastSwatchNote_; }
+
+    std::function<void()> onPatchMutated;
+    std::function<void()> onUndoRequested;
+    std::function<void(const std::string&, const model::AssistExecutionOptions&)> onOpenDiffDialog;
+    std::function<void(const std::filesystem::path&)> onOpenStyleEditor;
+
+private:
+    class HistoryListPanel;
+
+    void showStyleFolderMenu();
+    void openNewStyleFolderDialog(std::string_view exampleId);
+    void openChooseStyleFolderDialog();
+    void updateStyleStatusUi();
+    void rebuildSwatchChips();
+
+    struct SwatchChip {
+        juce::Rectangle<float> bounds;
+        uint32_t argb = 0;
+    };
+    std::vector<SwatchChip> swatchChips_;
+    juce::String lastSwatchNote_;
+
+    runtime::PlugitAudioProcessor& processor_;
+    StudioPreferences& prefs_;
+
+    model::AssistEffortTier effort_ = model::AssistEffortTier::Standard;
+    model::StyleProfile loadedStyle_{};
+    std::vector<model::AssistTurnRecord> history_;
+    std::shared_ptr<std::atomic<bool>> cancelAsync_{std::make_shared<std::atomic<bool>>(false)};
+    bool requestInFlight_ = false;
+
+    // Header
+    juce::Label titleLbl_{"", "AI Assist"};
+    juce::TextButton validateBtn_{"Check"};
+    juce::TextButton copyDiagBtn_{"Copy"};
+    juce::TextButton clearHistBtn_{"Clear"};
+
+    // Quick Style Bar + Reference Swatches Strip (6.74-6.77)
+    juce::TextButton styleTogglePill_{"Style: ON"};
+    juce::TextButton styleMenuBtn_{"Style..."};
+    juce::Label styleStatusLbl_;
+    juce::Label rulesMeterLbl_;
+
+    // Conversation History & Diff Preview Viewport
+    juce::Viewport histViewport_;
+    std::unique_ptr<juce::Component> histPanel_;
+
+    // Bottom Sticky Composer
+    juce::TextButton effQuickBtn_{"Quick"};
+    juce::TextButton effStdBtn_{"Standard"};
+    juce::TextButton effCraftBtn_{"Crafted"};
+    juce::TextButton restyleOpenBtn_{"Restyle Panel"};
+    juce::TextButton promptsBtn_{"Prompts..."};
+    juce::TextButton diffBtn_{"Diff"};
+    juce::TextEditor promptEdit_;
+    juce::TextButton sendBtn_{"Send"};
+
+    std::unique_ptr<juce::FileChooser> fileChooser_;
+};
+
+} // namespace plugit::editor

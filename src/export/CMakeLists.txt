@@ -1,0 +1,16 @@
+add_library(plugit_export STATIC
+    ExportPlanner.cpp
+    ExportValidator.cpp
+    ManifestCodegen.cpp
+    ExportBuilder.cpp
+)
+
+target_include_directories(plugit_export
+    PUBLIC
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+)
+
+target_link_libraries(plugit_export
+    PUBLIC
+        plugit_model
+)

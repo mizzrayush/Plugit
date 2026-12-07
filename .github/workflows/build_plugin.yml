@@ -1,0 +1,47 @@
+name: Plugit Direct Export & Universal Plugin Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      showcase_id:
+        description: "Showcase ID to export (e.g. rhythm_808, nacre_reverb, midi_humanize_chord_fx)"
+        required: true
+        default: "solstice_warm"
+      formats:
+        description: "Comma-separated formats"
+        required: true
+        default: "VST3,CLAP,AU,Standalone"
+
+jobs:
+  export_plugin:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build plugit-cli
+        run: >
+          cmake -B build_cli -G Ninja -DCMAKE_BUILD_TYPE=Release &&
+          cmake --build build_cli --target plugit-cli --parallel
+
+      - name: Direct Export Showcase
+        shell: bash
+        run: |
+          CLI="./build_cli/src/cli/plugit-cli"
+          if [ "${{ runner.os }}" = "Windows" ]; then CLI="./build_cli/src/cli/plugit-cli.exe"; fi
+          "$CLI" export --preset "${{ inputs.showcase_id }}" --formats "${{ inputs.formats }}" --out ./exported_proj --codegen-only
+          if [ "${{ runner.os }}" = "macOS" ]; then
+            cmake -S "./exported_proj" -B "./exported_build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
+          else
+            cmake -S "./exported_proj" -B "./exported_build" -G Ninja -DCMAKE_BUILD_TYPE=Release
+          fi
+          cmake --build "./exported_build" --parallel
+
+      - name: Upload Exported Binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.showcase_id }}-${{ matrix.os }}
+          path: exported_build/*_artefacts/

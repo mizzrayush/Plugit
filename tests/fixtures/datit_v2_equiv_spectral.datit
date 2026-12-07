@@ -1,0 +1,17 @@
+@name "DatitEquivSpectralFixture";
+@category "Spectral";
+
+param tilt(min=-0.5, max=0.5, default=0.25);
+param mixWet(min=0.0, max=1.0, default=0.8);
+
+spectral specTilt(1024, 4) {
+    var normF = clamp(freq / max(1000.0, samplerate * 0.5), 0.01, 1.0);
+    mag = clamp(mag * pow(normF * 3.0, tilt), 0.0, 512.0);
+}
+
+sample {
+    var yL = specTilt(in1);
+    var yR = specTilt(in2);
+    out1 = mix(in1, yL, mixWet);
+    out2 = mix(in2, yR, mixWet);
+}

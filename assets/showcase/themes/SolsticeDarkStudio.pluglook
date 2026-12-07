@@ -1,0 +1,14 @@
+{
+  "accentColor": 4281908728,
+  "backgroundColor": 4278980632,
+  "format": "plugit.pluglook.v1",
+  "hasWoodCheeks": false,
+  "knobStyle": "standard",
+  "knobsColor": 4281908728,
+  "lookMode": "Night",
+  "meterStyle": "bar",
+  "shaderPresetId": "solstice_dark_aura",
+  "skin": "ObsidianCyan",
+  "uppercaseLabels": false,
+  "variantName": "Solstice Dark Studio"
+}

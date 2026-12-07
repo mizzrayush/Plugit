@@ -1,0 +1,78 @@
+add_library(plugit_model STATIC
+    PatchDocument.cpp
+    PatchGraphTools.cpp
+    PatchDocumentTools2.cpp
+    PatchSubgraphTools.cpp
+    PatchVersioning.cpp
+    PatchBundle.cpp
+    PatchSerialization.cpp
+    DefaultPatches.cpp
+    DefaultPatchesScene.cpp
+    DefaultPatches6B.cpp
+    DefaultPatches6B_Part2.cpp
+    DefaultPatches6B_Part3.cpp
+    ShowcasePanelBuilder.cpp
+    ShowcaseThemes6E.cpp
+    DefaultPatches6E_HeroPart1.cpp
+    DefaultPatches6E_HeroPart2.cpp
+    DefaultPatches6E_Workstations.cpp
+    DefaultPatches6E_Creative.cpp
+    DefaultPatches6E_Synths.cpp
+    DefaultPatches6E_Effects.cpp
+    DefaultPatches6E_Sequencers.cpp
+    DefaultPatches6E_ModularUtil.cpp
+    GraphDoctor6B.cpp
+    PatchDiffEngine6B.cpp
+    DatitAstSync.cpp
+    ModulePackager.cpp
+    ModulePackagerPart2.cpp
+    ModulePackagerMorph.cpp
+    ModulePackagerQuadMorph.cpp
+    FactoryModuleLibrary6B.cpp
+    FactoryModuleLibrary6B_Part2.cpp
+    FactoryModuleLibrary6D_Packs.cpp
+    FactoryModuleLibrary6D_Builder.cpp
+    FactoryModuleLibrary6D_Presets.cpp
+    FactoryModuleLibrary6D_BespokeRigs.cpp
+    PackCoverArtGenerator.cpp
+    FactoryLibraryInstaller.cpp
+    StyleProfile.cpp
+    StyleProfileExamples.cpp
+    HeadlessPngDecoder.cpp
+    HeadlessJpegDecoder.cpp
+    ReferenceImageAnalyzer.cpp
+    PatchValidator.cpp
+    PatchValidatorSanity.cpp
+    PatchValidatorRepair.cpp
+    PatchValidatorDeepRules.cpp
+    LabRecipePlanner.cpp
+    LabRecipePresets.cpp
+    LabArchitecturesBuilder.cpp
+    LabInstrumentBuilder.cpp
+    LabFxBuilder.cpp
+    LabFrontPanelGenerator.cpp
+    LabGenerator.cpp
+    AssistOfflinePlanner.cpp
+    AssistPatchBuilder.cpp
+    AssistSceneGameBuilder.cpp
+    AssistDatitDspBuilder.cpp
+    AssistSurgicalEditor.cpp
+    AssistExternalJson.cpp
+    McpDocsIndex.cpp
+    McpDocsCatalog.cpp
+    DatitLibrary73Programs.cpp
+    DatitLibrary73Programs2.cpp
+    McpbArchiveWriter.cpp
+)
+
+target_include_directories(plugit_model
+    PUBLIC
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+)
+
+target_link_libraries(plugit_model
+    PUBLIC
+        plugit_core
+        plugit_nodes
+        nlohmann_json::nlohmann_json
+)

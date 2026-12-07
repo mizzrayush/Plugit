@@ -1,0 +1,166 @@
+cmake_minimum_required(VERSION 3.22)
+
+project(Plugit VERSION 0.1.0 LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+option(PLUGIT_BUILD_TESTS "Build Catch2 unit tests" ON)
+option(PLUGIT_BUILD_STUDIO "Build PlugitStudio plugin & standalone app" ON)
+
+include(FetchContent)
+
+# ------------------------------------------------------------------------------
+# Dependencies (Pinned for reproducible builds across sessions)
+# ------------------------------------------------------------------------------
+FetchContent_Declare(
+    JUCE
+    GIT_REPOSITORY https://github.com/juce-framework/JUCE.git
+    GIT_TAG        8.0.17-security
+    GIT_SHALLOW    TRUE
+)
+
+FetchContent_Declare(
+    clap_juce_extensions
+    GIT_REPOSITORY https://github.com/free-audio/clap-juce-extensions.git
+    GIT_TAG        3837f4a6ed2ab0ba46aba69ae5b7041c7c64ce74
+)
+
+FetchContent_Declare(
+    nlohmann_json
+    GIT_REPOSITORY https://github.com/nlohmann/json.git
+    GIT_TAG        v3.12.0
+    GIT_SHALLOW    TRUE
+)
+
+# Jolt Physics v5.3.0 (used strictly inside plugit_runtime; runtime-safe MSVC /MD + RTTI)
+set(TARGET_UNIT_TESTS OFF CACHE BOOL "" FORCE)
+set(TARGET_HELLO_WORLD OFF CACHE BOOL "" FORCE)
+set(TARGET_PERFORMANCE_TEST OFF CACHE BOOL "" FORCE)
+set(TARGET_SAMPLES OFF CACHE BOOL "" FORCE)
+set(TARGET_VIEWER OFF CACHE BOOL "" FORCE)
+set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+set(USE_STATIC_MSVC_RUNTIME_LIBRARY OFF CACHE BOOL "" FORCE)
+set(INTERPROCEDURAL_OPTIMIZATION OFF CACHE BOOL "" FORCE)
+set(CPP_RTTI_ENABLED ON CACHE BOOL "" FORCE)
+set(CPP_EXCEPTIONS_ENABLED ON CACHE BOOL "" FORCE)
+set(ENABLE_ALL_WARNINGS OFF CACHE BOOL "" FORCE)
+set(GENERATE_DEBUG_SYMBOLS OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(
+    JoltPhysics
+    GIT_REPOSITORY https://github.com/jrouwe/JoltPhysics.git
+    GIT_TAG        v5.3.0
+    GIT_SHALLOW    TRUE
+    SOURCE_SUBDIR  Build
+)
+
+# QuickJS-ng v0.9.0 (sandboxed ES2023 JS engine inside plugit_core)
+set(QJS_BUILD_CLI OFF CACHE BOOL "" FORCE)
+set(QJS_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(QJS_ENABLE_ASAN OFF CACHE BOOL "" FORCE)
+set(QJS_ENABLE_MSAN OFF CACHE BOOL "" FORCE)
+set(QJS_ENABLE_UBSAN OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(
+    quickjs
+    GIT_REPOSITORY https://github.com/quickjs-ng/quickjs.git
+    GIT_TAG        v0.9.0
+    GIT_SHALLOW    TRUE
+)
+
+FetchContent_MakeAvailable(JUCE nlohmann_json JoltPhysics quickjs)
+FetchContent_MakeAvailable(clap_juce_extensions)
+
+# ------------------------------------------------------------------------------
+# 6-Layer Strict DAG Libraries (Lower layers NEVER depend on higher layers)
+# ------------------------------------------------------------------------------
+add_subdirectory(src/core)
+add_subdirectory(src/nodes)
+add_subdirectory(src/model)
+add_subdirectory(src/runtime)
+add_subdirectory(src/export)
+add_subdirectory(src/editor)
+
+# ------------------------------------------------------------------------------
+# PlugitStudio Target (Standalone Desktop App Only — ADR-005)
+# User creations export to Standalone / VST3 / CLAP / AU via plugit_export.
+# ------------------------------------------------------------------------------
+if(PLUGIT_BUILD_STUDIO)
+    set(PLUGIT_FORMATS Standalone)
+
+    juce_add_plugin(PlugitStudio
+        COMPANY_NAME               "Plugit"
+        BUNDLE_ID                  "com.plugit.studio"
+        PLUGIN_NAME                "Plugit"
+        PRODUCT_NAME               "PlugitStudio"
+        PLUGIN_MANUFACTURER_CODE   Plgt
+        PLUGIN_CODE                PlgS
+        IS_SYNTH                   TRUE
+        NEEDS_MIDI_INPUT           TRUE
+        NEEDS_MIDI_OUTPUT          TRUE
+        IS_MIDI_EFFECT             FALSE
+        EDITOR_WANTS_KEYBOARD_FOCUS TRUE
+        COPY_PLUGIN_AFTER_BUILD    FALSE
+        FORMATS                    ${PLUGIT_FORMATS}
+    )
+
+    target_sources(PlugitStudio
+        PRIVATE
+            src/app/PluginEntry.cpp
+    )
+
+    if(TARGET PlugitStudio_Standalone)
+        target_sources(PlugitStudio_Standalone
+            PRIVATE
+                src/app/StandaloneBridge.cpp
+        )
+    endif()
+
+    add_subdirectory(src/host_worker)
+
+    if(TARGET PlugitStudio_Standalone AND TARGET PlugitHostWorker)
+        add_dependencies(PlugitStudio_Standalone PlugitHostWorker)
+        add_custom_command(TARGET PlugitStudio_Standalone POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                $<TARGET_FILE:PlugitHostWorker>
+                $<TARGET_FILE_DIR:PlugitStudio_Standalone>/PlugitHostWorker${CMAKE_EXECUTABLE_SUFFIX}
+            COMMENT "Copying PlugitHostWorker beside PlugitStudio executable"
+        )
+    endif()
+
+    target_compile_definitions(PlugitStudio
+        PRIVATE
+            JUCE_WEB_BROWSER=0
+            JUCE_USE_CURL=0
+            JUCE_VST3_CAN_REPLACE_VST2=0
+            JUCE_DISPLAY_SPLASH_SCREEN=0
+    )
+
+    target_link_libraries(PlugitStudio
+        PRIVATE
+            plugit_editor
+            plugit_export
+            juce::juce_recommended_config_flags
+            juce::juce_recommended_warning_flags
+    )
+
+    add_subdirectory(src/cli)
+    add_subdirectory(tools/plugit_mcp)
+endif()
+
+# ------------------------------------------------------------------------------
+# Headless Catch2 Unit Tests
+# ------------------------------------------------------------------------------
+if(PLUGIT_BUILD_TESTS)
+    FetchContent_Declare(
+        Catch2
+        GIT_REPOSITORY https://github.com/catchorg/Catch2.git
+        GIT_TAG        v3.16.1
+        GIT_SHALLOW    TRUE
+    )
+    FetchContent_MakeAvailable(Catch2)
+
+    enable_testing()
+    add_subdirectory(tests)
+endif()

@@ -1,0 +1,135 @@
+#pragma once
+#include <juce_gui_basics/juce_gui_basics.h>
+#include "plugit/runtime/DevicePresetBrowserOverlay.h"
+#include "plugit/runtime/PlugitAudioProcessor.h"
+#include "plugit/runtime/RackCanvasRuntime.h"
+#include "plugit/runtime/SceneGpuRenderer.h"
+#include "plugit/runtime/WidgetRenderer.h"
+
+namespace plugit::runtime {
+
+// Renders the Scene Studio Perform front panel identically in PlugitStudio and Exported plugins,
+// backed by real-time OpenGL GLSL Shaders + deterministic software parity and Wait-Free Telemetry.
+class ScenePerformComponent : public juce::Component,
+                              public juce::FileDragAndDropTarget,
+                              public juce::DragAndDropTarget,
+                              private juce::Timer {
+public:
+    explicit ScenePerformComponent(PlugitAudioProcessor& processor);
+    ~ScenePerformComponent() override;
+
+    void setReducedMotion(bool rm) noexcept { reducedMotion_ = rm; }
+    [[nodiscard]] bool isReducedMotion() const noexcept { return reducedMotion_; }
+    [[nodiscard]] uint64_t focusedWidgetId() const noexcept { return focusedTabWidgetId_; }
+    [[nodiscard]] int focusedAxis() const noexcept { return focusedTabAxis_; }
+    void setStateMorpherPreferences(std::filesystem::path libraryRoot)
+    {
+        libraryRoot_ = std::move(libraryRoot);
+        if (devicePresetOverlay_)
+            devicePresetOverlay_->setLibraryRoot(libraryRoot_);
+    }
+    [[nodiscard]] DevicePresetBrowserOverlay* devicePresetOverlay() noexcept { return devicePresetOverlay_.get(); }
+    void closeDevicePresetOverlay()
+    {
+        if (devicePresetOverlay_)
+            devicePresetOverlay_->setVisible(false);
+    }
+
+    std::unique_ptr<juce::AccessibilityHandler> createAccessibilityHandler() override;
+
+    void paint(juce::Graphics& g) override;
+    void resized() override;
+    void visibilityChanged() override;
+    void parentHierarchyChanged() override;
+    void mouseMove(const juce::MouseEvent& e) override;
+    void mouseExit(const juce::MouseEvent& e) override;
+    void mouseDown(const juce::MouseEvent& e) override;
+    void mouseDrag(const juce::MouseEvent& e) override;
+    void mouseUp(const juce::MouseEvent& e) override;
+    void mouseDoubleClick(const juce::MouseEvent& e) override;
+    void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override;
+    bool keyPressed(const juce::KeyPress& key) override;
+    bool keyStateChanged(bool isKeyDown) override;
+
+    bool isInterestedInFileDrag(const juce::StringArray& files) override;
+    void filesDropped(const juce::StringArray& files, int x, int y) override;
+
+    bool isInterestedInDragSource(const SourceDetails& dragSourceDetails) override;
+    void itemDragEnter(const SourceDetails& dragSourceDetails) override;
+    void itemDragMove(const SourceDetails& dragSourceDetails) override;
+    void itemDragExit(const SourceDetails& dragSourceDetails) override;
+    void itemDropped(const SourceDetails& dragSourceDetails) override;
+
+    std::function<void()> onRequestExitPerform;
+    std::function<void(uint64_t widgetId, uint64_t boundNodeId)> onWidgetClicked;
+
+private:
+    void timerCallback() override;
+    void paintOverlayLocked(juce::Graphics& g, const model::PatchDocument& doc, const model::SceneModel& scene, bool gpuBackdropActive);
+    void paintOverlayAndUpload();
+    void refreshUiNow();
+    void endActiveGestures();
+    void applyLiveAppearanceChangers();
+    void startExternalMidiFileDrag(const model::SceneWidgetModel& w);
+    void openPerformTextInput(uint64_t widgetId);
+    void handlePresetManagerClick(const model::SceneWidgetModel& w, float sceneX);
+    void handleStatesWidgetClick(const model::SceneWidgetModel& w, juce::Point<float> sp, bool rightClick);
+    void handleStateMorpherInteraction(const model::SceneWidgetModel& w, juce::Point<float> sp, bool isDrag, bool altHeld);
+    void handleStateMorpherRightClick(const model::SceneWidgetModel& w, juce::Point<float> sp);
+    void openDevicePresetBrowserModal(const model::SceneWidgetModel& w);
+    void openSaveDevicePresetDialog(const model::SceneWidgetModel& w);
+    bool handlePerformAccessibilityKeyPress(const juce::KeyPress& key);
+    [[nodiscard]] float resolveEffectiveScaleFactor() const noexcept;
+    bool handleRackMouseDown(const model::SceneWidgetModel& w, const juce::MouseEvent& e, juce::Point<float> sp);
+    bool handleRackMouseDrag(const model::SceneWidgetModel& w, const juce::MouseEvent& e, juce::Point<float> sp);
+    bool handleRackMouseUp(const model::SceneWidgetModel& w, juce::Point<float> sp);
+    [[nodiscard]] juce::Point<float> toSceneCoords(juce::Point<float> p) const noexcept;
+    void triggerKeyboardAt(const model::SceneWidgetModel& w, float sceneX);
+    void randomizeSceneParameters();
+
+    PlugitAudioProcessor& processor_;
+    SceneGpuRenderer gpuRenderer_;
+    juce::Image uiOverlayImage_;
+    std::vector<model::ParameterBindingModel> activeGestureBindings_;
+    core::VisualTelemetryFrame latestTelemetry_{};
+    float animPhaseSec_ = 0.0f;
+    float timerDtSec_ = 1.0f / 30.0f;
+    int activeTimerHz_ = 30;
+    uint64_t activeWidgetId_ = 0;
+    model::SceneWidgetKind activeKind_ = model::SceneWidgetKind::RotaryKnob;
+    juce::Point<float> dragStartScene_;
+    float startNormX_ = 0.0f;
+    float startNormY_ = 0.0f;
+    int activeMidiNote_ = -1;
+    int mseHandleIndex_ = -1;
+    uint64_t jackDragSrcId_ = 0;
+    uint64_t jackDragMovingWireId_ = 0;
+    uint64_t jackDragHoverDstId_ = 0;
+    uint64_t hoveredWidgetId_ = 0;
+    juce::Point<float> jackDragCursorScene_;
+    bool hoverPerformHeader_ = false;
+    bool midiDragStarted_ = false;
+    uint64_t focusedTabWidgetId_ = 0;
+    int focusedTabAxis_ = 0; // 0 = Primary / X, 1 = Secondary / Y (2D controls)
+    int draggingStateDotIdx_ = -1;
+    bool reducedMotion_ = false;
+    bool rackDragHoverActive_ = false;
+    juce::Point<float> rackDragHoverPt_;
+    std::filesystem::path libraryRoot_;
+    juce::String hoveredTooltip_;
+
+    // Interactive RackCanvas state
+    RackInteractionOverlay rackOverlay_;
+    model::RackCanvasUndoStack rackUndo_;
+    uint64_t rackDraggingModId_ = 0;
+    int rackDragStartColHp_ = 0;
+    int rackDragStartRow_ = 0;
+    bool rackDraggingPan_ = false;
+    float rackPanStartX_ = 0.0f, rackPanStartY_ = 0.0f;
+    uint64_t rackKnobModId_ = 0;
+    std::string rackKnobParamKey_;
+    float rackKnobStartVal_ = 0.0f;
+    std::unique_ptr<DevicePresetBrowserOverlay> devicePresetOverlay_;
+};
+
+} // namespace plugit::runtime
