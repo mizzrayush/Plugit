@@ -127,21 +127,23 @@ bool loadEffectShowcasePreset(PatchDocument& doc, const std::string& id, const n
         b.addStatesAndMorpher(360.0f, 10.0f, 340.0f, 32.0f, true);
         b.addLabel(712.0f, 12.0f, 248.0f, 28.0f, f.name, 13.0f);
 
-        b.addSectionPlate(18.0f, 52.0f, 580.0f, 248.0f, "PROCESSOR CONTROLS");
-        const uint64_t k1 = b.addKnob(34.0f, 84.0f, 92.0f, 98.0f, f.l1, t1, f.p1, 0.0f, 1.0f, f.p1v);
-        const uint64_t k2 = b.addKnob(142.0f, 84.0f, 92.0f, 98.0f, f.l2, t2, f.p2, 0.0f, 1.0f, f.p2v);
-        const uint64_t k3 = b.addKnob(250.0f, 84.0f, 92.0f, 98.0f, f.l3, t3, f.p3, 0.0f, 1.0f, f.p3v);
-        const uint64_t k4 = b.addKnob(358.0f, 84.0f, 92.0f, 98.0f, f.l4, t4, f.p4, 0.0f, 1.0f, f.p4v);
-        const uint64_t k5 = b.addKnob(466.0f, 84.0f, 92.0f, 98.0f, f.l5, t5, f.p5, 0.0f, 1.0f, f.p5v);
-        if (f.withFileDrop)
-            b.addFileDrop(34.0f, 198.0f, 390.0f, 86.0f, n1, "DROP CONVOLUTION IR (.WAV)");
-        else
-            b.addXyPad(34.0f, 198.0f, 390.0f, 86.0f, "EFFECT XY MACRO", t1, f.p1, t3, f.p3);
-        const uint64_t k6 = b.addKnob(440.0f, 194.0f, 128.0f, 96.0f, "OUTPUT", out, "gain", 0.0f, 1.5f, 0.95f);
+        b.addSectionPlate(18.0f, 52.0f, 376.0f, 248.0f, "PROCESSOR CONTROLS");
+        const uint64_t k1 = b.addKnob(34.0f, 84.0f, 96.0f, 98.0f, f.l1, t1, f.p1, 0.0f, 1.0f, f.p1v);
+        const uint64_t k2 = b.addKnob(152.0f, 84.0f, 96.0f, 98.0f, f.l2, t2, f.p2, 0.0f, 1.0f, f.p2v);
+        const uint64_t k3 = b.addKnob(270.0f, 84.0f, 96.0f, 98.0f, f.l3, t3, f.p3, 0.0f, 1.0f, f.p3v);
+        const uint64_t k4 = b.addKnob(34.0f, 194.0f, 96.0f, 98.0f, f.l4, t4, f.p4, 0.0f, 1.0f, f.p4v);
+        const uint64_t k5 = b.addKnob(152.0f, 194.0f, 96.0f, 98.0f, f.l5, t5, f.p5, 0.0f, 1.0f, f.p5v);
+        const uint64_t k6 = b.addKnob(270.0f, 194.0f, 96.0f, 98.0f, "OUTPUT", out, "gain", 0.0f, 1.5f, 0.95f);
 
-        b.addSectionPlate(612.0f, 52.0f, 350.0f, 248.0f, "SPECTRUM & METERING");
-        b.addSpectrum(628.0f, 84.0f, 318.0f, 120.0f, "PROCESSED SPECTRUM");
-        b.addLevelMeter(628.0f, 212.0f, 318.0f, 76.0f, "LUFS / OUT");
+        b.addSectionPlate(408.0f, 52.0f, 206.0f, 248.0f, f.withFileDrop ? "CONVOLUTION IR" : "MACRO PAD");
+        if (f.withFileDrop)
+            b.addFileDrop(420.0f, 86.0f, 182.0f, 198.0f, n1, "DROP CONVOLUTION IR (.WAV)");
+        else
+            b.addXyPad(420.0f, 86.0f, 182.0f, 198.0f, "EFFECT XY MACRO", t1, f.p1, t3, f.p3);
+
+        b.addSectionPlate(628.0f, 52.0f, 334.0f, 248.0f, "SPECTRUM & METERING");
+        b.addSpectrum(644.0f, 84.0f, 244.0f, 200.0f, "PROCESSED SPECTRUM");
+        b.addLevelMeter(898.0f, 84.0f, 48.0f, 200.0f, "OUT");
 
         b.addSectionPlate(18.0f, 314.0f, 944.0f, 212.0f, "TIME-DOMAIN WAVEFORM");
         b.addScope(34.0f, 344.0f, 912.0f, 166.0f, tap, "SIGNAL ENVELOPE & DYNAMICS");

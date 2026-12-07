@@ -48,15 +48,17 @@ bool loadSequencerShowcasePreset(PatchDocument& doc, const std::string& id, cons
         b.addStatesAndMorpher(360.0f, 10.0f, 340.0f, 32.0f, true);
         b.addLabel(712.0f, 12.0f, 248.0f, 28.0f, "MIDI FX  //  AU AUMI READY", 13.0f);
 
-        b.addSectionPlate(18.0f, 52.0f, 944.0f, 254.0f, "CHORD GENERATOR, SCALE QUANTIZER & HUMANIZER");
-        const uint64_t k1 = b.addKnob(34.0f, 84.0f, 94.0f, 102.0f, "CHORD TYPE", chord, "shape", 0.0f, 7.0f, 2.0f);
-        const uint64_t k2 = b.addKnob(146.0f, 84.0f, 94.0f, 102.0f, "ROOT NOTE", scale, "root", 0.0f, 11.0f, 0.0f);
-        const uint64_t k3 = b.addKnob(258.0f, 84.0f, 94.0f, 102.0f, "SCALE", scale, "scale", 0.0f, 10.0f, 1.0f);
-        const uint64_t k4 = b.addKnob(370.0f, 84.0f, 94.0f, 102.0f, "VEL CURVE", vel, "paramA", 0.0f, 1.0f, 0.55f);
-        const uint64_t k5 = b.addKnob(482.0f, 84.0f, 94.0f, 102.0f, "VEL RANGE", vel, "paramB", 0.0f, 1.0f, 0.72f);
-        const uint64_t k6 = b.addKnob(594.0f, 84.0f, 94.0f, 102.0f, "SWING AMT", swing, "amount", 0.0f, 1.0f, 0.34f);
-        const uint64_t k7 = b.addKnob(706.0f, 84.0f, 94.0f, 102.0f, "MICRO MS", swing, "timeMs", 0.0f, 60.0f, 14.0f, 1.0f, "ms");
-        b.addXyPad(34.0f, 198.0f, 912.0f, 92.0f, "CHORD SHAPE x SWING HUMANIZE", chord, "shape", swing, "amount");
+        b.addSectionPlate(18.0f, 52.0f, 580.0f, 254.0f, "CHORD GENERATOR, SCALE QUANTIZER & HUMANIZER");
+        const uint64_t k1 = b.addKnob(36.0f, 84.0f, 118.0f, 98.0f, "CHORD TYPE", chord, "shape", 0.0f, 7.0f, 2.0f);
+        const uint64_t k2 = b.addKnob(174.0f, 84.0f, 118.0f, 98.0f, "ROOT NOTE", scale, "root", 0.0f, 11.0f, 0.0f);
+        const uint64_t k3 = b.addKnob(312.0f, 84.0f, 118.0f, 98.0f, "SCALE", scale, "scale", 0.0f, 10.0f, 1.0f);
+        const uint64_t k4 = b.addKnob(450.0f, 84.0f, 118.0f, 98.0f, "VEL CURVE", vel, "paramA", 0.0f, 1.0f, 0.55f);
+        const uint64_t k5 = b.addKnob(102.0f, 194.0f, 118.0f, 98.0f, "VEL RANGE", vel, "paramB", 0.0f, 1.0f, 0.72f);
+        const uint64_t k6 = b.addKnob(248.0f, 194.0f, 118.0f, 98.0f, "SWING AMT", swing, "amount", 0.0f, 1.0f, 0.34f);
+        const uint64_t k7 = b.addKnob(394.0f, 194.0f, 118.0f, 98.0f, "MICRO MS", swing, "timeMs", 0.0f, 60.0f, 14.0f, 1.0f, "ms");
+
+        b.addSectionPlate(612.0f, 52.0f, 350.0f, 254.0f, "PERFORMANCE MACRO XY");
+        b.addXyPad(628.0f, 86.0f, 318.0f, 206.0f, "CHORD SHAPE x SWING HUMANIZE", chord, "shape", swing, "amount");
 
         b.addSectionPlate(18.0f, 320.0f, 944.0f, 186.0f, "MIDI TRIGGER KEYBOARD");
         b.addKeyboard(34.0f, 350.0f, 912.0f, 142.0f);

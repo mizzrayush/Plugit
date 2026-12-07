@@ -89,6 +89,9 @@ public:
                           const std::vector<std::pair<uint64_t, float>>& overrides);
     void generateFourBalancedStates(const std::vector<uint64_t>& morphWidgetIds);
 
+    static void polishLegacyChrome(PatchDocument& doc, uint64_t scopeId, std::string_view title,
+                                   uint32_t accent, bool includeKeyboard, bool openLeftViewport = false);
+
     // Solstice 3-look theme helpers (Dark Studio / Warm Hardware / Light & Flat)
     static void applySolsticeLookTheme(SceneModel& scene, int variant);
     [[nodiscard]] static std::string buildSolsticePluglookJson(int variant);

@@ -1,4 +1,5 @@
 #include "plugit/model/PatchDocument.h"
+#include "plugit/model/ShowcasePanelBuilder.h"
 
 namespace plugit::model::detail {
 namespace {
@@ -19,33 +20,7 @@ SceneWidgetModel makeShowcaseKnob(uint64_t wid, std::string label, float x, floa
 
 void addShowcaseChrome(PatchDocument& doc, uint64_t scopeId, std::string title, uint32_t accent)
 {
-    doc.scene().panelTitle = std::move(title);
-    doc.scene().accentColor = accent;
-    if (scopeId != 0) {
-        SceneWidgetModel scope;
-        scope.id = doc.allocateId();
-        scope.kind = SceneWidgetKind::ScopeDisplay;
-        scope.label = "Oscilloscope";
-        scope.x = 580.0f; scope.y = 64.0f; scope.w = 290.0f; scope.h = 136.0f;
-        scope.accentColor = accent;
-        scope.scopeNodeId = scopeId;
-        doc.addSceneWidget(std::move(scope), false);
-    }
-    SceneWidgetModel meter;
-    meter.id = doc.allocateId();
-    meter.kind = SceneWidgetKind::LevelMeter;
-    meter.label = "Output";
-    meter.x = 884.0f; meter.y = 64.0f; meter.w = 24.0f; meter.h = 310.0f;
-    meter.accentColor = accent;
-    doc.addSceneWidget(std::move(meter), false);
-
-    SceneWidgetModel kb;
-    kb.id = doc.allocateId();
-    kb.kind = SceneWidgetKind::Keyboard;
-    kb.label = "Keys";
-    kb.x = 32.0f; kb.y = 408.0f; kb.w = 876.0f; kb.h = 84.0f;
-    kb.accentColor = accent;
-    doc.addSceneWidget(std::move(kb), false);
+    ShowcasePanelBuilder::polishLegacyChrome(doc, scopeId, title, accent, true, true);
 }
 
 } // namespace

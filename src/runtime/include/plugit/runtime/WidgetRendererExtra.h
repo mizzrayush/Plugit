@@ -461,32 +461,32 @@ inline void paintExtraSceneWidget(
         g.drawRoundedRectangle(r, cornerRadius, 1.2f);
         const auto& states = ctx.doc.scene().states;
         const int count = std::max(4, static_cast<int>(states.size()));
-        const float saveW = 46.0f;
-        const float recW = 44.0f;
-        const float pillsW = std::max(40.0f, r.getWidth() - saveW - recW - 14.0f);
+        const float saveW = 42.0f;
+        const float recW = 38.0f;
+        const float pillsW = std::max(40.0f, r.getWidth() - saveW - recW - 10.0f);
         const float bw = pillsW / static_cast<float>(count);
         const int activeSt = std::clamp(ctx.doc.scene().activeStateIndex, 0, count - 1);
         for (int i = 0; i < count; ++i) {
-            const juce::Rectangle<float> sr(r.getX() + 6.0f + static_cast<float>(i) * bw + 1.5f, r.getY() + 4.0f, bw - 3.0f, r.getHeight() - 8.0f);
+            const juce::Rectangle<float> sr(r.getX() + 4.0f + static_cast<float>(i) * bw + 1.5f, r.getY() + 4.0f, bw - 3.0f, r.getHeight() - 8.0f);
             const bool active = (i == activeSt);
             g.setColour(active ? accent.withAlpha(0.34f) : juce::Colour(0xff0d131a));
             g.fillRoundedRectangle(sr, 4.0f);
             g.setColour(active ? accent : accent.withAlpha(0.25f));
             g.drawRoundedRectangle(sr, 4.0f, 1.0f);
             g.setColour(juce::Colours::white);
-            g.setFont(10.5f);
+            g.setFont(9.5f);
             const juce::String lbl = (static_cast<size_t>(i) < states.size() && !states[static_cast<size_t>(i)].name.empty())
                 ? juce::String(states[static_cast<size_t>(i)].name)
                 : ("S" + juce::String(i + 1));
             g.drawText(lbl, sr.reduced(2.0f, 0.0f), juce::Justification::centred, true);
         }
-        const auto recR = juce::Rectangle<float>(r.getRight() - saveW - recW - 6.0f, r.getY() + 4.0f, recW - 2.0f, r.getHeight() - 8.0f);
-        const auto savR = juce::Rectangle<float>(r.getRight() - saveW - 4.0f, r.getY() + 4.0f, saveW, r.getHeight() - 8.0f);
+        const auto recR = juce::Rectangle<float>(r.getRight() - saveW - recW - 5.0f, r.getY() + 4.0f, recW - 2.0f, r.getHeight() - 8.0f);
+        const auto savR = juce::Rectangle<float>(r.getRight() - saveW - 3.0f, r.getY() + 4.0f, saveW, r.getHeight() - 8.0f);
         g.setColour(accent.withAlpha(0.18f));
         g.fillRoundedRectangle(recR, 4.0f);
         g.fillRoundedRectangle(savR, 4.0f);
         g.setColour(txt);
-        g.setFont(10.0f);
+        g.setFont(9.5f);
         g.drawText("Recall", recR, juce::Justification::centred);
         g.drawText("+Save", savR, juce::Justification::centred);
         break;
@@ -497,50 +497,66 @@ inline void paintExtraSceneWidget(
         g.setColour(accent.withAlpha(0.48f));
         g.drawRoundedRectangle(r, cornerRadius, 1.2f);
         const auto& sc = ctx.doc.scene();
-        const auto pad = r.reduced(8.0f, 8.0f).withTrimmedTop(14.0f);
+        const bool compactStrip = (r.getHeight() <= 56.0f);
+        const float lockW = compactStrip ? std::min(58.0f, r.getWidth() * 0.45f) : 56.0f;
+        const auto lockR = compactStrip
+            ? juce::Rectangle<float>(r.getX() + 4.0f, r.getBottom() - 16.0f, lockW, 14.0f)
+            : juce::Rectangle<float>(r.getRight() - 62.0f, r.getY() + 2.0f, 56.0f, 14.0f);
+        const auto pad = compactStrip
+            ? juce::Rectangle<float>(lockR.getRight() + 6.0f, r.getY() + 3.0f,
+                                      std::max(16.0f, r.getRight() - lockR.getRight() - 10.0f),
+                                      std::max(10.0f, r.getHeight() - 6.0f))
+            : r.reduced(8.0f, 8.0f).withTrimmedTop(14.0f);
+
         g.setColour(juce::Colour(0xff090f16));
         g.fillRoundedRectangle(pad, 6.0f);
         g.setColour(accent.withAlpha(0.14f));
         g.drawHorizontalLine(static_cast<int>(pad.getCentreY()), pad.getX(), pad.getRight());
         g.drawVerticalLine(static_cast<int>(pad.getCentreX()), pad.getY(), pad.getBottom());
 
+        const float dotRad = compactStrip ? 6.0f : 9.0f;
+        const float dotDia = dotRad * 2.0f;
         const float px = pad.getX() + std::clamp(sc.morphPadX, 0.0f, 1.0f) * pad.getWidth();
         const float py = pad.getBottom() - std::clamp(sc.morphPadY, 0.0f, 1.0f) * pad.getHeight();
         const auto weights = ctx.doc.computeStateMorphWeightsXY(sc.morphPadX, sc.morphPadY);
         for (size_t i = 0; i < sc.states.size(); ++i) {
-            const float sx = pad.getX() + std::clamp(sc.states[i].statePosX, 0.0f, 1.0f) * pad.getWidth();
-            const float sy = pad.getBottom() - std::clamp(sc.states[i].statePosY, 0.0f, 1.0f) * pad.getHeight();
+            const float sx = pad.getX() + dotRad + std::clamp(sc.states[i].statePosX, 0.0f, 1.0f) * std::max(2.0f, pad.getWidth() - dotDia);
+            const float sy = pad.getBottom() - dotRad - std::clamp(sc.states[i].statePosY, 0.0f, 1.0f) * std::max(2.0f, pad.getHeight() - dotDia);
             const float wt = (i < weights.size()) ? weights[i] : 0.0f;
             g.setColour(accent.withAlpha(0.18f + wt * 0.65f));
-            g.drawLine(px, py, sx, sy, 1.0f + wt * 1.6f);
+            g.drawLine(px, py, sx, sy, 1.0f + wt * 1.4f);
             g.setColour(juce::Colour(0xff131c26));
-            g.fillEllipse(sx - 9.0f, sy - 9.0f, 18.0f, 18.0f);
+            g.fillEllipse(sx - dotRad, sy - dotRad, dotDia, dotDia);
             g.setColour(accent.withAlpha(0.45f + wt * 0.55f));
-            g.drawEllipse(sx - 9.0f, sy - 9.0f, 18.0f, 18.0f, 1.4f);
+            g.drawEllipse(sx - dotRad, sy - dotRad, dotDia, dotDia, 1.2f);
             g.setColour(juce::Colours::white);
-            g.setFont(9.0f);
-            g.drawText("S" + juce::String(i + 1), juce::Rectangle<float>(sx - 9.0f, sy - 9.0f, 18.0f, 18.0f), juce::Justification::centred);
+            g.setFont(compactStrip ? 7.5f : 9.0f);
+            g.drawText(compactStrip ? juce::String(i + 1) : ("S" + juce::String(i + 1)),
+                       juce::Rectangle<float>(sx - dotRad, sy - dotRad, dotDia, dotDia), juce::Justification::centred);
         }
 
         // Morph XY puck
         g.setColour(accent.withAlpha(0.28f));
-        g.fillEllipse(px - 11.0f, py - 11.0f, 22.0f, 22.0f);
+        g.fillEllipse(px - (compactStrip ? 8.0f : 11.0f), py - (compactStrip ? 8.0f : 11.0f),
+                      compactStrip ? 16.0f : 22.0f, compactStrip ? 16.0f : 22.0f);
         g.setColour(juce::Colours::white);
-        g.fillEllipse(px - 5.5f, py - 5.5f, 11.0f, 11.0f);
+        g.fillEllipse(px - 4.5f, py - 4.5f, 9.0f, 9.0f);
         g.setColour(accent);
-        g.drawEllipse(px - 5.5f, py - 5.5f, 11.0f, 11.0f, 1.5f);
+        g.drawEllipse(px - 4.5f, py - 4.5f, 9.0f, 9.0f, 1.4f);
 
-        // Lock Positions pill & header
-        const auto hdrR = r.withHeight(18.0f).reduced(8.0f, 2.0f);
+        // Lock Positions pill & header (separated cleanly on compact strip)
+        const auto hdrR = compactStrip
+            ? juce::Rectangle<float>(r.getX() + 5.0f, r.getY() + 2.0f, lockW, 12.0f)
+            : r.withHeight(18.0f).reduced(8.0f, 2.0f);
         g.setColour(txt.withAlpha(0.88f));
-        g.setFont(10.0f);
-        g.drawText(w.label.empty() ? "State Morpher XY" : juce::String(w.label), hdrR, juce::Justification::centredLeft);
-        const auto lockR = juce::Rectangle<float>(r.getRight() - 62.0f, r.getY() + 2.0f, 56.0f, 14.0f);
+        g.setFont(compactStrip ? 9.0f : 10.0f);
+        g.drawText(w.label.empty() ? "MORPH" : juce::String(w.label), hdrR,
+                   compactStrip ? juce::Justification::centred : juce::Justification::centredLeft);
         g.setColour(sc.morphLockPositions ? accent.withAlpha(0.32f) : juce::Colour(0x40000000));
         g.fillRoundedRectangle(lockR, 3.0f);
-        g.setColour(sc.morphLockPositions ? accent : txt.withAlpha(0.6f));
+        g.setColour(sc.morphLockPositions ? accent : txt.withAlpha(0.72f));
         g.setFont(8.5f);
-        g.drawText(sc.morphLockPositions ? "Locked" : "Lock Pos", lockR, juce::Justification::centred);
+        g.drawText(sc.morphLockPositions ? "Locked" : (compactStrip ? "Lock" : "Lock Pos"), lockR, juce::Justification::centred);
         break;
     }
     case model::SceneWidgetKind::JackIn:

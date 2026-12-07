@@ -1,4 +1,5 @@
 #include "plugit/model/PatchDocument.h"
+#include "plugit/model/ShowcasePanelBuilder.h"
 #include <algorithm>
 #include <vector>
 
@@ -21,28 +22,7 @@ SceneWidgetModel makeKnob6B(uint64_t wid, std::string label, float x, float y, u
 
 void addChrome6B(PatchDocument& doc, uint64_t scopeId, std::string title, uint32_t accent, bool includeKeyboard)
 {
-    doc.scene().panelTitle = std::move(title);
-    doc.scene().accentColor = accent;
-
-    if (scopeId != 0) {
-        SceneWidgetModel sc;
-        sc.id = doc.allocateId();
-        sc.kind = SceneWidgetKind::ScopeDisplay;
-        sc.label = "Live Waveform";
-        sc.x = 560.0f; sc.y = 64.0f; sc.w = 320.0f; sc.h = 148.0f;
-        sc.accentColor = accent;
-        sc.scopeNodeId = scopeId;
-        doc.addSceneWidget(std::move(sc), false);
-    }
-
-    if (includeKeyboard) {
-        SceneWidgetModel kb;
-        kb.id = doc.allocateId();
-        kb.kind = SceneWidgetKind::Keyboard;
-        kb.label = "Keys";
-        kb.x = 36.0f; kb.y = 408.0f; kb.w = 844.0f; kb.h = 84.0f;
-        doc.addSceneWidget(std::move(kb), false);
-    }
+    ShowcasePanelBuilder::polishLegacyChrome(doc, scopeId, title, accent, includeKeyboard, false);
 }
 
 bool loadShowcasePart1(PatchDocument& doc, const std::string& id, const nodes::NodeRegistry& reg)

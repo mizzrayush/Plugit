@@ -267,7 +267,7 @@
     "states": [
       {
         "layerVisibility": {},
-        "name": "Init Studio",
+        "name": "Init",
         "panelWires": [],
         "statePosX": 0.15000000596046448,
         "statePosY": 0.15000000596046448,
@@ -281,7 +281,7 @@
       },
       {
         "layerVisibility": {},
-        "name": "Warm Satin",
+        "name": "Warm",
         "panelWires": [],
         "statePosX": 0.8500000238418579,
         "statePosY": 0.20000000298023224,
@@ -295,7 +295,7 @@
       },
       {
         "layerVisibility": {},
-        "name": "Wide Shimmer",
+        "name": "Wide",
         "panelWires": [],
         "statePosX": 0.20000000298023224,
         "statePosY": 0.8500000238418579,
@@ -309,7 +309,7 @@
       },
       {
         "layerVisibility": {},
-        "name": "Drive Punch",
+        "name": "Drive",
         "panelWires": [],
         "statePosX": 0.8500000238418579,
         "statePosY": 0.8500000238418579,
@@ -496,7 +496,7 @@
         },
         "bounds": {
           "h": 32.0,
-          "w": 224.0,
+          "w": 206.0,
           "x": 360.0,
           "y": 10.0
         },
@@ -572,8 +572,8 @@
         },
         "bounds": {
           "h": 32.0,
-          "w": 108.0,
-          "x": 592.0,
+          "w": 128.0,
+          "x": 572.0,
           "y": 10.0
         },
         "filmstripFrames": 32,
@@ -724,7 +724,7 @@
         },
         "bounds": {
           "h": 248.0,
-          "w": 580.0,
+          "w": 596.0,
           "x": 18.0,
           "y": 52.0
         },
@@ -800,7 +800,7 @@
         },
         "bounds": {
           "h": 18.0,
-          "w": 556.0,
+          "w": 572.0,
           "x": 30.0,
           "y": 58.0
         },
@@ -876,7 +876,7 @@
         },
         "bounds": {
           "h": 98.0,
-          "w": 92.0,
+          "w": 94.0,
           "x": 34.0,
           "y": 84.0
         },
@@ -952,8 +952,8 @@
         },
         "bounds": {
           "h": 98.0,
-          "w": 92.0,
-          "x": 142.0,
+          "w": 94.0,
+          "x": 152.0,
           "y": 84.0
         },
         "filmstripFrames": 32,
@@ -1028,9 +1028,9 @@
         },
         "bounds": {
           "h": 98.0,
-          "w": 92.0,
-          "x": 250.0,
-          "y": 84.0
+          "w": 94.0,
+          "x": 34.0,
+          "y": 194.0
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
@@ -1104,9 +1104,9 @@
         },
         "bounds": {
           "h": 98.0,
-          "w": 92.0,
-          "x": 358.0,
-          "y": 84.0
+          "w": 94.0,
+          "x": 152.0,
+          "y": 194.0
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
@@ -1193,10 +1193,10 @@
           "unit": ""
         },
         "bounds": {
-          "h": 86.0,
-          "w": 520.0,
-          "x": 34.0,
-          "y": 198.0
+          "h": 198.0,
+          "w": 318.0,
+          "x": 276.0,
+          "y": 86.0
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
@@ -1270,8 +1270,8 @@
         },
         "bounds": {
           "h": 248.0,
-          "w": 350.0,
-          "x": 612.0,
+          "w": 334.0,
+          "x": 628.0,
           "y": 52.0
         },
         "filmstripFrames": 32,
@@ -1346,8 +1346,8 @@
         },
         "bounds": {
           "h": 18.0,
-          "w": 326.0,
-          "x": 624.0,
+          "w": 310.0,
+          "x": 640.0,
           "y": 58.0
         },
         "filmstripFrames": 32,
@@ -1421,9 +1421,9 @@
           "unit": ""
         },
         "bounds": {
-          "h": 120.0,
-          "w": 318.0,
-          "x": 628.0,
+          "h": 200.0,
+          "w": 244.0,
+          "x": 644.0,
           "y": 84.0
         },
         "filmstripFrames": 32,
@@ -1497,10 +1497,10 @@
           "unit": ""
         },
         "bounds": {
-          "h": 76.0,
-          "w": 318.0,
-          "x": 628.0,
-          "y": 212.0
+          "h": 200.0,
+          "w": 48.0,
+          "x": 898.0,
+          "y": 84.0
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
@@ -1523,7 +1523,7 @@
           "rangeWhileMoving": false,
           "relativeDepth": false
         },
-        "label": "MASTER OUT",
+        "label": "OUT",
         "layer": {
           "locked": false,
           "parentGroupId": 0,

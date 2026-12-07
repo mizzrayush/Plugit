@@ -5,6 +5,8 @@
 #include "plugit/model/PatchValidator.h"
 #include "plugit/model/PatchVersioning.h"
 #include "plugit/nodes/CoreNodes.h"
+#include "plugit/runtime/PlugitAudioProcessor.h"
+#include "plugit/runtime/ScenePerformComponent.h"
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
@@ -196,4 +198,61 @@ TEST_CASE("Wave4 FactoryModuleLibrary6B generates distinct 4 presets for single 
     }
 
     CHECK(checkedWithParams >= 50);
+}
+
+TEST_CASE("Wave4 All factory presets have zero overlapping non-plate widgets and Lock Pos toggles safely", "[wave4][ui][lockpos]")
+{
+    nodes::NodeRegistry reg;
+    nodes::registerAllBuiltinNodes(reg);
+
+    for (const auto& entry : model::PatchDocument::factoryPresets()) {
+        model::PatchDocument doc;
+        REQUIRE(doc.loadFactoryPreset(entry.id, reg));
+        const auto& ws = doc.scene().widgets;
+        for (size_t i = 0; i < ws.size(); ++i) {
+            if (ws[i].kind == model::SceneWidgetKind::Shape || ws[i].kind == model::SceneWidgetKind::Label)
+                continue;
+            for (size_t j = i + 1; j < ws.size(); ++j) {
+                if (ws[j].kind == model::SceneWidgetKind::Shape || ws[j].kind == model::SceneWidgetKind::Label)
+                    continue;
+                if (ws[i].tabGroupIndex >= 0 && ws[j].tabGroupIndex >= 0
+                    && ws[i].tabGroupIndex == ws[j].tabGroupIndex
+                    && ws[i].tabPageIndex != ws[j].tabPageIndex)
+                    continue;
+                const float ox = std::min(ws[i].x + ws[i].w, ws[j].x + ws[j].w) - std::max(ws[i].x, ws[j].x);
+                const float oy = std::min(ws[i].y + ws[i].h, ws[j].y + ws[j].h) - std::max(ws[i].y, ws[j].y);
+                INFO("Overlap in preset " << entry.id << ": " << ws[i].label << " vs " << ws[j].label);
+                CHECK((ox <= 1.0f || oy <= 1.0f));
+            }
+        }
+    }
+
+    runtime::PlugitAudioProcessor proc;
+    nodes::registerAllBuiltinNodes(proc.registry());
+    REQUIRE(proc.patchDocument().loadFactoryPreset("transient_drum_glue", proc.registry()));
+    runtime::ScenePerformComponent perform(proc);
+    perform.setSize(980, 560);
+
+    const model::SceneWidgetModel* morpher = nullptr;
+    for (const auto& w : proc.patchDocument().scene().widgets) {
+        if (w.kind == model::SceneWidgetKind::StateMorpher) { morpher = &w; break; }
+    }
+    REQUIRE(morpher != nullptr);
+    const bool beforeLock = proc.patchDocument().scene().morphLockPositions;
+
+    // Click inside Lock pill of compact strip StateMorpher (mapped from scene coords to component coords)
+    const float sx = static_cast<float>(perform.getWidth()) / std::max(1.0f, proc.patchDocument().scene().width);
+    const float sy = static_cast<float>(perform.getHeight()) / std::max(1.0f, proc.patchDocument().scene().height);
+    const float scale = std::min(sx, sy);
+    const float offX = (static_cast<float>(perform.getWidth()) - proc.patchDocument().scene().width * scale) * 0.5f;
+    const float offY = (static_cast<float>(perform.getHeight()) - proc.patchDocument().scene().height * scale) * 0.5f;
+    const juce::Point<float> clickComp(
+        offX + (morpher->x + 18.0f) * scale,
+        offY + (morpher->y + morpher->h - 9.0f) * scale);
+
+    juce::MouseEvent ev(juce::Desktop::getInstance().getMainMouseSource(), clickComp,
+                        juce::ModifierKeys::leftButtonModifier, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                        &perform, &perform, juce::Time::getCurrentTime(), clickComp, juce::Time::getCurrentTime(), 1, false);
+    perform.mouseDown(ev);
+    CHECK(proc.patchDocument().scene().morphLockPositions == !beforeLock);
 }

@@ -1,4 +1,5 @@
 #include "plugit/model/PatchDocument.h"
+#include "plugit/model/ShowcasePanelBuilder.h"
 #include <algorithm>
 
 namespace plugit::model::detail {
@@ -23,23 +24,7 @@ SceneWidgetModel makeKnob6B3(uint64_t wid, std::string label, float x, float y, 
 
 void addPanelChrome6B3(PatchDocument& doc, std::string title, uint32_t accent, bool includeKeyboard)
 {
-    doc.scene().panelTitle = std::move(title);
-    doc.scene().accentColor = accent;
-    doc.scene().shaderPresetId = "obsidian_grid";
-    doc.scene().gpuShaderEnabled = true;
-
-    if (includeKeyboard) {
-        SceneWidgetModel kb;
-        kb.id = doc.allocateId();
-        kb.kind = SceneWidgetKind::Keyboard;
-        kb.label = "Keys";
-        kb.x = 36.0f;
-        kb.y = 408.0f;
-        kb.w = 844.0f;
-        kb.h = 84.0f;
-        kb.accentColor = accent;
-        doc.addSceneWidget(std::move(kb), false);
-    }
+    ShowcasePanelBuilder::polishLegacyChrome(doc, 0, title, accent, includeKeyboard, false);
 }
 
 } // namespace

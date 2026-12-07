@@ -127,18 +127,20 @@ bool loadModularUtilShowcasePreset(PatchDocument& doc, const std::string& id, co
         b.addStatesAndMorpher(360.0f, 10.0f, 340.0f, 32.0f, true);
         b.addLabel(712.0f, 12.0f, 248.0f, 28.0f, isSaw ? "DATIT VM  //  SUPERSAW" : "DATIT VM  //  PM BELL", 13.0f);
 
-        b.addSectionPlate(18.0f, 52.0f, 580.0f, 248.0f, "DATIT BYTECODE KERNEL PARAMETERS");
-        const uint64_t k1 = b.addKnob(34.0f, 84.0f, 92.0f, 98.0f, "PARAM 0", core, "p0", 0.0f, 1.0f, 0.5f);
-        const uint64_t k2 = b.addKnob(142.0f, 84.0f, 92.0f, 98.0f, "PARAM 1", core, "p1", 0.0f, 1.0f, 0.5f);
-        const uint64_t k3 = b.addKnob(250.0f, 84.0f, 92.0f, 98.0f, "CORE MIX", core, "mix", 0.0f, 1.0f, 0.85f);
-        const uint64_t k4 = b.addKnob(358.0f, 84.0f, 92.0f, 98.0f, "TAPE SAT", sat, "p0", 0.0f, 1.0f, 0.5f);
-        const uint64_t k5 = b.addKnob(466.0f, 84.0f, 92.0f, 98.0f, "FDN MIX", fdn, "mix", 0.0f, 1.0f, 0.34f);
-        b.addXyPad(34.0f, 198.0f, 390.0f, 86.0f, "DATIT P0 x P1", core, "p0", core, "p1");
-        const uint64_t k6 = b.addKnob(440.0f, 194.0f, 128.0f, 96.0f, "OUTPUT", out, "gain", 0.0f, 1.5f, 0.92f);
+        b.addSectionPlate(18.0f, 52.0f, 376.0f, 248.0f, "DATIT BYTECODE KERNEL PARAMETERS");
+        const uint64_t k1 = b.addKnob(34.0f, 84.0f, 96.0f, 98.0f, "PARAM 0", core, "p0", 0.0f, 1.0f, 0.5f);
+        const uint64_t k2 = b.addKnob(152.0f, 84.0f, 96.0f, 98.0f, "PARAM 1", core, "p1", 0.0f, 1.0f, 0.5f);
+        const uint64_t k3 = b.addKnob(270.0f, 84.0f, 96.0f, 98.0f, "CORE MIX", core, "mix", 0.0f, 1.0f, 0.85f);
+        const uint64_t k4 = b.addKnob(34.0f, 194.0f, 96.0f, 98.0f, "TAPE SAT", sat, "p0", 0.0f, 1.0f, 0.5f);
+        const uint64_t k5 = b.addKnob(152.0f, 194.0f, 96.0f, 98.0f, "FDN MIX", fdn, "mix", 0.0f, 1.0f, 0.34f);
+        const uint64_t k6 = b.addKnob(270.0f, 194.0f, 96.0f, 98.0f, "OUTPUT", out, "gain", 0.0f, 1.5f, 0.92f);
 
-        b.addSectionPlate(612.0f, 52.0f, 350.0f, 248.0f, "DATIT SPECTRUM & OUT");
-        b.addSpectrum(628.0f, 84.0f, 318.0f, 120.0f, "KERNEL SPECTRUM");
-        b.addLevelMeter(628.0f, 212.0f, 318.0f, 76.0f, "DATIT OUT");
+        b.addSectionPlate(408.0f, 52.0f, 206.0f, 248.0f, "DATIT MACRO XY");
+        b.addXyPad(420.0f, 86.0f, 182.0f, 198.0f, "DATIT P0 x P1", core, "p0", core, "p1");
+
+        b.addSectionPlate(628.0f, 52.0f, 334.0f, 248.0f, "DATIT SPECTRUM & OUT");
+        b.addSpectrum(644.0f, 84.0f, 244.0f, 200.0f, "KERNEL SPECTRUM");
+        b.addLevelMeter(898.0f, 84.0f, 48.0f, 200.0f, "OUT");
 
         b.addSectionPlate(18.0f, 314.0f, 944.0f, 212.0f, "DATIT TIME-DOMAIN SCOPE");
         b.addScope(34.0f, 344.0f, 912.0f, 166.0f, tap, "SIMD / VM WAVEFORM");
@@ -182,25 +184,25 @@ bool loadModularUtilShowcasePreset(PatchDocument& doc, const std::string& id, co
         b.addStatesAndMorpher(360.0f, 10.0f, 340.0f, 32.0f, true);
         b.addLabel(712.0f, 12.0f, 248.0f, 28.0f, isSpec ? "SPECTRAL SHIFT" : "BS.1770 LUFS METER", 13.0f);
 
-        b.addSectionPlate(18.0f, 52.0f, 580.0f, 248.0f, isSpec ? "SPECTRAL BLUR & HILBERT SHIFT" : "LOUDNESS TARGET & CEILING");
+        b.addSectionPlate(18.0f, 52.0f, 596.0f, 248.0f, isSpec ? "SPECTRAL BLUR & HILBERT SHIFT" : "LOUDNESS TARGET & CEILING");
         uint64_t k1 = 0, k2 = 0, k3 = 0, k4 = 0;
         if (isSpec) {
-            k1 = b.addKnob(34.0f, 84.0f, 92.0f, 98.0f, "BLUR MIX", st1, "mix", 0.0f, 1.0f, 0.45f);
-            k2 = b.addKnob(142.0f, 84.0f, 92.0f, 98.0f, "SHIFT HZ", st2, "shiftHz", -500.0f, 500.0f, 35.0f, 1.0f, "Hz");
-            k3 = b.addKnob(250.0f, 84.0f, 92.0f, 98.0f, "SHIFT MIX", st2, "mix", 0.0f, 1.0f, 0.55f);
-            k4 = b.addKnob(358.0f, 84.0f, 92.0f, 98.0f, "WIDTH", st3, "width", 0.0f, 2.0f, 1.3f);
-            b.addXyPad(34.0f, 198.0f, 520.0f, 86.0f, "SHIFT HZ x BLUR MIX", st2, "shiftHz", st1, "mix");
+            k1 = b.addKnob(34.0f, 84.0f, 94.0f, 98.0f, "BLUR MIX", st1, "mix", 0.0f, 1.0f, 0.45f);
+            k2 = b.addKnob(152.0f, 84.0f, 94.0f, 98.0f, "SHIFT HZ", st2, "shiftHz", -500.0f, 500.0f, 35.0f, 1.0f, "Hz");
+            k3 = b.addKnob(34.0f, 194.0f, 94.0f, 98.0f, "SHIFT MIX", st2, "mix", 0.0f, 1.0f, 0.55f);
+            k4 = b.addKnob(152.0f, 194.0f, 94.0f, 98.0f, "WIDTH", st3, "width", 0.0f, 2.0f, 1.3f);
+            b.addXyPad(276.0f, 86.0f, 318.0f, 198.0f, "SHIFT HZ x BLUR MIX", st2, "shiftHz", st1, "mix");
         } else {
-            k1 = b.addKnob(34.0f, 84.0f, 92.0f, 98.0f, "TARGET LUFS", st1, "targetLufs", -24.0f, -6.0f, -14.0f, 1.0f, "LUFS");
-            k2 = b.addKnob(142.0f, 84.0f, 92.0f, 98.0f, "PEAK HOLD", st2, "holdSec", 0.2f, 5.0f, 2.0f, 1.0f, "s");
-            k3 = b.addKnob(250.0f, 84.0f, 92.0f, 98.0f, "GAIN dB", st3, "gainDb", -12.0f, 18.0f, 0.0f, 1.0f, "dB");
-            k4 = b.addKnob(358.0f, 84.0f, 92.0f, 98.0f, "CEILING", st3, "ceilingDb", -6.0f, -0.1f, -1.0f, 1.0f, "dB");
-            b.addSlider(34.0f, 198.0f, 520.0f, 86.0f, false, "LIMITER RELEASE", st3, "releaseMs", 10.0f, 500.0f, 65.0f);
+            k1 = b.addKnob(34.0f, 84.0f, 118.0f, 98.0f, "TARGET LUFS", st1, "targetLufs", -24.0f, -6.0f, -14.0f, 1.0f, "LUFS");
+            k2 = b.addKnob(174.0f, 84.0f, 118.0f, 98.0f, "PEAK HOLD", st2, "holdSec", 0.2f, 5.0f, 2.0f, 1.0f, "s");
+            k3 = b.addKnob(314.0f, 84.0f, 118.0f, 98.0f, "GAIN dB", st3, "gainDb", -12.0f, 18.0f, 0.0f, 1.0f, "dB");
+            k4 = b.addKnob(454.0f, 84.0f, 118.0f, 98.0f, "CEILING", st3, "ceilingDb", -6.0f, -0.1f, -1.0f, 1.0f, "dB");
+            b.addSlider(34.0f, 198.0f, 560.0f, 86.0f, false, "LIMITER RELEASE", st3, "releaseMs", 10.0f, 500.0f, 65.0f);
         }
 
-        b.addSectionPlate(612.0f, 52.0f, 350.0f, 248.0f, "SPECTRUM & METERING");
-        b.addSpectrum(628.0f, 84.0f, 318.0f, 120.0f, "SIGNAL SPECTRUM");
-        b.addLevelMeter(628.0f, 212.0f, 318.0f, 76.0f, "MASTER OUT");
+        b.addSectionPlate(628.0f, 52.0f, 334.0f, 248.0f, "SPECTRUM & METERING");
+        b.addSpectrum(644.0f, 84.0f, 244.0f, 200.0f, "SIGNAL SPECTRUM");
+        b.addLevelMeter(898.0f, 84.0f, 48.0f, 200.0f, "OUT");
 
         b.addSectionPlate(18.0f, 314.0f, 944.0f, 212.0f, "WAVEFORM ANALYZER");
         b.addScope(34.0f, 344.0f, 912.0f, 166.0f, tap, "PHASE & AMPLITUDE TRACE");

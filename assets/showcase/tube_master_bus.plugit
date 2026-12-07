@@ -307,7 +307,7 @@
     "states": [
       {
         "layerVisibility": {},
-        "name": "Init Studio",
+        "name": "Init",
         "panelWires": [],
         "statePosX": 0.15000000596046448,
         "statePosY": 0.15000000596046448,
@@ -317,13 +317,13 @@
           "28": 0.5229166746139526,
           "29": 0.18666666746139526,
           "30": 0.5333333611488342,
-          "31": 0.06666666269302368,
-          "32": 0.42500001192092896
+          "31": 0.42500001192092896,
+          "34": 0.06666666269302368
         }
       },
       {
         "layerVisibility": {},
-        "name": "Warm Satin",
+        "name": "Warm",
         "panelWires": [],
         "statePosX": 0.8500000238418579,
         "statePosY": 0.20000000298023224,
@@ -333,13 +333,13 @@
           "28": 0.37291666865348816,
           "29": 0.40666666626930237,
           "30": 0.29333335161209106,
-          "31": 0.06666666269302368,
-          "32": 0.6050000190734863
+          "31": 0.6050000190734863,
+          "34": 0.06666666269302368
         }
       },
       {
         "layerVisibility": {},
-        "name": "Wide Shimmer",
+        "name": "Wide",
         "panelWires": [],
         "statePosX": 0.20000000298023224,
         "statePosY": 0.8500000238418579,
@@ -349,13 +349,13 @@
           "28": 0.8229166865348816,
           "29": 0.36666667461395264,
           "30": 0.7933333516120911,
-          "31": 0.06666666269302368,
-          "32": 0.20500001311302185
+          "31": 0.20500001311302185,
+          "34": 0.06666666269302368
         }
       },
       {
         "layerVisibility": {},
-        "name": "Drive Punch",
+        "name": "Drive",
         "panelWires": [],
         "statePosX": 0.8500000238418579,
         "statePosY": 0.8500000238418579,
@@ -365,8 +365,8 @@
           "28": 0.24291667342185974,
           "29": 0.5066666603088379,
           "30": 0.6733333468437195,
-          "31": 0.06666666269302368,
-          "32": 0.7649999856948853
+          "31": 0.7649999856948853,
+          "34": 0.06666666269302368
         }
       }
     ],
@@ -544,7 +544,7 @@
         },
         "bounds": {
           "h": 32.0,
-          "w": 224.0,
+          "w": 206.0,
           "x": 360.0,
           "y": 10.0
         },
@@ -620,8 +620,8 @@
         },
         "bounds": {
           "h": 32.0,
-          "w": 108.0,
-          "x": 592.0,
+          "w": 128.0,
+          "x": 572.0,
           "y": 10.0
         },
         "filmstripFrames": 32,
@@ -772,7 +772,7 @@
         },
         "bounds": {
           "h": 248.0,
-          "w": 580.0,
+          "w": 376.0,
           "x": 18.0,
           "y": 52.0
         },
@@ -848,7 +848,7 @@
         },
         "bounds": {
           "h": 18.0,
-          "w": 556.0,
+          "w": 352.0,
           "x": 30.0,
           "y": 58.0
         },
@@ -924,7 +924,7 @@
         },
         "bounds": {
           "h": 98.0,
-          "w": 92.0,
+          "w": 96.0,
           "x": 34.0,
           "y": 84.0
         },
@@ -1000,8 +1000,8 @@
         },
         "bounds": {
           "h": 98.0,
-          "w": 92.0,
-          "x": 142.0,
+          "w": 96.0,
+          "x": 152.0,
           "y": 84.0
         },
         "filmstripFrames": 32,
@@ -1076,8 +1076,8 @@
         },
         "bounds": {
           "h": 98.0,
-          "w": 92.0,
-          "x": 250.0,
+          "w": 96.0,
+          "x": 270.0,
           "y": 84.0
         },
         "filmstripFrames": 32,
@@ -1152,9 +1152,9 @@
         },
         "bounds": {
           "h": 98.0,
-          "w": 92.0,
-          "x": 358.0,
-          "y": 84.0
+          "w": 96.0,
+          "x": 34.0,
+          "y": 194.0
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
@@ -1228,9 +1228,9 @@
         },
         "bounds": {
           "h": 98.0,
-          "w": 92.0,
-          "x": 466.0,
-          "y": 84.0
+          "w": 96.0,
+          "x": 152.0,
+          "y": 194.0
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
@@ -1290,96 +1290,6 @@
         "appearanceNodeId": 0,
         "binding": {
           "dawSlotIndex": 5,
-          "defaultValue": 1.7999999523162842,
-          "exposedParamId": "effect_xy_macro_x",
-          "max": 20.0,
-          "min": 0.5,
-          "prefix": "",
-          "skew": 1.0,
-          "step": 0.0,
-          "suffix": "",
-          "targetNodeId": 2,
-          "targetParamName": "pregain",
-          "unit": "x"
-        },
-        "bindingY": {
-          "dawSlotIndex": 6,
-          "defaultValue": 0.550000011920929,
-          "exposedParamId": "effect_xy_macro_y",
-          "max": 12.0,
-          "min": -12.0,
-          "prefix": "",
-          "skew": 1.0,
-          "step": 0.0,
-          "suffix": "",
-          "targetNodeId": 2,
-          "targetParamName": "tone",
-          "unit": "dB"
-        },
-        "bounds": {
-          "h": 86.0,
-          "w": 390.0,
-          "x": 34.0,
-          "y": 198.0
-        },
-        "filmstripFrames": 32,
-        "filmstripHorizontal": false,
-        "id": 31,
-        "imagePath": "",
-        "jack": {
-          "cableAlpha": 1.0,
-          "connAlpha": 1.0,
-          "isOutput": false,
-          "multipleCables": false,
-          "normalledCv": true,
-          "signalType": 1,
-          "stereoChannel": "",
-          "stereoPairGroup": ""
-        },
-        "kind": "XYPad",
-        "knobMod": {
-          "modAmount": 0.5,
-          "modulationDisplay": false,
-          "rangeWhileMoving": false,
-          "relativeDepth": false
-        },
-        "label": "EFFECT XY MACRO",
-        "layer": {
-          "locked": false,
-          "parentGroupId": 0,
-          "visible": true
-        },
-        "parentWidgetId": 0,
-        "scopeNodeId": 0,
-        "shape": {
-          "arcEndDeg": 135.0,
-          "arcStartDeg": -135.0,
-          "polygonSides": 6,
-          "shadowOffsetX": 4.0,
-          "shadowOffsetY": 6.0,
-          "shapeType": 0,
-          "strokeWidth": 1.5
-        },
-        "style": {
-          "accentColor": 4294688548,
-          "bgColor": 4279244836,
-          "cornerRadius": 8.0,
-          "fontSize": 13.0,
-          "gridDiv": 4,
-          "shadowBlur": 0.0,
-          "snapGrid": true,
-          "tabGroupIndex": -1,
-          "tabLabels": "REVERB|DELAY|TONE",
-          "tabOrder": 0,
-          "tabPageIndex": 0,
-          "textColor": 4293981948
-        },
-        "tooltip": ""
-      },
-      {
-        "appearanceNodeId": 0,
-        "binding": {
-          "dawSlotIndex": 7,
           "defaultValue": 0.8500000238418579,
           "exposedParamId": "output",
           "max": 2.0,
@@ -1393,14 +1303,14 @@
           "unit": ""
         },
         "bounds": {
-          "h": 96.0,
-          "w": 128.0,
-          "x": 440.0,
+          "h": 98.0,
+          "w": 96.0,
+          "x": 270.0,
           "y": 194.0
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 32,
+        "id": 31,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -1446,7 +1356,7 @@
           "snapGrid": true,
           "tabGroupIndex": -1,
           "tabLabels": "REVERB|DELAY|TONE",
-          "tabOrder": 13,
+          "tabOrder": 12,
           "tabPageIndex": 0,
           "textColor": 4293981948
         },
@@ -1470,13 +1380,13 @@
         },
         "bounds": {
           "h": 248.0,
-          "w": 350.0,
-          "x": 612.0,
+          "w": 206.0,
+          "x": 408.0,
           "y": 52.0
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 33,
+        "id": 32,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -1546,13 +1456,255 @@
         },
         "bounds": {
           "h": 18.0,
-          "w": 326.0,
-          "x": 624.0,
+          "w": 182.0,
+          "x": 420.0,
           "y": 58.0
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
+        "id": 33,
+        "imagePath": "",
+        "jack": {
+          "cableAlpha": 1.0,
+          "connAlpha": 1.0,
+          "isOutput": false,
+          "multipleCables": false,
+          "normalledCv": true,
+          "signalType": 1,
+          "stereoChannel": "",
+          "stereoPairGroup": ""
+        },
+        "kind": "Label",
+        "knobMod": {
+          "modAmount": 0.5,
+          "modulationDisplay": false,
+          "rangeWhileMoving": false,
+          "relativeDepth": false
+        },
+        "label": "MACRO PAD",
+        "layer": {
+          "locked": false,
+          "parentGroupId": 0,
+          "visible": true
+        },
+        "parentWidgetId": 0,
+        "scopeNodeId": 0,
+        "shape": {
+          "arcEndDeg": 135.0,
+          "arcStartDeg": -135.0,
+          "polygonSides": 6,
+          "shadowOffsetX": 4.0,
+          "shadowOffsetY": 6.0,
+          "shapeType": 0,
+          "strokeWidth": 1.5
+        },
+        "style": {
+          "accentColor": 4281908728,
+          "bgColor": 4280033838,
+          "cornerRadius": 8.0,
+          "fontSize": 11.0,
+          "gridDiv": 4,
+          "shadowBlur": 0.0,
+          "snapGrid": true,
+          "tabGroupIndex": -1,
+          "tabLabels": "REVERB|DELAY|TONE",
+          "tabOrder": 0,
+          "tabPageIndex": 0,
+          "textColor": 4294688548
+        },
+        "tooltip": ""
+      },
+      {
+        "appearanceNodeId": 0,
+        "binding": {
+          "dawSlotIndex": 6,
+          "defaultValue": 1.7999999523162842,
+          "exposedParamId": "effect_xy_macro_x",
+          "max": 20.0,
+          "min": 0.5,
+          "prefix": "",
+          "skew": 1.0,
+          "step": 0.0,
+          "suffix": "",
+          "targetNodeId": 2,
+          "targetParamName": "pregain",
+          "unit": "x"
+        },
+        "bindingY": {
+          "dawSlotIndex": 7,
+          "defaultValue": 0.550000011920929,
+          "exposedParamId": "effect_xy_macro_y",
+          "max": 12.0,
+          "min": -12.0,
+          "prefix": "",
+          "skew": 1.0,
+          "step": 0.0,
+          "suffix": "",
+          "targetNodeId": 2,
+          "targetParamName": "tone",
+          "unit": "dB"
+        },
+        "bounds": {
+          "h": 198.0,
+          "w": 182.0,
+          "x": 420.0,
+          "y": 86.0
+        },
+        "filmstripFrames": 32,
+        "filmstripHorizontal": false,
         "id": 34,
+        "imagePath": "",
+        "jack": {
+          "cableAlpha": 1.0,
+          "connAlpha": 1.0,
+          "isOutput": false,
+          "multipleCables": false,
+          "normalledCv": true,
+          "signalType": 1,
+          "stereoChannel": "",
+          "stereoPairGroup": ""
+        },
+        "kind": "XYPad",
+        "knobMod": {
+          "modAmount": 0.5,
+          "modulationDisplay": false,
+          "rangeWhileMoving": false,
+          "relativeDepth": false
+        },
+        "label": "EFFECT XY MACRO",
+        "layer": {
+          "locked": false,
+          "parentGroupId": 0,
+          "visible": true
+        },
+        "parentWidgetId": 0,
+        "scopeNodeId": 0,
+        "shape": {
+          "arcEndDeg": 135.0,
+          "arcStartDeg": -135.0,
+          "polygonSides": 6,
+          "shadowOffsetX": 4.0,
+          "shadowOffsetY": 6.0,
+          "shapeType": 0,
+          "strokeWidth": 1.5
+        },
+        "style": {
+          "accentColor": 4294688548,
+          "bgColor": 4279244836,
+          "cornerRadius": 8.0,
+          "fontSize": 13.0,
+          "gridDiv": 4,
+          "shadowBlur": 0.0,
+          "snapGrid": true,
+          "tabGroupIndex": -1,
+          "tabLabels": "REVERB|DELAY|TONE",
+          "tabOrder": 0,
+          "tabPageIndex": 0,
+          "textColor": 4293981948
+        },
+        "tooltip": ""
+      },
+      {
+        "appearanceNodeId": 0,
+        "binding": {
+          "dawSlotIndex": -1,
+          "defaultValue": 0.5,
+          "exposedParamId": "",
+          "max": 1.0,
+          "min": 0.0,
+          "prefix": "",
+          "skew": 1.0,
+          "step": 0.0,
+          "suffix": "",
+          "targetNodeId": 0,
+          "targetParamName": "",
+          "unit": ""
+        },
+        "bounds": {
+          "h": 248.0,
+          "w": 334.0,
+          "x": 628.0,
+          "y": 52.0
+        },
+        "filmstripFrames": 32,
+        "filmstripHorizontal": false,
+        "id": 35,
+        "imagePath": "",
+        "jack": {
+          "cableAlpha": 1.0,
+          "connAlpha": 1.0,
+          "isOutput": false,
+          "multipleCables": false,
+          "normalledCv": true,
+          "signalType": 1,
+          "stereoChannel": "",
+          "stereoPairGroup": ""
+        },
+        "kind": "Shape",
+        "knobMod": {
+          "modAmount": 0.5,
+          "modulationDisplay": false,
+          "rangeWhileMoving": false,
+          "relativeDepth": false
+        },
+        "label": "",
+        "layer": {
+          "locked": false,
+          "parentGroupId": 0,
+          "visible": true
+        },
+        "parentWidgetId": 0,
+        "scopeNodeId": 0,
+        "shape": {
+          "arcEndDeg": 135.0,
+          "arcStartDeg": -135.0,
+          "polygonSides": 6,
+          "shadowOffsetX": 4.0,
+          "shadowOffsetY": 6.0,
+          "shapeType": 0,
+          "strokeWidth": 1.100000023841858
+        },
+        "style": {
+          "accentColor": 1123794724,
+          "bgColor": 2819758374,
+          "cornerRadius": 11.0,
+          "fontSize": 13.0,
+          "gridDiv": 4,
+          "shadowBlur": 0.0,
+          "snapGrid": true,
+          "tabGroupIndex": -1,
+          "tabLabels": "REVERB|DELAY|TONE",
+          "tabOrder": 0,
+          "tabPageIndex": 0,
+          "textColor": 4293981948
+        },
+        "tooltip": ""
+      },
+      {
+        "appearanceNodeId": 0,
+        "binding": {
+          "dawSlotIndex": -1,
+          "defaultValue": 0.5,
+          "exposedParamId": "",
+          "max": 1.0,
+          "min": 0.0,
+          "prefix": "",
+          "skew": 1.0,
+          "step": 0.0,
+          "suffix": "",
+          "targetNodeId": 0,
+          "targetParamName": "",
+          "unit": ""
+        },
+        "bounds": {
+          "h": 18.0,
+          "w": 310.0,
+          "x": 640.0,
+          "y": 58.0
+        },
+        "filmstripFrames": 32,
+        "filmstripHorizontal": false,
+        "id": 36,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -1621,14 +1773,14 @@
           "unit": ""
         },
         "bounds": {
-          "h": 120.0,
-          "w": 318.0,
-          "x": 628.0,
+          "h": 200.0,
+          "w": 244.0,
+          "x": 644.0,
           "y": 84.0
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 35,
+        "id": 37,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -1697,14 +1849,14 @@
           "unit": ""
         },
         "bounds": {
-          "h": 76.0,
-          "w": 318.0,
-          "x": 628.0,
-          "y": 212.0
+          "h": 200.0,
+          "w": 48.0,
+          "x": 898.0,
+          "y": 84.0
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 36,
+        "id": 38,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -1723,7 +1875,7 @@
           "rangeWhileMoving": false,
           "relativeDepth": false
         },
-        "label": "LUFS / OUT",
+        "label": "OUT",
         "layer": {
           "locked": false,
           "parentGroupId": 0,
@@ -1780,7 +1932,7 @@
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 37,
+        "id": 39,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -1856,7 +2008,7 @@
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 38,
+        "id": 40,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -1932,7 +2084,7 @@
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 39,
+        "id": 41,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,

@@ -27,6 +27,10 @@ SceneWidgetModel makeKnob(uint64_t wid, std::string label, float x, float y, uin
 
 void addDefaultSceneChrome(PatchDocument& doc, uint64_t scopeId, std::string title, uint32_t accent)
 {
+    if (doc.meta().patchId != "factory_poly_sub") {
+        ShowcasePanelBuilder::polishLegacyChrome(doc, scopeId, title, accent, true, false);
+        return;
+    }
     doc.scene().panelTitle = std::move(title);
     doc.scene().accentColor = accent;
 

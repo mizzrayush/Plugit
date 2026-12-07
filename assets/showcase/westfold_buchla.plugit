@@ -432,7 +432,7 @@
     "states": [
       {
         "layerVisibility": {},
-        "name": "Init Studio",
+        "name": "Init",
         "panelWires": [],
         "statePosX": 0.15000000596046448,
         "statePosY": 0.15000000596046448,
@@ -452,7 +452,7 @@
       },
       {
         "layerVisibility": {},
-        "name": "Warm Satin",
+        "name": "Warm",
         "panelWires": [],
         "statePosX": 0.8500000238418579,
         "statePosY": 0.20000000298023224,
@@ -472,7 +472,7 @@
       },
       {
         "layerVisibility": {},
-        "name": "Wide Shimmer",
+        "name": "Wide",
         "panelWires": [],
         "statePosX": 0.20000000298023224,
         "statePosY": 0.8500000238418579,
@@ -492,7 +492,7 @@
       },
       {
         "layerVisibility": {},
-        "name": "Drive Punch",
+        "name": "Drive",
         "panelWires": [],
         "statePosX": 0.8500000238418579,
         "statePosY": 0.8500000238418579,
@@ -685,7 +685,7 @@
         },
         "bounds": {
           "h": 32.0,
-          "w": 224.0,
+          "w": 206.0,
           "x": 360.0,
           "y": 10.0
         },
@@ -761,8 +761,8 @@
         },
         "bounds": {
           "h": 32.0,
-          "w": 108.0,
-          "x": 592.0,
+          "w": 128.0,
+          "x": 572.0,
           "y": 10.0
         },
         "filmstripFrames": 32,

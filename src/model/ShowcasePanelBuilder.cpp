@@ -519,7 +519,7 @@ uint64_t ShowcasePanelBuilder::addKeyboard(float x, float y, float w, float h)
 
 uint64_t ShowcasePanelBuilder::addStatesAndMorpher(float x, float y, float w, float h, bool withMorpher)
 {
-    const float stW = withMorpher ? std::max(140.0f, w - 116.0f) : w;
+    const float stW = withMorpher ? std::max(140.0f, w - 134.0f) : w;
     SceneWidgetModel st;
     st.id = doc_.allocateId();
     st.kind = SceneWidgetKind::States;
@@ -534,7 +534,7 @@ uint64_t ShowcasePanelBuilder::addStatesAndMorpher(float x, float y, float w, fl
         mp.id = doc_.allocateId();
         mp.kind = SceneWidgetKind::StateMorpher;
         mp.label = "MORPH";
-        mp.x = x + stW + 8.0f; mp.y = y; mp.w = std::max(84.0f, w - stW - 8.0f); mp.h = h;
+        mp.x = x + stW + 6.0f; mp.y = y; mp.w = std::max(120.0f, w - stW - 6.0f); mp.h = h;
         mp.accentColor = accent_;
         doc_.addSceneWidget(std::move(mp), false);
     }
@@ -650,7 +650,7 @@ void ShowcasePanelBuilder::addStateSnapshot(
 
 void ShowcasePanelBuilder::generateFourBalancedStates(const std::vector<uint64_t>& ids)
 {
-    static constexpr const char* kNames[4] = {"Init Studio", "Warm Satin", "Wide Shimmer", "Drive Punch"};
+    static constexpr const char* kNames[4] = {"Init", "Warm", "Wide", "Drive"};
     static constexpr float kMx[4] = {0.15f, 0.85f, 0.20f, 0.85f};
     static constexpr float kMy[4] = {0.15f, 0.20f, 0.85f, 0.85f};
     static constexpr float kBias[4][4] = {
@@ -675,6 +675,181 @@ void ShowcasePanelBuilder::generateFourBalancedStates(const std::vector<uint64_t
             ov.emplace_back(ids[i], std::clamp(shifted, 0.05f, 0.95f));
         }
         addStateSnapshot(kNames[s], kMx[s], kMy[s], ov);
+    }
+}
+
+void ShowcasePanelBuilder::polishLegacyChrome(
+    PatchDocument& doc, uint64_t scopeId, std::string_view title,
+    uint32_t accent, bool includeKeyboard, bool openLeftViewport)
+{
+    auto& sc = doc.scene();
+    sc.width = 960.0f;
+    sc.height = 528.0f;
+    sc.panelTitle = std::string(title);
+    sc.accentColor = accent;
+    if (sc.shaderPresetId.empty())
+        sc.shaderPresetId = "obsidian_grid";
+    sc.gpuShaderEnabled = true;
+
+    std::vector<SceneWidgetModel> controls;
+    std::vector<SceneWidgetModel> existingScopes;
+    std::vector<SceneWidgetModel> existingMeters;
+    std::vector<SceneWidgetModel> existingRacks;
+    std::vector<SceneWidgetModel> existingKbs;
+
+    for (auto& w : sc.widgets) {
+        if (w.kind == SceneWidgetKind::ScopeDisplay) existingScopes.push_back(std::move(w));
+        else if (w.kind == SceneWidgetKind::LevelMeter) existingMeters.push_back(std::move(w));
+        else if (w.kind == SceneWidgetKind::RackCanvas) existingRacks.push_back(std::move(w));
+        else if (w.kind == SceneWidgetKind::Keyboard) existingKbs.push_back(std::move(w));
+        else if (w.kind == SceneWidgetKind::Shape || w.kind == SceneWidgetKind::Label
+                 || w.kind == SceneWidgetKind::PresetManager || w.kind == SceneWidgetKind::DiceButton)
+            continue;
+        else
+            controls.push_back(std::move(w));
+    }
+    sc.widgets.clear();
+
+    auto pushPlate = [&](float x, float y, float w, float h, std::string_view hdr, uint32_t bg = 0xa8121926u) {
+        SceneWidgetModel sh;
+        sh.id = doc.allocateId();
+        sh.kind = SceneWidgetKind::Shape;
+        sh.x = x; sh.y = y; sh.w = w; sh.h = h;
+        sh.shapeType = 0; sh.cornerRadius = 11.0f; sh.strokeWidth = 1.1f;
+        sh.bgColor = bg;
+        sh.accentColor = (accent & 0x00ffffffu) | 0x42000000u;
+        doc.addSceneWidget(std::move(sh), false);
+        if (!hdr.empty()) {
+            SceneWidgetModel lbl;
+            lbl.id = doc.allocateId();
+            lbl.kind = SceneWidgetKind::Label;
+            lbl.label = std::string(hdr);
+            lbl.x = x + 12.0f; lbl.y = y + 6.0f; lbl.w = std::max(40.0f, w - 24.0f); lbl.h = 18.0f;
+            lbl.fontSize = 11.0f; lbl.textColor = 0xe8ffffffu; lbl.accentColor = accent;
+            doc.addSceneWidget(std::move(lbl), false);
+        }
+    };
+
+    {
+        SceneWidgetModel pm;
+        pm.id = doc.allocateId(); pm.kind = SceneWidgetKind::PresetManager;
+        pm.label = std::string(title); pm.x = 18.0f; pm.y = 10.0f; pm.w = 224.0f; pm.h = 32.0f;
+        pm.accentColor = accent; pm.textColor = 0xfff0f6fcu;
+        doc.addSceneWidget(std::move(pm), false);
+
+        SceneWidgetModel dice;
+        dice.id = doc.allocateId(); dice.kind = SceneWidgetKind::DiceButton;
+        dice.label = "Dice"; dice.tooltip = "Randomize Controls";
+        dice.x = 250.0f; dice.y = 10.0f; dice.w = 48.0f; dice.h = 32.0f; dice.accentColor = accent;
+        doc.addSceneWidget(std::move(dice), false);
+
+        SceneWidgetModel hdrLbl;
+        hdrLbl.id = doc.allocateId(); hdrLbl.kind = SceneWidgetKind::Label;
+        hdrLbl.label = std::string(title);
+        hdrLbl.x = 312.0f; hdrLbl.y = 12.0f; hdrLbl.w = 630.0f; hdrLbl.h = 28.0f;
+        hdrLbl.fontSize = 12.5f; hdrLbl.textColor = 0xfff0f6fcu; hdrLbl.accentColor = accent;
+        doc.addSceneWidget(std::move(hdrLbl), false);
+    }
+
+    const bool hasKb = includeKeyboard || !existingKbs.empty();
+    const float midH = hasKb ? 340.0f : 460.0f;
+
+    if (!existingRacks.empty()) {
+        pushPlate(18.0f, 52.0f, 924.0f, midH, "INTERACTIVE EURORACK BAY");
+        auto rk = std::move(existingRacks.front());
+        rk.x = 32.0f; rk.y = 82.0f; rk.w = 896.0f; rk.h = midH - 42.0f;
+        rk.accentColor = accent;
+        doc.addSceneWidget(std::move(rk), false);
+    } else if (openLeftViewport) {
+        pushPlate(18.0f, 52.0f, 484.0f, midH, "LIVE INTERACTIVE STAGE", 0x0c090e18u);
+        pushPlate(516.0f, 52.0f, 426.0f, midH, "CONTROLS & TELEMETRY");
+
+        const size_t nCtrl = controls.size();
+        const float slotW = (nCtrl > 0) ? std::min(92.0f, 396.0f / static_cast<float>(std::min<size_t>(5, nCtrl))) : 80.0f;
+        for (size_t i = 0; i < nCtrl; ++i) {
+            auto& cw = controls[i];
+            const size_t col = i % 5;
+            const size_t row = i / 5;
+            cw.x = 530.0f + static_cast<float>(col) * slotW;
+            cw.y = 82.0f + static_cast<float>(row) * 98.0f;
+            cw.w = std::max(64.0f, slotW - 4.0f);
+            cw.h = 90.0f;
+            doc.addSceneWidget(std::move(cw), false);
+        }
+
+        const float anaY = (nCtrl > 5) ? 280.0f : 184.0f;
+        const float anaH = std::max(96.0f, (52.0f + midH - 14.0f) - anaY);
+        SceneWidgetModel spec;
+        spec.id = doc.allocateId(); spec.kind = SceneWidgetKind::SpectrumAnalyzer;
+        spec.label = "SPECTRUM"; spec.x = 530.0f; spec.y = anaY; spec.w = 170.0f; spec.h = anaH;
+        spec.accentColor = accent;
+        doc.addSceneWidget(std::move(spec), false);
+
+        SceneWidgetModel scW = existingScopes.empty() ? SceneWidgetModel{} : std::move(existingScopes.front());
+        if (scW.id == 0) scW.id = doc.allocateId();
+        scW.kind = SceneWidgetKind::ScopeDisplay;
+        if (scW.label.empty()) scW.label = "SCOPE";
+        scW.x = 710.0f; scW.y = anaY; scW.w = 170.0f; scW.h = anaH;
+        scW.accentColor = accent;
+        if (scopeId != 0) scW.scopeNodeId = scopeId;
+        doc.addSceneWidget(std::move(scW), false);
+
+        SceneWidgetModel met = existingMeters.empty() ? SceneWidgetModel{} : std::move(existingMeters.front());
+        if (met.id == 0) met.id = doc.allocateId();
+        met.kind = SceneWidgetKind::LevelMeter;
+        met.label = "OUT"; met.x = 888.0f; met.y = anaY; met.w = 40.0f; met.h = anaH;
+        met.accentColor = accent;
+        doc.addSceneWidget(std::move(met), false);
+    } else {
+        pushPlate(18.0f, 52.0f, 484.0f, midH, "SYNTHESIS & PROCESSING");
+        const float rowStep = hasKb ? 132.0f : 156.0f;
+        for (size_t i = 0; i < controls.size(); ++i) {
+            auto& cw = controls[i];
+            const size_t col = i % 4;
+            const size_t row = i / 4;
+            cw.x = 36.0f + static_cast<float>(col) * 114.0f;
+            cw.y = 88.0f + static_cast<float>(row) * rowStep;
+            cw.w = 96.0f; cw.h = 112.0f;
+            doc.addSceneWidget(std::move(cw), false);
+        }
+
+        pushPlate(516.0f, 52.0f, 426.0f, midH, "ANALYZER & OUTPUT");
+        const float innerH = midH - 46.0f;
+        const float specH = (innerH - 12.0f) * 0.48f;
+        const float scopeY = 84.0f + specH + 12.0f;
+        const float scopeH = innerH - specH - 12.0f;
+
+        SceneWidgetModel spec;
+        spec.id = doc.allocateId(); spec.kind = SceneWidgetKind::SpectrumAnalyzer;
+        spec.label = "SPECTRUM ANALYZER"; spec.x = 532.0f; spec.y = 84.0f; spec.w = 340.0f; spec.h = specH;
+        spec.accentColor = accent;
+        doc.addSceneWidget(std::move(spec), false);
+
+        SceneWidgetModel scW = existingScopes.empty() ? SceneWidgetModel{} : std::move(existingScopes.front());
+        if (scW.id == 0) scW.id = doc.allocateId();
+        scW.kind = SceneWidgetKind::ScopeDisplay;
+        if (scW.label.empty()) scW.label = "WAVEFORM SCOPE";
+        scW.x = 532.0f; scW.y = scopeY; scW.w = 340.0f; scW.h = scopeH;
+        scW.accentColor = accent;
+        if (scopeId != 0) scW.scopeNodeId = scopeId;
+        doc.addSceneWidget(std::move(scW), false);
+
+        SceneWidgetModel met = existingMeters.empty() ? SceneWidgetModel{} : std::move(existingMeters.front());
+        if (met.id == 0) met.id = doc.allocateId();
+        met.kind = SceneWidgetKind::LevelMeter;
+        met.label = "OUT"; met.x = 884.0f; met.y = 84.0f; met.w = 44.0f; met.h = innerH;
+        met.accentColor = accent;
+        doc.addSceneWidget(std::move(met), false);
+    }
+
+    if (hasKb) {
+        pushPlate(18.0f, 404.0f, 924.0f, 112.0f, "PERFORMANCE KEYBOARD");
+        SceneWidgetModel kb = existingKbs.empty() ? SceneWidgetModel{} : std::move(existingKbs.front());
+        if (kb.id == 0) kb.id = doc.allocateId();
+        kb.kind = SceneWidgetKind::Keyboard;
+        kb.label = "Keys"; kb.x = 32.0f; kb.y = 432.0f; kb.w = 896.0f; kb.h = 74.0f;
+        kb.accentColor = accent;
+        doc.addSceneWidget(std::move(kb), false);
     }
 }
 

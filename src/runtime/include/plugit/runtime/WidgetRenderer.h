@@ -332,7 +332,44 @@ inline void paintSceneWidget(juce::Graphics& g, const model::SceneWidgetModel& w
         g.fillRoundedRectangle(r, 5.0f);
         g.setColour(accent.withAlpha(0.25f));
         g.drawRoundedRectangle(r, 5.0f, 1.0f);
-        auto inner = r.reduced(4.0f);
+        auto inner = r.reduced(5.0f);
+        if (r.getWidth() > r.getHeight() * 1.15f) {
+            const auto hdr = inner.removeFromTop(14.0f);
+            g.setColour(txt.withAlpha(0.75f));
+            g.setFont(9.5f);
+            g.drawText(w.label.empty() ? "STEREO OUT" : juce::String(w.label), hdr, juce::Justification::centredLeft, true);
+            const auto scaleRow = inner.removeFromBottom(11.0f).withTrimmedLeft(16.0f);
+            g.setColour(txt.withAlpha(0.45f));
+            g.setFont(8.0f);
+            g.drawText("-24          -12           -6           0dB", scaleRow, juce::Justification::centredRight, false);
+
+            const float chH = std::max(6.0f, (inner.getHeight() - 6.0f) * 0.5f);
+            auto topRow = inner.removeFromTop(chH);
+            inner.removeFromTop(4.0f);
+            auto botRow = inner.removeFromTop(chH);
+
+            auto drawHBar = [&](juce::Rectangle<float> row, const char* tag, float lvl) {
+                auto tagR = row.removeFromLeft(14.0f);
+                g.setColour(txt.withAlpha(0.7f));
+                g.setFont(9.0f);
+                g.drawText(tag, tagR, juce::Justification::centredLeft);
+                constexpr int kSegs = 24;
+                const float gap = 2.0f;
+                const float sw = std::max(2.0f, (row.getWidth() - gap * (kSegs - 1)) / static_cast<float>(kSegs));
+                const int litCount = static_cast<int>(std::round(lvl * kSegs));
+                for (int s = 0; s < kSegs; ++s) {
+                    const float sx = row.getX() + static_cast<float>(s) * (sw + gap);
+                    const bool lit = (s < litCount);
+                    const auto segCol = (s >= kSegs - 2) ? juce::Colour(0xffef4444)
+                                      : ((s >= kSegs - 6) ? juce::Colour(0xfff59e0b) : accent);
+                    g.setColour(lit ? segCol : juce::Colour(0xff151e28));
+                    g.fillRoundedRectangle(sx, row.getY() + 1.0f, sw, std::max(3.0f, row.getHeight() - 2.0f), 1.5f);
+                }
+            };
+            drawHBar(topRow, "L", l);
+            drawHBar(botRow, "R", rLvl);
+            break;
+        }
         auto leftBar = inner.removeFromLeft(inner.getWidth() * 0.46f);
         inner.removeFromLeft(3.0f);
 
