@@ -34,9 +34,8 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Name: "addpath"; Description: "Add plugit-cli and plugit-mcp to user PATH"; GroupDescription: "Developer & AI Tools"
 
 [Files]
-Source: "{#BuildDir}\src\app\PlugitStudio_artefacts\RelWithDebInfo\Standalone\Plugit Studio.exe"; DestDir: "{app}"; DestName: "{#MyAppExeName}"; Flags: ignoreversion
-Source: "{#BuildDir}\src\host\PlugitHostWorker_artefacts\Release\PlugitHostWorker.exe"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
-Source: "{#BuildDir}\src\host\PlugitHostWorker.exe"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "{#BuildDir}\PlugitStudio_artefacts\RelWithDebInfo\Standalone\PlugitStudio.exe"; DestDir: "{app}"; DestName: "{#MyAppExeName}"; Flags: ignoreversion
+Source: "{#BuildDir}\PlugitStudio_artefacts\RelWithDebInfo\Standalone\PlugitHostWorker.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#BuildDir}\src\cli\plugit-cli.exe"; DestDir: "{app}\bin"; Flags: ignoreversion
 Source: "{#BuildDir}\tools\plugit_mcp\plugit-mcp.exe"; DestDir: "{app}\bin"; Flags: ignoreversion
 Source: "..\tools\plugit_mcp\plugit-docs.mcpb"; DestDir: "{app}\mcp"; Flags: ignoreversion skipifsourcedoesntexist

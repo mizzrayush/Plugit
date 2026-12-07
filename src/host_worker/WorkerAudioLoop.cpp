@@ -24,6 +24,8 @@ WorkerAudioLoop::WorkerAudioLoop(SharedAudioBlock* audioBlock,
 {
     scratchBuffer_.setSize(static_cast<int>(kVst3MaxAudioChannels),
                            static_cast<int>(kVst3MaxHostBlockFrames), false, true, false);
+    dryBypassScratch_.setSize(static_cast<int>(kVst3MaxAudioChannels),
+                              static_cast<int>(kVst3MaxHostBlockFrames), false, true, false);
 }
 
 WorkerAudioLoop::~WorkerAudioLoop()
@@ -195,11 +197,36 @@ void WorkerAudioLoop::processOneBlock()
         audio_->header.bypassTailMode.load(std::memory_order_relaxed));
 
     if (bypassed && tailMode == BypassTailMode::RingOut) {
-        // Silence inputs and zero MIDI while letting reverb/delay tails decay naturally,
-        // or pass dry mixed path if host expects processed bypass.
-        plugin->processBlockBypassed(scratchBuffer_, midiBuffer_);
+        // Save dry input, feed silence to plugin so reverb/delay tails decay naturally, then add dry pass-through
+        dryBypassScratch_.setSize(activeChans, static_cast<int>(numSamples), false, false, true);
+        for (int ch = 0; ch < activeChans; ++ch) {
+            if (ch < static_cast<int>(inChans))
+                dryBypassScratch_.copyFrom(ch, 0, scratchBuffer_.getReadPointer(ch), static_cast<int>(numSamples));
+            else
+                dryBypassScratch_.clear(ch, 0, static_cast<int>(numSamples));
+        }
+        scratchBuffer_.clear();
+        midiBuffer_.clear();
+        if (!tailAsleep_) {
+            plugin->processBlock(scratchBuffer_, midiBuffer_);
+            float tailPeak = 0.0f;
+            for (int ch = 0; ch < activeChans; ++ch) {
+                const float* p = scratchBuffer_.getReadPointer(ch);
+                for (uint32_t s = 0; s < numSamples; ++s)
+                    tailPeak = std::max(tailPeak, std::abs(p[s]));
+            }
+            if (tailPeak < 1.0e-5f) {
+                if (++tailSilentBlocks_ >= 16) tailAsleep_ = true;
+            } else {
+                tailSilentBlocks_ = 0;
+            }
+        }
+        for (int ch = 0; ch < activeChans; ++ch)
+            scratchBuffer_.addFrom(ch, 0, dryBypassScratch_, ch, 0, static_cast<int>(numSamples));
     } else if (bypassed) {
         // BypassTailMode::Cut: pass dry stereo immediately with zero residual tail.
+        tailSilentBlocks_ = 0;
+        tailAsleep_ = false;
         for (int ch = 0; ch < activeChans; ++ch) {
             if (ch < static_cast<int>(inChans)) {
                 scratchBuffer_.copyFrom(ch, 0, audio_->inputAudio[ch], static_cast<int>(numSamples));
@@ -209,6 +236,8 @@ void WorkerAudioLoop::processOneBlock()
         }
         midiBuffer_.clear();
     } else {
+        tailSilentBlocks_ = 0;
+        tailAsleep_ = false;
         plugin->processBlock(scratchBuffer_, midiBuffer_);
     }
 

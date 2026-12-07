@@ -49,6 +49,9 @@ struct Game2DSessionState {
     bool prevDashHeld = false;
     bool levelWon = false;
     bool gameOver = false;
+    bool topDownMode = false;
+    bool facingRight = true;
+    float spriteAnimTime = 0.0f;
     uint64_t configHash = 0;
 };
 

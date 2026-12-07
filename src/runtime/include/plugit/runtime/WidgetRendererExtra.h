@@ -15,6 +15,8 @@ namespace plugit::runtime {
 struct ScenePaintContext;
 [[nodiscard]] float resolveBindingNormalized(
     const PlugitAudioProcessor& proc, const model::PatchDocument& doc, const model::ParameterBindingModel& b);
+[[nodiscard]] juce::String formatWidgetBindingValue(
+    float norm, const model::ParameterBindingModel& b, model::SceneSkinPreset skin);
 
 [[nodiscard]] inline juce::Colour panelSignalColour(uint8_t sig) noexcept
 {
@@ -74,7 +76,10 @@ inline void paintExtraSceneWidget(
         }
         g.setColour(txt);
         g.setFont(10.5f);
-        g.drawText(w.label, r.withTop(r.getBottom() - 16.0f), juce::Justification::centred);
+        const auto valStr = (!w.binding.prefix.empty() || !w.binding.suffix.empty() || !w.binding.unit.empty())
+            ? formatWidgetBindingValue(fill, w.binding, ctx.doc.scene().skin) : juce::String();
+        g.drawText(valStr.isNotEmpty() ? (juce::String(w.label) + ": " + valStr) : juce::String(w.label),
+                   r.withTop(r.getBottom() - 16.0f), juce::Justification::centred, true);
         break;
     }
     case model::SceneWidgetKind::RangeSlider: {
@@ -96,7 +101,12 @@ inline void paintExtraSceneWidget(
         g.fillEllipse(x2 - 6.0f, track.getCentreY() - 6.0f, 12.0f, 12.0f);
         g.setColour(txt);
         g.setFont(10.5f);
-        g.drawText(w.label, r.withTop(r.getBottom() - 18.0f), juce::Justification::centred);
+        const bool hasAffix = !w.binding.prefix.empty() || !w.binding.suffix.empty() || !w.binding.unit.empty();
+        const juce::String lbl = hasAffix
+            ? (juce::String(w.label) + " (" + formatWidgetBindingValue(a, w.binding, ctx.doc.scene().skin)
+               + " - " + formatWidgetBindingValue(b, w.bindingY.targetNodeId != 0 ? w.bindingY : w.binding, ctx.doc.scene().skin) + ")")
+            : juce::String(w.label);
+        g.drawText(lbl, r.withTop(r.getBottom() - 18.0f), juce::Justification::centred, true);
         break;
     }
     case model::SceneWidgetKind::RadioGroup: {

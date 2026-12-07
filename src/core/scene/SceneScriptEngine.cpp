@@ -455,7 +455,29 @@ void SceneScriptEngine::queueNoteEvent(uint8_t midiNote, uint8_t velocity, bool 
     const ScriptNoteEvent ev{
         static_cast<uint8_t>(midiNote & 0x7fu),
         static_cast<uint8_t>(velocity & 0x7fu),
-        noteOn
+        noteOn,
+        static_cast<uint8_t>(noteOn ? 0x90u : 0x80u)
+    };
+    {
+        std::lock_guard<std::mutex> lock(noteMutex_);
+        if (pendingNotes_.size() < 256u)
+            pendingNotes_.push_back(ev);
+    }
+    const uint32_t w = rtMidiWrite_.load(std::memory_order_relaxed);
+    const uint32_t r = rtMidiRead_.load(std::memory_order_acquire);
+    if ((w - r) < static_cast<uint32_t>(rtMidiRing_.size())) {
+        rtMidiRing_[w & 255u] = ev;
+        rtMidiWrite_.store(w + 1u, std::memory_order_release);
+    }
+}
+
+void SceneScriptEngine::queueMidiCc(uint8_t ccNum, uint8_t value, uint8_t channel)
+{
+    const ScriptNoteEvent ev{
+        static_cast<uint8_t>(ccNum & 0x7fu),
+        static_cast<uint8_t>(value & 0x7fu),
+        true,
+        static_cast<uint8_t>(0xB0u | (channel & 0x0Fu))
     };
     {
         std::lock_guard<std::mutex> lock(noteMutex_);
@@ -506,6 +528,12 @@ bool SceneScriptEngine::dispatchInputEvent(
 {
     if (!jsSandbox_) return false;
     return jsSandbox_->dispatchInput(eventType, keyCode, x, y, down, 200);
+}
+
+bool SceneScriptEngine::dispatchButtonEvent(std::string_view buttonId, bool down, int padIdx)
+{
+    if (!jsSandbox_) return false;
+    return jsSandbox_->dispatchButton(buttonId, down, padIdx, 200);
 }
 
 void SceneScriptEngine::setInputParam(uint32_t index1Based, float value) noexcept

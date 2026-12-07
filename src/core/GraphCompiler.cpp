@@ -408,9 +408,14 @@ CompileResult GraphCompiler::compile(
     }
 
     std::vector<std::vector<size_t>> inEdgesByNode(buildNodes.size());
+    std::vector<std::vector<size_t>> inBusSendersByNode(buildNodes.size());
     for (size_t ei = 0; ei < edges.size(); ++ei) {
         if (!edges[ei].isFeedbackDelayed)
             inEdgesByNode[edges[ei].dstNodeIdx].push_back(ei);
+    }
+    for (size_t sIdx = 0; sIdx < extraOrderEdges.size(); ++sIdx) {
+        for (const size_t rIdx : extraOrderEdges[sIdx])
+            inBusSendersByNode[rIdx].push_back(sIdx);
     }
 
     for (const size_t u : topoOrder) {
@@ -419,6 +424,9 @@ CompileResult GraphCompiler::compile(
             const auto& e = edges[ei];
             if (e.type == SignalType::Audio || e.type == SignalType::CV)
                 maxArrival = std::max(maxArrival, outputLatency[e.srcNodeIdx]);
+        }
+        for (const size_t sIdx : inBusSendersByNode[u]) {
+            maxArrival = std::max(maxArrival, outputLatency[sIdx]);
         }
         arrivalLatency[u] = maxArrival;
         outputLatency[u] = maxArrival + ownLatency[u];
@@ -575,7 +583,7 @@ CompileResult GraphCompiler::compile(
         procStep.processor = bn.processor;
         procStep.bypassed = bn.bypassed;
         procStep.bypassFade = bn.bypassFade;
-        if (procStep.bypassFade && procStep.bypassed) {
+        if (procStep.bypassFade) {
             procStep.bypassFadeSlot = static_cast<uint32_t>(tape->bypassFadeDone.size());
             tape->bypassFadeDone.push_back(0u);
         }
@@ -585,13 +593,24 @@ CompileResult GraphCompiler::compile(
                 tape->hasMidiOutput = true;
             const bool isContainerMod = (tid == "mod.module" || tid == "mod.subgraph"
                 || tid == "mod.poly_module" || tid == "mod.parallel_module" || tid == "mod.rack_canvas");
-            procStep.bypassSilencesCv = tid.starts_with("ana.")
+            const bool silenceAudioAndCv = tid.starts_with("ana.")
                 || tid.starts_with("analysis.")
                 || tid.starts_with("util.meter")
                 || tid.starts_with("util.scope")
                 || (!isContainerMod && tid.starts_with("mod."))
                 || tid.starts_with("osc.")
                 || tid.starts_with("gen.");
+            const bool silenceSideCvOnly = tid.starts_with("dyn.")
+                || tid == "fx.compressor"
+                || tid == "fx.brickwall_limiter"
+                || tid == "fx.upward_comp"
+                || tid == "fx.deesser"
+                || tid == "fx.expander"
+                || tid == "fx.sidechain_ducker"
+                || tid == "fx.auto_gain"
+                || tid.starts_with("util.sig_to_");
+            procStep.bypassSilencesAudio = silenceAudioAndCv;
+            procStep.bypassSilencesCv = silenceAudioAndCv || silenceSideCvOnly;
         }
         procStep.inputStart = tape->stepPortViews.size();
         procStep.inputCount = nodeBoundInputPoolIndices.size();

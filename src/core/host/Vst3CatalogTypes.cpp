@@ -157,13 +157,44 @@ std::string Vst3CatalogStore::serializePluginMetadataJson(const ScannedVst3Plugi
     return pluginToJson(plugin).dump();
 }
 
+std::string Vst3CatalogStore::serializePluginListJson(const std::vector<ScannedVst3Plugin>& plugins)
+{
+    json arr = json::array();
+    for (const auto& p : plugins)
+        arr.push_back(pluginToJson(p));
+    return arr.dump();
+}
+
 bool Vst3CatalogStore::parsePluginMetadataJson(const std::string& jsonStr, ScannedVst3Plugin& outPlugin)
 {
+    std::vector<ScannedVst3Plugin> list;
+    if (!parsePluginListJson(jsonStr, list) || list.empty()) return false;
+    outPlugin = std::move(list.front());
+    return true;
+}
+
+bool Vst3CatalogStore::parsePluginListJson(const std::string& jsonStr, std::vector<ScannedVst3Plugin>& outPlugins)
+{
+    outPlugins.clear();
     try {
         const json j = json::parse(jsonStr);
-        if (!j.is_object()) return false;
-        outPlugin = jsonToPlugin(j);
-        return !outPlugin.name.empty() || !outPlugin.filePath.empty();
+        if (j.is_array()) {
+            for (const auto& item : j) {
+                if (!item.is_object()) continue;
+                auto pl = jsonToPlugin(item);
+                if (!pl.name.empty() || !pl.filePath.empty())
+                    outPlugins.push_back(std::move(pl));
+            }
+            return !outPlugins.empty();
+        }
+        if (j.is_object()) {
+            auto pl = jsonToPlugin(j);
+            if (!pl.name.empty() || !pl.filePath.empty()) {
+                outPlugins.push_back(std::move(pl));
+                return true;
+            }
+        }
+        return false;
     } catch (...) {
         return false;
     }

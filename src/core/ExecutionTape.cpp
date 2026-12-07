@@ -276,11 +276,71 @@ void CompiledExecutionTape::executeSubBlock(const ProcessContext& ctx) noexcept
                 const std::span<PortView> outputs(
                     stepPortViews.data() + step.outputStart, step.outputCount);
                 if (!step.bypassed) {
-                    step.processor->processSubBlock(ctx, inputs, outputs);
+                    const bool doFadeIn = step.bypassFade
+                        && step.bypassFadeSlot < bypassFadeDone.size()
+                        && bypassFadeDone[step.bypassFadeSlot] < CompiledExecutionTape::kBypassFadeSamples;
+                    if (!doFadeIn) {
+                        step.processor->processSubBlock(ctx, inputs, outputs);
+                    } else {
+                        std::array<std::array<float, kSubBlockSize>, 8> drySave{};
+                        size_t outTypeOrdinal[kSignalTypeCount] = {};
+                        size_t dryCursor = 0;
+                        for (size_t o = 0; o < outputs.size() && dryCursor < drySave.size(); ++o) {
+                            const auto& out = outputs[o];
+                            if (out.type != SignalType::Audio && out.type != SignalType::CV)
+                                continue;
+                            const size_t tIdx = static_cast<size_t>(out.type);
+                            const size_t wantOrd = (tIdx < kSignalTypeCount) ? outTypeOrdinal[tIdx]++ : 0;
+                            const bool forceSilence = (out.type == SignalType::Audio && step.bypassSilencesAudio)
+                                                   || (out.type == SignalType::CV && step.bypassSilencesCv);
+                            const PortView* matchIn = nullptr;
+                            if (!forceSilence) {
+                                size_t seenOrd = 0;
+                                for (const auto& in : inputs) {
+                                    if (in.type == out.type) {
+                                        if (seenOrd == wantOrd) { matchIn = &in; break; }
+                                        ++seenOrd;
+                                    }
+                                }
+                            }
+                            if (matchIn != nullptr && matchIn->audioOrCv.size() >= numSamples)
+                                std::memcpy(drySave[dryCursor].data(), matchIn->audioOrCv.data(), numSamples * sizeof(float));
+                            else
+                                std::fill_n(drySave[dryCursor].data(), numSamples, 0.0f);
+                            ++dryCursor;
+                        }
+                        step.processor->processSubBlock(ctx, inputs, outputs);
+                        const uint16_t startDone = bypassFadeDone[step.bypassFadeSlot];
+                        const float invFade = 1.0f / static_cast<float>(CompiledExecutionTape::kBypassFadeSamples);
+                        size_t applyCursor = 0;
+                        for (size_t o = 0; o < outputs.size() && applyCursor < dryCursor; ++o) {
+                            auto& out = outputs[o];
+                            if ((out.type == SignalType::Audio || out.type == SignalType::CV)
+                                && out.audioOrCv.size() >= numSamples)
+                            {
+                                const float* dry = drySave[applyCursor].data();
+                                float* dst = out.audioOrCv.data();
+                                for (size_t s = 0; s < numSamples; ++s) {
+                                    const uint16_t pos = std::min<uint16_t>(
+                                        CompiledExecutionTape::kBypassFadeSamples,
+                                        static_cast<uint16_t>(startDone + s + 1u));
+                                    const float wetMix = static_cast<float>(pos) * invFade;
+                                    dst[s] = dry[s] * (1.0f - wetMix) + dst[s] * wetMix;
+                                }
+                                ++applyCursor;
+                            }
+                        }
+                        bypassFadeDone[step.bypassFadeSlot] = std::min<uint16_t>(
+                            CompiledExecutionTape::kBypassFadeSamples,
+                            static_cast<uint16_t>(startDone + numSamples));
+                    }
                 } else {
+                    const uint16_t startDone = (step.bypassFade && step.bypassFadeSlot < bypassFadeDone.size())
+                        ? bypassFadeDone[step.bypassFadeSlot]
+                        : CompiledExecutionTape::kBypassFadeSamples;
                     const bool doFadeOut = step.bypassFade
                         && step.bypassFadeSlot < bypassFadeDone.size()
-                        && bypassFadeDone[step.bypassFadeSlot] == 0u;
+                        && startDone < CompiledExecutionTape::kBypassFadeSamples;
                     std::array<std::array<float, kSubBlockSize>, 8> wetSave{};
                     size_t savedAudioCount = 0;
                     if (doFadeOut) {
@@ -293,18 +353,21 @@ void CompiledExecutionTape::executeSubBlock(const ProcessContext& ctx) noexcept
                                 ++savedAudioCount;
                             }
                         }
-                        bypassFadeDone[step.bypassFadeSlot] = 1u;
+                        bypassFadeDone[step.bypassFadeSlot] = std::min<uint16_t>(
+                            CompiledExecutionTape::kBypassFadeSamples,
+                            static_cast<uint16_t>(startDone + numSamples));
                     }
 
                     // Count occurrences by signal type so k-th output only maps to k-th input (extra outs -> silent)
                     size_t outTypeOrdinal[kSignalTypeCount] = {};
                     size_t wetCursor = 0;
+                    const float invFade = 1.0f / static_cast<float>(CompiledExecutionTape::kBypassFadeSamples);
                     for (size_t o = 0; o < outputs.size(); ++o) {
                         auto& out = outputs[o];
                         const size_t tIdx = static_cast<size_t>(out.type);
                         const size_t wantOrd = (tIdx < kSignalTypeCount) ? outTypeOrdinal[tIdx]++ : 0;
-                        const bool forceSilence = step.bypassSilencesCv
-                            && (out.type == SignalType::CV || out.type == SignalType::Audio);
+                        const bool forceSilence = (out.type == SignalType::Audio && step.bypassSilencesAudio)
+                                               || (out.type == SignalType::CV && step.bypassSilencesCv);
                         const PortView* matchIn = nullptr;
                         if (!forceSilence) {
                             size_t seenOrd = 0;
@@ -325,20 +388,23 @@ void CompiledExecutionTape::executeSubBlock(const ProcessContext& ctx) noexcept
                                 std::memcpy(out.audioOrCv.data(), matchIn->audioOrCv.data(), numSamples * sizeof(float));
                             else
                                 std::fill_n(out.audioOrCv.data(), numSamples, 0.0f);
-                            if (doFadeOut && wetCursor < wetSave.size() && numSamples > 0) {
-                                const float invN = 1.0f / static_cast<float>(numSamples);
-                                const float* wet = wetSave[wetCursor].data();
-                                float* dst = out.audioOrCv.data();
-                                for (size_t s = 0; s < numSamples; ++s) {
-                                    const float dryMix = static_cast<float>(s + 1) * invN;
-                                    dst[s] = wet[s] * (1.0f - dryMix) + dst[s] * dryMix;
-                                }
-                                ++wetCursor;
-                            }
+                            // Apply PDC alignment to dry signal FIRST so wet (already latent) is not double-delayed
                             if (o < step.bypassPdcCount && step.bypassPdcStart + o < bypassPdcSlots.size()) {
                                 const uint32_t pdcSlot = bypassPdcSlots[step.bypassPdcStart + o];
                                 if (pdcSlot != CompiledExecutionTape::kInvalidPdcSlot)
                                     executePdcDelay(*this, pdcSlot, out.audioOrCv, out.audioOrCv, numSamples);
+                            }
+                            if (doFadeOut && wetCursor < wetSave.size() && numSamples > 0) {
+                                const float* wet = wetSave[wetCursor].data();
+                                float* dst = out.audioOrCv.data();
+                                for (size_t s = 0; s < numSamples; ++s) {
+                                    const uint16_t pos = std::min<uint16_t>(
+                                        CompiledExecutionTape::kBypassFadeSamples,
+                                        static_cast<uint16_t>(startDone + s + 1u));
+                                    const float dryMix = static_cast<float>(pos) * invFade;
+                                    dst[s] = wet[s] * (1.0f - dryMix) + dst[s] * dryMix;
+                                }
+                                ++wetCursor;
                             }
                             break;
                         case SignalType::Midi:

@@ -36,6 +36,7 @@ public:
     }
     void prepare(double sr, size_t) override { sr_ = sr; appliedFreq_ = freq_.load(std::memory_order_relaxed); sibL_.setBandpass(sr, appliedFreq_, 2.0f); sibR_.setBandpass(sr, appliedFreq_, 2.0f); dyn_.prepare(sr); reset(); }
     void reset() noexcept override { sibL_.reset(); sibR_.reset(); dyn_.reset(); }
+    uint32_t getLatencySamples() const noexcept override { return 16u; }
     void setParameter(uint32_t idx, float v) noexcept override
     {
         if (idx == 0) freq_.store(std::clamp(v, 3000.0f, 12000.0f), std::memory_order_relaxed);
@@ -95,6 +96,7 @@ public:
     }
     void prepare(double sr, size_t) override { dyn_.prepare(sr); reset(); }
     void reset() noexcept override { dyn_.reset(); }
+    uint32_t getLatencySamples() const noexcept override { return 32u; }
     void setParameter(uint32_t idx, float v) noexcept override
     {
         if (idx == 0) thresh_.store(std::clamp(v, -72.0f, -6.0f), std::memory_order_relaxed);
@@ -144,6 +146,7 @@ public:
     }
     void prepare(double sr, size_t) override { dyn_.prepare(sr); reset(); }
     void reset() noexcept override { dyn_.reset(); }
+    uint32_t getLatencySamples() const noexcept override { return 64u; }
     void setParameter(uint32_t idx, float v) noexcept override
     {
         if (idx == 0) {
@@ -199,6 +202,7 @@ public:
     }
     void prepare(double sr, size_t) override { dyn_.prepare(sr); reset(); }
     void reset() noexcept override { dyn_.reset(); }
+    uint32_t getLatencySamples() const noexcept override { return 32u; }
     void setParameter(uint32_t idx, float v) noexcept override
     {
         if (idx == 0) thresh_.store(std::clamp(v, -48.0f, -6.0f), std::memory_order_relaxed);
@@ -252,6 +256,7 @@ public:
     }
     void prepare(double sr, size_t) override { dyn_.prepare(sr); reset(); }
     void reset() noexcept override { dyn_.reset(); }
+    uint32_t getLatencySamples() const noexcept override { return 16u; }
     void setParameter(uint32_t idx, float v) noexcept override
     {
         if (idx == 0) thresh_.store(std::clamp(v, -48.0f, 0.0f), std::memory_order_relaxed);

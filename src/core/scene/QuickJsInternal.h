@@ -39,6 +39,7 @@ public:
     static void storeOutput(QuickJsSceneSandbox* sb, size_t idx0, float v) noexcept { sb->engine_.outputs_[idx0].store(v, std::memory_order_release); }
     static float inputParam(const QuickJsSceneSandbox* sb, size_t idx0) noexcept { return sb->engine_.inputParams_[idx0]; }
     static auto& persistentState(QuickJsSceneSandbox* sb) noexcept { return sb->engine_.persistentState_; }
+    static auto& persistentStateJson(QuickJsSceneSandbox* sb) noexcept { return sb->engine_.persistentStateJson_; }
     static auto& gameSlots(QuickJsSceneSandbox* sb) noexcept { return sb->engine_.gameSlots_; }
     static auto& gameSlotsStr(QuickJsSceneSandbox* sb) noexcept { return sb->engine_.gameSlotsStr_; }
     static auto& gameSlotsBool(QuickJsSceneSandbox* sb) noexcept { return sb->engine_.gameSlotsBool_; }

@@ -188,27 +188,102 @@ void AssistDiffDialogComponent::applyCandidateToStudio()
 void AssistDiffDialogComponent::auditionNote()
 {
     stopAudition();
-    // Audition candidate sanity + emit clean time-bounded MIDI triad with auto NoteOff!
+    const double sr = std::max(44100.0, processor_.currentSampleRateHz());
     const auto san = model::PatchValidator::runAudioSanityCheck(candidateDoc_, processor_.registry());
+    const auto compiled = candidateDoc_.compile(sr, core::kSubBlockSize, processor_.registry());
+    if (!compiled.success || !compiled.tape) {
+        promptLbl_.setText("Candidate Audition Failed: compile error", juce::dontSendNotification);
+        return;
+    }
+
+    const int nSamples = std::min<int>(static_cast<int>(std::round(0.75 * sr)), processor_.previewAudioFreeSpace());
+    if (nSamples <= static_cast<int>(core::kSubBlockSize))
+        return;
+
+    bool hasMidiRole = (candidateDoc_.meta().pluginRole == "instrument");
+    if (!hasMidiRole) {
+        for (const auto& n : candidateDoc_.nodes()) {
+            if (n.typeId == "core.midi_in" || n.typeId == "mod.poly_module" || n.typeId == "core.poly_container") {
+                hasMidiRole = true;
+                break;
+            }
+        }
+    }
+
+    std::vector<float> bufL(static_cast<size_t>(nSamples), 0.0f);
+    std::vector<float> bufR(static_cast<size_t>(nSamples), 0.0f);
+    std::array<float, core::kSubBlockSize> inL{}, inR{};
+    std::array<core::MidiEvent, 8> midiBuf{};
+    const int noteOffSample = static_cast<int>(0.45 * sr);
+
+    double phase = 0.0;
+    for (int offset = 0; offset + static_cast<int>(core::kSubBlockSize) <= nSamples; offset += static_cast<int>(core::kSubBlockSize)) {
+        size_t mCount = 0;
+        if (hasMidiRole) {
+            if (offset == 0) {
+                midiBuf[mCount++] = core::MidiEvent{0x90, 60, 108, 0};
+                midiBuf[mCount++] = core::MidiEvent{0x90, 64, 96, 0};
+                midiBuf[mCount++] = core::MidiEvent{0x90, 67, 92, 0};
+            } else if (offset <= noteOffSample && offset + static_cast<int>(core::kSubBlockSize) > noteOffSample) {
+                midiBuf[mCount++] = core::MidiEvent{0x80, 60, 0, 0};
+                midiBuf[mCount++] = core::MidiEvent{0x80, 64, 0, 0};
+                midiBuf[mCount++] = core::MidiEvent{0x80, 67, 0, 0};
+            }
+            inL.fill(0.0f);
+            inR.fill(0.0f);
+        } else {
+            for (size_t s = 0; s < core::kSubBlockSize; ++s) {
+                const double t = static_cast<double>(offset + static_cast<int>(s)) / sr;
+                const float env = (t < 0.40) ? static_cast<float>(std::exp(-t * 5.0)) : 0.0f;
+                const float sig = env * (0.45f * static_cast<float>(std::sin(phase)) + 0.22f * static_cast<float>(std::sin(phase * 2.0)));
+                inL[s] = sig;
+                inR[s] = sig;
+                phase += (2.0 * 3.14159265358979323846 * 220.0) / sr;
+            }
+        }
+
+        core::ProcessContext ctx{};
+        ctx.sampleRate = sr;
+        ctx.numSamples = core::kSubBlockSize;
+        ctx.bpm = 120.0;
+        ctx.hostAudioInLeft = inL.data();
+        ctx.hostAudioInRight = inR.data();
+        ctx.hostAudioOutLeft = bufL.data() + offset;
+        ctx.hostAudioOutRight = bufR.data() + offset;
+        ctx.hostMidiIn = std::span<const core::MidiEvent>(midiBuf.data(), mCount);
+        compiled.tape->executeSubBlock(ctx);
+    }
+
+    float peak = 0.0f;
+    for (int i = 0; i < nSamples; ++i) {
+        if (!std::isfinite(bufL[static_cast<size_t>(i)])) bufL[static_cast<size_t>(i)] = 0.0f;
+        if (!std::isfinite(bufR[static_cast<size_t>(i)])) bufR[static_cast<size_t>(i)] = 0.0f;
+        peak = std::max(peak, std::max(std::abs(bufL[static_cast<size_t>(i)]), std::abs(bufR[static_cast<size_t>(i)])));
+    }
+    if (peak > 0.75f) {
+        const float g = 0.75f / peak;
+        for (int i = 0; i < nSamples; ++i) {
+            bufL[static_cast<size_t>(i)] *= g;
+            bufR[static_cast<size_t>(i)] *= g;
+        }
+    }
+
+    processor_.clearPreviewAudio();
+    processor_.pushPreviewAudio(bufL.data(), bufR.data(), nSamples);
     if (san.compiledOk) {
         promptLbl_.setText(
-            "Candidate Audition OK (RMS " + juce::String(san.rmsLevel, 4) + ", Peak " + juce::String(san.peakAmplitude, 3) + ")",
+            "Candidate Auditioning (RMS " + juce::String(san.rmsLevel, 4) + ", Peak " + juce::String(peak, 3) + ")",
             juce::dontSendNotification);
     }
-    processor_.pushEditorMidi(0x90, 60, 108);
-    processor_.pushEditorMidi(0x90, 64, 96);
-    processor_.pushEditorMidi(0x90, 67, 92);
     auditionActive_ = true;
-    startTimer(420);
+    startTimer(780);
 }
 
 void AssistDiffDialogComponent::stopAudition() noexcept
 {
     stopTimer();
     if (auditionActive_) {
-        processor_.pushEditorMidi(0x80, 60, 0);
-        processor_.pushEditorMidi(0x80, 64, 0);
-        processor_.pushEditorMidi(0x80, 67, 0);
+        processor_.clearPreviewAudio();
         auditionActive_ = false;
     }
 }

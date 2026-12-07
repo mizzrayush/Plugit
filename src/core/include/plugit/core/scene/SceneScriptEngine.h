@@ -38,7 +38,11 @@ enum class ScriptElemKind : uint8_t {
     Steps,
     Select,
     Tilemap,
-    View3D
+    View3D,
+    Arc,
+    Polygon,
+    Knob,
+    Slider
 };
 
 enum class TileShape : uint8_t {
@@ -83,6 +87,8 @@ struct ScriptElement {
     uint32_t strokeArgb = 0xffffffffu;
     float revealFrac = 1.0f;   // For Group reveal / revealFrom masking
     std::string revealFrom{"left"};
+    float startAngleDeg = -135.0f;
+    float endAngleDeg = 135.0f;
     std::string text;
     std::vector<Vec2> polyPts;
     std::shared_ptr<ScriptTilemap> tilemap;
@@ -99,6 +105,7 @@ struct ScriptNoteEvent {
     uint8_t note = 60;
     uint8_t velocity = 100;
     bool noteOn = true;
+    uint8_t status = 0x90;
 };
 
 struct ScriptTweenAnim {
@@ -175,6 +182,8 @@ public:
         float y,
         bool down);
 
+    bool dispatchButtonEvent(std::string_view buttonId, bool down, int padIdx = 0);
+
     void setInputParam(uint32_t index1Based, float value) noexcept;
     void setCvInput(uint32_t idx0Based, float value) noexcept;
     [[nodiscard]] float readCvInput(uint32_t idx0Based) const noexcept;
@@ -183,6 +192,7 @@ public:
     void setKeyDown(uint8_t keyCode, bool down) noexcept;
     void setGamepadSnapshot(uint32_t padIndex, const GamepadSnapshot& snap) noexcept;
     void queueNoteEvent(uint8_t midiNote, uint8_t velocity, bool noteOn = true);
+    void queueMidiCc(uint8_t ccNum, uint8_t value, uint8_t channel = 0);
     [[nodiscard]] std::vector<ScriptNoteEvent> drainPendingNotes();
     size_t drainPendingNotesNoexcept(std::span<ScriptNoteEvent> out) noexcept;
 
@@ -196,6 +206,8 @@ public:
 
     std::unordered_map<std::string, double>& persistentState() noexcept { return persistentState_; }
     const std::unordered_map<std::string, double>& persistentState() const noexcept { return persistentState_; }
+    std::unordered_map<std::string, std::string>& persistentStateJson() noexcept { return persistentStateJson_; }
+    const std::unordered_map<std::string, std::string>& persistentStateJson() const noexcept { return persistentStateJson_; }
 
     void saveGameSlot(uint32_t slot, std::string key, double value);
     [[nodiscard]] double loadGameSlot(uint32_t slot, std::string_view key, double fallback = 0.0) const;
@@ -228,6 +240,7 @@ private:
     std::atomic<uint32_t> rtMidiRead_{0};
     std::array<std::atomic<float>, 4> cvInputs_{};
     std::unordered_map<std::string, double> persistentState_;
+    std::unordered_map<std::string, std::string> persistentStateJson_;
     std::unordered_map<uint32_t, std::unordered_map<std::string, double>> gameSlots_;
     std::unordered_map<uint32_t, std::unordered_map<std::string, std::string>> gameSlotsStr_;
     std::unordered_map<uint32_t, std::unordered_map<std::string, bool>> gameSlotsBool_;

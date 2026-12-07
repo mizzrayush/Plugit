@@ -164,6 +164,12 @@ void NodePaletteComponent::setVst3Catalog(std::vector<core::host::ScannedVst3Plu
     if (mode_ == SourceMode::Vst3) refilter();
 }
 
+void NodePaletteComponent::setModuleCatalog(std::vector<PaletteModuleEntry> modules)
+{
+    moduleCatalog_ = std::move(modules);
+    if (mode_ == SourceMode::Modules) refilter();
+}
+
 std::string NodePaletteComponent::firstFilteredTypeId() const
 {
     return filtered_.empty() ? std::string{} : filtered_.front()->typeId;
@@ -172,9 +178,28 @@ std::string NodePaletteComponent::firstFilteredTypeId() const
 void NodePaletteComponent::refilter()
 {
     filtered_.clear();
+    filteredModules_.clear();
     filteredVst3_.clear();
     const auto q = toLowerCopy(searchBox_.getText().trim().toStdString());
     const auto catLow = toLowerCopy(activeCategory_);
+
+    if (mode_ == SourceMode::Modules) {
+        for (const auto& mod : moduleCatalog_) {
+            const auto nameLow = toLowerCopy(mod.name);
+            const auto catMod = toLowerCopy(mod.category);
+            const auto idLow = toLowerCopy(mod.id);
+            const auto tagsLow = toLowerCopy(mod.tags);
+            if (!q.empty() && nameLow.find(q) == std::string::npos
+                && catMod.find(q) == std::string::npos
+                && idLow.find(q) == std::string::npos
+                && tagsLow.find(q) == std::string::npos) {
+                continue;
+            }
+            if (activeCategory_ != "All" && catMod.find(catLow) == std::string::npos && catLow.find(catMod) == std::string::npos)
+                continue;
+            filteredModules_.push_back(mod);
+        }
+    }
 
     if (mode_ == SourceMode::Vst3) {
         for (const auto& pl : vst3Catalog_) {
@@ -226,7 +251,7 @@ void NodePaletteComponent::refilter()
     }
 
     listBox_.updateContent();
-    if (!filteredVst3_.empty() || !filtered_.empty())
+    if (!filteredVst3_.empty() || !filteredModules_.empty() || !filtered_.empty())
         listBox_.selectRow(0);
     repaint();
 }
@@ -237,6 +262,19 @@ void NodePaletteComponent::commitSelected()
     if (mode_ == SourceMode::Vst3 && row >= 0 && row < static_cast<int>(filteredVst3_.size())) {
         if (onVst3PluginChosen) {
             onVst3PluginChosen(filteredVst3_[static_cast<size_t>(row)]);
+            return;
+        }
+    }
+    if (mode_ == SourceMode::Modules && row >= 0) {
+        if (row < static_cast<int>(filteredModules_.size())) {
+            if (onModuleChosen) {
+                onModuleChosen(filteredModules_[static_cast<size_t>(row)]);
+                return;
+            }
+        }
+        const int nodeRow = row - static_cast<int>(filteredModules_.size());
+        if (nodeRow >= 0 && nodeRow < static_cast<int>(filtered_.size()) && onNodeChosen) {
+            onNodeChosen(filtered_[static_cast<size_t>(nodeRow)]->typeId);
             return;
         }
     }
@@ -285,11 +323,30 @@ int NodePaletteComponent::getNumRows()
         if (!filteredVst3_.empty()) return static_cast<int>(filteredVst3_.size());
         return filtered_.empty() ? 1 : static_cast<int>(filtered_.size());
     }
+    if (mode_ == SourceMode::Modules)
+        return static_cast<int>(filteredModules_.size() + filtered_.size());
     return static_cast<int>(filtered_.size());
 }
 
 void NodePaletteComponent::paintListBoxItem(int row, juce::Graphics& g, int w, int h, bool selected)
 {
+    if (mode_ == SourceMode::Modules && row >= 0 && row < static_cast<int>(filteredModules_.size())) {
+        const auto& mod = filteredModules_[static_cast<size_t>(row)];
+        if (selected) {
+            g.setColour(theme::live(ThemeToken::Hover));
+            g.fillRoundedRectangle(2.0f, 1.0f, static_cast<float>(w) - 4.0f, static_cast<float>(h) - 2.0f, 4.0f);
+        }
+        g.setColour(theme::live(ThemeToken::InterfaceText));
+        g.setFont(12.5f);
+        g.drawText(mod.name, 8, 0, w - 120, h, juce::Justification::centredLeft, true);
+
+        g.setColour(theme::live(ThemeToken::MainAccent));
+        g.setFont(10.5f);
+        const juce::String rightMeta = juce::String(mod.isFactory ? "[Factory] " : "[File] ") + mod.category;
+        g.drawText(rightMeta, w - 116, 0, 108, h, juce::Justification::centredRight, true);
+        return;
+    }
+    const int effRow = (mode_ == SourceMode::Modules) ? (row - static_cast<int>(filteredModules_.size())) : row;
     if (mode_ == SourceMode::Vst3 && row >= 0 && row < static_cast<int>(filteredVst3_.size())) {
         const auto& pl = filteredVst3_[static_cast<size_t>(row)];
         if (selected) {
@@ -314,8 +371,8 @@ void NodePaletteComponent::paintListBoxItem(int row, juce::Graphics& g, int w, i
                    8, 0, w - 16, h, juce::Justification::centredLeft, true);
         return;
     }
-    if (row < 0 || row >= static_cast<int>(filtered_.size())) return;
-    const auto* meta = filtered_[static_cast<size_t>(row)];
+    if (effRow < 0 || effRow >= static_cast<int>(filtered_.size())) return;
+    const auto* meta = filtered_[static_cast<size_t>(effRow)];
 
     if (selected) {
         g.setColour(theme::live(ThemeToken::Hover));

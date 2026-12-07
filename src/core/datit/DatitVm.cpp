@@ -167,7 +167,7 @@ void DatitVmInstance::copyCompatibleStateFrom(const DatitVmInstance& prev) noexc
     }
 }
 
-void DatitVmInstance::reset() noexcept
+void DatitVmInstance::resetRealtimeStateOnly() noexcept
 {
     globalSampleIndex_ = 0;
     std::fill(statesF_.begin(), statesF_.end(), 0.0);
@@ -197,7 +197,11 @@ void DatitVmInstance::reset() noexcept
         for (auto& st : ch) st.reset();
     for (auto& ch : osOutputFilters_)
         for (auto& st : ch) st.reset();
+}
 
+void DatitVmInstance::reset() noexcept
+{
+    resetRealtimeStateOnly();
     runInitInternal();
 }
 
@@ -792,7 +796,7 @@ void DatitVmInstance::executeSubBlock(
                     audioOutputs[c][i] = static_cast<float>(s);
             }
             if (blowup)
-                reset();
+                resetRealtimeStateOnly();
         }
         return;
     }
@@ -848,7 +852,7 @@ void DatitVmInstance::executeSubBlock(
                 audioOutputs[c][i] = static_cast<float>(s);
         }
         if (blowup)
-            reset();
+            resetRealtimeStateOnly();
     }
 }
 

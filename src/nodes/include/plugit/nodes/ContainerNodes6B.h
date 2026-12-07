@@ -44,6 +44,7 @@ public:
 
     void setDynamicPorts(std::vector<core::PortDescriptor> ports, std::vector<std::string> names);
     void clearDynamicPorts();
+    [[nodiscard]] bool hasDynamicPorts() const noexcept { return !dynamicPorts_.empty(); }
 
     void prepare(double sampleRate, size_t maxSubBlockSize) override;
     void reset() noexcept override;
@@ -89,6 +90,7 @@ public:
     void reset() noexcept override;
     void setDynamicPorts(std::vector<core::PortDescriptor> ports, std::vector<std::string> names);
     void clearDynamicPorts();
+    [[nodiscard]] bool hasDynamicPorts() const noexcept { return !dynamicPorts_.empty(); }
     void setParameter(uint32_t idx, float value) noexcept override;
     uint32_t getLatencySamples() const noexcept override { return cachedLatencySamples_.load(std::memory_order_relaxed); }
     void processSubBlock(const core::ProcessContext& ctx,
@@ -97,6 +99,7 @@ public:
     std::unique_ptr<core::RetiredResource> swapSnapshot(std::unique_ptr<MacroSnapshot6B> next);
 
 private:
+    void updateLatencyCache() noexcept;
     std::atomic<float> gainParam_{1.0f};
     std::atomic<float> enableParam_{1.0f};
     std::atomic<uint32_t> cachedLatencySamples_{0};

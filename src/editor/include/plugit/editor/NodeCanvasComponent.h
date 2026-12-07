@@ -124,6 +124,7 @@ public:
     [[nodiscard]] std::optional<juce::Point<float>> visualNodePosition(uint64_t nodeId) const;
 
     std::function<void(juce::Point<float> worldPos, juce::Point<int> screenPos)> onRequestPalette;
+    std::function<void(uint64_t nodeId, uint32_t portIndex, bool fromOutput, core::SignalType signalType, juce::Point<float> worldPos, juce::Point<int> screenPos)> onCableDroppedEmpty;
     std::function<void()> onGraphChanged;
     std::function<void()> onSelectionChanged;
     std::function<void()> onSubgraphChanged;

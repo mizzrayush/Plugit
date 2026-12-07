@@ -379,6 +379,11 @@ void AssistDrawerComponent::submitPrompt(bool dryRunDiffOnly)
                     safeThis->history_.push_back(std::move(turn));
                     safeThis->resized();
                 }
+            },
+            [safeThis](std::string progressNote) {
+                if (!safeThis) return;
+                safeThis->lastSwatchNote_ = juce::String(progressNote);
+                safeThis->repaint();
             });
         return;
     }

@@ -412,4 +412,18 @@ TEST_CASE("Phase 6E UI Closure: Welcome Create safe dismissal, Scene tab sync, E
     const auto perfPx = perfImg.getPixelAt(160, 140);
     REQUIRE(editPx.getBrightness() > 0.70f);
     REQUIRE(perfPx.getBrightness() > 0.70f);
+
+    // 6. Pure MIDI FX (isMidiEffect == true) negotiates 0-channel disabled audio bus layout cleanly for AU/VST3
+    {
+        plugit::runtime::RuntimeConfig mCfg{};
+        mCfg.isSynth = false;
+        mCfg.isMidiEffect = true;
+        mCfg.acceptsMidi = true;
+        mCfg.producesMidi = true;
+        plugit::runtime::PlugitAudioProcessor midiProc(mCfg);
+        juce::AudioProcessor::BusesLayout zeroLayout;
+        zeroLayout.inputBuses.add(juce::AudioChannelSet::disabled());
+        zeroLayout.outputBuses.add(juce::AudioChannelSet::disabled());
+        REQUIRE(midiProc.isBusesLayoutSupported(zeroLayout));
+    }
 }

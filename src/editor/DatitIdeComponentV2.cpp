@@ -2,6 +2,7 @@
 #include "plugit/editor/PlugitLookAndFeel.h"
 #include "plugit/editor/StudioPreferences.h"
 #include "plugit/nodes/DatitVmNode.h"
+#include <juce_audio_formats/juce_audio_formats.h>
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -54,7 +55,16 @@ void DatitIdeComponent::ProfilerStripComponent::mouseDown(const juce::MouseEvent
 
 void DatitIdeComponent::visibilityChanged()
 {
-    setActiveNodeProfiling(isShowing());
+    setActiveNodeProfiling(isShowing() && profilerEnabled_);
+}
+
+void DatitIdeComponent::toggleLineProfiler()
+{
+    profilerEnabled_ = !profilerEnabled_;
+    setActiveNodeProfiling(isShowing() && profilerEnabled_);
+    autocompleteLabel_.setText(profilerEnabled_ ? "Line profiler ON (may add RT clock overhead)" : "Line profiler OFF (zero RT overhead)",
+                               juce::dontSendNotification);
+    resized();
 }
 
 void DatitIdeComponent::setActiveNodeProfiling(bool enabled)
@@ -175,9 +185,23 @@ void DatitIdeComponent::toggleEditOutside()
         return;
     }
 
-    const auto tmpDir = juce::File::getSpecialLocation(juce::File::tempDirectory);
-    const std::string fname = "plugit_datit_node_" + std::to_string(selectedNodeId_) + ".datit";
-    watchedFile_ = tmpDir.getChildFile(fname);
+    const juce::File extDir = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
+        .getChildFile("Plugit")
+        .getChildFile("datit_external");
+    extDir.createDirectory();
+    std::string titleSlug;
+    {
+        const auto compiled = core::datit::DatitCompiler::compile(codeDoc_.getAllContent().toStdString());
+        if (compiled.success && compiled.bytecode && !compiled.bytecode->meta.name.empty()) {
+            for (char c : compiled.bytecode->meta.name) {
+                const auto uc = static_cast<unsigned char>(c);
+                titleSlug.push_back((std::isalnum(uc) || c == '-' || c == '_') ? c : '_');
+            }
+        }
+    }
+    if (titleSlug.empty()) titleSlug = "datit_node";
+    const std::string fname = titleSlug + "_" + std::to_string(selectedNodeId_) + ".datit";
+    watchedFile_ = extDir.getChildFile(fname);
     watchedFile_.replaceWithText(codeDoc_.getAllContent());
     watchedLastMod_ = watchedFile_.getLastModificationTime();
     watchedLastSize_ = watchedFile_.getSize();
@@ -322,9 +346,9 @@ void DatitIdeComponent::triggerFeedWavDialog()
 
     auto launchPicker = [this](uint32_t feedIdx, const std::string& fname) {
         feedChooser_ = std::make_unique<juce::FileChooser>(
-            "Select .wav for Feed \"" + juce::String(fname.empty() ? "source" : fname) + "\"",
+            "Select Audio File for Feed \"" + juce::String(fname.empty() ? "source" : fname) + "\"",
             juce::File::getSpecialLocation(juce::File::userDocumentsDirectory),
-            "*.wav");
+            "*.wav;*.aiff;*.aif;*.flac;*.ogg;*.mp3");
         juce::Component::SafePointer<DatitIdeComponent> safeThis(this);
         const uint64_t nid = selectedNodeId_;
         feedChooser_->launchAsync(
@@ -334,18 +358,43 @@ void DatitIdeComponent::triggerFeedWavDialog()
                 const auto f = fc.getResult();
                 if (!f.existsAsFile()) return;
                 bool ok = false;
+                std::vector<float> chL, chR;
+                double srcSr = 48000.0;
+                {
+                    juce::AudioFormatManager fm;
+                    fm.registerBasicFormats();
+                    if (std::unique_ptr<juce::AudioFormatReader> reader(fm.createReaderFor(f)); reader && reader->lengthInSamples > 0) {
+                        srcSr = reader->sampleRate > 0.0 ? reader->sampleRate : 48000.0;
+                        const int64_t cap = std::min<int64_t>(reader->lengthInSamples, 2880000);
+                        const int nCh = std::max(1, static_cast<int>(reader->numChannels));
+                        juce::AudioBuffer<float> buf(nCh, static_cast<int>(cap));
+                        if (reader->read(&buf, 0, static_cast<int>(cap), 0, true, nCh > 1)) {
+                            const float* pL = buf.getReadPointer(0);
+                            const float* pR = (nCh > 1) ? buf.getReadPointer(1) : pL;
+                            chL.assign(pL, pL + cap);
+                            chR.assign(pR, pR + cap);
+                        }
+                    }
+                }
                 {
                     std::lock_guard<std::mutex> lock(safeThis->processor_.modelMutex());
                     if (auto* nm = safeThis->processor_.patchDocument().findNodeRecursive(nid); nm && nm->processor) {
                         if (auto* vm = dynamic_cast<nodes::DatitVmNode*>(nm->processor.get())) {
-                            ok = vm->triggerFeedFile(feedIdx, f.getFullPathName().toStdString());
-                            if (ok) nm->state["lastFeedPath"] = f.getFullPathName().toStdString();
+                            if (!chL.empty())
+                                ok = vm->triggerFeedSamples(feedIdx, chL, chR, srcSr, false);
+                            else if (f.hasFileExtension("wav"))
+                                ok = vm->triggerFeedFile(feedIdx, f.getFullPathName().toStdString());
+                            if (ok) {
+                                if (!nm->state.is_object()) nm->state = nlohmann::json::object();
+                                nm->state["lastFeedPath"] = f.getFullPathName().toStdString();
+                                nm->state["lastFeedIndex"] = static_cast<int>(feedIdx);
+                            }
                         }
                     }
                 }
                 safeThis->autocompleteLabel_.setText(
-                    ok ? ("Fed .wav into feed #" + juce::String(feedIdx) + ": " + f.getFileName())
-                       : "Failed to decode or execute feed .wav",
+                    ok ? ("Fed audio into feed #" + juce::String(feedIdx) + ": " + f.getFileName())
+                       : "Failed to decode or execute feed audio file",
                     juce::dontSendNotification);
             });
     };

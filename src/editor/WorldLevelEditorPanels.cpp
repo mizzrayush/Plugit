@@ -14,21 +14,22 @@ struct GlyphInfo {
     uint32_t col;
 };
 
-static constexpr std::array<GlyphInfo, 15> kGlyphTable = {{
+static constexpr std::array<GlyphInfo, 16> kGlyphTable = {{
     {'.', ". Empty",      0xff1e293bu},
     {'#', "# Wall",       0xff64748bu},
     {'/', "/ Slope Up",   0xff38bdf8u},
     {'\\',"\\ Slope Dn",  0xff0ea5e9u},
     {'A', "A Arch",       0xff94a3b8u},
-    {'V', "V Enemy",      0xfff43f5eu},
+    {'V', "V Ramp/Dip",   0xff0284c7u},
+    {'E', "E Enemy",      0xfff43f5eu},
     {'=', "= Bridge",     0xffa16207u},
-    {'~', "~ Water",      0xff0284c7u},
+    {'~', "~ Water",      0xff0ea5e9u},
     {'I', "I Ice",        0xffbae6fdu},
     {'S', "S Switch",     0xffa855f7u},
     {'^', "^ Spike",      0xffef4444u},
-    {'o', "o Crate",      0xffd97706u},
-    {'G', "G Goal",       0xff22d3eeu},
-    {'C', "C Coin",       0xfffacc15u},
+    {'o', "o Coin",       0xfffacc15u},
+    {'C', "C Checkpoint", 0xff22d3eeu},
+    {'G', "G Goal",       0xff10b981u},
     {'P', "P Spawn",      0xff22c55eu},
 }};
 
@@ -134,8 +135,10 @@ void WorldLevelEditorDialog::Tab3DPanel::floodFill3D(int gx, int gy, char target
 void WorldLevelEditorDialog::Tab3DPanel::mouseDown(const juce::MouseEvent& e)
 {
     if (glyphPaletteRect_.toFloat().contains(e.position)) {
-        const float rowH = static_cast<float>(glyphPaletteRect_.getHeight()) / 15.0f;
-        const int idx = std::clamp(static_cast<int>((e.position.y - glyphPaletteRect_.getY()) / rowH), 0, 14);
+        const float nGlyphs = static_cast<float>(kGlyphTable.size());
+        const float rowH = static_cast<float>(glyphPaletteRect_.getHeight()) / nGlyphs;
+        const int idx = std::clamp(static_cast<int>((e.position.y - glyphPaletteRect_.getY()) / rowH),
+                                   0, static_cast<int>(kGlyphTable.size()) - 1);
         owner_.selectedGlyph_ = kGlyphTable[static_cast<size_t>(idx)].ch;
         repaint();
         return;
@@ -190,9 +193,9 @@ void WorldLevelEditorDialog::Tab3DPanel::paint(juce::Graphics& g)
 {
     g.fillAll(juce::Colour(0xff0b1016));
 
-    // Left 15-glyph palette
-    const float rh = static_cast<float>(glyphPaletteRect_.getHeight()) / 15.0f;
-    for (int i = 0; i < 15; ++i) {
+    // Left 16-glyph palette
+    const float rh = static_cast<float>(glyphPaletteRect_.getHeight()) / static_cast<float>(kGlyphTable.size());
+    for (int i = 0; i < static_cast<int>(kGlyphTable.size()); ++i) {
         const auto& gi = kGlyphTable[static_cast<size_t>(i)];
         const juce::Rectangle<float> r(
             static_cast<float>(glyphPaletteRect_.getX()),

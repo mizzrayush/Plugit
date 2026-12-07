@@ -24,6 +24,7 @@ struct ScenePaintContext {
     const RackInteractionOverlay* rackOverlay = nullptr;
     uint64_t focusedWidgetId = 0;
     int focusedAxis = 0;
+    const std::array<bool, 128>* heldNotes = nullptr;
 };
 
 [[nodiscard]] inline float resolveBindingNormalized(
@@ -53,6 +54,53 @@ struct ScenePaintContext {
     const float clamped = std::clamp(norm, 0.0f, 1.0f);
     const float safeSkew = std::max(0.05f, b.skew);
     return b.minValue + (b.maxValue - b.minValue) * std::pow(clamped, 1.0f / safeSkew);
+}
+
+[[nodiscard]] inline float quantizeBindingNormalized(float norm, const model::ParameterBindingModel& b) noexcept
+{
+    const float clamped = std::clamp(norm, 0.0f, 1.0f);
+    if (b.step <= 0.0f)
+        return clamped;
+    const float range = std::max(1.0e-6f, b.maxValue - b.minValue);
+    const float plain = normalizedToPlainWithSkew(clamped, b);
+    const float snapped = std::clamp(b.minValue + std::round((plain - b.minValue) / b.step) * b.step, b.minValue, b.maxValue);
+    const float prop = std::clamp((snapped - b.minValue) / range, 0.0f, 1.0f);
+    return std::pow(prop, std::max(0.05f, b.skew));
+}
+
+[[nodiscard]] inline juce::String formatWidgetBindingValue(
+    float norm, const model::ParameterBindingModel& b, model::SceneSkinPreset skin)
+{
+    if (skin == model::SceneSkinPreset::NacrePearl && b.unit.empty() && b.prefix.empty() && b.suffix.empty())
+        return juce::String(static_cast<int>(std::round(norm * 100.0f))) + "%";
+    const float plain = normalizedToPlainWithSkew(norm, b);
+    const int decimals = (b.step >= 1.0f || std::abs(plain) >= 100.0f) ? 0 : 2;
+    const juce::String core = juce::String(plain, decimals);
+    const juce::String tail = !b.suffix.empty()
+        ? juce::String(b.suffix)
+        : (b.unit.empty() ? juce::String() : (" " + juce::String(b.unit)));
+    return juce::String(b.prefix) + core + tail;
+}
+
+[[nodiscard]] inline int pianoHitTestNote(juce::Rectangle<float> r, juce::Point<float> pt) noexcept
+{
+    // 2 octaves C3..B4 (MIDI 48..71): 14 white keys + 10 overlaid black sharp/flat keys.
+    static constexpr int kWhiteSemis[14] = {0, 2, 4, 5, 7, 9, 11, 12, 14, 16, 17, 19, 21, 23};
+    static constexpr int kBlackWhiteSlot[10] = {0, 1, 3, 4, 5, 7, 8, 10, 11, 12};
+    static constexpr int kBlackSemis[10] = {1, 3, 6, 8, 10, 13, 15, 18, 20, 22};
+
+    const auto keysArea = r.reduced(3.0f, 3.0f);
+    const float ww = keysArea.getWidth() / 14.0f;
+    const float bw = ww * 0.62f;
+    const float bh = keysArea.getHeight() * 0.60f;
+    for (int i = 0; i < 10; ++i) {
+        const float bx = keysArea.getX() + (static_cast<float>(kBlackWhiteSlot[i]) + 1.0f) * ww - bw * 0.5f;
+        const juce::Rectangle<float> br(bx, keysArea.getY(), bw, bh);
+        if (br.contains(pt))
+            return 48 + kBlackSemis[i];
+    }
+    const int wIdx = std::clamp(static_cast<int>((pt.x - keysArea.getX()) / std::max(1.0f, ww)), 0, 13);
+    return 48 + kWhiteSemis[wIdx];
 }
 
 } // namespace plugit::runtime
@@ -124,10 +172,7 @@ inline void paintSceneWidget(juce::Graphics& g, const model::SceneWidgetModel& w
     switch (w.kind) {
     case model::SceneWidgetKind::RotaryKnob: {
         const float norm = resolveBindingNormalized(ctx.processor, ctx.doc, w.binding);
-        const float plain = normalizedToPlainWithSkew(norm, w.binding);
-        const auto valStr = (ctx.doc.scene().skin == model::SceneSkinPreset::NacrePearl && w.binding.unit.empty())
-            ? (juce::String(static_cast<int>(std::round(norm * 100.0f))) + "%")
-            : (juce::String(plain, (plain >= 100.0f ? 0 : 2)) + (w.binding.unit.empty() ? "" : (" " + juce::String(w.binding.unit))));
+        const auto valStr = formatWidgetBindingValue(norm, w.binding, ctx.doc.scene().skin);
         HardwareSkinRenderer::paintSkinnedKnob(g, r, ctx.doc.scene().skin, accent, bg, txt, w.label, valStr, norm, &ctx.doc.scene());
 
         // Modulation Ring + Relative Depth (Shift-drag mod amount)
@@ -152,9 +197,12 @@ inline void paintSceneWidget(juce::Graphics& g, const model::SceneWidgetModel& w
     case model::SceneWidgetKind::VerticalSlider:
     case model::SceneWidgetKind::HorizontalSlider: {
         const float norm = resolveBindingNormalized(ctx.processor, ctx.doc, w.binding);
+        const auto valStr = (!w.binding.prefix.empty() || !w.binding.suffix.empty() || !w.binding.unit.empty())
+            ? formatWidgetBindingValue(norm, w.binding, ctx.doc.scene().skin)
+            : juce::String();
         HardwareSkinRenderer::paintSkinnedSlider(
             g, r, ctx.doc.scene().skin, accent, bg, txt, w.label, norm,
-            w.kind == model::SceneWidgetKind::VerticalSlider, &ctx.doc.scene());
+            w.kind == model::SceneWidgetKind::VerticalSlider, &ctx.doc.scene(), valStr);
         break;
     }
     case model::SceneWidgetKind::XYPad: {
@@ -212,29 +260,62 @@ inline void paintSceneWidget(juce::Graphics& g, const model::SceneWidgetModel& w
         g.drawText(st.customText, r, juce::Justification::centredLeft);
         break;
     case model::SceneWidgetKind::Keyboard: {
+        static constexpr int kWhiteSemis[14] = {0, 2, 4, 5, 7, 9, 11, 12, 14, 16, 17, 19, 21, 23};
+        static constexpr int kBlackWhiteSlot[10] = {0, 1, 3, 4, 5, 7, 8, 10, 11, 12};
+        static constexpr int kBlackSemis[10] = {1, 3, 6, 8, 10, 13, 15, 18, 20, 22};
+
         g.setColour(juce::Colour(0xff0b1016));
         g.fillRoundedRectangle(r, 6.0f);
         g.setColour(accent.withAlpha(0.25f));
         g.drawRoundedRectangle(r, 6.0f, 1.0f);
-        const int numKeys = 24;
-        const float kw = r.getWidth() / static_cast<float>(numKeys);
-        for (int i = 0; i < numKeys; ++i) {
-            const int note = 48 + i;
-            const int pc = note % 12;
-            const bool isBlack = (pc == 1 || pc == 3 || pc == 6 || pc == 8 || pc == 10);
-            const bool active = (note == ctx.activeMidiNote);
-            const auto kr = juce::Rectangle<float>(r.getX() + static_cast<float>(i) * kw + 1.0f, r.getY() + 3.0f, kw - 2.0f, r.getHeight() - 6.0f);
+
+        const auto keysArea = r.reduced(3.0f, 3.0f);
+        const float ww = keysArea.getWidth() / 14.0f;
+        auto isHeld = [&ctx](int midiNote) noexcept {
+            return (midiNote == ctx.activeMidiNote)
+                || (ctx.heldNotes != nullptr && midiNote >= 0 && midiNote < 128
+                    && (*ctx.heldNotes)[static_cast<size_t>(midiNote)]);
+        };
+
+        for (int i = 0; i < 14; ++i) {
+            const int note = 48 + kWhiteSemis[i];
+            const bool active = isHeld(note);
+            const juce::Rectangle<float> wr(
+                keysArea.getX() + static_cast<float>(i) * ww + 0.8f,
+                keysArea.getY(),
+                std::max(2.0f, ww - 1.6f),
+                keysArea.getHeight());
             if (active) {
-                g.setColour(accent.withAlpha(0.35f));
-                g.fillRoundedRectangle(kr.expanded(1.5f), 4.0f);
+                g.setColour(accent.withAlpha(0.32f));
+                g.fillRoundedRectangle(wr.expanded(1.0f), 3.0f);
                 g.setColour(accent);
             } else {
-                g.setColour(isBlack ? juce::Colour(0xff1e242c) : juce::Colour(0xffe2e8f0));
+                g.setColour(juce::Colour(0xffe6edf5));
             }
-            g.fillRoundedRectangle(kr, 3.0f);
-            if (!active && !isBlack) {
+            g.fillRoundedRectangle(wr, 2.5f);
+            if (!active) {
                 g.setColour(juce::Colour(0x40ffffff));
-                g.fillRect(kr.getX() + 1.0f, kr.getY() + 1.0f, kr.getWidth() - 2.0f, 3.0f);
+                g.fillRect(wr.getX() + 1.0f, wr.getY() + 1.0f, wr.getWidth() - 2.0f, 3.0f);
+            }
+        }
+
+        const float bw = ww * 0.62f;
+        const float bh = keysArea.getHeight() * 0.60f;
+        for (int i = 0; i < 10; ++i) {
+            const int note = 48 + kBlackSemis[i];
+            const bool active = isHeld(note);
+            const float bx = keysArea.getX() + (static_cast<float>(kBlackWhiteSlot[i]) + 1.0f) * ww - bw * 0.5f;
+            const juce::Rectangle<float> br(bx, keysArea.getY(), bw, bh);
+            g.setColour(juce::Colour(0x70000000));
+            g.fillRoundedRectangle(br.translated(0.0f, 1.5f), 2.5f);
+            if (active) {
+                g.setColour(accent.brighter(0.15f));
+                g.fillRoundedRectangle(br, 2.5f);
+            } else {
+                g.setColour(juce::Colour(0xff141921));
+                g.fillRoundedRectangle(br, 2.5f);
+                g.setColour(juce::Colour(0x30ffffff));
+                g.drawRoundedRectangle(br, 2.5f, 0.8f);
             }
         }
         break;

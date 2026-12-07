@@ -88,8 +88,12 @@ void ScenePerformComponent::timerCallback()
             timerDtSec_,
             gpuRenderer_.isGl3DPbrActive());
     }
-    activeTimerHz_ = 30;
-    timerDtSec_ = 1.0f / 30.0f;
+    const int desiredHz = liveScene.wants60Fps() ? 60 : 30;
+    if (desiredHz != activeTimerHz_) {
+        activeTimerHz_ = desiredHz;
+        timerDtSec_ = 1.0f / static_cast<float>(desiredHz);
+        startTimerHz(desiredHz);
+    }
 
     bool wantGpu = false;
     std::string presetId, customGlsl;
@@ -214,7 +218,7 @@ void ScenePerformComponent::paintOverlayLocked(
     ScenePaintContext ctx{
         processor_, doc, false, activeWidgetId_, activeMidiNote_,
         &latestTelemetry_, animPhaseSec_, activeKind_ == model::SceneWidgetKind::DiceButton,
-        nullptr, focusedTabWidgetId_, focusedTabAxis_
+        nullptr, focusedTabWidgetId_, focusedTabAxis_, &heldMidiNotes_
     };
     for (const auto& w : scene.widgets) {
         if (!scene.isWidgetEffectivelyVisible(w))
@@ -365,16 +369,19 @@ void ScenePerformComponent::mouseExit(const juce::MouseEvent&)
     }
 }
 
-void ScenePerformComponent::triggerKeyboardAt(const model::SceneWidgetModel& w, float sceneX)
+void ScenePerformComponent::triggerKeyboardAt(const model::SceneWidgetModel& w, juce::Point<float> scenePt)
 {
-    const float rel = (sceneX - w.x) / std::max(1.0f, w.w);
-    const int idx = std::clamp(static_cast<int>(rel * 24.0f), 0, 23);
-    const int note = 48 + idx;
+    const int note = pianoHitTestNote(juce::Rectangle<float>(w.x, w.y, w.w, w.h), scenePt);
     if (note != activeMidiNote_) {
-        if (activeMidiNote_ >= 0)
+        if (activeMidiNote_ >= 0 && activeMidiNote_ < 128) {
+            heldMidiNotes_[static_cast<size_t>(activeMidiNote_)] = false;
             processor_.pushEditorMidi(0x80u, static_cast<uint8_t>(activeMidiNote_), 0);
+        }
         activeMidiNote_ = note;
-        processor_.pushEditorMidi(0x90u, static_cast<uint8_t>(activeMidiNote_), 112);
+        if (activeMidiNote_ >= 0 && activeMidiNote_ < 128) {
+            heldMidiNotes_[static_cast<size_t>(activeMidiNote_)] = true;
+            processor_.pushEditorMidi(0x90u, static_cast<uint8_t>(activeMidiNote_), 112);
+        }
         refreshUiNow();
     }
 }
@@ -555,7 +562,7 @@ void ScenePerformComponent::mouseDown(const juce::MouseEvent& e)
     }
 
     if (hitWidget.kind == model::SceneWidgetKind::Keyboard) {
-        triggerKeyboardAt(hitWidget, sp.x);
+        triggerKeyboardAt(hitWidget, sp);
     } else if (hitWidget.kind == model::SceneWidgetKind::ToggleButton) {
         const float nextNorm = (startNormX_ >= 0.5f) ? 0.0f : 1.0f;
         processor_.applyWidgetParamChange(hitWidget.binding, normalizedToPlainWithSkew(nextNorm, hitWidget.binding));
@@ -716,7 +723,7 @@ void ScenePerformComponent::mouseDrag(const juce::MouseEvent& e)
     }
 
     if (w.kind == model::SceneWidgetKind::Keyboard) {
-        triggerKeyboardAt(w, sp.x);
+        triggerKeyboardAt(w, sp);
         return;
     }
 
@@ -748,31 +755,34 @@ void ScenePerformComponent::mouseDrag(const juce::MouseEvent& e)
     } else if (w.kind == model::SceneWidgetKind::RotaryKnob || w.kind == model::SceneWidgetKind::VerticalSlider
                || w.kind == model::SceneWidgetKind::SliderThumbV || w.kind == model::SceneWidgetKind::LoopRing) {
         const float delta = (dragStartScene_.y - sp.y) / 140.0f * sens;
-        const float norm = std::clamp(startNormX_ + delta, 0.0f, 1.0f);
+        const float norm = quantizeBindingNormalized(startNormX_ + delta, w.binding);
         processor_.setWidgetParamValueDuringGesture(w.binding, normalizedToPlainWithSkew(norm, w.binding));
     } else if (w.kind == model::SceneWidgetKind::HorizontalSlider || w.kind == model::SceneWidgetKind::SliderThumbH) {
         const float delta = (sp.x - dragStartScene_.x) / std::max(40.0f, w.w) * sens;
-        const float norm = std::clamp(startNormX_ + delta, 0.0f, 1.0f);
+        const float norm = quantizeBindingNormalized(startNormX_ + delta, w.binding);
         processor_.setWidgetParamValueDuringGesture(w.binding, normalizedToPlainWithSkew(norm, w.binding));
     } else if (w.kind == model::SceneWidgetKind::StateMorpher) {
         handleStateMorpherInteraction(w, sp, true, e.mods.isAltDown());
     } else if (w.kind == model::SceneWidgetKind::RangeSlider) {
         const float nx = std::clamp((sp.x - w.x) / std::max(20.0f, w.w), 0.0f, 1.0f);
-        if (std::abs(nx - startNormY_) < std::abs(nx - startNormX_))
-            processor_.setWidgetParamValueDuringGesture(w.bindingY, normalizedToPlainWithSkew(nx, w.bindingY));
-        else
-            processor_.setWidgetParamValueDuringGesture(w.binding, normalizedToPlainWithSkew(nx, w.binding));
+        if (std::abs(nx - startNormY_) < std::abs(nx - startNormX_)) {
+            const float qy = quantizeBindingNormalized(nx, w.bindingY);
+            processor_.setWidgetParamValueDuringGesture(w.bindingY, normalizedToPlainWithSkew(qy, w.bindingY));
+        } else {
+            const float qx = quantizeBindingNormalized(nx, w.binding);
+            processor_.setWidgetParamValueDuringGesture(w.binding, normalizedToPlainWithSkew(qx, w.binding));
+        }
     } else if (w.kind == model::SceneWidgetKind::XYPad) {
-        const float nx = std::clamp((sp.x - w.x) / std::max(10.0f, w.w), 0.0f, 1.0f);
-        const float ny = std::clamp(1.0f - (sp.y - w.y) / std::max(10.0f, w.h - 18.0f), 0.0f, 1.0f);
+        const float nx = quantizeBindingNormalized((sp.x - w.x) / std::max(10.0f, w.w), w.binding);
+        const float ny = quantizeBindingNormalized(1.0f - (sp.y - w.y) / std::max(10.0f, w.h - 18.0f), w.bindingY);
         processor_.setWidgetParamValueDuringGesture(w.binding, normalizedToPlainWithSkew(nx, w.binding));
         processor_.setWidgetParamValueDuringGesture(w.bindingY, normalizedToPlainWithSkew(ny, w.bindingY));
     } else if (w.kind == model::SceneWidgetKind::ShaderOrb) {
         const float dia = std::max(36.0f, std::min(w.w, w.h - 18.0f));
         const float left = w.x + (w.w - dia) * 0.5f;
         const float top = w.y + 2.0f;
-        const float nx = std::clamp(((sp.x - left) / dia - 0.15f) / 0.70f, 0.0f, 1.0f);
-        const float ny = std::clamp((((top + dia) - sp.y) / dia - 0.15f) / 0.70f, 0.0f, 1.0f);
+        const float nx = quantizeBindingNormalized(((sp.x - left) / dia - 0.15f) / 0.70f, w.binding);
+        const float ny = quantizeBindingNormalized((((top + dia) - sp.y) / dia - 0.15f) / 0.70f, w.bindingY);
         processor_.setWidgetParamValueDuringGesture(w.binding, normalizedToPlainWithSkew(nx, w.binding));
         processor_.setWidgetParamValueDuringGesture(w.bindingY, normalizedToPlainWithSkew(ny, w.bindingY));
     } else if (w.kind == model::SceneWidgetKind::MseEditor) {
@@ -854,6 +864,8 @@ void ScenePerformComponent::mouseUp(const juce::MouseEvent& e)
     }
 
     if (activeKind_ == model::SceneWidgetKind::Keyboard && activeMidiNote_ >= 0) {
+        if (activeMidiNote_ < 128)
+            heldMidiNotes_[static_cast<size_t>(activeMidiNote_)] = false;
         processor_.pushEditorMidi(0x80u, static_cast<uint8_t>(activeMidiNote_), 0);
         activeMidiNote_ = -1;
     } else if (activeKind_ == model::SceneWidgetKind::MomentaryButton && activeWidgetId_ != 0) {

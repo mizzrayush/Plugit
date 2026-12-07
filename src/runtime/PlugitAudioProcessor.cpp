@@ -66,14 +66,24 @@ float plainToNorm(float plain, float minVal, float maxVal, float skew) noexcept
 
 } // namespace
 
+PlugitAudioProcessor::BusesProperties PlugitAudioProcessor::makeBusesProperties(const RuntimeConfig& cfg)
+{
+    if (cfg.isMidiEffect) {
+        return BusesProperties()
+            .withInput("Input", juce::AudioChannelSet::stereo(), false)
+            .withOutput("Output", juce::AudioChannelSet::stereo(), false);
+    }
+    return BusesProperties()
+        .withInput("Input", juce::AudioChannelSet::stereo(), true)
+        .withInput("Sidechain 1", juce::AudioChannelSet::stereo(), false)
+        .withInput("Sidechain 2", juce::AudioChannelSet::stereo(), false)
+        .withInput("Sidechain 3", juce::AudioChannelSet::stereo(), false)
+        .withInput("Sidechain 4", juce::AudioChannelSet::stereo(), false)
+        .withOutput("Output", juce::AudioChannelSet::stereo(), true);
+}
+
 PlugitAudioProcessor::PlugitAudioProcessor(RuntimeConfig config)
-    : AudioProcessor(BusesProperties()
-                         .withInput("Input", juce::AudioChannelSet::stereo(), true)
-                         .withInput("Sidechain 1", juce::AudioChannelSet::stereo(), false)
-                         .withInput("Sidechain 2", juce::AudioChannelSet::stereo(), false)
-                         .withInput("Sidechain 3", juce::AudioChannelSet::stereo(), false)
-                         .withInput("Sidechain 4", juce::AudioChannelSet::stereo(), false)
-                         .withOutput("Output", juce::AudioChannelSet::stereo(), true))
+    : AudioProcessor(makeBusesProperties(config))
     , config_(std::move(config))
 {
     subBlockMidiScratch_.reserve(core::kMaxEventsPerSubBlock);
@@ -199,11 +209,14 @@ void PlugitAudioProcessor::releaseResources()
 bool PlugitAudioProcessor::isBusesLayoutSupported(const BusesLayout& layouts) const
 {
     const auto outSet = layouts.getMainOutputChannelSet();
+    const auto inSet = layouts.getMainInputChannelSet();
+    if (config_.isMidiEffect && outSet.isDisabled() && inSet.isDisabled())
+        return true;
+
     const int outCh = outSet.size();
     if (outCh < 1 || outCh > 8)
         return false;
 
-    const auto inSet = layouts.getMainInputChannelSet();
     if (!inSet.isDisabled()) {
         const int inCh = inSet.size();
         if (inCh < 1 || inCh > 8)

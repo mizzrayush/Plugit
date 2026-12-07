@@ -2,6 +2,8 @@
 #include "plugit/editor/StandaloneAudioBridge.h"
 #include "plugit/editor/StudioAccessibility.h"
 #include "plugit/model/FactoryLibraryInstaller.h"
+#include "plugit/model/FactoryModuleLibrary6B.h"
+#include "plugit/model/ModulePackager.h"
 #include "plugit/model/PatchBundle.h"
 #include "plugit/model/PatchVersioning.h"
 #include "plugit/nodes/Vst3HostNode.h"
@@ -543,6 +545,11 @@ StudioEditor::StudioEditor(runtime::PlugitAudioProcessor& processor)
     };
 
     canvas_.onRequestPalette = [this](juce::Point<float> worldPos, juce::Point<int> screenPos) {
+        pendingCableLink_.active = false;
+        showPaletteAt(worldPos, getLocalPoint(nullptr, screenPos));
+    };
+    canvas_.onCableDroppedEmpty = [this](uint64_t nid, uint32_t portIdx, bool fromOut, core::SignalType sig, juce::Point<float> worldPos, juce::Point<int> screenPos) {
+        pendingCableLink_ = {true, nid, portIdx, fromOut, sig};
         showPaletteAt(worldPos, getLocalPoint(nullptr, screenPos));
     };
     canvas_.onGraphChanged = [this]() {
@@ -806,6 +813,26 @@ StudioEditor::StudioEditor(runtime::PlugitAudioProcessor& processor)
     titleLabel_.setJustificationType(juce::Justification::centred);
     titleLabel_.setFont(juce::FontOptions(13.0f, juce::Font::bold));
     titleLabel_.setColour(juce::Label::textColourId, juce::Colours::white);
+    titleLabel_.setEditable(false, true, false);
+    titleLabel_.setTooltip("Double-click to rename project");
+    titleLabel_.onTextChange = [this]() {
+        auto clean = titleLabel_.getText().trim();
+        if (clean.endsWith(" *"))
+            clean = clean.dropLastCharacters(2).trim();
+        if (clean.isEmpty()) {
+            updateStatusLabel();
+            return;
+        }
+        {
+            std::lock_guard<std::mutex> lock(processor_.modelMutex());
+            auto& doc = processor_.patchDocument();
+            if (clean.toStdString() != doc.name()) {
+                doc.commitHistoryCheckpoint("Rename Project");
+                doc.setName(clean.toStdString());
+            }
+        }
+        updateStatusLabel();
+    };
     addAndMakeVisible(titleLabel_);
 
     breadcrumbLabel_.setColour(juce::Label::textColourId, theme::live(ThemeToken::WireAudio));
@@ -1439,6 +1466,55 @@ void StudioEditor::showPaletteAt(juce::Point<float> worldPos, juce::Point<int> l
     if (auto* sc = processor_.vst3Scanner()) {
         palette_->setVst3Catalog(sc->catalogSnapshot().plugins);
     }
+    {
+        std::vector<NodePaletteComponent::PaletteModuleEntry> mods;
+        for (const auto& sp : model::FactoryModuleLibrary6B::allSpecs()) {
+            std::string joinedTags;
+            for (const auto& t : sp.tags) { joinedTags += t; joinedTags.push_back(' '); }
+            mods.push_back({sp.id, sp.name, sp.category, {}, true, std::move(joinedTags)});
+        }
+        std::error_code ec;
+        const auto modsDir = std::filesystem::path(prefs_.resolvedModulesDir().getFullPathName().toStdString());
+        if (std::filesystem::exists(modsDir, ec)) {
+            auto it = std::filesystem::recursive_directory_iterator(
+                modsDir, std::filesystem::directory_options::skip_permission_denied, ec);
+            for (; !ec && it != std::filesystem::recursive_directory_iterator(); it.increment(ec)) {
+                std::error_code fEc;
+                if (!it->is_regular_file(fEc)) continue;
+                const auto ext = it->path().extension().string();
+                if (ext == ".plugmod" || ext == ".plugsubgraph") {
+                    mods.push_back({
+                        it->path().stem().string(),
+                        it->path().stem().string(),
+                        ext == ".plugsubgraph" ? "Subgraph" : "User Module",
+                        it->path().string(),
+                        false
+                    });
+                }
+            }
+        }
+        palette_->setModuleCatalog(std::move(mods));
+    }
+    palette_->onModuleChosen = [this](const NodePaletteComponent::PaletteModuleEntry& mod) {
+        uint64_t nid = 0;
+        {
+            std::lock_guard<std::mutex> lock(processor_.modelMutex());
+            auto& doc = canvas_.activeDocument();
+            if (mod.isFactory) {
+                const auto entry = model::FactoryModuleLibrary6B::buildModuleEntry(mod.id, processor_.registry());
+                nid = model::ModulePackager::instantiatePackagedModule(
+                    doc, processor_.registry(), entry, pendingSpawnWorld_.x, pendingSpawnWorld_.y, true);
+            } else if (!mod.filePath.empty()) {
+                model::PackagedModuleEntry entry;
+                if (model::ModulePackager::loadSingleModule(std::filesystem::path(mod.filePath), entry)) {
+                    nid = model::ModulePackager::instantiatePackagedModule(
+                        doc, processor_.registry(), entry, pendingSpawnWorld_.x, pendingSpawnWorld_.y, true);
+                }
+            }
+        }
+        hidePalette();
+        if (nid != 0) { processor_.recompileGraph(); refreshFromDocument(); }
+    };
     palette_->onVst3PluginChosen = [this, swapTargetNodeId](const core::host::ScannedVst3Plugin& pl) {
         uint64_t nid = 0;
         nodes::Vst3HostNode* vh = nullptr;
@@ -1466,18 +1542,37 @@ void StudioEditor::showPaletteAt(juce::Point<float> worldPos, juce::Point<int> l
         }
     };
     palette_->onNodeChosen = [this, swapTargetNodeId](const std::string& typeId) {
+        const auto linkReq = pendingCableLink_;
+        pendingCableLink_.active = false;
         bool changed = false;
         {
             std::lock_guard<std::mutex> lock(processor_.modelMutex());
+            auto& doc = canvas_.activeDocument();
             if (swapTargetNodeId != 0)
-                changed = canvas_.activeDocument().swapNodePreserveCables(swapTargetNodeId, processor_.registry(), typeId, true);
+                changed = doc.swapNodePreserveCables(swapTargetNodeId, processor_.registry(), typeId, true);
             else {
-                const uint64_t spawnedId = canvas_.activeDocument().addNode(processor_.registry(), typeId, pendingSpawnWorld_.x, pendingSpawnWorld_.y, true);
+                const uint64_t spawnedId = doc.addNode(processor_.registry(), typeId, pendingSpawnWorld_.x, pendingSpawnWorld_.y, true);
                 changed = (spawnedId != 0);
                 if (spawnedId != 0) {
                     if (const auto defPreset = prefs_.defaultPresetForNode(typeId)) {
                         for (const auto& [pk, pv] : defPreset->params)
-                            canvas_.activeDocument().setNodeParam(spawnedId, pk, pv, false);
+                            doc.setNodeParam(spawnedId, pk, pv, false);
+                    }
+                    if (linkReq.active && linkReq.nodeId != 0) {
+                        if (const auto* spawnedNode = doc.findNode(spawnedId); spawnedNode && spawnedNode->processor) {
+                            uint32_t matchIdx = 0;
+                            for (const auto& p : spawnedNode->processor->getPorts()) {
+                                if (p.isOutput == linkReq.fromOutput) continue;
+                                if (p.type == linkReq.signalType || core::areSignalTypesCompatible(linkReq.signalType, p.type)) {
+                                    if (linkReq.fromOutput)
+                                        (void)doc.addCable(linkReq.signalType, linkReq.nodeId, linkReq.portIndex, spawnedId, matchIdx, false);
+                                    else
+                                        (void)doc.addCable(linkReq.signalType, spawnedId, matchIdx, linkReq.nodeId, linkReq.portIndex, false);
+                                    break;
+                                }
+                                ++matchIdx;
+                            }
+                        }
                     }
                 }
             }
@@ -1485,7 +1580,7 @@ void StudioEditor::showPaletteAt(juce::Point<float> worldPos, juce::Point<int> l
         hidePalette();
         if (changed) { processor_.recompileGraph(); refreshFromDocument(); }
     };
-    palette_->onDismiss = [this]() { hidePalette(); };
+    palette_->onDismiss = [this]() { pendingCableLink_.active = false; hidePalette(); };
     addAndMakeVisible(*palette_);
     const int pw = 340, ph = 400;
     palette_->setBounds(std::clamp(localPos.x, 8, std::max(8, getWidth() - pw - 8)),
@@ -1495,6 +1590,7 @@ void StudioEditor::showPaletteAt(juce::Point<float> worldPos, juce::Point<int> l
 
 void StudioEditor::hidePalette()
 {
+    pendingCableLink_.active = false;
     if (palette_) { removeChildComponent(palette_.get()); palette_.reset(); }
 }
 
@@ -1609,7 +1705,8 @@ void StudioEditor::showVersionsMenu()
             std::string logOut;
             std::string pName;
             { std::lock_guard<std::mutex> lk(safeThis->processor_.modelMutex()); pName = safeThis->processor_.patchDocument().name(); }
-            const bool ok = model::PatchVersioning::connectProjectFolderToGit(libRoot, pName, &logOut);
+            const auto repoFolder = model::PatchVersioning::versionsRootForProject(libRoot, pName);
+            const bool ok = model::PatchVersioning::connectProjectFolderToGit(repoFolder, pName, &logOut);
             juce::AlertWindow::showMessageBoxAsync(
                 ok ? juce::AlertWindow::InfoIcon : juce::AlertWindow::WarningIcon,
                 "Git Repository",
@@ -1635,7 +1732,8 @@ void StudioEditor::updateStatusLabel()
 {
     std::lock_guard<std::mutex> lock(processor_.modelMutex());
     const bool dirty = (processor_.patchDocument().changeRevision() != savedDocRevision_);
-    titleLabel_.setText(juce::String(processor_.patchDocument().name()) + (dirty ? " *" : ""), juce::dontSendNotification);
+    if (!titleLabel_.isBeingEdited())
+        titleLabel_.setText(juce::String(processor_.patchDocument().name()) + (dirty ? " *" : ""), juce::dontSendNotification);
     const bool inSub = canvas_.isInSubgraph();
     const bool showCrumbs = inSub && mode_ == WorkspaceMode::Patch;
     subUpBtn_.setVisible(showCrumbs);
@@ -1988,6 +2086,10 @@ bool StudioEditor::keyPressed(const juce::KeyPress& key)
     }
 
     const auto mods = key.getModifiers();
+    if (key == juce::KeyPress::F2Key && mode_ == WorkspaceMode::Patch) {
+        canvas_.promptRenameSelectedNode();
+        return true;
+    }
     if ((key == juce::KeyPress::deleteKey || key == juce::KeyPress::backspaceKey) && mode_ == WorkspaceMode::Patch) {
         canvas_.deleteSelected(mods.isShiftDown());
         return true;

@@ -194,13 +194,49 @@ bool PatchVersioning::connectProjectFolderToGit(
     std::string* logOut)
 {
     std::error_code ec;
-    std::filesystem::create_directories(projectFolder, ec);
+    const auto norm = projectFolder.lexically_normal();
+    const auto fn = norm.filename().string();
+    auto isDisallowedRoot = [&]() {
+        if (projectFolder.empty() || norm == norm.root_path() || fn.empty())
+            return true;
+        if (fn == "Desktop" || fn == "Documents" || fn == "Downloads" || fn == "Users" || fn == "OneDrive") {
+            const auto par = norm.parent_path();
+            if (par.parent_path().filename() == "Users"
+                || par.filename() == "OneDrive"
+                || par == norm.root_path())
+                return true;
+        }
+        if (const char* od = std::getenv("OneDrive")) {
+            const auto odNorm = std::filesystem::path(od).lexically_normal();
+            if (norm == odNorm
+                || norm == (odNorm / "Desktop").lexically_normal()
+                || norm == (odNorm / "Documents").lexically_normal())
+                return true;
+        }
+        if (const char* up = std::getenv("USERPROFILE")) {
+            const auto homeNorm = std::filesystem::path(up).lexically_normal();
+            if (norm == homeNorm || norm == (homeNorm / "Desktop").lexically_normal()
+                || norm == (homeNorm / "Documents").lexically_normal()
+                || norm == (homeNorm / "Downloads").lexically_normal()
+                || norm == (homeNorm / "OneDrive").lexically_normal()
+                || norm == (homeNorm / "OneDrive" / "Desktop").lexically_normal()
+                || norm == (homeNorm / "OneDrive" / "Documents").lexically_normal())
+                return true;
+        }
+        return false;
+    };
+    if (isDisallowedRoot()) {
+        if (logOut) *logOut = "Refused git init on unsafe root/home/Desktop folder; select a dedicated project folder.";
+        return false;
+    }
+
+    std::filesystem::create_directories(norm, ec);
     if (ec) {
         if (logOut) *logOut = "Failed to access project folder.";
         return false;
     }
 
-    const auto gitIgnore = projectFolder / ".gitignore";
+    const auto gitIgnore = norm / ".gitignore";
     if (!std::filesystem::exists(gitIgnore, ec)) {
         std::ofstream gi(gitIgnore);
         gi << "# Plugit automatic VCS ignore\n"
@@ -209,10 +245,10 @@ bool PatchVersioning::connectProjectFolderToGit(
               "ShaderCache/\n";
     }
 
-    const int initRc = runGitCommand(projectFolder, {"init"});
-    const int addRc = runGitCommand(projectFolder, {"add", "."});
+    const int initRc = runGitCommand(norm, {"init"});
+    const int addRc = runGitCommand(norm, {"add", "."});
     const std::string msg = sanitizeSlug(projectName) + ": added to Git";
-    const int commitRc = runGitCommand(projectFolder, {"commit", "-m", msg});
+    const int commitRc = runGitCommand(norm, {"commit", "-m", msg});
     if (logOut)
         *logOut = (initRc == 0) ? "Git repository connected cleanly." : "Git executable unavailable.";
     (void)addRc;

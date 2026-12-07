@@ -315,8 +315,15 @@ const MeshData* LiveSceneRuntime::resolveMeshForNode(const model::PatchDocument&
     }
     if (n->typeId == "scene3d.model") {
         if (const auto* sn = dynamic_cast<const nodes::SceneGraphNodeBase*>(n->processor.get())) {
-            if (const auto* lm = sn->asLoadedMesh(); lm != nullptr && lm->valid)
+            if (const auto* lm = sn->asLoadedMesh(); lm != nullptr && lm->valid) {
+                if (!lm->bones.empty() && !lm->clips.empty()) {
+                    const float dur = std::max(0.01f, lm->clips[0].durationSec);
+                    const float t = std::fmod(std::max(0.0f, elapsedSec_), dur);
+                    derivedMeshes_[nodeId] = MeshGenerator::skinMeshToPose(*lm, 0u, t);
+                    return &derivedMeshes_[nodeId];
+                }
                 return lm;
+            }
         }
         return &parametricMeshes_[1];
     }
@@ -878,7 +885,7 @@ void LiveSceneRuntime::tickAndRender(
                         eng.stepAnimations(dtSec, rms, bank.mouseX(), bank.mouseY());
                         eng.stepTick(dtSec);
                         for (const auto& nev : eng.drainPendingNotes())
-                            proc.pushEditorMidi(nev.noteOn ? 0x90 : 0x80, nev.note, nev.velocity);
+                            proc.pushEditorMidi(nev.status, nev.note, nev.velocity);
                     }
                 }
             }

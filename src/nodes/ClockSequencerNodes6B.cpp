@@ -59,9 +59,40 @@ public:
         prevClk_ = 0.0f;
         prevRst_ = 0.0f;
         lastNote_ = -1;
+        chordActive_.fill(-1);
         smoothPitchCv_ = 0.0f;
         drumActive_.fill(-1);
     }
+
+    bool setProgramSource(std::string_view src, std::string* = nullptr) override
+    {
+        src_ = std::string(src);
+        if (kind_ == Kind::PianoRollMini) {
+            customChords_ = !src_.empty();
+            for (auto& st : pianoSteps_) st.fill(-1);
+            size_t pos = 0, stepIdx = 0;
+            while (pos < src.size() && stepIdx < 16) {
+                while (pos < src.size() && (src[pos] == ' ' || src[pos] == '\n' || src[pos] == '|')) ++pos;
+                if (pos >= src.size()) break;
+                size_t pipeEnd = src.find('|', pos);
+                if (pipeEnd == std::string_view::npos) pipeEnd = src.size();
+                size_t p = pos, vIdx = 0;
+                while (p < pipeEnd && vIdx < 4) {
+                    while (p < pipeEnd && (src[p] == ' ' || src[p] == ',')) ++p;
+                    if (p >= pipeEnd) break;
+                    size_t ne = p;
+                    while (ne < pipeEnd && src[ne] != ' ' && src[ne] != ',') ++ne;
+                    const int semi = std::atoi(std::string(src.substr(p, ne - p)).c_str());
+                    pianoSteps_[stepIdx][vIdx++] = std::clamp(semi, -24, 36);
+                    p = ne;
+                }
+                ++stepIdx;
+                pos = (pipeEnd < src.size()) ? (pipeEnd + 1) : pipeEnd;
+            }
+        }
+        return true;
+    }
+    std::string_view getProgramSource() const noexcept override { return src_; }
 
     void setParameter(uint32_t idx, float v) noexcept override
     {
@@ -99,7 +130,58 @@ public:
 
             if (advance) {
                 curStep_ = (curStep_ + 1) % std::max(1, len);
-                if (kind_ == Kind::DrumGrid8 || kind_ == Kind::TriggerMatrix) {
+                if (kind_ == Kind::PianoRollMini) {
+                    // 4-voice polyphonic chord piano roll (rich progression or custom programSource offsets)
+                    static constexpr std::array<std::array<int, 4>, 16> kDefaultChords = {{
+                        {0, 4, 7, 11}, {-1, -1, -1, -1}, {2, 5, 9, 12}, {-1, -1, -1, -1},
+                        {4, 7, 11, 14}, {-1, -1, -1, -1}, {5, 9, 12, 16}, {7, 11, 14, 17},
+                        {9, 12, 16, 19}, {-1, -1, -1, -1}, {7, 11, 14, 19}, {-1, -1, -1, -1},
+                        {5, 9, 12, 17}, {4, 7, 11, 16}, {2, 5, 9, 14}, {7, 11, 14, 19},
+                    }};
+                    const size_t s16 = static_cast<size_t>(curStep_ % 16);
+                    const auto& chord = customChords_ ? pianoSteps_[s16] : kDefaultChords[s16];
+                    if (outputs[0].midiCount) {
+                        for (size_t v = 0; v < 4; ++v) {
+                            if (chordActive_[v] >= 0 && *outputs[0].midiCount < outputs[0].midiEvents.size()) {
+                                outputs[0].midiEvents[(*outputs[0].midiCount)++] = MidiEvent{0x80, static_cast<uint8_t>(chordActive_[v]), 0, static_cast<uint32_t>(i)};
+                                chordActive_[v] = -1;
+                            }
+                        }
+                        rng_ = rng_ * 1664525u + 1013904223u;
+                        const float u = static_cast<float>(rng_ >> 8) / 16777216.0f;
+                        if (u <= ps) {
+                            for (size_t v = 0; v < 4; ++v) {
+                                if (chord[v] < -24) continue;
+                                const uint8_t note = static_cast<uint8_t>(std::clamp(root + chord[v], 12, 115));
+                                const uint8_t vel = (v == 0) ? 108 : 88;
+                                if (*outputs[0].midiCount < outputs[0].midiEvents.size()) {
+                                    outputs[0].midiEvents[(*outputs[0].midiCount)++] = MidiEvent{0x90, note, vel, static_cast<uint32_t>(i)};
+                                    chordActive_[v] = note;
+                                }
+                            }
+                        }
+                    }
+                } else if (kind_ == Kind::TriggerMatrix) {
+                    // 8-lane Euclidean/probability trigger matrix parameterized by rate/length/prob
+                    const size_t step32 = static_cast<size_t>(curStep_ % 32);
+                    for (size_t tr = 0; tr < 8; ++tr) {
+                        if (drumActive_[tr] >= 0 && outputs[0].midiCount && *outputs[0].midiCount < outputs[0].midiEvents.size()) {
+                            outputs[0].midiEvents[(*outputs[0].midiCount)++] = MidiEvent{0x80, static_cast<uint8_t>(drumActive_[tr]), 0, static_cast<uint32_t>(i)};
+                            drumActive_[tr] = -1;
+                        }
+                        const size_t pulses = 1u + ((tr * 2u + 1u) % 7u);
+                        const bool euclidHit = (((step32 * pulses + tr) % static_cast<size_t>(std::max(1, len))) < pulses);
+                        rng_ = rng_ * 1664525u + 1013904223u;
+                        const float u = static_cast<float>(rng_ >> 8) / 16777216.0f;
+                        if (euclidHit && u <= ps) {
+                            const uint8_t note = kGmDrums[tr];
+                            const uint8_t vel = ((step32 & 3u) == 0u) ? 116 : 84;
+                            if (outputs[0].midiCount && *outputs[0].midiCount < outputs[0].midiEvents.size())
+                                outputs[0].midiEvents[(*outputs[0].midiCount)++] = MidiEvent{0x90, note, vel, static_cast<uint32_t>(i)};
+                            drumActive_[tr] = note;
+                        }
+                    }
+                } else if (kind_ == Kind::DrumGrid8) {
                     const size_t step16 = static_cast<size_t>(curStep_ % 16);
                     for (size_t tr = 0; tr < 8; ++tr) {
                         if (drumActive_[tr] >= 0 && outputs[0].midiCount && *outputs[0].midiCount < outputs[0].midiEvents.size()) {
@@ -164,6 +246,10 @@ private:
     float ph_ = 0.0f, prevClk_ = 0.0f, prevRst_ = 0.0f, smoothPitchCv_ = 0.0f;
     int curStep_ = 0, lastNote_ = -1;
     std::array<int, 8> drumActive_{-1, -1, -1, -1, -1, -1, -1, -1};
+    std::array<int, 4> chordActive_{-1, -1, -1, -1};
+    std::array<std::array<int, 4>, 16> pianoSteps_{};
+    bool customChords_ = false;
+    std::string src_;
     uint32_t rng_ = 1234567u;
     std::atomic<int> steps_{16}, rootNote_{48}, liveStep_{0};
     std::atomic<float> rateDiv_{4.0f}, gateLen_{0.55f}, probOrSlide_{0.92f};

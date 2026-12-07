@@ -62,6 +62,10 @@ nlohmann::json McpServerSession::handleCatalogTools(const std::string& toolName,
         const auto rep = repair
             ? model::PatchValidator::validateAndRepair(doc, registry_, true, 3)
             : model::PatchValidator::inspectOnly(doc, registry_);
+        bool savedOk = false;
+        std::string saveErr;
+        if (repair && rep.autoFixedCount > 0)
+            savedOk = doc.saveToFile(path, &saveErr);
         nlohmann::json jDiags = nlohmann::json::array();
         for (const auto& d : rep.diagnostics) {
             jDiags.push_back({{"code", d.code}, {"nodeId", d.nodeId}, {"line", d.line1Based}, {"message", d.message}, {"autoFixed", d.autoFixed}});
@@ -71,12 +75,15 @@ nlohmann::json McpServerSession::handleCatalogTools(const std::string& toolName,
             {"errorCount", rep.errorCount},
             {"warningCount", rep.warningCount},
             {"autoFixedCount", rep.autoFixedCount},
+            {"saved", savedOk},
             {"sanityCompiled", rep.sanity.compiledOk},
             {"sanityFinite", rep.sanity.finiteOutput},
             {"sanityNonSilent", rep.sanity.nonSilent},
             {"sanityRms", rep.sanity.rmsLevel},
             {"diagnostics", jDiags}
         };
+        if (!saveErr.empty())
+            res["saveError"] = saveErr;
         return {{"content", {{{"type", "text"}, {"text", res.dump(2)}}}}, {"structuredContent", res}};
     }
 

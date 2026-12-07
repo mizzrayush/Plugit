@@ -1,6 +1,8 @@
 #include "plugit/model/PatchDocument.h"
+#include "plugit/nodes/DatitVmNode.h"
 #include "plugit/nodes/Vst3HostNode.h"
 #include <algorithm>
+#include <filesystem>
 #include <fstream>
 #include <unordered_set>
 
@@ -486,6 +488,16 @@ bool PatchDocument::fromJson(const nlohmann::json& j, const nodes::NodeRegistry&
             if (nm.state.is_object() && nm.state.contains("source") && nm.state["source"].is_string()) {
                 std::string progErr;
                 nm.processor->setProgramSource(nm.state["source"].get<std::string>(), &progErr);
+                if (auto* vm = dynamic_cast<nodes::DatitVmNode*>(nm.processor.get())) {
+                    if (nm.state.contains("lastFeedPath") && nm.state["lastFeedPath"].is_string()) {
+                        const std::string feedPath = nm.state["lastFeedPath"].get<std::string>();
+                        std::error_code ec;
+                        if (!feedPath.empty() && std::filesystem::exists(feedPath, ec)) {
+                            const int fIdx = std::max(0, nm.state.value("lastFeedIndex", 0));
+                            vm->triggerFeedFile(static_cast<uint32_t>(fIdx), feedPath, false);
+                        }
+                    }
+                }
             } else if (nm.state.is_object() && nm.state.contains("assetPath") && nm.state["assetPath"].is_string()) {
                 std::string assetErr;
                 nm.processor->setProgramSource(nm.state["assetPath"].get<std::string>(), &assetErr);

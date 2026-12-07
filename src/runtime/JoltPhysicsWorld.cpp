@@ -163,6 +163,7 @@ struct JoltPhysicsWorld::Impl {
     std::unique_ptr<JPH::PhysicsSystem> physics;
     std::unordered_map<uint64_t, JPH::BodyID> bodyMap;
     std::vector<JPH::Ref<JPH::Constraint>> constraints;
+    std::vector<PhysicsJointDesc> activeSprings;
     uint64_t nextBodyId = 1;
     PhysicsToAudioRing<1024>* eventRing = nullptr;
     float timeAccumulator = 0.0f;
@@ -171,6 +172,7 @@ struct JoltPhysicsWorld::Impl {
     {
         ensureJoltInitializedOnce();
         constraints.clear();
+        activeSprings.clear();
         bodyMap.clear();
         nextBodyId = 1;
         timeAccumulator = 0.0f;
@@ -332,6 +334,10 @@ bool JoltPhysicsWorld::removeBody(uint64_t bodyId)
     bi.RemoveBody(it->second);
     bi.DestroyBody(it->second);
     impl_->bodyMap.erase(it);
+    impl_->activeSprings.erase(
+        std::remove_if(impl_->activeSprings.begin(), impl_->activeSprings.end(),
+                       [bodyId](const PhysicsJointDesc& s) { return s.bodyA == bodyId || s.bodyB == bodyId; }),
+        impl_->activeSprings.end());
     return true;
 }
 
@@ -428,12 +434,57 @@ bool JoltPhysicsWorld::addJoint(const PhysicsJointDesc& desc)
     if (created == nullptr) return false;
     impl_->physics->AddConstraint(created);
     impl_->constraints.emplace_back(created);
+    if (desc.kind == PhysicsJointKind::Spring)
+        impl_->activeSprings.push_back(desc);
     return true;
 }
 
 void JoltPhysicsWorld::step(float dtSec, int collisionSteps)
 {
     if (!impl_->physics) return;
+    if (!impl_->activeSprings.empty()) {
+        auto& bi = impl_->physics->GetBodyInterface();
+        auto& lockIface = impl_->physics->GetBodyLockInterfaceNoLock();
+        for (const auto& sp : impl_->activeSprings) {
+            const auto itA = impl_->bodyMap.find(sp.bodyA);
+            if (itA == impl_->bodyMap.end()) continue;
+            JPH::Body* bA = lockIface.TryGetBody(itA->second);
+            if (bA == nullptr || !bA->IsDynamic()) continue;
+
+            JPH::Body* bB = nullptr;
+            JPH::BodyID idB;
+            JPH::RVec3 posB = toJphVec(sp.anchorA);
+            JPH::Vec3 velB = JPH::Vec3::sZero();
+            if (sp.bodyB != 0) {
+                if (const auto itB = impl_->bodyMap.find(sp.bodyB); itB != impl_->bodyMap.end()) {
+                    bB = lockIface.TryGetBody(itB->second);
+                    if (bB != nullptr) {
+                        idB = itB->second;
+                        posB = bB->GetPosition();
+                        velB = bB->GetLinearVelocity();
+                    }
+                }
+            }
+
+            const JPH::Vec3 d = JPH::Vec3(bA->GetPosition() - posB);
+            const float dist = d.Length();
+            if (dist > 1.0e-4f) {
+                const JPH::Vec3 dir = d / dist;
+                const float ext = dist - std::max(0.05f, sp.restLength);
+                const float velAlong = (bA->GetLinearVelocity() - velB).Dot(dir);
+                const float forceMag = std::clamp(
+                    -std::max(0.5f, sp.stiffness) * ext - std::max(0.0f, sp.damping) * velAlong,
+                    -5000.0f, 5000.0f);
+                const JPH::Vec3 force = dir * forceMag;
+                bi.ActivateBody(itA->second);
+                bi.AddForce(itA->second, force);
+                if (bB != nullptr && bB->IsDynamic()) {
+                    bi.ActivateBody(idB);
+                    bi.AddForce(idB, -force);
+                }
+            }
+        }
+    }
     const float clampedDt = std::clamp(dtSec, 1.0f / 240.0f, 1.0f / 15.0f);
     impl_->physics->Update(clampedDt, std::max(1, collisionSteps),
                            impl_->tempAlloc.get(), impl_->jobSystem.get());

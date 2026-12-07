@@ -64,6 +64,10 @@ private:
                                        plugit::core::host::ScannedVst3Plugin& outPlugin,
                                        std::string& outErrorReason,
                                        std::string& outErrorCode);
+    bool probePluginBundleOutOfProcess(const std::string& vst3Path,
+                                       std::vector<plugit::core::host::ScannedVst3Plugin>& outPlugins,
+                                       std::string& outErrorReason,
+                                       std::string& outErrorCode);
     void scanWorkerMain(bool incremental, std::vector<std::string> explicitTargets = {});
     void saveStateLocked() const;
 

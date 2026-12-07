@@ -161,8 +161,9 @@ public:
                 phaseOut = std::clamp(ph_, 0.0f, 1.0f);
             }
 
-            if (trig > 0.5f && dc < outputs[2].dataEvents.size() && i == 0)
+            if (trig > 0.5f && prevTrigOut_ <= 0.5f && dc < outputs[2].dataEvents.size())
                 outputs[2].dataEvents[dc++] = DataAtom{DataAtom::Kind::Bang, static_cast<double>(divCount_), static_cast<uint32_t>(i)};
+            prevTrigOut_ = trig;
             outputs[0].audioOrCv[i] = trig;
             outputs[1].audioOrCv[i] = phaseOut;
         }
@@ -174,7 +175,7 @@ private:
     Kind kind_;
     double sr_ = 48000.0;
     std::atomic<float> pA_{120.0f}, pB_{4.0f}, pw_{0.25f};
-    float ph_ = 0.0f, phB_ = 0.0f, prevIn_ = 0.0f;
+    float ph_ = 0.0f, phB_ = 0.0f, prevIn_ = 0.0f, prevTrigOut_ = 0.0f;
     int divCount_ = 0, barCount_ = 0, burstRem_ = 0, burstTimer_ = 0;
     int lastPeriodSamples_ = 12000, samplesSinceEdge_ = 0;
 };

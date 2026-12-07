@@ -78,7 +78,9 @@ struct Vst3BlacklistData {
 class Vst3CatalogStore {
 public:
     [[nodiscard]] static std::string serializePluginMetadataJson(const ScannedVst3Plugin& plugin);
+    [[nodiscard]] static std::string serializePluginListJson(const std::vector<ScannedVst3Plugin>& plugins);
     [[nodiscard]] static bool parsePluginMetadataJson(const std::string& jsonStr, ScannedVst3Plugin& outPlugin);
+    [[nodiscard]] static bool parsePluginListJson(const std::string& jsonStr, std::vector<ScannedVst3Plugin>& outPlugins);
 
     [[nodiscard]] static std::string serializeCatalogJson(const Vst3CatalogData& catalog);
     [[nodiscard]] static bool parseCatalogJson(const std::string& jsonStr, Vst3CatalogData& outCatalog);

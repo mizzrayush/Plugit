@@ -90,11 +90,12 @@ public:
         return static_cast<plugit::core::host::WorkerIsolationMode>(isolationMode_.load(std::memory_order_acquire));
     }
 
-    // Per-parameter Padlock protection (presets & program changes skip locked slots).
+    // Per-parameter Padlock protection (presets & program changes skip locked slots, up to 1024 params).
+    static constexpr uint32_t kMaxPadlockParams = 1024u;
     void setParamPadlocked(uint32_t pluginParamIdx, bool locked) noexcept;
     [[nodiscard]] bool isParamPadlocked(uint32_t pluginParamIdx) const noexcept;
-    void setPadlockMask(uint64_t mask) noexcept { padlockMask_.store(mask, std::memory_order_release); }
-    [[nodiscard]] uint64_t padlockMask() const noexcept { return padlockMask_.load(std::memory_order_acquire); }
+    void setPadlockMask(uint64_t mask) noexcept { padlockMasks_[0].store(mask, std::memory_order_release); }
+    [[nodiscard]] uint64_t padlockMask() const noexcept { return padlockMasks_[0].load(std::memory_order_acquire); }
 
     // Dynamic paired parameter input pins (up to 16) & Read-Only output pins (up to 8).
     void setPairedInputParamIndices(const std::vector<uint32_t>& indices);
@@ -132,7 +133,8 @@ private:
     std::atomic<uint8_t> bypassTailMode_{static_cast<uint8_t>(plugit::core::host::BypassTailMode::RingOut)};
     std::atomic<uint8_t> unusedOutputMode_{static_cast<uint8_t>(plugit::core::host::UnusedOutputMode::Silence)};
     std::atomic<uint8_t> isolationMode_{static_cast<uint8_t>(plugit::core::host::WorkerIsolationMode::IsolatedPerPlugin)};
-    std::atomic<uint64_t> padlockMask_{0};
+    static constexpr size_t kPadlockWords = kMaxPadlockParams / 64u;
+    std::array<std::atomic<uint64_t>, kPadlockWords> padlockMasks_{};
     std::atomic<uint32_t> reportedLatencySamples_{0};
     std::atomic<bool> bypassed_{false};
 

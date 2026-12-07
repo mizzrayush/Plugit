@@ -301,7 +301,8 @@ public:
     void prepare(double sr, size_t) override
     {
         sr_ = std::max(8000.0, sr);
-        const size_t cap = std::min<size_t>(262144u, static_cast<size_t>(sr_ * 4.0));
+        // Up to 60 seconds @ 48 kHz (capped at 2.88M samples so high sample rates stay bounded in RAM)
+        const size_t cap = std::min<size_t>(2880000u, static_cast<size_t>(sr_ * 60.0));
         if (dL_) dL_->prepare(cap);
         if (dR_) dR_->prepare(cap);
         maxCap_ = cap;

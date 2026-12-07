@@ -48,6 +48,7 @@ public:
     }
     void prepare(double, size_t) override { reset(); }
     void reset() noexcept override { if (stftL_) stftL_->reset(); if (stftR_) stftR_->reset(); }
+    uint32_t getLatencySamples() const noexcept override { return static_cast<uint32_t>(StftSpectralEngine::kN); }
     void setParameter(uint32_t idx, float v) noexcept override
     {
         if (idx == 0) paramA_.store(std::clamp(v, 0.0f, 2.0f), std::memory_order_relaxed);

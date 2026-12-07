@@ -296,6 +296,7 @@ public:
 
     // Legacy 2-arg helper for existing unit tests without subgraph node instantiation
     [[nodiscard]] core::CompileResult compile(double sampleRate, size_t maxSubBlockSize);
+    [[nodiscard]] bool checkAndRecordBypassTransition(uint64_t nodeId, bool bypassed);
 
     [[nodiscard]] std::vector<std::unique_ptr<core::NodeProcessor>> takePendingRetiredNodes();
     [[nodiscard]] std::vector<std::unique_ptr<core::RetiredResource>> takePendingRetiredResources();

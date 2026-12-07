@@ -295,11 +295,13 @@ bool QuickJsSceneSandbox::dispatchInput(
 
     bool hasInp = false;
     bool hasKeyCb = false;
+    bool hasBtnCb = false;
     for (const auto& e : cbStore_->entries) {
         if (e.canvasIdx == 0 && e.elemId == 0 && e.eventName == "__input") hasInp = true;
         if (e.canvasIdx == 0 && e.elemId == 0 && e.eventName == "__key") hasKeyCb = true;
+        if (e.canvasIdx == 0 && e.elemId == 0 && e.eventName == "__button") hasBtnCb = true;
     }
-    if (!hasInp && !hasKeyCb) return false;
+    if (!hasInp && !hasKeyCb && !hasBtnCb) return false;
 
     JS_UpdateStackTop(runtime_);
     std::atomic<bool> neverAbort{false};
@@ -361,6 +363,24 @@ bool QuickJsSceneSandbox::dispatchInput(
             firedAny = true;
             if (JS_IsException(ret)) engine_.lastError_ = formatException();
             JS_FreeValue(ctx_, ret);
+        } else if (eventType == "button" && e.eventName == "__button") {
+            JSValue fn = JS_DupValue(ctx_, e.fn);
+            const std::string btnName = "btn_" + std::to_string(keyCode);
+            JSValue args[3] = {
+                JS_NewStringLen(ctx_, btnName.data(), btnName.size()),
+                JS_NewBool(ctx_, down),
+                JS_NewInt32(ctx_, keyCode)
+            };
+            JSValue g = JS_GetGlobalObject(ctx_);
+            JSValue ret = JS_Call(ctx_, fn, g, 3, args);
+            JS_FreeValue(ctx_, g);
+            JS_FreeValue(ctx_, args[0]);
+            JS_FreeValue(ctx_, args[1]);
+            JS_FreeValue(ctx_, args[2]);
+            JS_FreeValue(ctx_, fn);
+            firedAny = true;
+            if (JS_IsException(ret)) engine_.lastError_ = formatException();
+            JS_FreeValue(ctx_, ret);
         }
     }
     activeAbortFlag_ = nullptr;
@@ -416,6 +436,55 @@ bool QuickJsSceneSandbox::dispatchEvent(
         JS_FreeValue(ctx_, ret);
     }
 
+    activeAbortFlag_ = nullptr;
+    return firedAny;
+}
+
+bool QuickJsSceneSandbox::dispatchButton(
+    std::string_view buttonId,
+    bool down,
+    int padIdx,
+    uint32_t watchdogMs)
+{
+    std::lock_guard<std::mutex> lock(execMutex_);
+    if (ctx_ == nullptr || runtime_ == nullptr || !cbStore_)
+        return false;
+
+    bool hasBtn = false;
+    for (const auto& e : cbStore_->entries) {
+        if (e.canvasIdx == 0 && e.elemId == 0 && e.eventName == "__button") { hasBtn = true; break; }
+    }
+    if (!hasBtn) return false;
+
+    JS_UpdateStackTop(runtime_);
+    std::atomic<bool> neverAbort{false};
+    execBudgetMs_ = std::max(5u, watchdogMs);
+    activeAbortFlag_ = &neverAbort;
+    interruptTimedOut_ = false;
+    execStart_ = std::chrono::steady_clock::now();
+
+    bool firedAny = false;
+    const size_t n = cbStore_->entries.size();
+    for (size_t i = 0; i < n; ++i) {
+        const auto& e = cbStore_->entries[i];
+        if (e.canvasIdx != 0 || e.elemId != 0 || e.eventName != "__button") continue;
+        JSValue fn = JS_DupValue(ctx_, e.fn);
+        JSValue args[3] = {
+            JS_NewStringLen(ctx_, buttonId.data(), buttonId.size()),
+            JS_NewBool(ctx_, down),
+            JS_NewInt32(ctx_, padIdx)
+        };
+        JSValue g = JS_GetGlobalObject(ctx_);
+        JSValue ret = JS_Call(ctx_, fn, g, 3, args);
+        JS_FreeValue(ctx_, g);
+        JS_FreeValue(ctx_, args[0]);
+        JS_FreeValue(ctx_, args[1]);
+        JS_FreeValue(ctx_, args[2]);
+        JS_FreeValue(ctx_, fn);
+        firedAny = true;
+        if (JS_IsException(ret)) engine_.lastError_ = formatException();
+        JS_FreeValue(ctx_, ret);
+    }
     activeAbortFlag_ = nullptr;
     return firedAny;
 }

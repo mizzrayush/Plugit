@@ -78,6 +78,35 @@ bool containsSectionName(const std::vector<std::string>& order, std::string_view
     return false;
 }
 
+bool isDynamicsFxType(std::string_view t) noexcept
+{
+    return t == "fx.compressor" || t == "fx.limiter" || t == "fx.multiband_comp"
+        || t == "fx.brickwall_limiter" || t == "fx.sidechain_ducker"
+        || t == "fx.expander" || t == "fx.upward_comp" || t == "fx.de_esser"
+        || t == "fx.ott_multiband" || t == "fx.transient_shaper" || t == "sys.safety_limiter";
+}
+
+void findVisualTelemetryNodes(
+    const PatchDocument& doc,
+    bool inVoice,
+    uint64_t& filterNodeIdOut,
+    std::map<std::string, uint64_t>& dynNodeBySecOut)
+{
+    for (const auto& n : doc.nodes()) {
+        if (n.typeId.rfind("flt.", 0) == 0 && filterNodeIdOut == 0)
+            filterNodeIdOut = n.id;
+        if (isDynamicsFxType(n.typeId)) {
+            const std::string sec = classifyStageSection(n.typeId, n.label, inVoice);
+            if (!dynNodeBySecOut.contains(sec))
+                dynNodeBySecOut[sec] = n.id;
+        }
+        if (n.subgraph) {
+            findVisualTelemetryNodes(*n.subgraph, (inVoice || n.typeId == "mod.poly_module"),
+                                     filterNodeIdOut, dynNodeBySecOut);
+        }
+    }
+}
+
 } // namespace
 
 void populateLabFrontPanel(
@@ -224,14 +253,33 @@ void populateLabFrontPanel(
         ? recipe.optionalStyle->maxKnobsPerSection : 0;
     const bool addVuMeter = (sc.meterStyle == "needle_vu");
 
+    uint64_t filterNodeId = 0;
+    std::map<std::string, uint64_t> dynNodeBySec;
+    findVisualTelemetryNodes(doc, false, filterNodeId, dynNodeBySec);
+    for (const auto& [fxSec, fxId] : plan.fxStageNodes) {
+        if (const auto* fn = doc.findNodeRecursive(fxId)) {
+            if (isDynamicsFxType(fn->typeId))
+                dynNodeBySec[fxSec] = fxId;
+            if (fn->typeId.rfind("flt.", 0) == 0 && filterNodeId == 0)
+                filterNodeId = fxId;
+        }
+    }
+
     for (const auto& secName : sectionOrder) {
         auto sknobs = bySection[secName];
         if (maxPerSec > 0 && static_cast<int>(sknobs.size()) > maxPerSec)
             sknobs.resize(static_cast<size_t>(maxPerSec));
         const bool isAmpSec = (secName == "Amp Env" && ampAdsrId != 0);
+        const bool isFilterSec = (secName == "Filter" && (filterNodeId != 0 || scopeTapId != 0));
+        const auto dynIt = dynNodeBySec.find(secName);
+        const bool isDynSec = (dynIt != dynNodeBySec.end());
         const bool isMasterSec = (secName == "Master" && scopeTapId != 0);
         const bool hasVu = (secName == "Master" && addVuMeter);
-        const float extraW = (isAmpSec ? 148.0f : 0.0f) + (isMasterSec ? 148.0f : 0.0f) + (hasVu ? 124.0f : 0.0f);
+        const float extraW = (isAmpSec ? 148.0f : 0.0f)
+                           + (isFilterSec ? 144.0f : 0.0f)
+                           + (isDynSec ? 52.0f : 0.0f)
+                           + (isMasterSec ? 148.0f : 0.0f)
+                           + (hasVu ? 124.0f : 0.0f);
         const float knobW = 78.0f;
         const float knobPitch = 82.0f;
         const float plateW = std::clamp(24.0f + static_cast<float>(sknobs.size()) * knobPitch + extraW, 130.0f, maxRight - marginX);
@@ -279,6 +327,22 @@ void populateLabFrontPanel(
             envView.binding.dawSlotIndex = -1;
             doc.addSceneWidget(std::move(envView), false);
             itemX += 144.0f;
+        } else if (isFilterSec) {
+            SceneWidgetModel fltSpec;
+            fltSpec.id = doc.allocateId();
+            fltSpec.kind = SceneWidgetKind::SpectrumAnalyzer;
+            fltSpec.label = "Filter Curve";
+            fltSpec.x = itemX;
+            fltSpec.y = curY + 30.0f;
+            fltSpec.w = 136.0f;
+            fltSpec.h = 98.0f;
+            fltSpec.scopeNodeId = (scopeTapId != 0) ? scopeTapId : filterNodeId;
+            fltSpec.accentColor = secAcc;
+            fltSpec.bgColor = bg;
+            fltSpec.textColor = txt;
+            fltSpec.binding.dawSlotIndex = -1;
+            doc.addSceneWidget(std::move(fltSpec), false);
+            itemX += 144.0f;
         } else if (isMasterSec) {
             SceneWidgetModel scopeW;
             scopeW.id = doc.allocateId();
@@ -295,6 +359,23 @@ void populateLabFrontPanel(
             scopeW.binding.dawSlotIndex = -1;
             doc.addSceneWidget(std::move(scopeW), false);
             itemX += 144.0f;
+        }
+        if (isDynSec) {
+            SceneWidgetModel grMeter;
+            grMeter.id = doc.allocateId();
+            grMeter.kind = SceneWidgetKind::LevelMeter;
+            grMeter.label = "GR dB";
+            grMeter.x = itemX;
+            grMeter.y = curY + 30.0f;
+            grMeter.w = 44.0f;
+            grMeter.h = 98.0f;
+            grMeter.scopeNodeId = dynIt->second;
+            grMeter.accentColor = secAcc;
+            grMeter.bgColor = bg;
+            grMeter.textColor = txt;
+            grMeter.binding.dawSlotIndex = -1;
+            doc.addSceneWidget(std::move(grMeter), false);
+            itemX += 52.0f;
         }
         if (hasVu) {
             SceneWidgetModel vu;

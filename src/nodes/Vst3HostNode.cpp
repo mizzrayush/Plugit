@@ -320,19 +320,22 @@ void Vst3HostNode::setPluginPath(std::string path)
 
 void Vst3HostNode::setParamPadlocked(uint32_t pluginParamIdx, bool locked) noexcept
 {
-    if (pluginParamIdx >= 64u) return;
-    uint64_t expected = padlockMask_.load(std::memory_order_acquire);
+    if (pluginParamIdx >= kMaxPadlockParams) return;
+    const size_t word = static_cast<size_t>(pluginParamIdx >> 6u);
+    const uint64_t bit = (1ull << (pluginParamIdx & 63u));
+    uint64_t expected = padlockMasks_[word].load(std::memory_order_acquire);
     uint64_t desired = 0;
     do {
-        const uint64_t bit = (1ull << pluginParamIdx);
         desired = locked ? (expected | bit) : (expected & ~bit);
-    } while (!padlockMask_.compare_exchange_weak(expected, desired, std::memory_order_acq_rel));
+    } while (!padlockMasks_[word].compare_exchange_weak(expected, desired, std::memory_order_acq_rel));
 }
 
 bool Vst3HostNode::isParamPadlocked(uint32_t pluginParamIdx) const noexcept
 {
-    if (pluginParamIdx >= 64u) return false;
-    return (padlockMask_.load(std::memory_order_acquire) & (1ull << pluginParamIdx)) != 0ull;
+    if (pluginParamIdx >= kMaxPadlockParams) return false;
+    const size_t word = static_cast<size_t>(pluginParamIdx >> 6u);
+    const uint64_t bit = (1ull << (pluginParamIdx & 63u));
+    return (padlockMasks_[word].load(std::memory_order_acquire) & bit) != 0ull;
 }
 
 void Vst3HostNode::setPairedInputParamIndices(const std::vector<uint32_t>& indices)
@@ -479,6 +482,16 @@ std::string Vst3HostNode::serializeNodeCustomDataJson() const
     oss << "\"unusedOutputMode\":" << static_cast<int>(unusedOutputMode()) << ",";
     oss << "\"isolationMode\":" << static_cast<int>(workerIsolationMode()) << ",";
     oss << "\"padlockMask\":" << padlockMask() << ",";
+    oss << "\"padlockedIndices\":[";
+    bool firstPad = true;
+    for (uint32_t pi = 0; pi < kMaxPadlockParams; ++pi) {
+        if (isParamPadlocked(pi)) {
+            if (!firstPad) oss << ",";
+            oss << pi;
+            firstPad = false;
+        }
+    }
+    oss << "],";
     oss << "\"pairedInputs\":[";
     for (size_t i = 0; i < pairedInputIndicesVec_.size(); ++i) {
         if (i > 0) oss << ",";
@@ -513,7 +526,10 @@ bool Vst3HostNode::applyNodeCustomDataJson(const std::string& jsonStr)
         std::clamp(extractJsonIntField(jsonStr, "unusedOutputMode", 0), 0, 1)));
     setWorkerIsolationMode(static_cast<WorkerIsolationMode>(
         std::clamp(extractJsonIntField(jsonStr, "isolationMode", 0), 0, 1)));
+    for (auto& w : padlockMasks_) w.store(0ull, std::memory_order_release);
     setPadlockMask(extractJsonUint64Field(jsonStr, "padlockMask", 0ull));
+    for (uint32_t pi : extractJsonUintArray(jsonStr, "padlockedIndices"))
+        setParamPadlocked(pi, true);
 
     const auto inPins = extractJsonUintArray(jsonStr, "pairedInputs");
     const auto roPins = extractJsonUintArray(jsonStr, "pairedRoOutputs");

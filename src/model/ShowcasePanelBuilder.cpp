@@ -653,17 +653,26 @@ void ShowcasePanelBuilder::generateFourBalancedStates(const std::vector<uint64_t
     static constexpr const char* kNames[4] = {"Init Studio", "Warm Satin", "Wide Shimmer", "Drive Punch"};
     static constexpr float kMx[4] = {0.15f, 0.85f, 0.20f, 0.85f};
     static constexpr float kMy[4] = {0.15f, 0.20f, 0.85f, 0.85f};
+    static constexpr float kBias[4][4] = {
+        { 0.00f,  0.00f,  0.00f,  0.00f},
+        {-0.24f,  0.18f, -0.15f,  0.22f},
+        { 0.26f, -0.22f,  0.30f, -0.18f},
+        { 0.14f,  0.34f, -0.28f, -0.32f}
+    };
     for (int s = 0; s < 4; ++s) {
         std::vector<std::pair<uint64_t, float>> ov;
         for (size_t i = 0; i < ids.size(); ++i) {
             if (s == 0) continue;
-            const float delta = 0.18f * static_cast<float>(((i + static_cast<size_t>(s)) % 3)) - 0.14f;
+            const float delta = kBias[s][i % 4];
             float base = 0.5f;
             if (const auto* wm = doc_.scene().findWidget(ids[i])) {
                 const float r = std::max(1.0e-5f, wm->binding.maxValue - wm->binding.minValue);
                 base = std::clamp((wm->binding.defaultValue - wm->binding.minValue) / r, 0.0f, 1.0f);
             }
-            ov.emplace_back(ids[i], std::clamp(base + delta, 0.05f, 0.95f));
+            float shifted = base + delta;
+            if (shifted > 0.94f || shifted < 0.06f)
+                shifted = base - delta;
+            ov.emplace_back(ids[i], std::clamp(shifted, 0.05f, 0.95f));
         }
         addStateSnapshot(kNames[s], kMx[s], kMy[s], ov);
     }

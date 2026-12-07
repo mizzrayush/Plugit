@@ -126,7 +126,7 @@ JSValue js_addElem(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv)
 
     ScriptElement el;
     el.id = QuickJsBindingsHelper::allocElemId(sb);
-    el.kind = static_cast<ScriptElemKind>(std::clamp(kindInt, 0, static_cast<int>(ScriptElemKind::View3D)));
+    el.kind = static_cast<ScriptElemKind>(std::clamp(kindInt, 0, static_cast<int>(ScriptElemKind::Slider)));
     el.x = evalCssOrNumber(ctx, argv[2], c.width, c.height, 0.0f);
     el.y = evalCssOrNumber(ctx, argv[3], c.width, c.height, 0.0f);
     el.w = evalCssOrNumber(ctx, argv[4], c.width, c.height, 80.0f);
@@ -153,6 +153,10 @@ JSValue js_addElem(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv)
         const std::string rf = jsToStdString(ctx, argv[17]);
         if (!rf.empty()) el.revealFrom = rf;
     }
+    if (argc >= 19 && !JS_IsUndefined(argv[18]))
+        el.startAngleDeg = static_cast<float>(jsToNumber(ctx, argv[18], -135.0));
+    if (argc >= 20 && !JS_IsUndefined(argv[19]))
+        el.endAngleDeg = static_cast<float>(jsToNumber(ctx, argv[19], 135.0));
 
     if (el.kind == ScriptElemKind::Tilemap) {
         el.tilemap = std::make_shared<ScriptTilemap>();
@@ -188,6 +192,8 @@ JSValue js_setElemProp(JSContext* ctx, JSValueConst, int argc, JSValueConst* arg
     else if (prop == "points") el->points = std::clamp(static_cast<int>(jsToNumber(ctx, argv[3], el->points)), 3, 64);
     else if (prop == "reveal") el->revealFrac = std::clamp(static_cast<float>(jsToNumber(ctx, argv[3], el->revealFrac)), 0.0f, 1.0f);
     else if (prop == "revealFrom") el->revealFrom = jsToStdString(ctx, argv[3]);
+    else if (prop == "startDeg") el->startAngleDeg = static_cast<float>(jsToNumber(ctx, argv[3], el->startAngleDeg));
+    else if (prop == "endDeg") el->endAngleDeg = static_cast<float>(jsToNumber(ctx, argv[3], el->endAngleDeg));
     else if (prop == "fill") el->fillArgb = parseColorVal(ctx, argv[3], el->fillArgb);
     else if (prop == "stroke") el->strokeArgb = parseColorVal(ctx, argv[3], el->strokeArgb);
     else if (prop == "text") el->text = jsToStdString(ctx, argv[3]);
@@ -216,6 +222,8 @@ JSValue js_getElemProp(JSContext* ctx, JSValueConst, int argc, JSValueConst* arg
     if (prop == "value") return JS_NewFloat64(ctx, el->value);
     if (prop == "points") return JS_NewInt32(ctx, el->points);
     if (prop == "reveal") return JS_NewFloat64(ctx, el->revealFrac);
+    if (prop == "startDeg") return JS_NewFloat64(ctx, el->startAngleDeg);
+    if (prop == "endDeg") return JS_NewFloat64(ctx, el->endAngleDeg);
     if (prop == "text") return JS_NewStringLen(ctx, el->text.data(), el->text.size());
     if (prop == "tag") return JS_NewStringLen(ctx, el->tag.data(), el->tag.size());
     return JS_UNDEFINED;
@@ -406,8 +414,35 @@ JSValue js_stateSet(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv)
     auto* sb = getSandbox(ctx);
     if (!sb || argc < 2) return JS_UNDEFINED;
     const std::string key = jsToStdString(ctx, argv[0]);
-    if (JS_IsNumber(argv[1]))
+    if (JS_IsNumber(argv[1])) {
         QuickJsBindingsHelper::persistentState(sb)[key] = jsToNumber(ctx, argv[1], 0.0);
+        QuickJsBindingsHelper::persistentStateJson(sb).erase(key);
+    }
+    return JS_UNDEFINED;
+}
+
+JSValue js_stateJsonGet(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv)
+{
+    auto* sb = getSandbox(ctx);
+    if (!sb || argc < 1) return JS_UNDEFINED;
+    const std::string key = jsToStdString(ctx, argv[0]);
+    const auto& jst = QuickJsBindingsHelper::persistentStateJson(sb);
+    const auto it = jst.find(key);
+    return (it != jst.end()) ? JS_NewStringLen(ctx, it->second.data(), it->second.size()) : JS_UNDEFINED;
+}
+
+JSValue js_stateJsonSet(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv)
+{
+    auto* sb = getSandbox(ctx);
+    if (!sb || argc < 2) return JS_UNDEFINED;
+    const std::string key = jsToStdString(ctx, argv[0]);
+    if (JS_IsUndefined(argv[1]) || JS_IsNull(argv[1])) {
+        QuickJsBindingsHelper::persistentStateJson(sb).erase(key);
+        QuickJsBindingsHelper::persistentState(sb).erase(key);
+    } else {
+        QuickJsBindingsHelper::persistentStateJson(sb)[key] = jsToStdString(ctx, argv[1]);
+        QuickJsBindingsHelper::persistentState(sb).erase(key);
+    }
     return JS_UNDEFINED;
 }
 
@@ -492,6 +527,17 @@ JSValue js_emitNote(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv)
     const int n = std::clamp(static_cast<int>(jsToNumber(ctx, argv[0], 60.0)), 0, 127);
     const int v = (argc >= 2) ? std::clamp(static_cast<int>(jsToNumber(ctx, argv[1], 100.0)), 0, 127) : 100;
     QuickJsBindingsHelper::eng(sb).queueNoteEvent(static_cast<uint8_t>(n), static_cast<uint8_t>(v), v > 0);
+    return JS_UNDEFINED;
+}
+
+JSValue js_emitCc(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv)
+{
+    auto* sb = getSandbox(ctx);
+    if (!sb || argc < 2) return JS_UNDEFINED;
+    const int ccNum = std::clamp(static_cast<int>(jsToNumber(ctx, argv[0], 1.0)), 0, 127);
+    const int val = std::clamp(static_cast<int>(jsToNumber(ctx, argv[1], 0.0)), 0, 127);
+    const int ch = (argc >= 3) ? std::clamp(static_cast<int>(jsToNumber(ctx, argv[2], 0.0)), 0, 15) : 0;
+    QuickJsBindingsHelper::eng(sb).queueMidiCc(static_cast<uint8_t>(ccNum), static_cast<uint8_t>(val), static_cast<uint8_t>(ch));
     return JS_UNDEFINED;
 }
 
@@ -734,11 +780,14 @@ void QuickJsBindingsHelper::registerHostBindings(QuickJsSceneSandbox&, JSContext
     bindFn("evalCss",     &js_evalCss, 3);
     bindFn("stateGet",    &js_stateGet, 1);
     bindFn("stateSet",    &js_stateSet, 2);
+    bindFn("stateJsonGet", &js_stateJsonGet, 1);
+    bindFn("stateJsonSet", &js_stateJsonSet, 2);
     bindFn("slotGet",     &js_slotGet, 2);
     bindFn("slotSet",     &js_slotSet, 3);
     bindFn("slotClear",   &js_slotClear, 1);
     bindFn("saveFlush",   &js_saveFlush, 0);
     bindFn("emitNote",    &js_emitNote, 1);
+    bindFn("emitCc",      &js_emitCc, 2);
     bindFn("getGamepad",  &js_getGamepad, 1);
     bindFn("addView3DPrim",&js_addView3DPrim, 3);
     bindFn("clearView3D", &js_clearView3D, 2);
@@ -759,7 +808,7 @@ void QuickJsBindingsHelper::installJsApiBootstrap(QuickJsSceneSandbox&, JSContex
     const KIND = {
         group: 0, rect: 1, circle: 2, polyline: 3, triangle: 4, star: 5,
         ngon: 6, text: 7, image: 8, meter: 9, steps: 10, select: 11,
-        tilemap: 12, view3d: 13
+        tilemap: 12, view3d: 13, arc: 14, polygon: 15, knob: 16, slider: 17
     };
 
     function makeElem(cIdx, id) {
@@ -847,7 +896,8 @@ void QuickJsBindingsHelper::installJsApiBootstrap(QuickJsSceneSandbox&, JSContex
                 o.w !== undefined ? o.w : (o.cols !== undefined ? o.cols : 80),
                 o.h !== undefined ? o.h : (o.rows !== undefined ? o.rows : 40),
                 o.tag || o.id || "", o.text || "",
-                o.fill, o.stroke, o.alpha, o.radius, o.rotation, o.points, o.value, o.parentId, o.reveal, o.revealFrom
+                o.fill, o.stroke, o.alpha, o.radius, o.rotation, o.points, o.value, o.parentId, o.reveal, o.revealFrom,
+                o.startDeg, o.endDeg
             );
             if (Array.isArray(o.pts)) {
                 for (let i = 0; i < o.pts.length; ++i)
@@ -902,7 +952,15 @@ void QuickJsBindingsHelper::installJsApiBootstrap(QuickJsSceneSandbox&, JSContex
             group(a0, a1, a2, a3, a4)    { return createShape(cIdx, KIND.group, a0, a1, a2, a3, a4); },
             rect(a0, a1, a2, a3, a4)     { return createShape(cIdx, KIND.rect, a0, a1, a2, a3, a4); },
             circle(a0, a1, a2, a3, a4)   { return createShape(cIdx, KIND.circle, a0, a1, a2, a3, a4); },
-            arc(a0, a1, a2, a3, a4)      { return createShape(cIdx, KIND.circle, a0, a1, a2, a3, a4); },
+            arc(a0, a1, a2, a3, a4, a5)  {
+                if (a0 !== null && typeof a0 === "object") return createShape(cIdx, KIND.arc, a0);
+                const r = typeof a2 === "number" ? a2 : 24;
+                const tag = typeof a5 === "string" ? a5 : "";
+                const id = h.addElem(cIdx, KIND.arc, (a0 || 0) - r, (a1 || 0) - r, r * 2, r * 2, tag, "",
+                    undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+                    typeof a3 === "number" ? a3 : -135, typeof a4 === "number" ? a4 : 135);
+                return makeElem(cIdx, id);
+            },
             polyline(a0, a1, a2, a3, a4) { return createShape(cIdx, KIND.polyline, a0, a1, a2, a3, a4); },
             line(x1, y1, x2, y2, tag) {
                 if (x1 !== null && typeof x1 === "object") return createShape(cIdx, KIND.polyline, x1);
@@ -910,8 +968,17 @@ void QuickJsBindingsHelper::installJsApiBootstrap(QuickJsSceneSandbox&, JSContex
                 return el;
             },
             polygon(pts, tag, fill) {
-                if (pts !== null && typeof pts === "object" && !Array.isArray(pts)) return createShape(cIdx, KIND.polyline, pts);
-                return createShape(cIdx, KIND.polyline, { pts: Array.isArray(pts) ? pts : [], tag: tag || "", fill: fill });
+                if (pts !== null && typeof pts === "object" && !Array.isArray(pts)) return createShape(cIdx, KIND.polygon, pts);
+                return createShape(cIdx, KIND.polygon, { pts: Array.isArray(pts) ? pts : [], tag: tag || "", fill: fill });
+            },
+            knob(a0, a1, a2, a3, a4) {
+                if (a0 !== null && typeof a0 === "object") return createShape(cIdx, KIND.knob, a0);
+                const sz = typeof a2 === "number" ? a2 : 64;
+                return createShape(cIdx, KIND.knob, { x: a0 || 0, y: a1 || 0, w: sz, h: sz + 16, value: typeof a3 === "number" ? a3 : 0.5, tag: a4 || "", text: a4 || "" });
+            },
+            slider(a0, a1, a2, a3, a4, a5) {
+                if (a0 !== null && typeof a0 === "object") return createShape(cIdx, KIND.slider, a0);
+                return createShape(cIdx, KIND.slider, { x: a0 || 0, y: a1 || 0, w: a2 || 120, h: a3 || 28, value: typeof a4 === "number" ? a4 : 0.5, tag: a5 || "", text: a5 || "" });
             },
             triangle(a0, a1, a2, a3, a4) { return createShape(cIdx, KIND.triangle, a0, a1, a2, a3, a4); },
             star(a0, a1, a2, a3, a4, a5) { return createShape(cIdx, KIND.star, a0, a1, a2, a3, a4, a5); },
@@ -956,6 +1023,9 @@ void QuickJsBindingsHelper::installJsApiBootstrap(QuickJsSceneSandbox&, JSContex
         return val;
     };
     globalThis.note = function(midiNote, vel) { h.emitNote(midiNote, vel !== undefined ? vel : 100); };
+    globalThis.noteOn = function(midiNote, vel) { h.emitNote(midiNote, vel !== undefined ? vel : 100); };
+    globalThis.noteOff = function(midiNote) { h.emitNote(midiNote, 0); };
+    globalThis.cc = function(ccNum, val, ch) { h.emitCc(ccNum, val, ch !== undefined ? ch : 0); };
     globalThis.gamepad = function(idx) { return h.getGamepad(idx || 0); };
     globalThis.onStart = function(fn) { h.registerCb(0, 0, "__start", fn); };
     globalThis.onStart.__plugitRegistrar = true;
@@ -973,6 +1043,11 @@ void QuickJsBindingsHelper::installJsApiBootstrap(QuickJsSceneSandbox&, JSContex
     globalThis.print = function() { h.log.apply(null, arguments); };
     globalThis.console = { log: globalThis.print, warn: globalThis.print, error: globalThis.print };
     globalThis.time = function() { return typeof __plugitTimeSec === "number" ? __plugitTimeSec : h.getTelemetry().time; };
+    globalThis.now = globalThis.time;
+    globalThis.transport = function() {
+        const t = h.getTelemetry();
+        return { playing: t.bpm > 0, bpm: t.bpm, beat: t.beat, time: globalThis.time() };
+    };
 
     const stateShadow = Object.create(null);
     globalThis.state = new Proxy(stateShadow, {
@@ -980,13 +1055,24 @@ void QuickJsBindingsHelper::installJsApiBootstrap(QuickJsSceneSandbox&, JSContex
             if (typeof prop === "string") {
                 const nv = h.stateGet(prop);
                 if (nv !== undefined) return nv;
+                const jv = h.stateJsonGet(prop);
+                if (jv !== undefined) {
+                    try { return JSON.parse(jv); } catch (_) { return jv; }
+                }
             }
             return t[prop];
         },
         set(t, prop, val) {
             t[prop] = val;
-            if (typeof prop === "string" && typeof val === "number")
-                h.stateSet(prop, val);
+            if (typeof prop === "string") {
+                if (typeof val === "number")
+                    h.stateSet(prop, val);
+                else if (val === undefined)
+                    h.stateJsonSet(prop, undefined);
+                else {
+                    try { h.stateJsonSet(prop, JSON.stringify(val)); } catch (_) {}
+                }
+            }
             return true;
         }
     });

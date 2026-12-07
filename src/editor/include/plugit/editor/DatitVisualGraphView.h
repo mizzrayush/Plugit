@@ -70,6 +70,8 @@ private:
 
     void buildAstFallbackGraph(const core::datit::ProgramNode& prog);
     void openTopChipMenu(const TopDeclSummary& decl, juce::Point<int> screenPos);
+    void openCanvasInsertMenu(juce::Point<int> screenPos);
+    void openParamContextMenu(const ParamDeclInfo& param, juce::Point<int> screenPos);
 
     const nodes::NodeRegistry& registry_;
     model::PatchDocument previewDoc_;

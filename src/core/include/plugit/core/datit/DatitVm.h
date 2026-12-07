@@ -40,6 +40,7 @@ public:
 
     void setSharedDataBank(std::shared_ptr<SharedDataBank> bank);
     void prepare(std::shared_ptr<const DatitBytecodeProgram> program, double sampleRate, size_t maxSubBlockSize);
+    void resetRealtimeStateOnly() noexcept;
     void reset() noexcept;
     void setSampleRate(double sampleRate) noexcept;
     void setParam(uint32_t slot, float plainValue) noexcept;

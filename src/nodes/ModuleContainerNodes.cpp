@@ -86,6 +86,7 @@ void ModuleContainerNode::prepare(double sr, size_t)
     oversampler_.reset();
     if (localBusBank_)
         localBusBank_->reset();
+    updateLatencyCache();
 }
 
 void ModuleContainerNode::reset() noexcept
@@ -101,8 +102,23 @@ void ModuleContainerNode::setParameter(uint32_t idx, float value) noexcept
     if (idx == 0) gainParam_.store(std::clamp(value, 0.0f, 2.0f), std::memory_order_relaxed);
     else if (idx == 1) dryWetParam_.store(std::clamp(value, 0.0f, 1.0f), std::memory_order_relaxed);
     else if (idx == 2) enableParam_.store(value >= 0.5f ? 1.0f : 0.0f, std::memory_order_relaxed);
-    else if (idx == 3) oversampleParam_.store(static_cast<int>(std::clamp(std::round(value), 0.0f, 2.0f)), std::memory_order_relaxed);
+    else if (idx == 3) {
+        oversampleParam_.store(static_cast<int>(std::clamp(std::round(value), 0.0f, 2.0f)), std::memory_order_relaxed);
+        updateLatencyCache();
+    }
     else if (idx == 4) showPanelParam_.store(value >= 0.5f ? 1 : 0, std::memory_order_relaxed);
+}
+
+void ModuleContainerNode::updateLatencyCache() noexcept
+{
+    uint32_t lat = ownedSnapshot_ && ownedSnapshot_->tape ? ownedSnapshot_->tape->totalLatencySamples : 0u;
+    if (dynamicPorts_.empty()) {
+        const int osChoice = oversampleParam_.load(std::memory_order_relaxed);
+        const int osFactor = (osChoice == 2) ? 4 : (osChoice == 1 ? 2 : 1);
+        if (osFactor > 1)
+            lat += static_cast<uint32_t>(dsp::StereoOversampler::latencySamples(osFactor));
+    }
+    cachedLatencySamples_.store(lat, std::memory_order_relaxed);
 }
 
 std::unique_ptr<RetiredResource> ModuleContainerNode::swapSnapshot(std::unique_ptr<MacroSnapshot6B> next)
@@ -110,6 +126,7 @@ std::unique_ptr<RetiredResource> ModuleContainerNode::swapSnapshot(std::unique_p
     activeSnapshot_.store(next.get(), std::memory_order_seq_cst);
     auto old = std::move(ownedSnapshot_);
     ownedSnapshot_ = std::move(next);
+    updateLatencyCache();
     return old;
 }
 
@@ -146,11 +163,25 @@ void ModuleContainerNode::processSubBlock(
             snap->tape->executeSubBlock(mCtx);
         }
         const float gain = gainParam_.load(std::memory_order_relaxed);
+        const float mix = dryWetParam_.load(std::memory_order_relaxed);
         for (size_t s = 0; s < n; ++s) {
             smoothEnable_ = targetEnable + smoothCoeff * (smoothEnable_ - targetEnable);
+            const float wMix = mix * smoothEnable_;
+            size_t audioOutOrd = 0;
             for (auto& ov : outputs) {
-                if (ov.type == SignalType::Audio && ov.audioOrCv.size() >= n)
-                    ov.audioOrCv[s] *= gain * smoothEnable_;
+                if (ov.type == SignalType::Audio && ov.audioOrCv.size() >= n) {
+                    const float* drySrc = nullptr;
+                    size_t seenIn = 0;
+                    for (const auto& iv : inputs) {
+                        if (iv.type == SignalType::Audio && iv.audioOrCv.size() >= n) {
+                            if (seenIn == audioOutOrd) { drySrc = iv.audioOrCv.data(); break; }
+                            ++seenIn;
+                        }
+                    }
+                    const float dryS = drySrc ? drySrc[s] : 0.0f;
+                    ov.audioOrCv[s] = dryS * (1.0f - wMix) + (ov.audioOrCv[s] * gain) * wMix;
+                    ++audioOutOrd;
+                }
             }
         }
         return;
@@ -257,6 +288,7 @@ void SubgraphContainerNode::prepare(double sr, size_t)
 {
     sampleRate_ = std::max(8000.0, sr);
     if (localBusBank_) localBusBank_->reset();
+    updateLatencyCache();
 }
 
 void SubgraphContainerNode::reset() noexcept
@@ -271,11 +303,18 @@ void SubgraphContainerNode::setParameter(uint32_t idx, float value) noexcept
     else if (idx == 1) enableParam_.store(value >= 0.5f ? 1.0f : 0.0f, std::memory_order_relaxed);
 }
 
+void SubgraphContainerNode::updateLatencyCache() noexcept
+{
+    const uint32_t lat = (ownedSnapshot_ && ownedSnapshot_->tape) ? ownedSnapshot_->tape->totalLatencySamples : 0u;
+    cachedLatencySamples_.store(lat, std::memory_order_relaxed);
+}
+
 std::unique_ptr<RetiredResource> SubgraphContainerNode::swapSnapshot(std::unique_ptr<MacroSnapshot6B> next)
 {
     activeSnapshot_.store(next.get(), std::memory_order_seq_cst);
     auto old = std::move(ownedSnapshot_);
     ownedSnapshot_ = std::move(next);
+    updateLatencyCache();
     return old;
 }
 
@@ -387,6 +426,9 @@ void PolyModuleNode::prepare(double, size_t)
     allocator_.reset();
     oversampler_.reset();
     if (localBusBank_) localBusBank_->reset();
+    for (auto& vb : voiceBusBanks_)
+        if (vb) vb->reset();
+    updateLatencyCache();
 }
 
 void PolyModuleNode::reset() noexcept
@@ -394,6 +436,8 @@ void PolyModuleNode::reset() noexcept
     allocator_.reset();
     oversampler_.reset();
     if (localBusBank_) localBusBank_->reset();
+    for (auto& vb : voiceBusBanks_)
+        if (vb) vb->reset();
 }
 
 void PolyModuleNode::setParameter(uint32_t idx, float value) noexcept
@@ -403,7 +447,10 @@ void PolyModuleNode::setParameter(uint32_t idx, float value) noexcept
     case 1: stealModeParam_.store(static_cast<int>(std::clamp(std::round(value), 0.0f, 2.0f)), std::memory_order_relaxed); break;
     case 2: monoPriorityParam_.store(static_cast<int>(std::clamp(std::round(value), 0.0f, 4.0f)), std::memory_order_relaxed); break;
     case 3: gainParam_.store(std::clamp(value, 0.0f, 2.0f), std::memory_order_relaxed); break;
-    case 4: oversampleParam_.store(static_cast<int>(std::clamp(std::round(value), 0.0f, 2.0f)), std::memory_order_relaxed); break;
+    case 4:
+        oversampleParam_.store(static_cast<int>(std::clamp(std::round(value), 0.0f, 2.0f)), std::memory_order_relaxed);
+        updateLatencyCache();
+        break;
     case 5: unisonSpreadParam_.store(std::clamp(value, 0.0f, 1.0f), std::memory_order_relaxed); break;
     case 6: if (value >= 0.5f) panicRequested_.store(true, std::memory_order_release); break;
     case 7: showPanelParam_.store(value >= 0.5f ? 1 : 0, std::memory_order_relaxed); break;
@@ -411,11 +458,28 @@ void PolyModuleNode::setParameter(uint32_t idx, float value) noexcept
     }
 }
 
+void PolyModuleNode::updateLatencyCache() noexcept
+{
+    uint32_t innerMax = 0u;
+    if (ownedSnapshot_) {
+        for (size_t v = 0; v < ownedSnapshot_->voiceCount && v < ownedSnapshot_->voiceTapes.size(); ++v) {
+            if (ownedSnapshot_->voiceTapes[v])
+                innerMax = std::max(innerMax, ownedSnapshot_->voiceTapes[v]->totalLatencySamples);
+        }
+    }
+    const int osChoice = oversampleParam_.load(std::memory_order_relaxed);
+    const int osFactor = (osChoice == 2) ? 4 : (osChoice == 1 ? 2 : 1);
+    if (osFactor > 1)
+        innerMax += static_cast<uint32_t>(dsp::StereoOversampler::latencySamples(osFactor));
+    cachedLatencySamples_.store(innerMax, std::memory_order_relaxed);
+}
+
 std::unique_ptr<RetiredResource> PolyModuleNode::swapSnapshot(std::unique_ptr<PolyVoiceSnapshot6B> next)
 {
     activeSnapshot_.store(next.get(), std::memory_order_seq_cst);
     auto old = std::move(ownedSnapshot_);
     ownedSnapshot_ = std::move(next);
+    updateLatencyCache();
     return old;
 }
 
@@ -430,6 +494,8 @@ void PolyModuleNode::processSubBlock(
     const ProcessContext& ctx, std::span<const PortView> inputs, std::span<PortView> outputs) noexcept
 {
     const size_t n = std::min(ctx.numSamples, kSubBlockSize);
+    const float* inL = inputs[1].audioOrCv.data();
+    const float* inR = inputs[2].audioOrCv.data();
     std::fill_n(outputs[0].audioOrCv.data(), n, 0.0f);
     std::fill_n(outputs[1].audioOrCv.data(), n, 0.0f);
 
@@ -460,53 +526,83 @@ void PolyModuleNode::processSubBlock(
 
     const float polyGain = gainParam_.load(std::memory_order_relaxed);
     const float spread = unisonSpreadParam_.load(std::memory_order_relaxed);
+    const int osChoice = oversampleParam_.load(std::memory_order_relaxed);
+    const int osFactor = (osChoice == 2) ? 4 : (osChoice == 1 ? 2 : 1);
 
-    for (size_t v = 0; v < vCount; ++v) {
-        const auto& vs = allocator_.voice(v);
-        if (!vs.allocated && perVoiceCounts_[v] == 0)
-            continue;
-        auto* vTape = snap->voiceTapes[v].get();
-        if (!vTape)
-            continue;
+    auto renderVoicesSlice = [&](size_t sliceSamples, const float* sliceInL, const float* sliceInR,
+                                 float* sliceOutL, float* sliceOutR, double sliceSr, bool sendMidi) noexcept {
+        std::fill_n(sliceOutL, sliceSamples, 0.0f);
+        std::fill_n(sliceOutR, sliceSamples, 0.0f);
+        for (size_t v = 0; v < vCount; ++v) {
+            const auto& vs = allocator_.voice(v);
+            if (!vs.allocated && (!sendMidi || perVoiceCounts_[v] == 0))
+                continue;
+            auto* vTape = snap->voiceTapes[v].get();
+            if (!vTape)
+                continue;
 
-        voiceOutL_.fill(0.0f);
-        voiceOutR_.fill(0.0f);
+            if (voiceBusBanks_[v])
+                voiceBusBanks_[v]->beginSubBlock();
 
-        ProcessContext vCtx = ctx;
-        redirectContainerAudioBuffers(vCtx, inputs[1].audioOrCv.data(), inputs[2].audioOrCv.data(),
-                                      voiceOutL_.data(), voiceOutR_.data());
-        vCtx.hostMidiIn = std::span<const MidiEvent>(perVoiceMidi_[v].data(), perVoiceCounts_[v]);
-        vCtx.voiceIndex = static_cast<uint32_t>(v);
-        vCtx.parallelCopyCount = static_cast<uint32_t>(vCount);
-        vCtx.voiceStackSpread = spread;
-        vCtx.voicePitchCv = (vs.note >= 0) ? (static_cast<float>(vs.note - 60) / 12.0f) : 0.0f;
-        vCtx.voiceVelocity = vs.velocity;
-        vCtx.voiceGate = vs.gate ? 1.0f : 0.0f;
-        vCtx.voiceAftertouch = vs.aftertouch;
-        vCtx.voicePitchBendCv = allocator_.pitchBendSemitones() / 12.0f;
-        vCtx.voiceModWheel = allocator_.modWheel();
-        vCtx.voiceTriggerDip = allocator_.consumeRetrigger(v);
-        vCtx.parentCvInputs = parentCvScratch_;
-        vCtx.localBusBank = localBusBank_.get();
-        vCtx.polySummary = &telemBufs_[writeIdx];
+            voiceOutL_.fill(0.0f);
+            voiceOutR_.fill(0.0f);
 
-        vTape->executeSubBlock(vCtx);
+            ProcessContext vCtx = ctx;
+            vCtx.sampleRate = sliceSr;
+            vCtx.numSamples = sliceSamples;
+            redirectContainerAudioBuffers(vCtx, sliceInL, sliceInR, voiceOutL_.data(), voiceOutR_.data());
+            vCtx.hostMidiIn = sendMidi
+                ? std::span<const MidiEvent>(perVoiceMidi_[v].data(), perVoiceCounts_[v])
+                : std::span<const MidiEvent>{};
+            vCtx.voiceIndex = static_cast<uint32_t>(v);
+            vCtx.parallelCopyCount = static_cast<uint32_t>(vCount);
+            vCtx.voiceStackSpread = spread;
+            vCtx.voicePitchCv = (vs.note >= 0) ? (static_cast<float>(vs.note - 60) / 12.0f) : 0.0f;
+            vCtx.voiceVelocity = vs.velocity;
+            vCtx.voiceGate = vs.gate ? 1.0f : 0.0f;
+            vCtx.voiceAftertouch = vs.aftertouch;
+            vCtx.voicePitchBendCv = allocator_.pitchBendSemitones() / 12.0f;
+            vCtx.voiceModWheel = allocator_.modWheel();
+            vCtx.voiceTriggerDip = sendMidi ? allocator_.consumeRetrigger(v) : 0.0f;
+            vCtx.parentCvInputs = parentCvScratch_;
+            vCtx.localBusBank = voiceBusBanks_[v] ? voiceBusBanks_[v].get() : localBusBank_.get();
+            vCtx.polySummary = &telemBufs_[writeIdx];
 
-        const float normPan = (vCount > 1)
-            ? (static_cast<float>(v) / static_cast<float>(vCount - 1) * 2.0f - 1.0f) * spread * 0.6f
-            : 0.0f;
-        const float panL = std::clamp(1.0f - std::max(0.0f, normPan), 0.25f, 1.0f);
-        const float panR = std::clamp(1.0f + std::min(0.0f, normPan), 0.25f, 1.0f);
+            vTape->executeSubBlock(vCtx);
 
-        float peak = 0.0f;
-        for (size_t s = 0; s < n; ++s) {
-            const float l = voiceOutL_[s] * polyGain * panL;
-            const float r = voiceOutR_[s] * polyGain * panR;
-            peak = std::max(peak, std::max(std::abs(l), std::abs(r)));
-            outputs[0].audioOrCv[s] += l;
-            outputs[1].audioOrCv[s] += r;
+            const float normPan = (vCount > 1)
+                ? (static_cast<float>(v) / static_cast<float>(vCount - 1) * 2.0f - 1.0f) * spread * 0.6f
+                : 0.0f;
+            const float panL = std::clamp(1.0f - std::max(0.0f, normPan), 0.25f, 1.0f);
+            const float panR = std::clamp(1.0f + std::min(0.0f, normPan), 0.25f, 1.0f);
+
+            float peak = 0.0f;
+            for (size_t s = 0; s < sliceSamples; ++s) {
+                const float l = voiceOutL_[s] * polyGain * panL;
+                const float r = voiceOutR_[s] * polyGain * panR;
+                peak = std::max(peak, std::max(std::abs(l), std::abs(r)));
+                sliceOutL[s] += l;
+                sliceOutR[s] += r;
+            }
+            allocator_.reportVoiceEnergy(v, peak);
         }
-        allocator_.reportVoiceEnergy(v, peak);
+    };
+
+    if (osFactor == 1) {
+        renderVoicesSlice(n, inL, inR, outputs[0].audioOrCv.data(), outputs[1].audioOrCv.data(), ctx.sampleRate, true);
+    } else {
+        oversampler_.processStereo(osFactor, n, inL, inR, outputs[0].audioOrCv.data(), outputs[1].audioOrCv.data(),
+                                   [&](size_t totalOs, float* bL, float* bR) noexcept {
+            for (size_t off = 0; off < totalOs; off += kSubBlockSize) {
+                const size_t chunk = std::min(kSubBlockSize, totalOs - off);
+                std::array<float, kSubBlockSize> subOutL{};
+                std::array<float, kSubBlockSize> subOutR{};
+                renderVoicesSlice(chunk, bL + off, bR + off, subOutL.data(), subOutR.data(),
+                                  ctx.sampleRate * static_cast<double>(osFactor), off == 0);
+                std::memcpy(bL + off, subOutL.data(), chunk * sizeof(float));
+                std::memcpy(bR + off, subOutR.data(), chunk * sizeof(float));
+            }
+        });
     }
 
     allocator_.fillSummary(telemBufs_[writeIdx]);
@@ -551,6 +647,9 @@ void ParallelModuleNode::prepare(double sr, size_t)
     sampleRate_ = std::max(8000.0, sr);
     oversampler_.reset();
     if (localBusBank_) localBusBank_->reset();
+    for (auto& cb : copyBusBanks_)
+        if (cb) cb->reset();
+    updateLatencyCache();
 }
 
 void ParallelModuleNode::reset() noexcept
@@ -558,6 +657,8 @@ void ParallelModuleNode::reset() noexcept
     oversampler_.reset();
     smoothEnable_ = enableParam_.load(std::memory_order_relaxed);
     if (localBusBank_) localBusBank_->reset();
+    for (auto& cb : copyBusBanks_)
+        if (cb) cb->reset();
 }
 
 void ParallelModuleNode::setParameter(uint32_t idx, float value) noexcept
@@ -569,10 +670,29 @@ void ParallelModuleNode::setParameter(uint32_t idx, float value) noexcept
     case 3: gainParam_.store(std::clamp(value, 0.0f, 2.0f), std::memory_order_relaxed); break;
     case 4: dryWetParam_.store(std::clamp(value, 0.0f, 1.0f), std::memory_order_relaxed); break;
     case 5: enableParam_.store(value >= 0.5f ? 1.0f : 0.0f, std::memory_order_relaxed); break;
-    case 6: oversampleParam_.store(static_cast<int>(std::clamp(std::round(value), 0.0f, 2.0f)), std::memory_order_relaxed); break;
+    case 6:
+        oversampleParam_.store(static_cast<int>(std::clamp(std::round(value), 0.0f, 2.0f)), std::memory_order_relaxed);
+        updateLatencyCache();
+        break;
     case 7: showPanelParam_.store(value >= 0.5f ? 1 : 0, std::memory_order_relaxed); break;
     default: break;
     }
+}
+
+void ParallelModuleNode::updateLatencyCache() noexcept
+{
+    uint32_t innerMax = 0u;
+    if (ownedSnapshot_) {
+        for (size_t c = 0; c < ownedSnapshot_->voiceCount && c < ownedSnapshot_->voiceTapes.size(); ++c) {
+            if (ownedSnapshot_->voiceTapes[c])
+                innerMax = std::max(innerMax, ownedSnapshot_->voiceTapes[c]->totalLatencySamples);
+        }
+    }
+    const int osChoice = oversampleParam_.load(std::memory_order_relaxed);
+    const int osFactor = (osChoice == 2) ? 4 : (osChoice == 1 ? 2 : 1);
+    if (osFactor > 1)
+        innerMax += static_cast<uint32_t>(dsp::StereoOversampler::latencySamples(osFactor));
+    cachedLatencySamples_.store(innerMax, std::memory_order_relaxed);
 }
 
 std::unique_ptr<RetiredResource> ParallelModuleNode::swapSnapshot(std::unique_ptr<PolyVoiceSnapshot6B> next)
@@ -580,6 +700,7 @@ std::unique_ptr<RetiredResource> ParallelModuleNode::swapSnapshot(std::unique_pt
     activeSnapshot_.store(next.get(), std::memory_order_seq_cst);
     auto old = std::move(ownedSnapshot_);
     ownedSnapshot_ = std::move(next);
+    updateLatencyCache();
     return old;
 }
 

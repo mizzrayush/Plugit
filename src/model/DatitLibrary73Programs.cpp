@@ -142,7 +142,7 @@ sample {
     outL = lerp(inL, grL * 0.85, wet);
     outR = lerp(inR, grR * 0.85, wet);
 })"},
-        // 5. Spectral Blur
+        // 5. Spectral Blur (Real 1024-pt STFT v2 spectral temporal blur & phase diffusion)
         {5, "spectral_blur", "Spectral Blur", "Textures", true, false,
          {"Blur", "Diffusion", "Tone", "Wet"},
          R"(@name "Spectral Blur";
@@ -152,21 +152,36 @@ param blur(min=0.1, max=0.96, default=0.72);
 param diff(min=0.0, max=0.85, default=0.52);
 param tone(min=500.0, max=12000.0, default=4400.0, skew=0.35);
 param wet(min=0.0, max=1.0, default=0.55);
-buffer b1[4096]; buffer b2[4096]; buffer b3[4096]; buffer b4[4096];
+buffer magMemL[513]; buffer magMemR[513]; buffer dryL[2048]; buffer dryR[2048];
+spectral blurSpecL(1024, 4) {
+    let idx = clamp(bin, 0, 512);
+    let prevM = magMemL[idx];
+    let b = clamp(blur, 0.05, 0.96);
+    let nextM = lerp(mag, prevM, b);
+    magMemL[idx] = nextM;
+    let damp = clamp(tone / max(freq, tone), 0.12, 1.0);
+    mag = nextM * damp;
+    phase = phase + diff * sin(float(idx) * 0.73) * 0.65;
+}
+spectral blurSpecR(1024, 4) {
+    let idx = clamp(bin, 0, 512);
+    let prevM = magMemR[idx];
+    let b = clamp(blur, 0.05, 0.96);
+    let nextM = lerp(mag, prevM, b);
+    magMemR[idx] = nextM;
+    let damp = clamp(tone / max(freq, tone), 0.12, 1.0);
+    mag = nextM * damp;
+    phase = phase + diff * cos(float(idx) * 0.73) * 0.65;
+}
 sample {
-    let t1 = delay_read_cubic(b1, 1327.0);
-    let t2 = delay_read_cubic(b2, 1879.0);
-    let t3 = delay_read_cubic(b3, 2543.0);
-    let t4 = delay_read_cubic(b4, 3313.0);
-    let fb = clamp(blur * 0.5, 0.05, 0.485);
-    let ap1 = svf(t1 + inL * 0.35, 900.0, 0.9, 1);
-    let ap2 = svf(t2 + inR * 0.35, 2100.0, 0.9, 1);
-    delay_write(b1, tanh(lowpass(inL * 0.5 + fb * (t1 + t2 - t3 - t4) * diff + ap1 * 0.25, tone)));
-    delay_write(b2, tanh(lowpass(inR * 0.5 + fb * (t1 - t2 + t3 - t4) * diff + ap2 * 0.25, tone)));
-    delay_write(b3, tanh(lowpass(fb * (t1 + t2 + t3 + t4), tone * 0.85)));
-    delay_write(b4, tanh(lowpass(fb * (t1 - t2 - t3 + t4), tone * 0.85)));
-    outL = lerp(inL, 0.55 * (t1 + t3), wet);
-    outR = lerp(inR, 0.55 * (t2 + t4), wet);
+    delay_write(dryL, inL);
+    delay_write(dryR, inR);
+    let dL = delay_read_cubic(dryL, 1024.0);
+    let dR = delay_read_cubic(dryR, 1024.0);
+    let wL = blurSpecL(inL);
+    let wR = blurSpecR(inR);
+    outL = lerp(dL, wL, wet);
+    outR = lerp(dR, wR, wet);
 })"},
         // 6. Superstretch
         {6, "superstretch", "Superstretch", "Textures", true, false,

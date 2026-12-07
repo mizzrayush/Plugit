@@ -140,6 +140,24 @@
         "signalType": "SceneObject",
         "srcNodeId": 4,
         "srcPort": 0
+      },
+      {
+        "dstNodeId": 5,
+        "dstPort": 1,
+        "id": 27,
+        "joints": [],
+        "signalType": "CV",
+        "srcNodeId": 4,
+        "srcPort": 1
+      },
+      {
+        "dstNodeId": 9,
+        "dstPort": 1,
+        "id": 28,
+        "joints": [],
+        "signalType": "CV",
+        "srcNodeId": 4,
+        "srcPort": 2
       }
     ],
     "groupFrames": [],
@@ -220,8 +238,8 @@
           "y": 280.0
         },
         "state": {
-          "programSource": "function drawBrush(x, y) {\n  rect(x - 12, y - 12, 24, 24, '#f472b6');\n  sendParam('position', x / width);\n}\n",
-          "source": "function drawBrush(x, y) {\n  rect(x - 12, y - 12, 24, 24, '#f472b6');\n  sendParam('position', x / width);\n}\n"
+          "programSource": "canvas(1); c.size(360, 224); c.bg('#101222');\nonTick(function(dt) {\n  c.clear();\n  c.circle(mouse.x * 360, mouse.y * 224, 14, 'brush').fill('#f472b6');\n  out(1, mouse.x);\n  out(2, mouse.y);\n});\n",
+          "source": "canvas(1); c.size(360, 224); c.bg('#101222');\nonTick(function(dt) {\n  c.clear();\n  c.circle(mouse.x * 360, mouse.y * 224, 14, 'brush').fill('#f472b6');\n  out(1, mouse.x);\n  out(2, mouse.y);\n});\n"
         },
         "typeId": "scene.script",
         "viewMode": 0
@@ -454,15 +472,15 @@
         "statePosX": 0.15000000596046448,
         "statePosY": 0.15000000596046448,
         "widgetValues": {
-          "34": 0.3888888955116272,
-          "37": 0.6030226945877075,
-          "38": 0.699999988079071,
-          "39": 0.5199999809265137,
-          "40": 0.5578978061676025,
-          "41": 0.0,
-          "42": 0.41999998688697815,
-          "43": 0.6888889074325562,
-          "44": 0.42500001192092896
+          "36": 0.3888888955116272,
+          "39": 0.6030226945877075,
+          "40": 0.699999988079071,
+          "41": 0.5199999809265137,
+          "42": 0.5578978061676025,
+          "43": 0.0,
+          "44": 0.41999998688697815,
+          "45": 0.6888889074325562,
+          "46": 0.42500001192092896
         }
       },
       {
@@ -472,15 +490,15 @@
         "statePosX": 0.8500000238418579,
         "statePosY": 0.20000000298023224,
         "widgetValues": {
-          "34": 0.3888888955116272,
-          "37": 0.4036363959312439,
-          "38": 0.9200000166893005,
-          "39": 0.3799999952316284,
-          "40": 0.2724805474281311,
-          "41": 0.2200000137090683,
-          "42": 0.2799999713897705,
-          "43": 0.7288889288902283,
-          "44": 0.6450000405311584
+          "36": 0.3888888955116272,
+          "39": 0.1236364096403122,
+          "40": 0.8799999952316284,
+          "41": 0.3699999749660492,
+          "42": 0.4524805545806885,
+          "43": 0.23999999463558197,
+          "44": 0.6000000238418579,
+          "45": 0.5388889312744141,
+          "46": 0.6449999809265137
         }
       },
       {
@@ -490,15 +508,15 @@
         "statePosX": 0.20000000298023224,
         "statePosY": 0.8500000238418579,
         "widgetValues": {
-          "34": 0.3888888955116272,
-          "37": 0.5836364030838013,
-          "38": 0.5600000023841858,
-          "39": 0.5600000023841858,
-          "40": 0.4524805545806885,
-          "41": 0.05000000074505806,
-          "42": 0.4599999785423279,
-          "43": 0.9088889360427856,
-          "44": 0.2850000262260437
+          "36": 0.3888888955116272,
+          "39": 0.6236363649368286,
+          "40": 0.47999998927116394,
+          "41": 0.8199999928474426,
+          "42": 0.41248053312301636,
+          "43": 0.25999999046325684,
+          "44": 0.19999998807907104,
+          "45": 0.3888888955116272,
+          "46": 0.24500000476837158
         }
       },
       {
@@ -508,15 +526,15 @@
         "statePosX": 0.8500000238418579,
         "statePosY": 0.8500000238418579,
         "widgetValues": {
-          "34": 0.3888888955116272,
-          "37": 0.22363640367984772,
-          "38": 0.7400000095367432,
-          "39": 0.7400000095367432,
-          "40": 0.09248054027557373,
-          "41": 0.05000000074505806,
-          "42": 0.6399999856948853,
-          "43": 0.5488889217376709,
-          "44": 0.4650000333786011
+          "36": 0.3888888955116272,
+          "39": 0.5036364197731018,
+          "40": 0.35999998450279236,
+          "41": 0.23999997973442078,
+          "42": 0.5524805188179016,
+          "43": 0.14000000059604645,
+          "44": 0.7599999904632568,
+          "45": 0.40888890624046326,
+          "46": 0.10500001907348633
         }
       }
     ],
@@ -548,7 +566,7 @@
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 27,
+        "id": 29,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -624,7 +642,7 @@
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 28,
+        "id": 30,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -700,7 +718,7 @@
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 29,
+        "id": 31,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -776,7 +794,7 @@
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 30,
+        "id": 32,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -852,7 +870,7 @@
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 31,
+        "id": 33,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -928,7 +946,7 @@
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 32,
+        "id": 34,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -1004,7 +1022,7 @@
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 33,
+        "id": 35,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -1094,7 +1112,7 @@
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 34,
+        "id": 36,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -1170,7 +1188,7 @@
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 35,
+        "id": 37,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -1246,7 +1264,7 @@
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 36,
+        "id": 38,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -1322,7 +1340,7 @@
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 37,
+        "id": 39,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -1398,7 +1416,7 @@
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 38,
+        "id": 40,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -1474,7 +1492,7 @@
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 39,
+        "id": 41,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -1550,7 +1568,7 @@
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 40,
+        "id": 42,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -1626,7 +1644,7 @@
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 41,
+        "id": 43,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -1702,7 +1720,7 @@
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 42,
+        "id": 44,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -1778,7 +1796,7 @@
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 43,
+        "id": 45,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -1854,7 +1872,7 @@
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 44,
+        "id": 46,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -1930,7 +1948,7 @@
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 45,
+        "id": 47,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -2006,7 +2024,7 @@
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 46,
+        "id": 48,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -2082,7 +2100,7 @@
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 47,
+        "id": 49,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -2158,7 +2176,7 @@
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 48,
+        "id": 50,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -2234,7 +2252,7 @@
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 49,
+        "id": 51,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -2310,7 +2328,7 @@
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 50,
+        "id": 52,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,

@@ -308,8 +308,15 @@ bool Vst3WorkerSupervisor::sendRawControlCommand(SharedWorkerSessionMemory* mem,
     if (mem == nullptr || !proc.isRunning()) return false;
 
     auto& ctl = mem->control;
-    const uint32_t bytes = static_cast<uint32_t>(std::min(payload.size(), static_cast<size_t>(kVst3MaxControlPayload - 1)));
-    if (bytes > 0) std::memcpy(ctl.requestPayload, payload.data(), bytes);
+    std::string txPayload = payload;
+    if (txPayload.size() >= kVst3MaxControlPayload - 1) {
+        const auto spillFile = juce::File::getSpecialLocation(juce::File::tempDirectory)
+            .getChildFile("plugit_vst3_set_" + juce::String(juce::Random::getSystemRandom().nextInt64()) + ".b64");
+        if (spillFile.replaceWithText(juce::String(txPayload)))
+            txPayload = "@file:" + spillFile.getFullPathName().toStdString();
+    }
+    const uint32_t bytes = static_cast<uint32_t>(std::min(txPayload.size(), static_cast<size_t>(kVst3MaxControlPayload - 1)));
+    if (bytes > 0) std::memcpy(ctl.requestPayload, txPayload.data(), bytes);
     ctl.requestPayload[bytes] = '\0';
     ctl.requestBytes.store(bytes, std::memory_order_release);
     ctl.commandKind.store(static_cast<uint32_t>(kind), std::memory_order_release);
@@ -326,6 +333,13 @@ bool Vst3WorkerSupervisor::sendRawControlCommand(SharedWorkerSessionMemory* mem,
                                               kVst3MaxControlPayload - 1);
             if (respLen > 0) {
                 outResponse.assign(ctl.responsePayload, ctl.responsePayload + respLen);
+                if (outResponse.rfind("@file:", 0) == 0) {
+                    const juce::File spillFile(juce::String(outResponse.substr(6)));
+                    if (spillFile.existsAsFile()) {
+                        outResponse = spillFile.loadFileAsString().toStdString();
+                        spillFile.deleteFile();
+                    }
+                }
             }
             const auto status = static_cast<ControlResponseStatus>(
                 ctl.responseStatus.load(std::memory_order_acquire));
@@ -480,13 +494,17 @@ void Vst3WorkerSupervisor::shutdownAll()
 void Vst3WorkerSupervisor::syncWithPatchDocument(model::PatchDocument& doc, double sampleRate, int blockSize)
 {
     std::unordered_map<uint64_t, nodes::Vst3HostNode*> activeNodes;
-    for (auto& n : doc.nodes()) {
-        if (n.typeId == "host.vst3") {
-            if (auto* vh = dynamic_cast<nodes::Vst3HostNode*>(n.processor.get())) {
-                activeNodes[n.id] = vh;
+    std::function<void(model::PatchDocument&)> collectVst3 = [&](model::PatchDocument& d) {
+        for (auto& n : d.nodes()) {
+            if (n.typeId == "host.vst3") {
+                if (auto* vh = dynamic_cast<nodes::Vst3HostNode*>(n.processor.get()))
+                    activeNodes[n.id] = vh;
             }
+            if (n.subgraph)
+                collectVst3(*n.subgraph);
         }
-    }
+    };
+    collectVst3(doc);
 
     std::vector<uint64_t> toDetach;
     {
@@ -578,11 +596,13 @@ void Vst3WorkerSupervisor::tick30Hz(model::PatchDocument& doc, double sampleRate
             const bool ipcHang = bridgeTelem.hangTripped || headerState == WorkerState::HangDetected;
             const bool ipcCrash = !alive || bridgeTelem.crashTripped || headerState == WorkerState::Crashed;
 
-            // Only snapshot state chunk when both process and audio thread are strictly healthy & non-faulted.
+            // Apply any async-captured chunk or skip blocking tick30Hz IPC (>5s cadence, non-blocking fallback)
             if (s.mem != nullptr && s.status == HostedSessionStatus::Online && !ipcCrash && !ipcHang
-                && headerState == WorkerState::Ready && (nowMs - s.lastStateSnapshotMs) >= 1500ull) {
+                && headerState == WorkerState::Ready && (nowMs - s.lastStateSnapshotMs) >= 5000ull
+                && s.mem->control.ackSeq.load(std::memory_order_acquire) == s.mem->control.commandSeq.load(std::memory_order_acquire))
+            {
                 std::string b64;
-                if (sendControlCommand(s, ControlCommandKind::GetStateChunk, "", b64, 150)) {
+                if (sendControlCommand(s, ControlCommandKind::GetStateChunk, "", b64, 30)) {
                     s.lastGoodStateBase64 = b64;
                     s.nodePtr->setStateChunkBase64(b64);
                 }
@@ -636,12 +656,11 @@ bool Vst3WorkerSupervisor::setProgram(uint64_t nodeId, int programIndex, nodes::
     auto& s = *it->second;
     s.nodePtr = node ? node : s.nodePtr;
 
-    // Preserve Padlocked parameters across program change (`6.19`).
+    // Preserve Padlocked parameters across program change (`6.19`, up to 1024 params).
     std::vector<std::pair<uint32_t, float>> locked;
     if (s.nodePtr) {
-        const uint64_t mask = s.nodePtr->padlockMask();
-        for (uint32_t p = 0; p < 64u; ++p) {
-            if ((mask & (1ull << p)) != 0ull) {
+        for (uint32_t p = 0; p < nodes::Vst3HostNode::kMaxPadlockParams; ++p) {
+            if (s.nodePtr->isParamPadlocked(p)) {
                 locked.emplace_back(p, s.nodePtr->readParamValueSnapshot(p));
             }
         }
@@ -720,13 +739,17 @@ std::string Vst3WorkerSupervisor::captureStateChunkBase64(uint64_t nodeId, nodes
 
 void Vst3WorkerSupervisor::captureAllStateChunks(model::PatchDocument& doc)
 {
-    for (auto& n : doc.nodes()) {
-        if (n.typeId == "host.vst3") {
-            if (auto* vh = dynamic_cast<nodes::Vst3HostNode*>(n.processor.get())) {
-                (void)captureStateChunkBase64(n.id, vh);
+    std::function<void(model::PatchDocument&)> captureRec = [&](model::PatchDocument& d) {
+        for (auto& n : d.nodes()) {
+            if (n.typeId == "host.vst3") {
+                if (auto* vh = dynamic_cast<nodes::Vst3HostNode*>(n.processor.get()))
+                    (void)captureStateChunkBase64(n.id, vh);
             }
+            if (n.subgraph)
+                captureRec(*n.subgraph);
         }
-    }
+    };
+    captureRec(doc);
 }
 
 bool Vst3WorkerSupervisor::openNativeEditor(uint64_t nodeId, uint64_t parentHwnd)

@@ -183,6 +183,15 @@ void CanvasMinimapComponent::mouseDrag(const juce::MouseEvent& e) { panToMinimap
 CanvasBottomDockComponent::CanvasBottomDockComponent(NodeCanvasComponent& canvas)
     : canvas_(canvas)
 {
+    collapseBtn_.setTooltip("Collapse / Expand Canvas HUD Dock");
+    collapseBtn_.onClick = [this]() {
+        collapsed_ = !collapsed_;
+        collapseBtn_.setButtonText(collapsed_ ? "^" : "v");
+        if (auto* p = getParentComponent()) p->resized();
+        else resized();
+    };
+    addAndMakeVisible(collapseBtn_);
+
     gridBtn_.setClickingTogglesState(true);
     gridBtn_.setToggleState(canvas_.gridLinesMode(), juce::dontSendNotification);
     gridBtn_.onClick = [this]() { canvas_.setGridLinesMode(gridBtn_.getToggleState()); if (onPrefsChanged) onPrefsChanged(); };
@@ -222,6 +231,8 @@ CanvasBottomDockComponent::CanvasBottomDockComponent(NodeCanvasComponent& canvas
 
     zoomPctLbl_.setFont(11.0f);
     zoomPctLbl_.setColour(juce::Label::textColourId, theme::live(ThemeToken::SecondaryText));
+    zoomPctLbl_.setTooltip("Click to reset zoom to 100%");
+    zoomPctLbl_.setInterceptsMouseClicks(false, false);
     addAndMakeVisible(zoomPctLbl_);
 
     panelBtn_.setClickingTogglesState(true);
@@ -285,16 +296,43 @@ void CanvasBottomDockComponent::paint(juce::Graphics& g)
     g.drawRoundedRectangle(r, 9.0f, 1.0f);
 }
 
+void CanvasBottomDockComponent::mouseDown(const juce::MouseEvent& e)
+{
+    if (zoomPctLbl_.isVisible() && zoomPctLbl_.getBounds().contains(e.getPosition())) {
+        canvas_.setZoomCentered(1.0f);
+        zoomSlider_.setValue(1.0, juce::dontSendNotification);
+        zoomPctLbl_.setText("100%", juce::dontSendNotification);
+    }
+}
+
 void CanvasBottomDockComponent::resized()
 {
     auto b = getLocalBounds().reduced(8, 5);
-    const bool compact = b.getWidth() < 520;
     auto addBtn = [&b](juce::Component& c, int w) {
         c.setVisible(true);
         c.setBounds(b.removeFromLeft(std::min(w, std::max(0, b.getWidth()))));
         b.removeFromLeft(4);
     };
 
+    if (collapsed_) {
+        gridBtn_.setVisible(false);
+        snapBtn_.setVisible(false);
+        gridStepLbl_.setVisible(false);
+        fitBtn_.setVisible(false);
+        tidyBtn_.setVisible(false);
+        frameBtn_.setVisible(false);
+        zoomSlider_.setVisible(false);
+        panelBtn_.setVisible(false);
+        inspBtn_.setVisible(false);
+        mapBtn_.setVisible(false);
+        overflowBtn_.setVisible(false);
+        addBtn(collapseBtn_, 24);
+        addBtn(zoomPctLbl_, 42);
+        return;
+    }
+
+    const bool compact = b.getWidth() < 540;
+    addBtn(collapseBtn_, 22);
     if (compact) {
         tidyBtn_.setVisible(false);
         frameBtn_.setVisible(false);

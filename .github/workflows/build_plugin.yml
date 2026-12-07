@@ -22,6 +22,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Setup MSVC (Windows)
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+
       - name: Build plugit-cli
         run: >
           cmake -B build_cli -G Ninja -DCMAKE_BUILD_TYPE=Release &&
@@ -33,10 +37,12 @@ jobs:
           CLI="./build_cli/src/cli/plugit-cli"
           if [ "${{ runner.os }}" = "Windows" ]; then CLI="./build_cli/src/cli/plugit-cli.exe"; fi
           "$CLI" export --preset "${{ inputs.showcase_id }}" --formats "${{ inputs.formats }}" --out ./exported_proj --codegen-only
+          BUILD_SRC=$(find ./exported_proj -maxdepth 3 -name CMakeLists.txt -print -quit | xargs -r dirname)
+          if [ -z "$BUILD_SRC" ]; then BUILD_SRC="./exported_proj"; fi
           if [ "${{ runner.os }}" = "macOS" ]; then
-            cmake -S "./exported_proj" -B "./exported_build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
+            cmake -S "$BUILD_SRC" -B "./exported_build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
           else
-            cmake -S "./exported_proj" -B "./exported_build" -G Ninja -DCMAKE_BUILD_TYPE=Release
+            cmake -S "$BUILD_SRC" -B "./exported_build" -G Ninja -DCMAKE_BUILD_TYPE=Release
           fi
           cmake --build "./exported_build" --parallel
 

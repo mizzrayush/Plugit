@@ -46,9 +46,12 @@ private:
 
     WorkerPlayHead playHead_;
     juce::AudioBuffer<float> scratchBuffer_;
+    juce::AudioBuffer<float> dryBypassScratch_;
     juce::MidiBuffer midiBuffer_;
     double lastAppliedSampleRate_ = 0.0;
     int lastAppliedBlockSize_ = 0;
+    int tailSilentBlocks_ = 0;
+    bool tailAsleep_ = false;
 
     std::atomic<bool> running_{false};
     std::thread workerThread_;

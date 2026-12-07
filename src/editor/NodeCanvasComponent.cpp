@@ -596,8 +596,10 @@ void NodeCanvasComponent::resized()
         statsHud_->setBounds(getWidth() - 216, 12, 204, statsHud_->getHeight() > 40 ? 172 : 28);
     if (minimap_)
         minimap_->setBounds(getWidth() - 188, getHeight() - 114, 174, 100);
-    if (bottomDock_)
-        bottomDock_->setBounds(std::max(12, (getWidth() - 568) / 2), getHeight() - 42, std::min(568, getWidth() - 24), 32);
+    if (bottomDock_) {
+        const int dw = bottomDock_->isCollapsed() ? 92 : 596;
+        bottomDock_->setBounds(std::max(12, (getWidth() - dw) / 2), getHeight() - 42, std::min(dw, getWidth() - 24), 32);
+    }
 }
 
 void NodeCanvasComponent::paintCablesAndTies(juce::Graphics& g, const model::PatchDocument& doc) const

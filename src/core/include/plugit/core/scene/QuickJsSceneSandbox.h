@@ -51,6 +51,12 @@ public:
         bool down,
         uint32_t watchdogMs = 200);
 
+    bool dispatchButton(
+        std::string_view buttonId,
+        bool down,
+        int padIdx = 0,
+        uint32_t watchdogMs = 200);
+
     void clearCallbacks();
 
 private:

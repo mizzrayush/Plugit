@@ -276,6 +276,7 @@ protected:
     std::vector<float> lastAppliedSlotValues_;
 
 private:
+    static BusesProperties makeBusesProperties(const RuntimeConfig& cfg);
     void timerCallback() override;
     void syncDawParameters(const core::CompiledExecutionTape& tape) noexcept;
 

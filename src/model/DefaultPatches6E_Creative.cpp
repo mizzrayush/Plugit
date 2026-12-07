@@ -62,6 +62,8 @@ bool loadCreativeShowcasePreset(PatchDocument& doc, const std::string& id, const
         b.wireSignal(core::SignalType::Audio, spring, tap, true);
         b.wireSignal(core::SignalType::Audio, tap, out, true);
         b.wireSignal(core::SignalType::SceneObject, script, root, false);
+        b.wirePort(core::SignalType::CV, script, 1, osc, 1);
+        b.wirePort(core::SignalType::CV, script, 2, flt, 1);
 
         b.addPresetManager(18.0f, 10.0f, 250.0f, 32.0f);
         b.addDiceButton(276.0f, 10.0f, 76.0f, 32.0f);
@@ -112,10 +114,13 @@ bool loadCreativeShowcasePreset(PatchDocument& doc, const std::string& id, const
         const uint64_t out = b.addNode("core.audio_out", 1270.0f, 110.0f);
 
         b.setSource(script,
-            "function drawBrush(x, y) {\n"
-            "  rect(x - 12, y - 12, 24, 24, '#f472b6');\n"
-            "  sendParam('position', x / width);\n"
-            "}\n");
+            "canvas(1); c.size(360, 224); c.bg('#101222');\n"
+            "onTick(function(dt) {\n"
+            "  c.clear();\n"
+            "  c.circle(mouse.x * 360, mouse.y * 224, 14, 'brush').fill('#f472b6');\n"
+            "  out(1, mouse.x);\n"
+            "  out(2, mouse.y);\n"
+            "});\n");
 
         b.setParam(gran, "density", 0.62f);
         b.setParam(vca, "gain", 0.0f);
@@ -134,6 +139,8 @@ bool loadCreativeShowcasePreset(PatchDocument& doc, const std::string& id, const
         b.wireSignal(core::SignalType::Audio, shim, tap, true);
         b.wireSignal(core::SignalType::Audio, tap, out, true);
         b.wireSignal(core::SignalType::SceneObject, script, root, false);
+        b.wirePort(core::SignalType::CV, script, 1, gran, 1);
+        b.wirePort(core::SignalType::CV, script, 2, flt, 1);
 
         b.addPresetManager(18.0f, 10.0f, 250.0f, 32.0f);
         b.addDiceButton(276.0f, 10.0f, 76.0f, 32.0f);

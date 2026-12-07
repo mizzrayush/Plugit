@@ -15,10 +15,15 @@ void registerRoutingMatrixNodes6BPart2(NodeRegistry&);
 
 namespace {
 
-// 1-2. Smoothed 4x4 & 8x8 Crosspoint Matrix Mixers w/ Rotation & Stereo Crosstalk Control
+// 1-2. Smoothed 4x4 & 8x8 Crosspoint Matrix Mixers w/ Addressable Crosspoints, Rotation & Polarity Control
 class MatrixMixerNode final : public NodeProcessor {
 public:
-    MatrixMixerNode(const char* id, size_t ch) : typeId_(id), ch_(ch) {}
+    MatrixMixerNode(const char* id, size_t ch) : typeId_(id), ch_(ch)
+    {
+        for (size_t r = 0; r < 8; ++r)
+            for (size_t c = 0; c < 8; ++c)
+                cellGains_[r * 8 + c].store((r == c) ? 1.0f : 0.0f, std::memory_order_relaxed);
+    }
     const char* getTypeId() const noexcept override { return typeId_; }
 
     std::span<const PortDescriptor> getPorts() const noexcept override
@@ -52,6 +57,26 @@ public:
     void prepare(double sr, size_t) override { sr_ = std::max(8000.0, sr); reset(); }
     void reset() noexcept override { diagSm_ = diag_.load(std::memory_order_relaxed); crossSm_ = cross_.load(std::memory_order_relaxed); }
 
+    bool setProgramSource(std::string_view src, std::string* = nullptr) override
+    {
+        src_ = std::string(src);
+        customMatrix_.store(!src_.empty(), std::memory_order_relaxed);
+        const size_t total = ch_ * ch_;
+        size_t pos = 0, idx = 0;
+        while (pos < src.size() && idx < total) {
+            while (pos < src.size() && (src[pos] == ' ' || src[pos] == ',' || src[pos] == '\n' || src[pos] == '[' || src[pos] == ']')) ++pos;
+            if (pos >= src.size()) break;
+            size_t end = pos;
+            while (end < src.size() && src[end] != ' ' && src[end] != ',' && src[end] != '\n' && src[end] != ']') ++end;
+            const float val = std::strtof(std::string(src.substr(pos, end - pos)).c_str(), nullptr);
+            if (std::isfinite(val))
+                cellGains_[idx++].store(std::clamp(val, -2.0f, 2.0f), std::memory_order_relaxed);
+            pos = end;
+        }
+        return true;
+    }
+    std::string_view getProgramSource() const noexcept override { return src_; }
+
     void setParameter(uint32_t idx, float v) noexcept override
     {
         if (idx == 0) diag_.store(std::clamp(v, 0.0f, 2.0f), std::memory_order_relaxed);
@@ -68,18 +93,31 @@ public:
         const float cross = cross_.load(std::memory_order_relaxed);
         const size_t rot = rot_.load(std::memory_order_relaxed);
         const bool flipAlt = flipAlt_.load(std::memory_order_relaxed);
+        const bool useCustom = customMatrix_.load(std::memory_order_relaxed);
         for (size_t s = 0; s < n; ++s) {
             diagSm_ += (diag - diagSm_) * sm;
             crossSm_ += (cross - crossSm_) * sm;
 
-            float sum = 0.0f;
-            for (size_t i = 0; i < ch_; ++i) sum += inputs[i].audioOrCv[s];
-            for (size_t o = 0; o < ch_; ++o) {
-                const size_t src = (o + rot) % ch_;
-                const float xIn = inputs[src].audioOrCv[s];
-                const float bleed = (sum - xIn) * (crossSm_ / static_cast<float>(std::max<size_t>(1, ch_ - 1)));
-                const float pol = (flipAlt && (o & 1u)) ? -1.0f : 1.0f;
-                outputs[o].audioOrCv[s] = sanitizeAudio((xIn * diagSm_ + bleed) * pol);
+            if (useCustom) {
+                for (size_t o = 0; o < ch_; ++o) {
+                    float acc = 0.0f;
+                    for (size_t i = 0; i < ch_; ++i) {
+                        const size_t src = (i + rot) % ch_;
+                        acc += inputs[src].audioOrCv[s] * cellGains_[o * ch_ + i].load(std::memory_order_relaxed);
+                    }
+                    const float pol = (flipAlt && (o & 1u)) ? -1.0f : 1.0f;
+                    outputs[o].audioOrCv[s] = sanitizeAudio(acc * diagSm_ * pol);
+                }
+            } else {
+                float sum = 0.0f;
+                for (size_t i = 0; i < ch_; ++i) sum += inputs[i].audioOrCv[s];
+                for (size_t o = 0; o < ch_; ++o) {
+                    const size_t src = (o + rot) % ch_;
+                    const float xIn = inputs[src].audioOrCv[s];
+                    const float bleed = (sum - xIn) * (crossSm_ / static_cast<float>(std::max<size_t>(1, ch_ - 1)));
+                    const float pol = (flipAlt && (o & 1u)) ? -1.0f : 1.0f;
+                    outputs[o].audioOrCv[s] = sanitizeAudio((xIn * diagSm_ + bleed) * pol);
+                }
             }
         }
     }
@@ -91,7 +129,9 @@ private:
     std::atomic<float> diag_{1.0f}, cross_{0.15f};
     float diagSm_ = 1.0f, crossSm_ = 0.15f;
     std::atomic<size_t> rot_{0};
-    std::atomic<bool> flipAlt_{false};
+    std::atomic<bool> flipAlt_{false}, customMatrix_{false};
+    std::array<std::atomic<float>, 64> cellGains_{};
+    std::string src_;
 };
 
 // 3-5. Click-Free Equal-Power Crossfader, Interpolated 8-to-1 Switch & Slewed 1-to-8 Demux

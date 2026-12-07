@@ -168,41 +168,7 @@ DatitIdeComponent::DatitIdeComponent(runtime::PlugitAudioProcessor& processor)
     addAndMakeVisible(nodeSelector_);
 
     templateSelector_.setTextWhenNothingSelected("Load Template...");
-    const auto& v1Templates = core::datit::DatitCompilerFrontend::starterTemplates();
-    const auto& v2Showcase = nodes::allDatitV2ShowcasePrograms();
-    const auto& lib73 = model::McpDocsIndex::datit73Programs();
-    int tmplItemId = 1;
-    for (size_t i = 0; i < v1Templates.size(); ++i)
-        templateSelector_.addItem(v1Templates[i].name, tmplItemId++);
-    templateSelector_.addSeparator();
-    const int v2BaseId = tmplItemId;
-    for (size_t i = 0; i < v2Showcase.size(); ++i)
-        templateSelector_.addItem(v2Showcase[i].name, tmplItemId++);
-    templateSelector_.addSeparator();
-    const int lib73BaseId = tmplItemId;
-    for (size_t i = 0; i < lib73.size(); ++i)
-        templateSelector_.addItem("[" + lib73[i].category + "] " + lib73[i].name, tmplItemId++);
-
-    templateSelector_.onChange = [this, v2BaseId, lib73BaseId]() {
-        const int id = templateSelector_.getSelectedId();
-        if (id <= 0) return;
-        const auto& tmpls = core::datit::DatitCompilerFrontend::starterTemplates();
-        const auto& v2s = nodes::allDatitV2ShowcasePrograms();
-        const auto& libs = model::McpDocsIndex::datit73Programs();
-        std::string chosen;
-        if (id < v2BaseId && static_cast<size_t>(id - 1) < tmpls.size())
-            chosen = tmpls[static_cast<size_t>(id - 1)].source;
-        else if (id >= v2BaseId && id < lib73BaseId && static_cast<size_t>(id - v2BaseId) < v2s.size())
-            chosen = v2s[static_cast<size_t>(id - v2BaseId)].source;
-        else if (id >= lib73BaseId && static_cast<size_t>(id - lib73BaseId) < libs.size())
-            chosen = libs[static_cast<size_t>(id - lib73BaseId)].source;
-        if (!chosen.empty()) {
-            suppressAutoCompile_ = true;
-            codeDoc_.replaceAllContent(chosen);
-            suppressAutoCompile_ = false;
-            compileAndApply(true, true);
-        }
-    };
+    populateTemplateSelector();
     addAndMakeVisible(templateSelector_);
 
     auto styleBtn = [this](juce::TextButton& b, uint32_t bg = 0xff21262d) {
@@ -229,7 +195,7 @@ DatitIdeComponent::DatitIdeComponent(runtime::PlugitAudioProcessor& processor)
         juce::PopupMenu m;
         m.addItem(1, "+ New Datit VM Node");
         m.addItem(2, "Save Current Code to Library...");
-        m.addItem(3, "Feed .wav Audio File...");
+        m.addItem(3, "Feed Audio File (.wav/.aiff/.flac/.mp3)...");
         m.addSeparator();
         m.addItem(4, "Edit in External Editor", true, watchingExternalFile_);
         juce::Component::SafePointer<DatitIdeComponent> safeThis(this);
@@ -249,12 +215,14 @@ DatitIdeComponent::DatitIdeComponent(runtime::PlugitAudioProcessor& processor)
         m.addItem(2, "Datit Code -> Visual Graph");
         m.addSeparator();
         m.addItem(3, "Show Datit Language Reference", true, showReference_);
+        m.addItem(4, "Profile Line CPU (RT Overhead)", true, profilerEnabled_);
         juce::Component::SafePointer<DatitIdeComponent> safeThis(this);
         m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&syncDocsBtn_), [safeThis](int r) {
             if (!safeThis || r <= 0) return;
             if (r == 1) safeThis->syncVisualToDatit();
             else if (r == 2) safeThis->syncDatitToVisual();
             else if (r == 3) safeThis->toggleReferenceDrawer();
+            else if (r == 4) safeThis->toggleLineProfiler();
         });
     };
 
@@ -331,11 +299,14 @@ DatitIdeComponent::DatitIdeComponent(runtime::PlugitAudioProcessor& processor)
     setOutputTab(OutputTab::Diagnostics);
     setIdeViewMode(IdeViewMode::Split);
     refreshNodeList();
-    if (selectedNodeId_ == 0 && !v1Templates.empty()) {
-        suppressAutoCompile_ = true;
-        codeDoc_.replaceAllContent(v1Templates.front().source);
-        suppressAutoCompile_ = false;
-        compileAndApply(false);
+    if (selectedNodeId_ == 0) {
+        const auto& starterTmpls = core::datit::DatitCompilerFrontend::starterTemplates();
+        if (!starterTmpls.empty()) {
+            suppressAutoCompile_ = true;
+            codeDoc_.replaceAllContent(starterTmpls.front().source);
+            suppressAutoCompile_ = false;
+            compileAndApply(false);
+        }
     }
     startTimerHz(10);
 }
@@ -415,7 +386,7 @@ void DatitIdeComponent::timerCallback()
     }
     if (watchingExternalFile_)
         pollExternalFileWatcher();
-    if (isShowing())
+    if (isShowing() && profilerEnabled_)
         pollLineProfiler();
 
     updateTelemetryDisplay();
@@ -486,7 +457,7 @@ void DatitIdeComponent::loadSourceFromSelectedNode()
         suppressAutoCompile_ = false;
         compileAndApply(false);
     }
-    setActiveNodeProfiling(isShowing());
+    setActiveNodeProfiling(isShowing() && profilerEnabled_);
 }
 
 void DatitIdeComponent::createNewDatitNode()
@@ -538,11 +509,13 @@ void DatitIdeComponent::compileAndApply(bool applyToProcessor, bool resetNodeSta
         if (applyToProcessor && selectedNodeId_ != 0) {
             std::lock_guard<std::mutex> lock(processor_.modelMutex());
             if (auto* nm = processor_.patchDocument().findNodeRecursive(selectedNodeId_)) {
-                nm->state = nlohmann::json{{"source", src}};
+                if (!nm->state.is_object())
+                    nm->state = nlohmann::json::object();
+                nm->state["source"] = src;
                 if (auto* vmNode = dynamic_cast<nodes::DatitVmNode*>(nm->processor.get())) {
                     vmNode->setProgramSource(src);
                     if (resetNodeStateFirst) vmNode->resetProgramState();
-                    vmNode->setProfilingEnabled(isShowing());
+                    vmNode->setProfilingEnabled(isShowing() && profilerEnabled_);
                 } else if (nm->processor) {
                     nm->processor->setProgramSource(src);
                 }
@@ -564,6 +537,81 @@ void DatitIdeComponent::compileAndApply(bool applyToProcessor, bool resetNodeSta
     }
 }
 
+void DatitIdeComponent::populateTemplateSelector()
+{
+    templateSelector_.clear(juce::dontSendNotification);
+    userLibSources_.clear();
+
+    const auto& v1Templates = core::datit::DatitCompilerFrontend::starterTemplates();
+    const auto& v2Showcase = nodes::allDatitV2ShowcasePrograms();
+    const auto& lib73 = model::McpDocsIndex::datit73Programs();
+    int tmplItemId = 1;
+    for (size_t i = 0; i < v1Templates.size(); ++i)
+        templateSelector_.addItem(v1Templates[i].name, tmplItemId++);
+    templateSelector_.addSeparator();
+    const int v2BaseId = tmplItemId;
+    for (size_t i = 0; i < v2Showcase.size(); ++i)
+        templateSelector_.addItem(v2Showcase[i].name, tmplItemId++);
+    templateSelector_.addSeparator();
+    const int lib73BaseId = tmplItemId;
+    for (size_t i = 0; i < lib73.size(); ++i)
+        templateSelector_.addItem("[" + lib73[i].category + "] " + lib73[i].name, tmplItemId++);
+
+    const juce::File libDir = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
+        .getChildFile("Plugit")
+        .getChildFile("datit_library");
+    const int userBaseId = tmplItemId;
+    if (libDir.isDirectory()) {
+        auto files = libDir.findChildFiles(juce::File::findFiles, false, "*.datit");
+        files.sort();
+        if (!files.isEmpty())
+            templateSelector_.addSeparator();
+        for (const auto& f : files) {
+            const std::string body = f.loadFileAsString().toStdString();
+            if (body.empty()) continue;
+            juce::String title = f.getFileNameWithoutExtension();
+            juce::String cat = "User Library";
+            const juce::File metaFile = f.withFileExtension(".json");
+            if (metaFile.existsAsFile()) {
+                try {
+                    const auto j = nlohmann::json::parse(metaFile.loadFileAsString().toStdString());
+                    if (j.is_object()) {
+                        if (j.contains("name") && j["name"].is_string() && !j["name"].get<std::string>().empty())
+                            title = juce::String(j["name"].get<std::string>());
+                        if (j.contains("category") && j["category"].is_string() && !j["category"].get<std::string>().empty())
+                            cat = juce::String(j["category"].get<std::string>());
+                    }
+                } catch (...) {}
+            }
+            userLibSources_.push_back(body);
+            templateSelector_.addItem("[User / " + cat + "] " + title, tmplItemId++);
+        }
+    }
+
+    templateSelector_.onChange = [this, v2BaseId, lib73BaseId, userBaseId]() {
+        const int id = templateSelector_.getSelectedId();
+        if (id <= 0) return;
+        const auto& tmpls = core::datit::DatitCompilerFrontend::starterTemplates();
+        const auto& v2s = nodes::allDatitV2ShowcasePrograms();
+        const auto& libs = model::McpDocsIndex::datit73Programs();
+        std::string chosen;
+        if (id < v2BaseId && static_cast<size_t>(id - 1) < tmpls.size())
+            chosen = tmpls[static_cast<size_t>(id - 1)].source;
+        else if (id >= v2BaseId && id < lib73BaseId && static_cast<size_t>(id - v2BaseId) < v2s.size())
+            chosen = v2s[static_cast<size_t>(id - v2BaseId)].source;
+        else if (id >= lib73BaseId && id < userBaseId && static_cast<size_t>(id - lib73BaseId) < libs.size())
+            chosen = libs[static_cast<size_t>(id - lib73BaseId)].source;
+        else if (id >= userBaseId && static_cast<size_t>(id - userBaseId) < userLibSources_.size())
+            chosen = userLibSources_[static_cast<size_t>(id - userBaseId)];
+        if (!chosen.empty()) {
+            suppressAutoCompile_ = true;
+            codeDoc_.replaceAllContent(chosen);
+            suppressAutoCompile_ = false;
+            compileAndApply(true, true);
+        }
+    };
+}
+
 void DatitIdeComponent::saveCurrentToLibrary()
 {
     const std::string src = codeDoc_.getAllContent().toStdString();
@@ -571,6 +619,9 @@ void DatitIdeComponent::saveCurrentToLibrary()
     std::string rawTitle = (compiled.success && compiled.bytecode && !compiled.bytecode->meta.name.empty())
         ? compiled.bytecode->meta.name
         : ("datit_preset_" + std::to_string(selectedNodeId_));
+    std::string rawCat = (compiled.success && compiled.bytecode && !compiled.bytecode->meta.category.empty())
+        ? compiled.bytecode->meta.category
+        : "Custom";
     std::string safeName;
     for (char c : rawTitle) {
         const auto uc = static_cast<unsigned char>(c);
@@ -583,7 +634,17 @@ void DatitIdeComponent::saveCurrentToLibrary()
         .getChildFile("datit_library");
     libDir.createDirectory();
     const juce::File outFile = libDir.getChildFile(safeName + ".datit");
-    if (outFile.replaceWithText(src)) {
+    const juce::File metaFile = libDir.getChildFile(safeName + ".json");
+    nlohmann::json meta = {
+        {"name", rawTitle},
+        {"category", rawCat},
+        {"savedAt", juce::Time::getCurrentTime().toISO8601(true).toStdString()},
+        {"latencySamples", (compiled.success && compiled.bytecode) ? compiled.bytecode->evaluatedConstantLatency : 0u}
+    };
+    const bool ok = outFile.replaceWithText(src);
+    if (ok) {
+        metaFile.replaceWithText(meta.dump(2));
+        populateTemplateSelector();
         autocompleteLabel_.setText("Saved to Datit Library: " + outFile.getFileName(), juce::dontSendNotification);
     } else {
         autocompleteLabel_.setText("Failed saving Datit preset to " + outFile.getFullPathName(), juce::dontSendNotification);
@@ -815,10 +876,10 @@ void DatitIdeComponent::resized()
         area.removeFromRight(6);
     }
 
-    const int profW = 68;
+    const int profW = profilerEnabled_ ? 68 : 0;
     if (viewMode_ == IdeViewMode::CodeOnly) {
-        profilerStrip_.setVisible(true);
-        profilerStrip_.setBounds(area.removeFromRight(profW));
+        profilerStrip_.setVisible(profilerEnabled_);
+        if (profilerEnabled_) profilerStrip_.setBounds(area.removeFromRight(profW));
         codeEditor_.setBounds(area);
     } else if (viewMode_ == IdeViewMode::PatchOnly) {
         profilerStrip_.setVisible(false);
@@ -826,8 +887,8 @@ void DatitIdeComponent::resized()
     } else {
         const int halfW = (area.getWidth() - 6) / 2;
         auto codeSlice = area.removeFromLeft(halfW);
-        profilerStrip_.setVisible(true);
-        profilerStrip_.setBounds(codeSlice.removeFromRight(profW));
+        profilerStrip_.setVisible(profilerEnabled_);
+        if (profilerEnabled_) profilerStrip_.setBounds(codeSlice.removeFromRight(profW));
         codeEditor_.setBounds(codeSlice);
         area.removeFromLeft(6);
         visualGraph_.setBounds(area);

@@ -172,11 +172,12 @@ std::vector<std::string> Vst3PluginScanner::discoverVst3Bundles(const std::vecto
     return bundles;
 }
 
-bool Vst3PluginScanner::probeSinglePluginOutOfProcess(const std::string& vst3Path,
-                                                      ScannedVst3Plugin& outPlugin,
-                                                      std::string& outErrorReason,
-                                                      std::string& outErrorCode)
+bool Vst3PluginScanner::probePluginBundleOutOfProcess(const std::string& vst3Path,
+                                                        std::vector<ScannedVst3Plugin>& outPlugins,
+                                                        std::string& outErrorReason,
+                                                        std::string& outErrorCode)
 {
+    outPlugins.clear();
     std::string exePath;
     std::string catDir;
     {
@@ -225,7 +226,7 @@ bool Vst3PluginScanner::probeSinglePluginOutOfProcess(const std::string& vst3Pat
                 std::string jsonStr(sz, '\0');
                 (void)std::fread(jsonStr.data(), 1, sz, fp);
                 std::fclose(fp);
-                ok = Vst3CatalogStore::parsePluginMetadataJson(jsonStr, outPlugin);
+                ok = Vst3CatalogStore::parsePluginListJson(jsonStr, outPlugins);
             }
         }
     }
@@ -242,6 +243,18 @@ bool Vst3PluginScanner::probeSinglePluginOutOfProcess(const std::string& vst3Pat
                              : childStderr;
         return false;
     }
+    return true;
+}
+
+bool Vst3PluginScanner::probeSinglePluginOutOfProcess(const std::string& vst3Path,
+                                                      ScannedVst3Plugin& outPlugin,
+                                                      std::string& outErrorReason,
+                                                      std::string& outErrorCode)
+{
+    std::vector<ScannedVst3Plugin> list;
+    if (!probePluginBundleOutOfProcess(vst3Path, list, outErrorReason, outErrorCode) || list.empty())
+        return false;
+    outPlugin = std::move(list.front());
     return true;
 }
 
@@ -301,11 +314,10 @@ void Vst3PluginScanner::scanWorkerMain(bool incremental, std::vector<std::string
         }
 
         if (!skip) {
-            ScannedVst3Plugin probed;
+            std::vector<ScannedVst3Plugin> probedList;
             std::string errReason;
             std::string errCode;
-            if (probeSinglePluginOutOfProcess(bundlePath, probed, errReason, errCode)) {
-                probed.fileMtimeUnixSec = curMtime;
+            if (probePluginBundleOutOfProcess(bundlePath, probedList, errReason, errCode)) {
                 std::lock_guard<std::mutex> lock(mutex_);
                 catalog_.plugins.erase(
                     std::remove_if(catalog_.plugins.begin(), catalog_.plugins.end(),
@@ -313,7 +325,10 @@ void Vst3PluginScanner::scanWorkerMain(bool incremental, std::vector<std::string
                                        return normalizePathKey(existing.filePath) == key;
                                    }),
                     catalog_.plugins.end());
-                catalog_.plugins.push_back(std::move(probed));
+                for (auto& probed : probedList) {
+                    probed.fileMtimeUnixSec = curMtime;
+                    catalog_.plugins.push_back(std::move(probed));
+                }
 
                 blacklist_.entries.erase(
                     std::remove_if(blacklist_.entries.begin(), blacklist_.entries.end(),
@@ -321,7 +336,7 @@ void Vst3PluginScanner::scanWorkerMain(bool incremental, std::vector<std::string
                                        return normalizePathKey(e.filePath) == key;
                                    }),
                     blacklist_.entries.end());
-                ++progress_.newlyScanned;
+                progress_.newlyScanned += static_cast<int>(probedList.size());
             } else {
                 std::lock_guard<std::mutex> lock(mutex_);
                 bool found = false;

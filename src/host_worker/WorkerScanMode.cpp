@@ -130,22 +130,32 @@ int runScanImpl(const std::string& vst3Path, const std::string& outJsonPath, std
         return 2;
     }
 
-    juce::String loadError;
-    const auto* desc = descriptions[0];
-    auto instance = mgr.createPluginInstance(*desc, 48000.0, 64, loadError);
-    if (!instance) {
-        outErr = "createPluginInstance failed: " + loadError.toStdString();
+    std::vector<ScannedVst3Plugin> scannedList;
+    for (int idx = 0; idx < descriptions.size(); ++idx) {
+        juce::String loadError;
+        const auto* desc = descriptions[idx];
+        auto instance = mgr.createPluginInstance(*desc, 48000.0, 64, loadError);
+        if (!instance) {
+            if (idx == 0 && descriptions.size() == 1) {
+                outErr = "createPluginInstance failed: " + loadError.toStdString();
+                return 3;
+            }
+            continue;
+        }
+        instance->enableAllBuses();
+        instance->prepareToPlay(48000.0, 64);
+        scannedList.push_back(extractMetadataFromInstance(*desc, *instance, vst3Path));
+        instance->releaseResources();
+        instance.reset();
+    }
+    if (scannedList.empty()) {
+        outErr = "createPluginInstance failed for all classes in bundle: " + vst3Path;
         return 3;
     }
 
-    instance->enableAllBuses();
-    instance->prepareToPlay(48000.0, 64);
-
-    const auto metadata = extractMetadataFromInstance(*desc, *instance, vst3Path);
-    const std::string jsonOut = Vst3CatalogStore::serializePluginMetadataJson(metadata);
-
-    instance->releaseResources();
-    instance.reset();
+    const std::string jsonOut = (scannedList.size() == 1)
+        ? Vst3CatalogStore::serializePluginMetadataJson(scannedList.front())
+        : Vst3CatalogStore::serializePluginListJson(scannedList);
 
     if (!outJsonPath.empty()) {
         std::ofstream f(outJsonPath, std::ios::binary | std::ios::trunc);

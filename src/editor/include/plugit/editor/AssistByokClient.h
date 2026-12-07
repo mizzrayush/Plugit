@@ -46,7 +46,8 @@ public:
         nlohmann::json outlineJson,
         model::AssistExecutionOptions options,
         std::shared_ptr<std::atomic<bool>> cancelFlag,
-        std::function<void(ByokResponse)> onComplete);
+        std::function<void(ByokResponse)> onComplete,
+        std::function<void(std::string)> onProgress = nullptr);
 
     // Non-blocking endpoint connectivity check (with API key header validation).
     static void testEndpointAsync(

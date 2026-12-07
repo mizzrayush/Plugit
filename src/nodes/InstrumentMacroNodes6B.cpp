@@ -43,19 +43,21 @@ public:
         };
         return kParams;
     }
-    void prepare(double sr, size_t) override { sr_ = std::max(8000.0, sr); reset(); }
+    void prepare(double sr, size_t) override { sr_ = std::max(8000.0, sr); rebuildSpectrum(); reset(); }
     void reset() noexcept override { phases_.fill(0.0); smoothEnable_ = enable_.load(std::memory_order_relaxed); env_ = 0.0f; }
     void setParameter(uint32_t idx, float v) noexcept override
     {
-        if (idx == 0) { activePartials_.store(static_cast<int>(std::clamp(std::round(v), 1.0f, 100.0f)), std::memory_order_relaxed); rebuildSpectrum(); }
-        else if (idx == 1) { slope_.store(std::clamp(v, 0.3f, 3.0f), std::memory_order_relaxed); rebuildSpectrum(); }
+        if (idx == 0) { activePartials_.store(static_cast<int>(std::clamp(std::round(v), 1.0f, 100.0f)), std::memory_order_relaxed); spectrumDirty_.store(true, std::memory_order_release); }
+        else if (idx == 1) { slope_.store(std::clamp(v, 0.3f, 3.0f), std::memory_order_relaxed); spectrumDirty_.store(true, std::memory_order_release); }
         else if (idx == 2) inharm_.store(std::clamp(v, 0.0f, 1.0f), std::memory_order_relaxed);
-        else if (idx == 3) { oddEven_.store(std::clamp(v, -1.0f, 1.0f), std::memory_order_relaxed); rebuildSpectrum(); }
+        else if (idx == 3) { oddEven_.store(std::clamp(v, -1.0f, 1.0f), std::memory_order_relaxed); spectrumDirty_.store(true, std::memory_order_release); }
         else if (idx == 4) enable_.store(v >= 0.5f ? 1.0f : 0.0f, std::memory_order_relaxed);
         else if (idx == 5) level_.store(std::clamp(v, 0.0f, 1.0f), std::memory_order_relaxed);
     }
     void processSubBlock(const ProcessContext& ctx, std::span<const PortView> inputs, std::span<PortView> outputs) noexcept override
     {
+        if (spectrumDirty_.exchange(false, std::memory_order_acq_rel))
+            rebuildSpectrum();
         const size_t n = std::min(ctx.numSamples, kSubBlockSize);
         const float srF = static_cast<float>(sr_);
         const int maxP = activePartials_.load(std::memory_order_relaxed);
@@ -117,6 +119,7 @@ private:
     std::array<float, kNumPartials> partialAmps_{};
     std::atomic<int> activePartials_{48};
     std::atomic<float> slope_{1.15f}, inharm_{0.04f}, oddEven_{0.0f}, enable_{1.0f}, level_{0.55f};
+    std::atomic<bool> spectrumDirty_{true};
     float smoothEnable_ = 1.0f, env_ = 0.0f;
 };
 

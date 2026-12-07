@@ -204,7 +204,17 @@ public:
             } else if (kind_ == Kind::JsonField) {
                 if (outDc < outputs[2].dataEvents.size())
                     outputs[2].dataEvents[outDc++] = DataAtom{DataAtom::Kind::Float, jsonV * pA_ + pB, atom.sampleOffset};
-            } else if (kind_ == Kind::ScriptMacro) {
+            } else if (kind_ == Kind::PackVec4) {
+                if (outDc + 3 < outputs[2].dataEvents.size()) {
+                    outputs[2].dataEvents[outDc++] = DataAtom{DataAtom::Kind::Float, inputs[0].audioOrCv[0] * pA_, atom.sampleOffset};
+                    outputs[2].dataEvents[outDc++] = DataAtom{DataAtom::Kind::Float, inputs[1].audioOrCv[0] * pA_, atom.sampleOffset};
+                    outputs[2].dataEvents[outDc++] = DataAtom{DataAtom::Kind::Float, static_cast<double>(pB_), atom.sampleOffset};
+                    outputs[2].dataEvents[outDc++] = DataAtom{DataAtom::Kind::Float, atom.numericValue, atom.sampleOffset};
+                }
+            } else if (kind_ == Kind::UnpackVec4) {
+                if (e < 4) vecUnpack_[e] = static_cast<float>(atom.numericValue);
+                if (e >= 2 && outDc < outputs[2].dataEvents.size())
+                    outputs[2].dataEvents[outDc++] = atom;
                 const double aIn = atom.numericValue * pA_;
                 const double bIn = inputs[1].audioOrCv[std::min<size_t>(atom.sampleOffset, n > 0 ? n - 1 : 0)] + pB;
                 const double y = rpnVm_.hasProgram() ? static_cast<double>(rpnVm_.eval(static_cast<float>(aIn), static_cast<float>(bIn)))
@@ -281,13 +291,15 @@ public:
             case Kind::RouteSwitch:
                 if (pA_ >= 0.5f) { yA = b; yB = a; }
                 break;
-            case Kind::PackVec4:
-                yA = 0.5f * (a + b);
-                yB = 0.5f * (a - b);
+            case Kind::PackVec4: {
+                const float x = a * pA_, y = b * pA_, z = pB_, w = static_cast<float>(lastVal_);
+                yA = sanitizeAudio(std::sqrt(x * x + y * y + z * z + w * w) * 0.5f);
+                yB = sanitizeAudio(0.25f * (x + y + z + w));
                 break;
+            }
             case Kind::UnpackVec4:
-                yA = a + b;
-                yB = a - b;
+                yA = sanitizeAudio(vecUnpack_[0] + a * 0.0f);
+                yB = sanitizeAudio(vecUnpack_[1] + b * 0.0f);
                 break;
             case Kind::ChangeDetect:
                 yA = (std::abs(a - smooth_) > 0.02f) ? 1.0f : 0.0f;
@@ -305,6 +317,12 @@ public:
             outputs[0].audioOrCv[i] = sanitizeAudio(yA);
             outputs[1].audioOrCv[i] = sanitizeAudio(yB);
         }
+        if (kind_ == Kind::PackVec4 && dc == 0 && outDc + 3 < outputs[2].dataEvents.size() && n > 0) {
+            outputs[2].dataEvents[outDc++] = DataAtom{DataAtom::Kind::Float, inputs[0].audioOrCv[0] * pA, 0u};
+            outputs[2].dataEvents[outDc++] = DataAtom{DataAtom::Kind::Float, inputs[1].audioOrCv[0] * pA, 0u};
+            outputs[2].dataEvents[outDc++] = DataAtom{DataAtom::Kind::Float, pB, 0u};
+            outputs[2].dataEvents[outDc++] = DataAtom{DataAtom::Kind::Float, 1.0, 0u};
+        }
         *outputs[2].dataCount = outDc;
     }
 
@@ -312,6 +330,7 @@ private:
     const char* typeId_;
     Kind kind_;
     std::atomic<float> pA_{1.0f}, pB_{0.0f};
+    std::array<float, 4> vecUnpack_{};
     float smooth_ = 0.0f, minV_ = 0.0f, maxV_ = 0.0f;
     bool hystOut_ = false;
     double lastVal_ = 0.0;

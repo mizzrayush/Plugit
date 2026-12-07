@@ -20,6 +20,23 @@ ModulePresetArchive makeVariantPreset(
     arc.presetName = presetName;
     arc.author = "Plugit Factory";
     arc.params = modNode.params;
+    if (modNode.processor && (std::abs(scaleBias) > 1e-4f || std::abs(highShift) > 1e-4f)) {
+        const auto topPds = modNode.processor->getParameters();
+        for (size_t pi = 0; pi < topPds.size(); ++pi) {
+            const auto& pd = topPds[pi];
+            if (!pd.id || pd.id[0] == '\0' || pd.step >= 0.99f) continue;
+            const std::string pidStr(pd.id);
+            float base = pd.defaultValue;
+            if (const auto it = arc.params.find(pidStr); it != arc.params.end())
+                base = it->second;
+            const float span = pd.maxValue - pd.minValue;
+            const float delta = (pi % 2 == 0) ? scaleBias : highShift;
+            float next = base + span * delta;
+            if (next > pd.maxValue || next < pd.minValue)
+                next = base - span * delta;
+            arc.params[pidStr] = std::clamp(next, pd.minValue, pd.maxValue);
+        }
+    }
     arc.customState = modNode.state;
     if (modNode.params.count("voices"))
         arc.voices = static_cast<int>(modNode.params.at("voices"));

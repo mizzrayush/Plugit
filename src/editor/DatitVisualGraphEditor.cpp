@@ -75,6 +75,29 @@ std::string rewriteDelayCapInSource(const std::string& src, const std::string& d
          + src.substr(static_cast<size_t>(m.position(2) + m.length(2)));
 }
 
+std::string insertTopLevelDecl(const std::string& src, const std::string& declLine)
+{
+    const size_t samplePos = src.find("sample {");
+    const size_t pos = (samplePos != std::string::npos) ? samplePos : src.size();
+    std::string prefix = src.substr(0, pos);
+    if (!prefix.empty() && prefix.back() != '\n')
+        prefix.push_back('\n');
+    return prefix + declLine + "\n" + src.substr(pos);
+}
+
+std::string insertSampleStatement(const std::string& src, const std::string& stmtLine)
+{
+    const size_t samplePos = src.find("sample {");
+    if (samplePos != std::string::npos) {
+        const size_t openBrace = samplePos + 7;
+        return src.substr(0, openBrace + 1) + "\n    " + stmtLine + src.substr(openBrace + 1);
+    }
+    std::string out = src;
+    if (!out.empty() && out.back() != '\n')
+        out.push_back('\n');
+    return out + stmtLine + "\n";
+}
+
 } // namespace
 
 void DatitVisualGraphView::openTopChipMenu(const TopDeclSummary& decl, juce::Point<int> screenPos)
@@ -127,6 +150,84 @@ void DatitVisualGraphView::openTopChipMenu(const TopDeclSummary& decl, juce::Poi
                     });
 }
 
+void DatitVisualGraphView::openParamContextMenu(const ParamDeclInfo& param, juce::Point<int> screenPos)
+{
+    juce::PopupMenu m;
+    m.addSectionHeader("Param: " + juce::String(param.name));
+    m.addItem(1, "Jump to Line " + juce::String(param.line));
+    m.addSeparator();
+    m.addItem(2, "Set Default -> Min (" + juce::String(formatParamLiteral(param.minVal)) + ")");
+    m.addItem(3, "Set Default -> Mid (" + juce::String(formatParamLiteral(0.5 * (param.minVal + param.maxVal))) + ")");
+    m.addItem(4, "Set Default -> Max (" + juce::String(formatParamLiteral(param.maxVal)) + ")");
+
+    juce::Component::SafePointer<DatitVisualGraphView> safeThis(this);
+    m.showMenuAsync(juce::PopupMenu::Options().withTargetScreenArea({screenPos.x, screenPos.y, 1, 1}),
+                    [safeThis, param](int choice) {
+                        if (!safeThis || choice <= 0) return;
+                        if (choice == 1) {
+                            if (safeThis->onFocusSourceLine)
+                                safeThis->onFocusSourceLine(static_cast<int>(param.line));
+                            return;
+                        }
+                        double target = param.defaultVal;
+                        if (choice == 2) target = param.minVal;
+                        else if (choice == 3) target = 0.5 * (param.minVal + param.maxVal);
+                        else if (choice == 4) target = param.maxVal;
+                        const std::string updated = rewriteParamDefaultInSource(safeThis->lastSource_, param.name, target);
+                        if (updated != safeThis->lastSource_ && safeThis->onSourceRewritten)
+                            safeThis->onSourceRewritten(updated);
+                    });
+}
+
+void DatitVisualGraphView::openCanvasInsertMenu(juce::Point<int> screenPos)
+{
+    juce::PopupMenu m;
+    m.addSectionHeader("Insert Datit Block into Visual Patch");
+    m.addItem(1, "+ Param Declaration (gain/cutoff)");
+    m.addItem(2, "+ Delay Line Buffer (4096 spl)");
+    m.addItem(3, "+ Spectral STFT Block (1024, 4)");
+    m.addSeparator();
+    m.addItem(4, "+ SVF Filter Stage (sample)");
+    m.addItem(5, "+ Soft Saturator Stage (sample)");
+    m.addSeparator();
+    m.addItem(6, "Reset Pan / Fit View");
+
+    juce::Component::SafePointer<DatitVisualGraphView> safeThis(this);
+    m.showMenuAsync(juce::PopupMenu::Options().withTargetScreenArea({screenPos.x, screenPos.y, 1, 1}),
+                    [safeThis](int choice) {
+                        if (!safeThis || choice <= 0) return;
+                        if (choice == 6) {
+                            safeThis->fitView();
+                            return;
+                        }
+                        std::string updated = safeThis->lastSource_;
+                        auto uniqueSuffix = [&updated](const std::string& base) {
+                            std::string name = base;
+                            int idx = 1;
+                            while (updated.find(name) != std::string::npos)
+                                name = base + std::to_string(++idx);
+                            return name;
+                        };
+                        if (choice == 1) {
+                            const std::string p = uniqueSuffix("macroGain");
+                            updated = insertTopLevelDecl(updated, "param " + p + "(min=0.0, max=1.0, default=0.5);");
+                        } else if (choice == 2) {
+                            const std::string d = uniqueSuffix("dlyLine");
+                            updated = insertTopLevelDecl(updated, "delay " + d + "(4096);");
+                        } else if (choice == 3) {
+                            const std::string sp = uniqueSuffix("specStage");
+                            updated = insertTopLevelDecl(updated, "spectral " + sp + "(1024, 4) {\n    mag = mag;\n}");
+                        } else if (choice == 4) {
+                            const std::string v = uniqueSuffix("fltStage");
+                            updated = insertSampleStatement(updated, "let " + v + " = svf(inL, 1200.0, 0.7, 0);");
+                        } else if (choice == 5) {
+                            updated = insertSampleStatement(updated, "outL = tanh(outL * 1.4);");
+                        }
+                        if (updated != safeThis->lastSource_ && safeThis->onSourceRewritten)
+                            safeThis->onSourceRewritten(updated);
+                    });
+}
+
 void DatitVisualGraphView::mouseDown(const juce::MouseEvent& e)
 {
     dragStart_ = e.position;
@@ -158,22 +259,31 @@ void DatitVisualGraphView::mouseDown(const juce::MouseEvent& e)
         if (computeNodeLayout(*it).bounds.contains(wp)) {
             selectedId_ = it->id;
             const auto mit = nodeMeta_.find(it->id);
-            if (mit != nodeMeta_.end() && mit->second.isCodeBox)
-                expandedCodeBoxes_[it->id] = !expandedCodeBoxes_[it->id];
 
             for (const auto& p : paramDecls_) {
                 if (p.previewNodeId == it->id) {
+                    if (e.mods.isPopupMenu()) {
+                        openParamContextMenu(p, e.getScreenPosition());
+                        return;
+                    }
                     draggingParamName_ = p.name;
                     dragParamStartVal_ = p.defaultVal;
                     break;
                 }
             }
 
+            if (mit != nodeMeta_.end() && mit->second.isCodeBox && !e.mods.isPopupMenu())
+                expandedCodeBoxes_[it->id] = !expandedCodeBoxes_[it->id];
+
             repaint();
             if (onFocusSourceLine)
                 onFocusSourceLine(mit != nodeMeta_.end() ? static_cast<int>(mit->second.srcLine) : 1);
             return;
         }
+    }
+
+    if (e.mods.isPopupMenu()) {
+        openCanvasInsertMenu(e.getScreenPosition());
     }
 }
 

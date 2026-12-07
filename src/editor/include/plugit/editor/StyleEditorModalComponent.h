@@ -43,9 +43,11 @@ private:
     juce::TextButton lightStarterBtn_{"Light and flat"};
 
     juce::Label bgLbl_{"", "background"}, platesLbl_{"", "plates"}, textLbl_{"", "text"},
-                lightLbl_{"", "light"}, knobsLbl_{"", "knobs"}, fontLbl_{"", "font"}, lookLbl_{"", "look"};
-    juce::TextEditor bgEdit_, platesEdit_, textEdit_, lightEdit_, knobsEdit_, fontEdit_;
-    juce::ComboBox lookCombo_;
+                lightLbl_{"", "light"}, knobsLbl_{"", "knobs"}, fontLbl_{"", "font"},
+                lookLbl_{"", "look"}, metersLbl_{"", "meters"};
+    juce::TextEditor bgEdit_, platesEdit_, textEdit_, lightEdit_, knobsEdit_;
+    juce::ComboBox fontCombo_, lookCombo_, metersCombo_;
+    juce::ToggleButton woodToggle_{"Wood Cheeks"};
 
     juce::Label rulesHdrLbl_{"", "Prose Styling & Audio Guidance Rules (<= 6,000 chars; <!-- comments --> allowed)"};
     juce::Label charMeterLbl_;

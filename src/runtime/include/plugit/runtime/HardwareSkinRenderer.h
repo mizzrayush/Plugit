@@ -34,7 +34,8 @@ public:
         const juce::String& label,
         float normVal,
         bool vertical,
-        const model::SceneModel* sceneOpt = nullptr);
+        const model::SceneModel* sceneOpt = nullptr,
+        const juce::String& valueStr = {});
 
     static void paintNeedleVuMeter(
         juce::Graphics& g,

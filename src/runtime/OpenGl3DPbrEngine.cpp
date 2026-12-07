@@ -1006,9 +1006,23 @@ void OpenGl3DPbrEngine::renderPacket(
     const Mat4 view = Mat4::lookAt(packet.cameraEye, packet.cameraTarget, packet.cameraUp);
     const bool useOrtho = packet.orthographic || packet.postProcess.orthographic;
     const float oh = std::max(0.25f, packet.orthoHalfHeight);
-    const Mat4 proj = useOrtho
+    Mat4 proj = useOrtho
         ? Mat4::orthographic(-oh * aspect, oh * aspect, -oh, oh, packet.nearZ, packet.farZ)
         : Mat4::perspective(packet.fovDeg, aspect, packet.nearZ, packet.farZ);
+    if (packet.postProcess.taaEnabled) {
+        auto halton = [](uint32_t idx, uint32_t base) noexcept -> float {
+            float f = 1.0f, r = 0.0f;
+            while (idx > 0u) {
+                f /= static_cast<float>(base);
+                r += f * static_cast<float>(idx % base);
+                idx /= base;
+            }
+            return r - 0.5f;
+        };
+        const uint32_t sampleIdx = (packet.taaFrameIndex % 8u) + 1u;
+        proj.m[8]  += (halton(sampleIdx, 2u) * 2.0f) / static_cast<float>(w);
+        proj.m[9]  += (halton(sampleIdx, 3u) * 2.0f) / static_cast<float>(h);
+    }
     const Mat4 viewProj = Mat4::multiply(proj, view);
     const Vec3 fwd = (packet.cameraTarget - packet.cameraEye).normalized();
     const Vec3 right = Vec3::cross(fwd, packet.cameraUp).normalized();

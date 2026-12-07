@@ -30,6 +30,7 @@ struct ExecutionStep {
     size_t outputStart = 0;
     size_t outputCount = 0;
     bool bypassed = false;
+    bool bypassSilencesAudio = false;
     bool bypassSilencesCv = false;
     bool bypassFade = false;
     uint32_t bypassFadeSlot = 0;
@@ -79,7 +80,8 @@ struct CompiledExecutionTape {
     std::vector<float> pdcAudioBuffers;
     std::vector<PdcSlotDesc> pdcSlots;
     std::vector<uint32_t> bypassPdcSlots;
-    std::vector<uint8_t> bypassFadeDone;
+    static constexpr uint16_t kBypassFadeSamples = 256u;
+    std::vector<uint16_t> bypassFadeDone;
 
     // Hybrid CV/Data conversion state slots (zero-alloc on audio thread)
     std::vector<float> convertHoldValues;

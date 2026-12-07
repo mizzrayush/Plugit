@@ -215,6 +215,29 @@ MeshData parseGltfDocument(const nlohmann::json& j, const std::vector<std::vecto
             }
             mesh.defaultMaterial.metallic = pbr.value("metallicFactor", 0.5f);
             mesh.defaultMaterial.roughness = pbr.value("roughnessFactor", 0.5f);
+            if (pbr.contains("baseColorTexture") && pbr["baseColorTexture"].is_object()) {
+                const int texIdx = pbr["baseColorTexture"].value("index", -1);
+                if (texIdx >= 0 && j.contains("textures") && j["textures"].is_array()
+                    && static_cast<size_t>(texIdx) < j["textures"].size())
+                {
+                    const int imgIdx = j["textures"][static_cast<size_t>(texIdx)].value("source", -1);
+                    if (imgIdx >= 0 && j.contains("images") && j["images"].is_array()
+                        && static_cast<size_t>(imgIdx) < j["images"].size())
+                    {
+                        const auto& img = j["images"][static_cast<size_t>(imgIdx)];
+                        if (img.contains("uri") && img["uri"].is_string())
+                            mesh.defaultMaterial.albedoTexPath = img["uri"].get<std::string>();
+                    }
+                }
+            }
+        }
+        if (mat0.contains("emissiveFactor") && mat0["emissiveFactor"].is_array() && mat0["emissiveFactor"].size() >= 3) {
+            const float er = mat0["emissiveFactor"][0].get<float>();
+            const float eg = mat0["emissiveFactor"][1].get<float>();
+            const float eb = mat0["emissiveFactor"][2].get<float>();
+            mesh.defaultMaterial.emission = {er, eg, eb, 1.0f};
+            if (er > 0.0f || eg > 0.0f || eb > 0.0f)
+                mesh.defaultMaterial.emissionIntensity = 1.0f;
         }
     }
 

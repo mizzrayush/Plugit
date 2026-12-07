@@ -33,6 +33,7 @@ bool loadWorkstationShowcasePreset(PatchDocument& doc, const std::string& id, co
         const uint64_t tap = b.addNode("util.scope_tap", 1080.0f, 120.0f);
         const uint64_t out = b.addNode("core.audio_out", 1280.0f, 120.0f);
 
+        b.setParam(lfo, "depth", 0.03f);
         b.setParam(fm, "algo", 2.0f);
         b.setParam(fm, "index", 2.6f);
         b.setParam(fm, "ratio2", 2.0f);
@@ -44,6 +45,7 @@ bool loadWorkstationShowcasePreset(PatchDocument& doc, const std::string& id, co
 
         b.wireSignal(core::SignalType::Midi, midiIn, noteCv, false);
         b.wirePort(core::SignalType::CV, noteCv, 0, fm, 0);
+        b.wirePort(core::SignalType::CV, lfo, 0, fm, 0);
         b.wirePort(core::SignalType::CV, noteCv, 2, fm, 1);
         b.wireSignal(core::SignalType::Audio, fm, eq, true);
         b.wireSignal(core::SignalType::Audio, eq, chorus, true);
@@ -107,7 +109,8 @@ bool loadWorkstationShowcasePreset(PatchDocument& doc, const std::string& id, co
         const uint64_t midiIn = b.addNode("core.midi_in", 40.0f, 140.0f);
         const uint64_t noteCv = b.addNode("midi.note_to_cv", 190.0f, 140.0f);
         const uint64_t osc = b.addNode("osc.basic", 360.0f, 90.0f);
-        const uint64_t modOsc = b.addNode("osc.fm2", 360.0f, 260.0f);
+        const uint64_t modOsc = b.addNode("osc.fm2", 240.0f, 260.0f);
+        const uint64_t modA2c = b.addNode("audio.to_cv", 410.0f, 260.0f);
         const uint64_t wf = b.addNode("fx.wavefolder_pro", 570.0f, 120.0f);
         const uint64_t lpg = b.addNode("flt.lpg_vactrol", 770.0f, 120.0f);
         const uint64_t env = b.addNode("mod.dahdsr", 570.0f, 290.0f);
@@ -124,6 +127,8 @@ bool loadWorkstationShowcasePreset(PatchDocument& doc, const std::string& id, co
         b.wireSignal(core::SignalType::Midi, midiIn, noteCv, false);
         b.wirePort(core::SignalType::CV, noteCv, 0, osc, 0);
         b.wirePort(core::SignalType::CV, noteCv, 0, modOsc, 0);
+        b.wirePort(core::SignalType::Audio, modOsc, 0, modA2c, 0);
+        b.wirePort(core::SignalType::CV, modA2c, 0, osc, 1);
         b.wirePort(core::SignalType::CV, noteCv, 1, env, 0);
         b.wireSignal(core::SignalType::Audio, osc, wf, true);
         b.wireSignal(core::SignalType::Audio, wf, lpg, true);
@@ -228,24 +233,28 @@ bool loadWorkstationShowcasePreset(PatchDocument& doc, const std::string& id, co
         doc.scene().meterStyle = "needle_vu";
 
         const uint64_t in = b.addNode("core.audio_in", 40.0f, 140.0f);
-        const uint64_t tape = b.addNode("fx.tape_sat", 240.0f, 140.0f);
-        const uint64_t eq = b.addNode("flt.parametric_eq4", 440.0f, 140.0f);
-        const uint64_t echo = b.addNode("fx.tape_echo", 640.0f, 140.0f);
-        const uint64_t lim = b.addNode("fx.brickwall_limiter", 840.0f, 140.0f);
-        const uint64_t lufs = b.addNode("ana.lufs_meter", 1030.0f, 140.0f);
-        const uint64_t tap = b.addNode("util.scope_tap", 1220.0f, 140.0f);
-        const uint64_t out = b.addNode("core.audio_out", 1410.0f, 140.0f);
+        const uint64_t tape = b.addNode("fx.tape_sat", 220.0f, 140.0f);
+        const uint64_t eq = b.addNode("flt.parametric_eq4", 400.0f, 140.0f);
+        const uint64_t conv = b.addNode("fx.convolver", 580.0f, 140.0f);
+        const uint64_t echo = b.addNode("fx.tape_echo", 760.0f, 140.0f);
+        const uint64_t lim = b.addNode("fx.brickwall_limiter", 940.0f, 140.0f);
+        const uint64_t lufs = b.addNode("ana.lufs_meter", 1120.0f, 140.0f);
+        const uint64_t tap = b.addNode("util.scope_tap", 1300.0f, 140.0f);
+        const uint64_t out = b.addNode("core.audio_out", 1480.0f, 140.0f);
 
         b.setParam(tape, "drive", 2.2f);
         b.setParam(tape, "bias", 0.35f);
         b.setParam(tape, "mix", 0.72f);
+        b.setParam(conv, "irPreset", 0.0f);
+        b.setParam(conv, "mix", 0.24f);
         b.setParam(echo, "timeMs", 280.0f);
         b.setParam(echo, "mix", 0.16f);
         b.setParam(lim, "ceilingDb", -0.3f);
 
         b.wireSignal(core::SignalType::Audio, in, tape, true);
         b.wireSignal(core::SignalType::Audio, tape, eq, true);
-        b.wireSignal(core::SignalType::Audio, eq, echo, true);
+        b.wireSignal(core::SignalType::Audio, eq, conv, true);
+        b.wireSignal(core::SignalType::Audio, conv, echo, true);
         b.wireSignal(core::SignalType::Audio, echo, lim, true);
         b.wireSignal(core::SignalType::Audio, lim, lufs, true);
         b.wireSignal(core::SignalType::Audio, lufs, tap, true);
@@ -270,7 +279,7 @@ bool loadWorkstationShowcasePreset(PatchDocument& doc, const std::string& id, co
         const uint64_t k7 = b.addKnob(616.0f, 84.0f, 88.0f, 96.0f, "LOW MID", eq, "g2", -12.0f, 12.0f, -0.5f, 1.0f, "dB");
         const uint64_t k8 = b.addKnob(720.0f, 84.0f, 88.0f, 96.0f, "HIGH MID", eq, "g3", -12.0f, 12.0f, 0.8f, 1.0f, "dB");
         b.addKnob(824.0f, 84.0f, 88.0f, 96.0f, "AIR", eq, "g4", -12.0f, 12.0f, 1.4f, 1.0f, "dB");
-        b.addFileDrop(512.0f, 200.0f, 434.0f, 92.0f, tape, "DROP CONSOLE / REEL AUDIO FILE");
+        b.addFileDrop(512.0f, 200.0f, 434.0f, 92.0f, conv, "DROP CONSOLE / REEL IR (.WAV)");
 
         b.addSectionPlate(18.0f, 326.0f, 944.0f, 222.0f, "MASTERING ANALYZER");
         b.addSpectrum(34.0f, 356.0f, 540.0f, 176.0f, "TAPE HARMONIC SPECTRUM");
@@ -308,6 +317,8 @@ bool loadWorkstationShowcasePreset(PatchDocument& doc, const std::string& id, co
         b.wireSignal(core::SignalType::Midi, midiIn, noteCv, false);
         b.wirePort(core::SignalType::CV, noteCv, 0, addSynth, 0);
         b.wirePort(core::SignalType::CV, noteCv, 2, addSynth, 1);
+        b.wirePort(core::SignalType::CV, noteCv, 2, env, 0);
+        b.wirePort(core::SignalType::CV, env, 0, formant, 1);
         b.wireSignal(core::SignalType::Audio, addSynth, formant, true);
         b.wireSignal(core::SignalType::Audio, formant, chorus, true);
         b.wireSignal(core::SignalType::Audio, chorus, fdn, true);

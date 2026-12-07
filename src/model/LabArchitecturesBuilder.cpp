@@ -88,7 +88,19 @@ uint64_t addPrimaryOsc(
         planOut.panelKnobs.push_back({oscId, outOscType, "damp", "Damp", "Oscillator", damp});
         planOut.panelKnobs.push_back({oscId, outOscType, "decay", "Pluck Decay", "Oscillator", dec});
     } else {
-        const float wf = (plan.architecture == LabVoiceArchitecture::Bass || plan.architecture == LabVoiceArchitecture::Lead) ? 2.0f : 2.0f;
+        float wf = 2.0f; // Saw default
+        if (plan.architecture == LabVoiceArchitecture::Bass)
+            wf = (uf(rng) < 0.45f) ? 3.0f : 2.0f; // Square / Saw
+        else if (plan.architecture == LabVoiceArchitecture::Lead)
+            wf = 2.0f; // Saw
+        else if (plan.architecture == LabVoiceArchitecture::Pad)
+            wf = (uf(rng) < 0.50f) ? 1.0f : 3.0f; // Tri / Pulse
+        else if (plan.architecture == LabVoiceArchitecture::Keys)
+            wf = (uf(rng) < 0.55f) ? 0.0f : 1.0f; // Sine / Tri
+        else if (plan.architecture == LabVoiceArchitecture::Pluck)
+            wf = 3.0f; // Pulse / Square
+        else if (plan.architecture == LabVoiceArchitecture::Weird)
+            wf = (uf(rng) < 0.50f) ? 3.0f : 2.0f; // Square / Saw
         const float pw = 0.30f + uf(rng) * 0.35f;
         setParamRespectLock(doc, oscId, "waveform", wf);
         setParamRespectLock(doc, oscId, "pulseWidth", pw);

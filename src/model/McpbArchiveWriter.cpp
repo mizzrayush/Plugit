@@ -23,6 +23,170 @@ void appendU32(std::string& buf, uint32_t v)
     buf.push_back(static_cast<char>((v >> 24) & 0xffu));
 }
 
+// Pure-C++20 RFC 1951 Fixed-Huffman + LZ77 DEFLATE encoder (no external zlib dependency).
+class BitWriterLsb {
+public:
+    explicit BitWriterLsb(std::string& out) : out_(out) {}
+
+    void writeBitsLsb(uint32_t val, int count)
+    {
+        for (int i = 0; i < count; ++i) {
+            curByte_ |= static_cast<uint8_t>(((val >> i) & 1u) << bitPos_);
+            if (++bitPos_ == 8) {
+                out_.push_back(static_cast<char>(curByte_));
+                curByte_ = 0;
+                bitPos_ = 0;
+            }
+        }
+    }
+
+    void writeBitsMsb(uint32_t code, int count)
+    {
+        for (int i = count - 1; i >= 0; --i) {
+            curByte_ |= static_cast<uint8_t>(((code >> i) & 1u) << bitPos_);
+            if (++bitPos_ == 8) {
+                out_.push_back(static_cast<char>(curByte_));
+                curByte_ = 0;
+                bitPos_ = 0;
+            }
+        }
+    }
+
+    void flush()
+    {
+        if (bitPos_ > 0) {
+            out_.push_back(static_cast<char>(curByte_));
+            curByte_ = 0;
+            bitPos_ = 0;
+        }
+    }
+
+private:
+    std::string& out_;
+    uint8_t curByte_ = 0;
+    int bitPos_ = 0;
+};
+
+void emitFixedLitLen(BitWriterLsb& bw, uint32_t sym)
+{
+    if (sym <= 143u)      bw.writeBitsMsb(0x030u + sym, 8);
+    else if (sym <= 255u) bw.writeBitsMsb(0x190u + (sym - 144u), 9);
+    else if (sym <= 279u) bw.writeBitsMsb(sym - 256u, 7);
+    else                  bw.writeBitsMsb(0x0C0u + (sym - 280u), 8);
+}
+
+std::string deflateFixedHuffman(std::string_view src)
+{
+    static constexpr std::array<uint16_t, 29> kLenBase = {
+        3,4,5,6,7,8,9,10, 11,13,15,17, 19,23,27,31, 35,43,51,59,
+        67,83,99,115, 131,163,195,227, 258
+    };
+    static constexpr std::array<uint8_t, 29> kLenExtra = {
+        0,0,0,0,0,0,0,0, 1,1,1,1, 2,2,2,2, 3,3,3,3, 4,4,4,4, 5,5,5,5, 0
+    };
+    static constexpr std::array<uint16_t, 30> kDistBase = {
+        1,2,3,4, 5,7, 9,13, 17,25, 33,49, 65,97, 129,193,
+        257,385, 513,769, 1025,1537, 2049,3073, 4097,6145, 8193,12289, 16385,24577
+    };
+    static constexpr std::array<uint8_t, 30> kDistExtra = {
+        0,0,0,0, 1,1, 2,2, 3,3, 4,4, 5,5, 6,6, 7,7, 8,8, 9,9, 10,10, 11,11, 12,12, 13,13
+    };
+
+    std::string out;
+    out.reserve(src.size() / 2 + 16);
+    BitWriterLsb bw(out);
+    bw.writeBitsLsb(1u, 1); // BFINAL = 1
+    bw.writeBitsLsb(1u, 2); // BTYPE = 01 (Fixed Huffman)
+
+    const size_t n = src.size();
+    const auto* data = reinterpret_cast<const uint8_t*>(src.data());
+
+    std::vector<int32_t> head(65536, -1);
+    std::vector<int32_t> prev(32768, -1);
+
+    auto hash3 = [data](size_t idx) noexcept -> uint32_t {
+        return (static_cast<uint32_t>(data[idx]) * 2654435761u
+              ^ (static_cast<uint32_t>(data[idx + 1]) << 8)
+              ^ static_cast<uint32_t>(data[idx + 2])) & 0xFFFFu;
+    };
+
+    size_t pos = 0;
+    while (pos < n) {
+        size_t bestLen = 0;
+        size_t bestDist = 0;
+
+        if (pos + 3 <= n) {
+            const uint32_t h = hash3(pos);
+            int32_t cand = head[h];
+            const size_t maxLen = std::min<size_t>(258, n - pos);
+            for (int chain = 0; chain < 16 && cand >= 0; ++chain) {
+                const size_t cPos = static_cast<size_t>(cand);
+                if (pos - cPos > 32768u || pos == cPos)
+                    break;
+                if (data[cPos + bestLen] == data[pos + bestLen]) {
+                    size_t l = 0;
+                    while (l < maxLen && data[cPos + l] == data[pos + l])
+                        ++l;
+                    if (l >= 3 && l > bestLen) {
+                        bestLen = l;
+                        bestDist = pos - cPos;
+                        if (l == maxLen)
+                            break;
+                    }
+                }
+                cand = prev[cPos & 32767u];
+            }
+            prev[pos & 32767u] = head[h];
+            head[h] = static_cast<int32_t>(pos);
+        }
+
+        if (bestLen >= 3) {
+            // Emit Length symbol 257..285
+            size_t lenIdx = 28;
+            for (size_t i = 0; i < kLenBase.size(); ++i) {
+                if (i + 1 == kLenBase.size() || bestLen < kLenBase[i + 1]) {
+                    lenIdx = i;
+                    break;
+                }
+            }
+            emitFixedLitLen(bw, 257u + static_cast<uint32_t>(lenIdx));
+            if (kLenExtra[lenIdx] > 0)
+                bw.writeBitsLsb(static_cast<uint32_t>(bestLen - kLenBase[lenIdx]), kLenExtra[lenIdx]);
+
+            // Emit Distance symbol 0..29
+            size_t distIdx = 29;
+            for (size_t i = 0; i < kDistBase.size(); ++i) {
+                if (i + 1 == kDistBase.size() || bestDist < kDistBase[i + 1]) {
+                    distIdx = i;
+                    break;
+                }
+            }
+            bw.writeBitsMsb(static_cast<uint32_t>(distIdx), 5);
+            if (kDistExtra[distIdx] > 0)
+                bw.writeBitsLsb(static_cast<uint32_t>(bestDist - kDistBase[distIdx]), kDistExtra[distIdx]);
+
+            // Insert intermediate positions into hash chain
+            const size_t endMatch = pos + bestLen;
+            ++pos;
+            while (pos < endMatch) {
+                if (pos + 3 <= n) {
+                    const uint32_t h = hash3(pos);
+                    prev[pos & 32767u] = head[h];
+                    head[h] = static_cast<int32_t>(pos);
+                }
+                ++pos;
+            }
+        } else {
+            emitFixedLitLen(bw, data[pos]);
+            ++pos;
+        }
+    }
+
+    emitFixedLitLen(bw, 256u); // End-of-block
+    bw.flush();
+    return out;
+}
+
 } // namespace
 
 uint32_t McpbArchiveWriter::crc32(const void* data, size_t size) noexcept
@@ -60,35 +224,42 @@ bool McpbArchiveWriter::writeZipArchive(
     for (const auto& e : entries) {
         const uint32_t localOffset = static_cast<uint32_t>(archive.size());
         const uint32_t c32 = crc32(e.contentBytes.data(), e.contentBytes.size());
-        const uint32_t sz = static_cast<uint32_t>(e.contentBytes.size());
+        const uint32_t uncompSz = static_cast<uint32_t>(e.contentBytes.size());
+        const std::string deflated = (e.contentBytes.size() >= 16384u)
+            ? deflateFixedHuffman(e.contentBytes)
+            : std::string{};
+        const bool useDeflate = (!deflated.empty() && deflated.size() < e.contentBytes.size());
+        const uint16_t method = useDeflate ? uint16_t{8} : uint16_t{0};
+        const std::string_view payload = useDeflate ? std::string_view(deflated) : std::string_view(e.contentBytes);
+        const uint32_t compSz = static_cast<uint32_t>(payload.size());
         const uint16_t nameLen = static_cast<uint16_t>(e.archivePath.size());
 
-        // Local file header (30 bytes + filename + STORED payload)
+        // Local file header (30 bytes + filename + compressed/stored payload)
         appendU32(archive, 0x04034b50u);
         appendU16(archive, 20);        // version needed
         appendU16(archive, 0x0800u);   // UTF-8 filename flag
-        appendU16(archive, 0);         // compression = STORED
+        appendU16(archive, method);    // 8 = DEFLATE, 0 = STORED fallback
         appendU16(archive, 0);         // mod time
         appendU16(archive, 0x5421u);   // mod date
         appendU32(archive, c32);
-        appendU32(archive, sz);
-        appendU32(archive, sz);
+        appendU32(archive, compSz);
+        appendU32(archive, uncompSz);
         appendU16(archive, nameLen);
         appendU16(archive, 0);         // extra len
         archive.append(e.archivePath);
-        archive.append(e.contentBytes);
+        archive.append(payload);
 
         // Central directory header (46 bytes + filename)
         appendU32(centralDir, 0x02014b50u);
         appendU16(centralDir, 20);      // made by
         appendU16(centralDir, 20);      // needed
         appendU16(centralDir, 0x0800u); // UTF-8
-        appendU16(centralDir, 0);       // STORED
+        appendU16(centralDir, method);
         appendU16(centralDir, 0);
         appendU16(centralDir, 0x5421u);
         appendU32(centralDir, c32);
-        appendU32(centralDir, sz);
-        appendU32(centralDir, sz);
+        appendU32(centralDir, compSz);
+        appendU32(centralDir, uncompSz);
         appendU16(centralDir, nameLen);
         appendU16(centralDir, 0);       // extra len
         appendU16(centralDir, 0);       // comment len

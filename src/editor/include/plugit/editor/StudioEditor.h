@@ -175,6 +175,13 @@ private:
     uint64_t savedDocRevision_ = 0;
     int activeFactoryPresetIdx_ = 0;
     juce::Point<float> pendingSpawnWorld_{320.0f, 200.0f};
+    struct PendingCableLink {
+        bool active = false;
+        uint64_t nodeId = 0;
+        uint32_t portIndex = 0;
+        bool fromOutput = true;
+        core::SignalType signalType = core::SignalType::Audio;
+    } pendingCableLink_;
 
     // Top studio header bar
     juce::TextButton brandBtn_{"Plugit"};

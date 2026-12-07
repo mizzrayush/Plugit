@@ -237,6 +237,15 @@ void WorkerControlServer::handleCommand(ControlCommandKind kind)
         plugin_->getStateInformation(mb);
         const std::string b64 = Vst3CatalogStore::encodeBase64(
             static_cast<const uint8_t*>(mb.getData()), mb.getSize());
+        if (b64.size() >= kVst3MaxControlPayload - 1) {
+            const auto spillFile = juce::File::getSpecialLocation(juce::File::tempDirectory)
+                .getChildFile("plugit_vst3_get_" + juce::String(juce::Random::getSystemRandom().nextInt64()) + ".b64");
+            if (spillFile.replaceWithText(juce::String(b64))) {
+                writeResponseText("@file:" + spillFile.getFullPathName().toStdString());
+                ctl.responseStatus.store(static_cast<uint32_t>(ControlResponseStatus::Ok), std::memory_order_release);
+                break;
+            }
+        }
         writeResponseText(b64);
         ctl.responseStatus.store(static_cast<uint32_t>(ControlResponseStatus::Ok), std::memory_order_release);
         break;
@@ -246,8 +255,18 @@ void WorkerControlServer::handleCommand(ControlCommandKind kind)
             ctl.responseStatus.store(static_cast<uint32_t>(ControlResponseStatus::NotLoaded), std::memory_order_release);
             break;
         }
+        std::string chunkB64 = reqStr;
+        if (chunkB64.rfind("@file:", 0) == 0) {
+            const juce::File spillFile(juce::String(chunkB64.substr(6)));
+            if (spillFile.existsAsFile()) {
+                chunkB64 = spillFile.loadFileAsString().toStdString();
+                spillFile.deleteFile();
+            } else {
+                chunkB64.clear();
+            }
+        }
         std::vector<uint8_t> raw;
-        if (!Vst3CatalogStore::decodeBase64(reqStr, raw)) {
+        if (!Vst3CatalogStore::decodeBase64(chunkB64, raw)) {
             ctl.responseStatus.store(static_cast<uint32_t>(ControlResponseStatus::Failed), std::memory_order_release);
             break;
         }

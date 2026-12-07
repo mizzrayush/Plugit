@@ -15,6 +15,15 @@ class NodePaletteComponent : public juce::Component,
 public:
     enum class SourceMode { Nodes = 0, Modules = 1, Vst3 = 2 };
 
+    struct PaletteModuleEntry {
+        std::string id;
+        std::string name;
+        std::string category;
+        std::string filePath;
+        bool isFactory = false;
+        std::string tags;
+    };
+
     explicit NodePaletteComponent(const nodes::NodeRegistry& registry);
 
     void paint(juce::Graphics& g) override;
@@ -24,15 +33,19 @@ public:
     void setSearchText(const juce::String& q);
     void setCategoryFilter(const std::string& cat);
     void setVst3Catalog(std::vector<core::host::ScannedVst3Plugin> plugins);
+    void setModuleCatalog(std::vector<PaletteModuleEntry> modules);
 
     [[nodiscard]] size_t filteredCount() const noexcept
     {
-        return mode_ == SourceMode::Vst3 && !filteredVst3_.empty() ? filteredVst3_.size() : filtered_.size();
+        if (mode_ == SourceMode::Vst3 && !filteredVst3_.empty()) return filteredVst3_.size();
+        if (mode_ == SourceMode::Modules) return filteredModules_.size() + filtered_.size();
+        return filtered_.size();
     }
     [[nodiscard]] std::string firstFilteredTypeId() const;
     [[nodiscard]] static bool matchesQueryOrSynonym(const nodes::NodeMetadata& meta, const std::string& lowerQuery);
 
     std::function<void(const std::string& typeId)> onNodeChosen;
+    std::function<void(const PaletteModuleEntry& mod)> onModuleChosen;
     std::function<void(const core::host::ScannedVst3Plugin& plugin)> onVst3PluginChosen;
     std::function<void()> onDismiss;
 
@@ -49,6 +62,8 @@ private:
     SourceMode mode_ = SourceMode::Nodes;
     std::string activeCategory_{"All"};
     std::vector<const nodes::NodeMetadata*> filtered_;
+    std::vector<PaletteModuleEntry> moduleCatalog_;
+    std::vector<PaletteModuleEntry> filteredModules_;
     std::vector<core::host::ScannedVst3Plugin> vst3Catalog_;
     std::vector<core::host::ScannedVst3Plugin> filteredVst3_;
 

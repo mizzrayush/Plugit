@@ -136,14 +136,19 @@ void buildSceneOrGamePatch(
 
         const uint64_t shaderId = doc.addNode(registry, "scene.shader_code", 60.0f, 280.0f, false);
         primaryShaderId = shaderId;
+        const std::string shaderSrc =
+            "void mainImage(out vec4 fragColor, in vec2 uv) {\n"
+            "  float ring = abs(sin(length(uv - 0.5) * 14.0 - iTime * 2.0));\n"
+            "  fragColor = vec4(0.15 + ring * 0.7, 0.75 * ring, 0.95, 1.0);\n"
+            "}\n";
         if (auto* shn = doc.findNode(shaderId)) {
             shn->label = "Spectral Surface Shader";
-            shn->state["source"] =
-                "void mainImage(out vec4 fragColor, in vec2 uv) {\n"
-                "  float ring = abs(sin(length(uv - 0.5) * 14.0 - iTime * 2.0));\n"
-                "  fragColor = vec4(0.15 + ring * 0.7, 0.75 * ring, 0.95, 1.0);\n"
-                "}\n";
+            shn->state["source"] = shaderSrc;
+            if (shn->processor)
+                shn->processor->setProgramSource(shaderSrc);
         }
+        sc.shaderPresetId = "custom_glsl";
+        sc.customFragmentShader = shaderSrc;
 
         const uint64_t matId = doc.addNode(registry, "scene3d.material", 220.0f, 280.0f, false);
         doc.setNodeParam(matId, "preset", 2.0f, false); // Chrome
@@ -174,6 +179,10 @@ void buildSceneOrGamePatch(
         connectNodes(doc, registry, lufsId, "", core::SignalType::CV, partId, "rateCv");
         connectNodes(doc, registry, matId, "materialOut", core::SignalType::SceneMaterial, partId, "matIn");
         connectNodes(doc, registry, partId, "objectOut", core::SignalType::SceneObject, viewId, "objectsIn");
+
+        const uint64_t sceneRootId = doc.addNode(registry, "scene.root", 1040.0f, 300.0f, false);
+        connectNodes(doc, registry, shaderId, "codeOut", core::SignalType::Data, sceneRootId, "code");
+        connectNodes(doc, registry, viewId, "objectOut", core::SignalType::SceneObject, sceneRootId, "objects");
     }
 
     // Build Perform Front Panel with interactive 3D/ShaderOrb + Audio controls (knobs DAW exposed)
@@ -278,7 +287,6 @@ void buildSceneOrGamePatch(
         doc.captureStatesSnapshot("Ambient Orbit", false);
         doc.captureStatesSnapshot("Bright Hyperion", false);
     }
-    (void)primaryShaderId;
 }
 
 } // namespace plugit::model::detail

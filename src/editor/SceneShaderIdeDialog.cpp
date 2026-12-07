@@ -109,7 +109,40 @@ std::unique_ptr<juce::CodeTokeniser> makeIdeTokeniser(SceneShaderIdeDialog::IdeM
 
 class SceneShaderIdeDialog::LivePreviewPane final : public juce::Component {
 public:
-    explicit LivePreviewPane(SceneShaderIdeDialog& owner) : owner_(owner) {}
+    explicit LivePreviewPane(SceneShaderIdeDialog& owner)
+        : owner_(owner)
+    {
+        if (owner_.mode_ == IdeMode::GlslMultipass)
+            gpuPreview_ = std::make_unique<runtime::SceneGpuRenderer>(owner_.processor_);
+    }
+
+    ~LivePreviewPane() override
+    {
+        if (gpuPreview_)
+            gpuPreview_->detach();
+    }
+
+    void resized() override
+    {
+        if (gpuPreview_) {
+            gpuPreview_->updateViewportSize(getWidth(), getHeight(), 1.0f);
+            if (isShowing() && getPeer() != nullptr && getWidth() > 0 && getHeight() > 0)
+                gpuPreview_->attachIfReady(*this);
+        }
+    }
+
+    void visibilityChanged() override
+    {
+        if (!gpuPreview_) return;
+        if (!isShowing() || getPeer() == nullptr)
+            gpuPreview_->detach();
+        else if (getWidth() > 0 && getHeight() > 0) {
+            gpuPreview_->updateViewportSize(getWidth(), getHeight(), 1.0f);
+            gpuPreview_->attachIfReady(*this);
+        }
+    }
+
+    void parentHierarchyChanged() override { visibilityChanged(); }
 
     void paint(juce::Graphics& g) override
     {
@@ -147,7 +180,14 @@ public:
                 sc = owner_.processor_.patchDocument().scene();
             }
             sc.customFragmentShader = owner_.codeText();
-            runtime::SceneGpuRenderer::paintSoftwareShaderBackdrop(g, b.reduced(2.0f), sc, tele, owner_.previewPhaseSec_);
+            if (gpuPreview_) {
+                gpuPreview_->updateShaderConfig("custom_glsl", sc.customFragmentShader,
+                                                sc.accentColor, 0.5f, 0.5f, sc.skin);
+                gpuPreview_->updateTelemetry(tele);
+            }
+            if (!gpuPreview_ || !gpuPreview_->isContextActive()) {
+                runtime::SceneGpuRenderer::paintSoftwareShaderBackdrop(g, b.reduced(2.0f), sc, tele, owner_.previewPhaseSec_);
+            }
 
             auto slotOrHalf = [&](int32_t s) {
                 const float v = owner_.processor_.getSlotNormalizedValue(s);
@@ -174,6 +214,7 @@ public:
 
 private:
     SceneShaderIdeDialog& owner_;
+    std::unique_ptr<runtime::SceneGpuRenderer> gpuPreview_;
 };
 
 SceneShaderIdeDialog::SceneShaderIdeDialog(

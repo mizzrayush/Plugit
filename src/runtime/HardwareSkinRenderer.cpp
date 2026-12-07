@@ -347,16 +347,18 @@ void HardwareSkinRenderer::paintSkinnedSlider(
     const juce::String& label,
     float norm,
     bool vertical,
-    const model::SceneModel* sceneOpt)
+    const model::SceneModel* sceneOpt,
+    const juce::String& valueStr)
 {
     const juce::String fontChoice = (sceneOpt && !sceneOpt->fontName.empty()) ? juce::String(sceneOpt->fontName) : "Inter";
     const juce::String drawLbl = (sceneOpt && sceneOpt->uppercaseLabels) ? label.toUpperCase() : label;
     const bool light = (skin == model::SceneSkinPreset::GlassLight);
+    const bool hasVal = valueStr.isNotEmpty();
     g.setColour(light ? juce::Colour(0x90ffffff) : bg.withAlpha(0.78f));
     g.fillRoundedRectangle(r, 6.0f);
 
     auto track = r.reduced(10.0f, 10.0f);
-    track.removeFromBottom(vertical ? 20.0f : 16.0f);
+    track.removeFromBottom(vertical ? (hasVal ? 28.0f : 20.0f) : 16.0f);
     g.setColour(light ? juce::Colour(0xffcbd5e1) : juce::Colour(0xff090e14));
     g.fillRoundedRectangle(track, 4.0f);
 
@@ -378,7 +380,15 @@ void HardwareSkinRenderer::paintSkinnedSlider(
 
     g.setColour(light ? juce::Colour(0xff0f172a) : textCol);
     g.setFont(juce::FontOptions(fontChoice, 11.0f, juce::Font::plain));
-    g.drawText(drawLbl, r.withTop(r.getBottom() - 19.0f), juce::Justification::centred);
+    if (vertical && hasVal) {
+        g.drawText(drawLbl, r.withTop(r.getBottom() - 28.0f).withHeight(14.0f), juce::Justification::centred, true);
+        g.setColour(accent);
+        g.setFont(juce::FontOptions(fontChoice, 9.8f, juce::Font::plain));
+        g.drawText(valueStr, r.withTop(r.getBottom() - 14.0f).withHeight(13.0f), juce::Justification::centred, true);
+    } else {
+        const juce::String combined = hasVal ? (drawLbl + ": " + valueStr) : drawLbl;
+        g.drawText(combined, r.withTop(r.getBottom() - 19.0f), juce::Justification::centred, true);
+    }
 }
 
 void HardwareSkinRenderer::paintNeedleVuMeter(

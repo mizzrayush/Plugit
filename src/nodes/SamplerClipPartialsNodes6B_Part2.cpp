@@ -184,7 +184,7 @@ private:
 class LooperVariantNode final : public NodeProcessor {
 public:
     enum class Kind { LoopStretch, OneshotTrig, TapeLooper };
-    static constexpr size_t kCap = 8192;
+    static constexpr size_t kCap = 96000;
     LooperVariantNode(const char* id, Kind k) : typeId_(id), kind_(k)
     {
         bufL_ = std::make_unique<std::array<float, kCap>>();
@@ -214,7 +214,7 @@ public:
     {
         if (bufL_) bufL_->fill(0.0f);
         if (bufR_) bufR_->fill(0.0f);
-        wr_ = 0; rdA_ = 0.0; rdB_ = 4096.0; env_ = 0.0f; prevTr_ = 0.0f;
+        wr_ = 0; rdA_ = 0.0; rdB_ = 2048.0; xfPhase_ = 0.0; env_ = 0.0f; prevTr_ = 0.0f;
     }
     void setParameter(uint32_t idx, float v) noexcept override
     {
@@ -234,6 +234,37 @@ public:
             const float tr = inputs[2].audioOrCv[i];
             if (tr > 0.5f && prevTr_ <= 0.5f) { env_ = 1.0f; if (kind_ == Kind::OneshotTrig) rdA_ = 0.0; }
             prevTr_ = tr;
+
+            if (kind_ == Kind::LoopStretch) {
+                // Dual-head Hann-windowed crossfade pitch/time stretch engine
+                static constexpr double kGrainLen = 4096.0;
+                const double halfG = kGrainLen * 0.5;
+                const float wA = 0.5f * (1.0f - std::cos(kTwoPi * static_cast<float>(xfPhase_)));
+                const float wB = 1.0f - wA;
+                const float aL = hermiteSampleAt(bufL_->data(), kCap, rdA_, true);
+                const float aR = hermiteSampleAt(bufR_->data(), kCap, rdA_, true);
+                const float bL = hermiteSampleAt(bufL_->data(), kCap, rdB_, true);
+                const float bR = hermiteSampleAt(bufR_->data(), kCap, rdB_, true);
+                (*bufL_)[wr_] = inL;
+                (*bufR_)[wr_] = inR;
+                const float yL = aL * wA + bL * wB;
+                const float yR = aR * wA + bR * wB;
+                outputs[0].audioOrCv[i] = sanitizeSample(inL * (1.0f - mix) + yL * mix);
+                outputs[1].audioOrCv[i] = sanitizeSample(inR * (1.0f - mix) + yR * mix);
+                wr_ = (wr_ + 1) % kCap;
+                const double spd = static_cast<double>(speed);
+                rdA_ = std::fmod(rdA_ + spd + static_cast<double>(kCap), static_cast<double>(kCap));
+                rdB_ = std::fmod(rdB_ + spd + static_cast<double>(kCap), static_cast<double>(kCap));
+                const double prevPh = xfPhase_;
+                xfPhase_ += 1.0 / kGrainLen;
+                if (prevPh < 0.5 && xfPhase_ >= 0.5)
+                    rdA_ = std::fmod(static_cast<double>(wr_) - halfG + static_cast<double>(kCap), static_cast<double>(kCap));
+                if (xfPhase_ >= 1.0) {
+                    xfPhase_ -= 1.0;
+                    rdB_ = std::fmod(static_cast<double>(wr_) - halfG + static_cast<double>(kCap), static_cast<double>(kCap));
+                }
+                continue;
+            }
 
             const float sL = hermiteSampleAt(bufL_->data(), kCap, rdA_, true);
             const float sR = hermiteSampleAt(bufR_->data(), kCap, rdA_, true);
@@ -258,7 +289,7 @@ public:
 private:
     const char* typeId_;
     Kind kind_;
-    double sr_ = 48000.0, rdA_ = 0.0, rdB_ = 4096.0;
+    double sr_ = 48000.0, rdA_ = 0.0, rdB_ = 2048.0, xfPhase_ = 0.0;
     std::unique_ptr<std::array<float, kCap>> bufL_, bufR_;
     size_t wr_ = 0;
     std::atomic<float> speed_{1.0f}, fb_{0.72f}, mix_{0.85f};

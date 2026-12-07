@@ -634,6 +634,29 @@ void RackCanvasRuntime::paintRackCanvas(
         g.fillEllipse(mr.getX() + 4.0f * z, mr.getBottom() - 10.0f * z, 4.0f * z, 4.0f * z);
         g.fillEllipse(mr.getRight() - 8.0f * z, mr.getBottom() - 10.0f * z, 4.0f * z, 4.0f * z);
 
+        bool hasL = false, hasR = false;
+        for (const auto& jk : mod.jacks) {
+            if (jk.id == "outL" || jk.id == "inL" || jk.id == "out_l" || jk.id == "in_l") hasL = true;
+            if (jk.id == "outR" || jk.id == "inR" || jk.id == "out_r" || jk.id == "in_r") hasR = true;
+        }
+        if (hasL && hasR) {
+            const juce::Rectangle<float> stR(mr.getX() + 11.0f * z, mr.getY() + 3.5f * z, 18.0f * z, 9.0f * z);
+            g.setColour(acc.withAlpha(0.22f));
+            g.fillRoundedRectangle(stR, 2.0f);
+            g.setColour(acc);
+            g.setFont(std::max(6.5f, 7.2f * z));
+            g.drawText("ST", stR, juce::Justification::centred);
+        }
+        // Mini 4-segment LED activity strip in module header right
+        int activeLeds = static_cast<int>(std::clamp(std::round((mod.params.empty() ? 0.5f : normalizeRackParamForDisplay(mod.params.begin()->first, mod.params.begin()->second)) * 4.0f), 1.0f, 4.0f));
+        for (int li = 0; li < 4; ++li) {
+            const float lx = mr.getRight() - (28.0f - static_cast<float>(li) * 4.5f) * z;
+            const float ly = mr.getY() + 6.0f * z;
+            const bool lit = (li < activeLeds);
+            g.setColour(lit ? acc : juce::Colour(0xff1e293b));
+            g.fillRoundedRectangle(lx, ly, 3.0f * z, 5.0f * z, 1.0f);
+        }
+
         g.setColour(acc);
         g.setFont(juce::FontOptions(std::max(8.5f, 10.5f * z), juce::Font::bold));
         g.drawText(mod.title, mr.withTrimmedTop(12.0f * z).withHeight(16.0f * z).reduced(4.0f, 0.0f), juce::Justification::centred, true);
@@ -648,11 +671,20 @@ void RackCanvasRuntime::paintRackCanvas(
             g.drawEllipse(kb, 1.3f);
             const float ang = -2.35f + v * 4.7f;
             g.drawLine(kb.getCentreX(), kb.getCentreY(), kb.getCentreX() + std::sin(ang) * kd * 0.4f, kb.getCentreY() - std::cos(ang) * kd * 0.4f, 1.5f);
+            g.setColour(juce::Colour(0xff94a3b8));
+            g.setFont(std::max(6.2f, 7.5f * z));
+            const std::string shortLbl = kn.key.size() > 6 ? kn.key.substr(0, 6) : kn.key;
+            g.drawText(shortLbl, kb.getX() - 4.0f * z, kb.getBottom() + 1.0f, kb.getWidth() + 8.0f * z, 10.0f * z, juce::Justification::centred, true);
         }
 
         for (const auto& jk : mod.jacks) {
             const auto jp = jackScreenCenter(mr, jk);
             const float jr = 5.5f * z;
+            g.setColour(juce::Colour(0xffcbd5e1));
+            g.setFont(std::max(6.0f, 7.2f * z));
+            g.drawText(jk.name.empty() ? jk.id : jk.name,
+                       jp.x - 16.0f * z, jp.y - jr - 10.5f * z, 32.0f * z, 9.5f * z,
+                       juce::Justification::centred, true);
             g.setColour(juce::Colour(0xff0b1016));
             g.fillEllipse(jp.x - jr, jp.y - jr, jr * 2.0f, jr * 2.0f);
             g.setColour(rackSigCol(jk.signalType));

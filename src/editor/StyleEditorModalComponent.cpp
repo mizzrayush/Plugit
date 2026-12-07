@@ -48,7 +48,17 @@ StyleEditorModalComponent::StyleEditorModalComponent(StudioPreferences& prefs, s
     initPair(textLbl_, textEdit_);
     initPair(lightLbl_, lightEdit_);
     initPair(knobsLbl_, knobsEdit_);
-    initPair(fontLbl_, fontEdit_);
+
+    fontLbl_.setFont(11.0f);
+    fontLbl_.setColour(juce::Label::textColourId, theme::live(ThemeToken::SecondaryText));
+    addAndMakeVisible(fontLbl_);
+    fontCombo_.setEditableText(true);
+    fontCombo_.addItem("Inter", 1);
+    fontCombo_.addItem("JetBrains Mono", 2);
+    fontCombo_.addItem("Space Grotesk", 3);
+    fontCombo_.addItem("IBM Plex Sans", 4);
+    fontCombo_.addItem("DM Sans", 5);
+    addAndMakeVisible(fontCombo_);
 
     lookLbl_.setFont(11.0f);
     lookLbl_.setColour(juce::Label::textColourId, theme::live(ThemeToken::SecondaryText));
@@ -62,6 +72,17 @@ StyleEditorModalComponent::StyleEditorModalComponent(StudioPreferences& prefs, s
     lookCombo_.addItem("vector", 7);
     lookCombo_.addItem("hardware", 8);
     addAndMakeVisible(lookCombo_);
+
+    metersLbl_.setFont(11.0f);
+    metersLbl_.setColour(juce::Label::textColourId, theme::live(ThemeToken::SecondaryText));
+    addAndMakeVisible(metersLbl_);
+    metersCombo_.addItem("bar", 1);
+    metersCombo_.addItem("needle_vu", 2);
+    metersCombo_.addItem("seg_led", 3);
+    addAndMakeVisible(metersCombo_);
+
+    woodToggle_.setColour(juce::ToggleButton::textColourId, theme::live(ThemeToken::InterfaceText));
+    addAndMakeVisible(woodToggle_);
 
     rulesHdrLbl_.setFont(juce::FontOptions(11.5f, juce::Font::bold));
     rulesHdrLbl_.setColour(juce::Label::textColourId, theme::live(ThemeToken::InterfaceText));
@@ -113,7 +134,7 @@ void StyleEditorModalComponent::loadFromProfile(const model::StyleProfile& prof)
             ? juce::String(toHexStr(prof.knobsColor))
             : juce::String(prof.knobStyle + " " + toHexStr(prof.knobsColor)),
         juce::dontSendNotification);
-    fontEdit_.setText(prof.fontName, juce::dontSendNotification);
+    fontCombo_.setText(prof.fontName.empty() ? "Inter" : prof.fontName, juce::dontSendNotification);
     int lookId = 1;
     if (prof.lookMode == "Day") lookId = 2;
     else if (prof.lookMode == "Flat") lookId = 3;
@@ -123,6 +144,11 @@ void StyleEditorModalComponent::loadFromProfile(const model::StyleProfile& prof)
     else if (prof.lookMode == "vector") lookId = 7;
     else if (prof.lookMode == "hardware") lookId = 8;
     lookCombo_.setSelectedId(lookId, juce::dontSendNotification);
+    int meterId = 1;
+    if (prof.meterStyle == "needle_vu") meterId = 2;
+    else if (prof.meterStyle == "seg_led") meterId = 3;
+    metersCombo_.setSelectedId(meterId, juce::dontSendNotification);
+    woodToggle_.setToggleState(prof.hasWoodCheeks, juce::dontSendNotification);
     rulesEdit_.setText(prof.rulesText, juce::dontSendNotification);
 
     const auto& ra = prof.referenceAnalysis;
@@ -173,11 +199,13 @@ std::string StyleEditorModalComponent::buildStyleMarkdownText() const
         << "text: " << textEdit_.getText().trim().toStdString() << "\n"
         << "light: " << lightEdit_.getText().trim().toStdString() << "\n"
         << "knobs: " << (knobsEdit_.getText().trim().isEmpty() ? "#38BDF8" : knobsEdit_.getText().trim().toStdString()) << "\n";
-    if (profile_.meterStyle != "bar" && !profile_.meterStyle.empty())
-        oss << "meters: " << profile_.meterStyle << "\n";
-    if (profile_.hasWoodCheeks)
+    const std::string meterStr = metersCombo_.getText().trim().toStdString();
+    if (!meterStr.empty() && meterStr != "bar")
+        oss << "meters: " << meterStr << "\n";
+    if (woodToggle_.getToggleState())
         oss << "wood: walnut\n";
-    oss << "font: " << (fontEdit_.getText().trim().isEmpty() ? "Inter" : fontEdit_.getText().trim().toStdString()) << "\n"
+    const std::string fontStr = fontCombo_.getText().trim().toStdString();
+    oss << "font: " << (fontStr.empty() ? "Inter" : fontStr) << "\n"
         << "look: " << lookCombo_.getText().toStdString() << "\n\n"
         << rulesEdit_.getText().toStdString() << "\n";
     return oss.str();
@@ -260,12 +288,17 @@ void StyleEditorModalComponent::resized()
 
     auto r3 = card.removeFromTop(24);
     placeKv(r3.removeFromLeft(hw), knobsLbl_, knobsEdit_); r3.removeFromLeft(16);
-    placeKv(r3, fontLbl_, fontEdit_);
+    placeKv(r3, fontLbl_, fontCombo_);
     card.removeFromTop(6);
 
     auto r4 = card.removeFromTop(24);
-    placeKv(r4.removeFromLeft(hw), lookLbl_, lookCombo_);
-    card.removeFromTop(10);
+    placeKv(r4.removeFromLeft(hw), lookLbl_, lookCombo_); r4.removeFromLeft(16);
+    placeKv(r4, metersLbl_, metersCombo_);
+    card.removeFromTop(6);
+
+    auto r5 = card.removeFromTop(24);
+    woodToggle_.setBounds(r5.removeFromLeft(150));
+    card.removeFromTop(8);
 
     auto footer = card.removeFromBottom(30);
     revealBtn_.setBounds(footer.removeFromLeft(112));

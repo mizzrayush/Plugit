@@ -100,10 +100,18 @@ int runExportDocsCommand(const std::string& outDir)
             << "*{box-sizing:border-box;}body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--text);line-height:1.55;}\n"
             << "header{padding:28px 36px;border-bottom:1px solid var(--border);background:linear-gradient(135deg,#0f172a,#0b101b);}\n"
             << "nav a{color:var(--accent);margin-right:18px;text-decoration:none;font-weight:600;}\n"
-            << "main{max-width:1200px;margin:0 auto;padding:28px 36px;}\n"
-            << ".grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:16px;margin-top:16px;}\n"
-            << ".card{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:16px;}\n"
-            << ".badge{display:inline-block;padding:2px 8px;border-radius:999px;background:rgba(34,211,238,0.14);color:var(--accent);font-size:12px;font-weight:600;}\n"
+            << "main{max-width:1240px;margin:0 auto;padding:28px 36px;}\n"
+            << ".toolbar{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-bottom:20px;}\n"
+            << ".search{flex:1;min-width:240px;padding:10px 14px;border-radius:8px;border:1px solid var(--border);background:var(--panel);color:var(--text);font-size:14px;outline:none;}\n"
+            << ".search:focus{border-color:var(--accent);box-shadow:0 0 0 2px rgba(34,211,238,0.2);}\n"
+            << ".chips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:18px;}\n"
+            << ".chip{padding:5px 12px;border-radius:999px;border:1px solid var(--border);background:var(--panel);color:var(--muted);font-size:12px;font-weight:600;cursor:pointer;}\n"
+            << ".chip.active,.chip:hover{border-color:var(--accent);color:var(--accent);background:rgba(34,211,238,0.12);}\n"
+            << ".grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:16px;margin-top:12px;}\n"
+            << ".card{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:16px;transition:border-color 0.15s;}\n"
+            << ".card:hover{border-color:var(--accent);}\n"
+            << ".badge{display:inline-block;padding:2px 8px;border-radius:999px;background:rgba(34,211,238,0.14);color:var(--accent);font-size:12px;font-weight:600;margin-bottom:6px;}\n"
+            << ".muted{color:var(--muted);font-size:13px;}\n"
             << "code{background:#182238;padding:2px 6px;border-radius:4px;font-size:12px;color:#7dd3fc;}\n";
     }
 
@@ -125,39 +133,75 @@ int runExportDocsCommand(const std::string& outDir)
             << "</div></main></body></html>\n";
     }
 
-    // 3. nodes.html
+    // 3. nodes.html (interactive client-side filter + category chips)
     {
         std::ofstream nf(dir / "nodes.html", std::ios::binary | std::ios::trunc);
         nf << "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\">"
            << "<title>Plugit Node Reference (" << reg.count() << " Nodes)</title><link rel=\"stylesheet\" href=\"styles.css\"></head><body>"
            << "<header><h1>Built-in Node Reference (" << reg.count() << " Nodes)</h1>"
-           << "<nav><a href=\"index.html\">Overview</a><a href=\"nodes.html\">Node Reference</a><a href=\"showcases.html\">Flagship Showcases</a></nav></header><main>";
+           << "<nav><a href=\"index.html\">Overview</a><a href=\"nodes.html\">Node Reference</a><a href=\"showcases.html\">Flagship Showcases</a></nav></header><main>"
+           << "<div class=\"toolbar\"><input id=\"q\" class=\"search\" type=\"search\" placeholder=\"Search " << reg.count()
+           << " nodes by name, ID, or category...\"><span id=\"cnt\" class=\"muted\">Showing " << reg.count() << " nodes</span></div>"
+           << "<div class=\"chips\"><button class=\"chip active\" data-cat=\"ALL\">All (" << reg.count() << ")</button>";
         for (const auto& [cat, list] : byCat) {
-            nf << "<h2>" << htmlEscape(cat) << " (" << list.size() << ")</h2><div class=\"grid\">";
-            for (const auto* m : list) {
-                nf << "<div class=\"card\"><code>" << htmlEscape(m->typeId) << "</code>"
-                   << "<h3>" << htmlEscape(m->displayName) << "</h3>"
-                   << "<small>Ports: " << m->ports.size() << " | Params: " << m->parameters.size() << "</small></div>";
-            }
-            nf << "</div>";
+            nf << "<button class=\"chip\" data-cat=\"" << htmlEscape(cat) << "\">" << htmlEscape(cat) << " (" << list.size() << ")</button>";
         }
-        nf << "</main></body></html>\n";
+        nf << "</div>";
+        for (const auto& [cat, list] : byCat) {
+            nf << "<section class=\"cat-sec\" data-cat=\"" << htmlEscape(cat) << "\"><h2>" << htmlEscape(cat)
+               << " (" << list.size() << ")</h2><div class=\"grid\">";
+            for (const auto* m : list) {
+                nf << "<div class=\"card\" data-cat=\"" << htmlEscape(cat) << "\" data-search=\""
+                   << htmlEscape(m->typeId) << " " << htmlEscape(m->displayName) << " " << htmlEscape(cat) << "\">"
+                   << "<code>" << htmlEscape(m->typeId) << "</code>"
+                   << "<h3>" << htmlEscape(m->displayName) << "</h3>"
+                   << "<small class=\"muted\">Ports: " << m->ports.size() << " | Params: " << m->parameters.size() << "</small></div>";
+            }
+            nf << "</div></section>";
+        }
+        nf << "<script>"
+           << "(function(){const q=document.getElementById('q'),cnt=document.getElementById('cnt'),chips=document.querySelectorAll('.chip');"
+           << "let cur='ALL';function upd(){const s=q.value.trim().toLowerCase();let n=0;"
+           << "document.querySelectorAll('.cat-sec').forEach(sec=>{let vis=0;"
+           << "sec.querySelectorAll('.card').forEach(c=>{const ok=(cur==='ALL'||c.dataset.cat===cur)&&(!s||c.dataset.search.toLowerCase().includes(s));"
+           << "c.style.display=ok?'':'none';if(ok){vis++;n++;}});sec.style.display=vis?'':'none';});"
+           << "cnt.textContent='Showing '+n+' nodes';}"
+           << "q.addEventListener('input',upd);chips.forEach(b=>b.addEventListener('click',()=>{chips.forEach(x=>x.classList.remove('active'));b.classList.add('active');cur=b.dataset.cat;upd();}));})();"
+           << "</script></main></body></html>\n";
     }
 
-    // 4. showcases.html
+    // 4. showcases.html (interactive client-side filter + category chips)
     {
+        std::map<std::string, size_t> scCats;
+        for (const auto& sc : showcases)
+            scCats[sc.category]++;
+
         std::ofstream sf(dir / "showcases.html", std::ios::binary | std::ios::trunc);
         sf << "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\">"
            << "<title>Plugit Flagship Showcases (" << showcases.size() << ")</title><link rel=\"stylesheet\" href=\"styles.css\"></head><body>"
            << "<header><h1>Flagship Commercial Showcases (" << showcases.size() << ")</h1>"
-           << "<nav><a href=\"index.html\">Overview</a><a href=\"nodes.html\">Node Reference</a><a href=\"showcases.html\">Flagship Showcases</a></nav></header>"
-           << "<main><div class=\"grid\">";
+           << "<nav><a href=\"index.html\">Overview</a><a href=\"nodes.html\">Node Reference</a><a href=\"showcases.html\">Flagship Showcases</a></nav></header><main>"
+           << "<div class=\"toolbar\"><input id=\"q\" class=\"search\" type=\"search\" placeholder=\"Search " << showcases.size()
+           << " showcases by title, ID, or synth engine...\"><span id=\"cnt\" class=\"muted\">Showing " << showcases.size() << " showcases</span></div>"
+           << "<div class=\"chips\"><button class=\"chip active\" data-cat=\"ALL\">All (" << showcases.size() << ")</button>";
+        for (const auto& [cat, count] : scCats) {
+            sf << "<button class=\"chip\" data-cat=\"" << htmlEscape(cat) << "\">" << htmlEscape(cat) << " (" << count << ")</button>";
+        }
+        sf << "</div><div class=\"grid\">";
         for (const auto& sc : showcases) {
-            sf << "<div class=\"card\"><span class=\"badge\">" << htmlEscape(sc.category) << "</span>"
+            sf << "<div class=\"card\" data-cat=\"" << htmlEscape(sc.category) << "\" data-search=\""
+               << htmlEscape(sc.id) << " " << htmlEscape(sc.name) << " " << htmlEscape(sc.category) << " " << htmlEscape(sc.description) << "\">"
+               << "<span class=\"badge\">" << htmlEscape(sc.category) << "</span>"
                << "<h3>" << htmlEscape(sc.name) << "</h3><code>" << htmlEscape(sc.id) << "</code>"
                << "<p>" << htmlEscape(sc.description) << "</p></div>";
         }
-        sf << "</div></main></body></html>\n";
+        sf << "</div><script>"
+           << "(function(){const q=document.getElementById('q'),cnt=document.getElementById('cnt'),chips=document.querySelectorAll('.chip');"
+           << "let cur='ALL';function upd(){const s=q.value.trim().toLowerCase();let n=0;"
+           << "document.querySelectorAll('.card').forEach(c=>{const ok=(cur==='ALL'||c.dataset.cat===cur)&&(!s||c.dataset.search.toLowerCase().includes(s));"
+           << "c.style.display=ok?'':'none';if(ok)n++;});cnt.textContent='Showing '+n+' showcases';}"
+           << "q.addEventListener('input',upd);chips.forEach(b=>b.addEventListener('click',()=>{chips.forEach(x=>x.classList.remove('active'));b.classList.add('active');cur=b.dataset.cat;upd();}));})();"
+           << "</script></main></body></html>\n";
     }
 
     std::cout << "Generated static HTML portal (" << reg.count() << " nodes, "

@@ -42,7 +42,9 @@ public:
 
     void paint(juce::Graphics& g) override;
     void resized() override;
+    void mouseDown(const juce::MouseEvent& e) override;
     void syncFromCanvas(bool frontPanelVisible, bool inspectorVisible);
+    [[nodiscard]] bool isCollapsed() const noexcept { return collapsed_; }
 
     std::function<void()> onToggleFrontPanel;
     std::function<void()> onToggleInspector;
@@ -51,6 +53,8 @@ public:
 
 private:
     NodeCanvasComponent& canvas_;
+    bool collapsed_ = false;
+    juce::TextButton collapseBtn_{"v"};
     juce::TextButton gridBtn_{"Grid"};
     juce::TextButton snapBtn_{"# Snap"};
     juce::Label gridStepLbl_{"", "24"};

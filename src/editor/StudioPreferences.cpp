@@ -4,8 +4,52 @@
 #include <algorithm>
 #include <chrono>
 #include <fstream>
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <wincred.h>
+#pragma comment(lib, "Advapi32.lib")
+#endif
 
 namespace plugit::editor {
+
+namespace {
+
+#ifdef _WIN32
+constexpr const wchar_t* kByokCredTarget = L"PlugitStudio/AssistByokApiKey";
+
+void saveByokKeyToCredentialManager(const std::string& key)
+{
+    if (key.empty()) {
+        CredDeleteW(kByokCredTarget, CRED_TYPE_GENERIC, 0);
+        return;
+    }
+    CREDENTIALW cred{};
+    cred.Type = CRED_TYPE_GENERIC;
+    cred.TargetName = const_cast<LPWSTR>(kByokCredTarget);
+    cred.CredentialBlobSize = static_cast<DWORD>(key.size());
+    cred.CredentialBlob = reinterpret_cast<LPBYTE>(const_cast<char*>(key.data()));
+    cred.Persist = CRED_PERSIST_LOCAL_MACHINE;
+    cred.UserName = const_cast<LPWSTR>(L"PlugitStudioBYOK");
+    CredWriteW(&cred, 0);
+}
+
+std::string loadByokKeyFromCredentialManager()
+{
+    PCREDENTIALW pCred = nullptr;
+    if (!CredReadW(kByokCredTarget, CRED_TYPE_GENERIC, 0, &pCred) || pCred == nullptr)
+        return {};
+    std::string out;
+    if (pCred->CredentialBlob != nullptr && pCred->CredentialBlobSize > 0)
+        out.assign(reinterpret_cast<const char*>(pCred->CredentialBlob), pCred->CredentialBlobSize);
+    CredFree(pCred);
+    return out;
+}
+#endif
+
+} // namespace
 
 StudioPreferences::StudioPreferences()
 {
@@ -229,7 +273,16 @@ void StudioPreferences::load()
         assistByokProvider = j.value("assistByokProvider", std::string{"Offline"});
         assistByokEndpoint = j.value("assistByokEndpoint", std::string{});
         assistByokModel = j.value("assistByokModel", std::string{});
-        assistByokApiKey = j.value("assistByokApiKey", std::string{});
+        const std::string legacyPlainKey = j.value("assistByokApiKey", std::string{});
+#ifdef _WIN32
+        assistByokApiKey = loadByokKeyFromCredentialManager();
+        if (assistByokApiKey.empty() && !legacyPlainKey.empty()) {
+            assistByokApiKey = legacyPlainKey;
+            saveByokKeyToCredentialManager(assistByokApiKey);
+        }
+#else
+        assistByokApiKey = legacyPlainKey;
+#endif
         mcpLiveSyncEnabled = j.value("mcpLiveSyncEnabled", true);
         vst3SearchFolders.clear();
         if (j.contains("vst3SearchFolders") && j["vst3SearchFolders"].is_array()) {
@@ -407,7 +460,11 @@ void StudioPreferences::save() const
         {"assistByokProvider", assistByokProvider},
         {"assistByokEndpoint", assistByokEndpoint},
         {"assistByokModel", assistByokModel},
+#ifdef _WIN32
+        {"assistByokApiKey", ""},
+#else
         {"assistByokApiKey", assistByokApiKey},
+#endif
         {"mcpLiveSyncEnabled", mcpLiveSyncEnabled},
         {"themeColors", jTheme},
         {"customSwatches", jSwatches},
@@ -418,6 +475,9 @@ void StudioPreferences::save() const
     };
 
     try {
+#ifdef _WIN32
+        saveByokKeyToCredentialManager(assistByokApiKey);
+#endif
         std::ofstream os(f.getFullPathName().toStdString());
         os << root.dump(2);
     } catch (...) {}

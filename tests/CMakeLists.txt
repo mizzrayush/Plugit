@@ -68,6 +68,8 @@ add_executable(plugit_tests
     test_phase6d_modules_and_packs.cpp
     test_phase6d_deep_rig_and_help_smoke.cpp
     test_phase6e_stress_and_ci_gates.cpp
+    test_commercial_wave1_core_and_nodes.cpp
+    test_commercial_wave2_datit_lab_assist_mcp.cpp
     "${DATIT_EQUIV_DSP_HDR}"
     "${DATIT_EQUIV_SPEC_HDR}"
 )
@@ -127,6 +129,9 @@ add_executable(plugit_runtime_tests
     test_pre6e_hardening.cpp
     test_pre6e_5caveats.cpp
     test_phase6e_showcases_and_export.cpp
+    test_commercial_wave2_editor.cpp
+    test_commercial_wave3_scene_3d_game_rack.cpp
+    test_commercial_wave4_ux_showcases_docs.cpp
 )
 
 target_include_directories(plugit_runtime_tests

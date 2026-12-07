@@ -95,6 +95,7 @@ private:
     std::unordered_map<std::string, juce::Image> imageCache_;
     std::unordered_map<uint64_t, juce::Image> groupTrailBuffers_;
     std::vector<ControlHitRect> lastControls_;
+    size_t regularControlCount_ = 0;
     bool skip2DWorldPlaceholder_ = false;
     int gameMenuSelectedRow_ = 0;
     const std::vector<GameMenuItem>* gameMenuItemsOverride_ = nullptr;

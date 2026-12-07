@@ -538,7 +538,13 @@ void PatchDocument::compileNestedSubgraphs(double sampleRate, size_t maxSubBlock
                                     ++cit;
                                 }
                             }
-                            const int nestedOs = (sn.typeId == "mod.module") ? readOversampleFactor(sn) : 1;
+                            int nestedOs = 1;
+                            if (sn.typeId == "mod.module") {
+                                if (auto* nmMod = dynamic_cast<const nodes::ModuleContainerNode*>(sn.processor.get())) {
+                                    if (!nmMod->hasDynamicPorts())
+                                        nestedOs = readOversampleFactor(sn);
+                                }
+                            }
                             const double nestedSr = effectiveSr * static_cast<double>(nestedOs);
                             std::vector<core::GraphNodeDesc> childDescs;
                             childDescs.reserve(sn.subgraph->nodes_.size());
@@ -564,7 +570,8 @@ void PatchDocument::compileNestedSubgraphs(double sampleRate, size_t maxSubBlock
                                     }
                                     cEntry.processor->prepare(nestedSr, maxSubBlockSize);
                                     applyParamsToProcessor(cn, *cEntry.processor);
-                                    childDescs.push_back(core::GraphNodeDesc{cn.id, cEntry.processor.get(), cn.bypassed});
+                                    const bool cBypassTrans = sn.subgraph->checkAndRecordBypassTransition(cn.id, cn.bypassed);
+                                    childDescs.push_back(core::GraphNodeDesc{cn.id, cEntry.processor.get(), cn.bypassed, cBypassTrans});
                                 }
                             }
                             std::vector<core::GraphCableDesc> childCables;
@@ -594,7 +601,8 @@ void PatchDocument::compileNestedSubgraphs(double sampleRate, size_t maxSubBlock
                     }
                     entry.processor->prepare(effectiveSr, maxSubBlockSize);
                     applyParamsToProcessor(sn, *entry.processor);
-                    vNodes.push_back(core::GraphNodeDesc{sn.id, entry.processor.get(), sn.bypassed});
+                    const bool sBypassTrans = containerNode.subgraph->checkAndRecordBypassTransition(sn.id, sn.bypassed);
+                    vNodes.push_back(core::GraphNodeDesc{sn.id, entry.processor.get(), sn.bypassed, sBypassTrans});
                 }
             }
 
@@ -621,9 +629,14 @@ void PatchDocument::compileNestedSubgraphs(double sampleRate, size_t maxSubBlock
         if (!n.subgraph)
             continue;
 
-        const double containerSr = (n.typeId == "mod.module")
-            ? (sampleRate * static_cast<double>(readOversampleFactor(n)))
-            : sampleRate;
+        int containerOs = 1;
+        if (n.typeId == "mod.module") {
+            if (auto* nmMod = dynamic_cast<const nodes::ModuleContainerNode*>(n.processor.get())) {
+                if (!nmMod->hasDynamicPorts())
+                    containerOs = readOversampleFactor(n);
+            }
+        }
+        const double containerSr = sampleRate * static_cast<double>(containerOs);
 
         // Compile any deeper nested subgraphs first
         n.subgraph->compileNestedSubgraphs(containerSr, maxSubBlockSize, registry);
@@ -660,6 +673,14 @@ void PatchDocument::compileNestedSubgraphs(double sampleRate, size_t maxSubBlock
     }
 }
 
+bool PatchDocument::checkAndRecordBypassTransition(uint64_t nodeId, bool bypassed)
+{
+    const auto prevIt = prevCompiledBypass_.find(nodeId);
+    const bool transitioned = (prevIt != prevCompiledBypass_.end()) && (prevIt->second != bypassed);
+    prevCompiledBypass_[nodeId] = bypassed;
+    return transitioned;
+}
+
 core::CompileResult PatchDocument::compile(double sampleRate, size_t maxSubBlockSize)
 {
     nodes::NodeRegistry empty;
@@ -677,10 +698,8 @@ core::CompileResult PatchDocument::compile(double sampleRate, size_t maxSubBlock
         if (n.processor) {
             n.processor->prepare(sampleRate, maxSubBlockSize);
             applyParamsToProcessor(n, *n.processor);
-            const auto prevIt = prevCompiledBypass_.find(n.id);
-            const bool justBypassed = n.bypassed && prevIt != prevCompiledBypass_.end() && !prevIt->second;
-            prevCompiledBypass_[n.id] = n.bypassed;
-            nodeDescs.push_back(core::GraphNodeDesc{n.id, n.processor.get(), n.bypassed, justBypassed});
+            const bool bypassTrans = checkAndRecordBypassTransition(n.id, n.bypassed);
+            nodeDescs.push_back(core::GraphNodeDesc{n.id, n.processor.get(), n.bypassed, bypassTrans});
         }
     }
 

@@ -1539,6 +1539,8 @@ void NodeCanvasComponent::mouseUp(const juce::MouseEvent& e)
     if (dragMode_ == DragMode::DrawCable) {
         const auto worldPos = screenToWorld(e.position);
         bool created = false;
+        bool droppedEmpty = false;
+        PortHit emptyStart{};
         {
             std::lock_guard<std::mutex> lock(processor_.modelMutex());
             auto& doc = activeDocument();
@@ -1589,7 +1591,16 @@ void NodeCanvasComponent::mouseUp(const juce::MouseEvent& e)
                     if (created && e.mods.isAltDown())
                         keepAltWire = true;
                 }
+            } else if (onCableDroppedEmpty && (worldPos - cableStartPort_.worldCenter).getDistanceFromOrigin() > 14.0f) {
+                droppedEmpty = true;
+                emptyStart = cableStartPort_;
             }
+        }
+        if (droppedEmpty && onCableDroppedEmpty) {
+            dragMode_ = DragMode::None;
+            repaint();
+            onCableDroppedEmpty(emptyStart.nodeId, emptyStart.localIndex, emptyStart.isOutput, emptyStart.type, worldPos, e.getScreenPosition());
+            return;
         }
         if (created) {
             processor_.recompileGraph();

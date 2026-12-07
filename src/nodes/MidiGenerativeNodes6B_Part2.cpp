@@ -55,7 +55,8 @@ public:
         stepPh_ = 0.0f;
         polyPhB_ = 0.0f;
         prevClk_ = 0.0f;
-        walkNote_ = root_;
+        walkNote_ = root_.load(std::memory_order_relaxed);
+        walkResetPending_.store(false, std::memory_order_relaxed);
         prevOutNote_ = -1;
         thinCounter_ = 0;
         ratchetRemSamples_ = 0;
@@ -69,7 +70,7 @@ public:
     {
         if (idx == 0) rate_.store(std::clamp(v, 1.0f, 32.0f), std::memory_order_relaxed);
         else if (idx == 1) prob_.store(std::clamp(v, 0.0f, 1.0f), std::memory_order_relaxed);
-        else if (idx == 2) { const int r = static_cast<int>(std::clamp(std::round(v), 24.0f, 84.0f)); root_.store(r, std::memory_order_relaxed); walkNote_ = r; }
+        else if (idx == 2) { const int r = static_cast<int>(std::clamp(std::round(v), 24.0f, 84.0f)); root_.store(r, std::memory_order_relaxed); walkResetPending_.store(true, std::memory_order_release); }
         else if (idx == 3) pulses_.store(static_cast<int>(std::clamp(std::round(v), 1.0f, 16.0f)), std::memory_order_relaxed);
         else if (idx == 4) scale_.store(static_cast<int>(std::clamp(std::round(v), 0.0f, 11.0f)), std::memory_order_relaxed);
     }
@@ -82,6 +83,8 @@ public:
         const float rate = rate_.load(std::memory_order_relaxed);
         const float prob = prob_.load(std::memory_order_relaxed);
         const int root = root_.load(std::memory_order_relaxed);
+        if (walkResetPending_.exchange(false, std::memory_order_acq_rel))
+            walkNote_ = root;
         const int pulses = pulses_.load(std::memory_order_relaxed);
         const int scale = scale_.load(std::memory_order_relaxed);
 
@@ -181,6 +184,7 @@ private:
     std::atomic<float> rate_{8.0f}, prob_{0.72f};
     float stepPh_ = 0.0f, polyPhB_ = 0.0f, prevClk_ = 0.0f;
     std::atomic<int> root_{60}, pulses_{3}, scale_{0};
+    std::atomic<bool> walkResetPending_{false};
     int walkNote_ = 60, prevOutNote_ = -1, thinCounter_ = 0;
     int ratchetRemSamples_ = 0, ratchetRemainCount_ = 0, ratchetSpacing_ = 1200;
     uint8_t ratchetNote_ = 60, ratchetVel_ = 100;

@@ -222,15 +222,48 @@ bool GameRuntimeSession::step2D(
     if (anyKeyDown(inputBank, {'D', 'd', 0x82, 39})) moveX += 1.0f;
     moveX = std::clamp(moveX, -1.0f, 1.0f);
 
-    const bool jumpDown = anyKeyDown(inputBank, {' ', 'W', 'w', 0x83, 38}) || ((inputBank.gamepads[0].buttonMask & 0x1000u) != 0u);
-    const bool dashDown = anyKeyDown(inputBank, {0x85, 16, 'K', 'k', 'X', 'x'}) || ((inputBank.gamepads[0].buttonMask & 0x2000u) != 0u);
+    const bool jumpDown = anyKeyDown(inputBank, {' ', 'W', 'w', 0x83, 38}) || ((inputBank.gamepads[0].buttonMask & (1u << 0)) != 0u);
+    const bool dashDown = anyKeyDown(inputBank, {0x85, 16, 'K', 'k', 'X', 'x'}) || ((inputBank.gamepads[0].buttonMask & (1u << 1)) != 0u);
     const bool jumpEdge = jumpDown && !state2d_.prevJumpHeld;
     const bool dashEdge = dashDown && !state2d_.prevDashHeld;
     state2d_.prevJumpHeld = jumpDown;
     state2d_.prevDashHeld = dashDown;
 
     const float speedMul = charNode ? std::clamp(readNodeParam(*charNode, "speed", 6.5f) / 6.5f, 0.25f, 3.0f) : 1.0f;
-    state2d_.sim.stepCharacter(state2d_.player, std::clamp(moveX * speedMul, -1.0f, 1.0f), jumpEdge, dashEdge, dt);
+    const float gravity = readNodeParam(*worldNode, "gravity", 18.0f);
+    state2d_.topDownMode = (gravity <= 0.1f);
+    if (state2d_.topDownMode) {
+        float moveY = inputBank.gamepads[0].leftY;
+        if (anyKeyDown(inputBank, {'W', 'w', 0x83, 38})) moveY -= 1.0f;
+        if (anyKeyDown(inputBank, {'S', 's', 0x84, 40})) moveY += 1.0f;
+        moveY = std::clamp(moveY, -1.0f, 1.0f);
+
+        const float mag = std::hypot(moveX, moveY);
+        const float nx = (mag > 1.0f) ? (moveX / mag) : moveX;
+        const float ny = (mag > 1.0f) ? (moveY / mag) : moveY;
+        const float topSpeed = 6.5f * speedMul;
+        const float nextX = state2d_.player.pos.x + nx * topSpeed * dt;
+        const float nextY = state2d_.player.pos.y + ny * topSpeed * dt;
+
+        auto isBlocked = [&](float wx, float wy) {
+            const int tx = static_cast<int>(std::floor(wx));
+            const int ty = static_cast<int>(std::floor(wy));
+            if (tx < 0 || ty < 0 || tx >= static_cast<int>(state2d_.widthTiles) || ty >= static_cast<int>(state2d_.heightTiles))
+                return true;
+            return state2d_.sim.getTile(static_cast<uint32_t>(tx), static_cast<uint32_t>(ty)) == 1u;
+        };
+        if (!isBlocked(nextX, state2d_.player.pos.y))
+            state2d_.player.pos.x = std::clamp(nextX, 0.5f, static_cast<float>(state2d_.widthTiles) - 1.5f);
+        if (!isBlocked(state2d_.player.pos.x, nextY))
+            state2d_.player.pos.y = std::clamp(nextY, 0.5f, static_cast<float>(state2d_.heightTiles) - 1.5f);
+        state2d_.player.vel = {nx * topSpeed, ny * topSpeed};
+        if (std::abs(nx) > 0.05f) state2d_.facingRight = (nx > 0.0f);
+        state2d_.spriteAnimTime += std::hypot(nx, ny) * 2.0f * dt;
+    } else {
+        state2d_.sim.stepCharacter(state2d_.player, std::clamp(moveX * speedMul, -1.0f, 1.0f), jumpEdge, dashEdge, dt);
+        if (std::abs(moveX) > 0.05f) state2d_.facingRight = (moveX > 0.0f);
+        state2d_.spriteAnimTime += std::abs(state2d_.player.vel.x) * 0.25f * dt;
+    }
 
     uint32_t evBits = 0u;
     for (auto& coin : state2d_.coins) {
@@ -383,13 +416,36 @@ bool GameRuntimeSession::step3D(
         if (anyKeyDown(inputBank, {'W', 'w', 0x83, 38})) mz -= 1.0f;
         if (anyKeyDown(inputBank, {'S', 's', 0x84, 40})) mz += 1.0f;
 
-        const bool jumpDown = anyKeyDown(inputBank, {' '}) || ((inputBank.gamepads[0].buttonMask & 0x1000u) != 0u);
+        const bool jumpDown = anyKeyDown(inputBank, {' '}) || ((inputBank.gamepads[0].buttonMask & (1u << 0)) != 0u);
         const bool jumpEdge = jumpDown && !state3d_.prevJumpHeld;
         state3d_.prevJumpHeld = jumpDown;
-        const bool sprint = anyKeyDown(inputBank, {0x85, 16, 'K', 'k'}) || ((inputBank.gamepads[0].buttonMask & 0x0100u) != 0u);
+        const bool sprint = anyKeyDown(inputBank, {0x85, 16, 'K', 'k'}) || ((inputBank.gamepads[0].buttonMask & (1u << 4)) != 0u);
+
+        float turn = inputBank.gamepads[0].rightX;
+        if (anyKeyDown(inputBank, {'Q', 'q'})) turn -= 1.0f;
+        if (anyKeyDown(inputBank, {'E', 'e'})) turn += 1.0f;
+        state3d_.player.yawDeg += std::clamp(turn, -1.0f, 1.0f) * 135.0f * dt;
+
+        const float yawRad = state3d_.player.yawDeg * 0.0174532925f;
+        const float cosY = std::cos(yawRad);
+        const float sinY = std::sin(yawRad);
+        const float worldMx = mx * cosY - mz * sinY;
+        const float worldMz = mx * sinY + mz * cosY;
+
+        float floorY = 0.85f;
+        for (const auto& col : state3d_.builtWorld.staticColliders) {
+            if (col.isSensor || col.halfExtents.y >= state3d_.tileSize * 0.45f) continue;
+            const float dx = std::abs(state3d_.player.pos.x - col.transform.position.x);
+            const float dz = std::abs(state3d_.player.pos.z - col.transform.position.z);
+            if (dx <= col.halfExtents.x + 0.28f && dz <= col.halfExtents.z + 0.28f) {
+                const float colTop = col.transform.position.y + col.halfExtents.y;
+                if (colTop <= state3d_.player.pos.y + 0.9f)
+                    floorY = std::max(floorY, colTop + 0.45f);
+            }
+        }
 
         const Vec3 prevPos = state3d_.player.pos;
-        World3DGameSim::stepCharacter3D(state3d_.player, state3d_.cameraMode, mx, mz, jumpEdge, sprint, 0.85f, dt);
+        World3DGameSim::stepCharacter3D(state3d_.player, state3d_.cameraMode, worldMx, worldMz, jumpEdge, sprint, floorY, dt);
 
         // Simple AABB resolve against solid wall blocks ('#' tall colliders)
         for (const auto& col : state3d_.builtWorld.staticColliders) {
@@ -479,8 +535,9 @@ bool GameRuntimeSession::step3D(
     outPacket.objects.push_back({&state3d_.goalMesh, Mat4::fromTrs(state3d_.builtWorld.goalPosition, {0, 0, 0}, {1, 1, 1}), goalMat, std::nullopt, false, false});
 
     if (state3d_.cameraMode == Char3DCameraMode::FirstPerson) {
+        const float yawRad = state3d_.player.yawDeg * 0.0174532925f;
         outPacket.cameraEye = state3d_.player.pos + Vec3{0.0f, 0.55f, 0.0f};
-        outPacket.cameraTarget = outPacket.cameraEye + Vec3{0.0f, -0.08f, -3.0f};
+        outPacket.cameraTarget = outPacket.cameraEye + Vec3{std::sin(yawRad), -0.08f, -std::cos(yawRad)} * 3.0f;
     } else if (state3d_.cameraMode == Char3DCameraMode::ThirdPerson) {
         outPacket.cameraTarget = state3d_.player.pos + Vec3{0.0f, 0.35f, 0.0f};
         outPacket.cameraEye = state3d_.player.pos + Vec3{0.0f, 4.2f, 6.2f};
@@ -597,15 +654,18 @@ void GameRuntimeSession::paint2DWorldOverlay(
         g.fillRoundedRectangle(ep.x - tilePx * 0.35f, ep.y - tilePx * 0.35f, tilePx * 0.7f, tilePx * 0.7f, 4.0f);
     }
 
-    // Player (or custom PixelSpriteEngine buffer)
+    // Player (or custom PixelSpriteEngine buffer with 4-frame walk bob & facing flip)
+    const int walkFrame = static_cast<int>(std::floor(state2d_.spriteAnimTime * 4.0f)) & 3;
+    const float bobY = (walkFrame == 1 || walkFrame == 3) ? -2.0f : 0.0f;
     const auto pp = toPx(state2d_.player.pos);
-    const juce::Rectangle<float> pRect(pp.x - tilePx * 0.4f, pp.y - tilePx * 0.4f, tilePx * 0.8f, tilePx * 0.8f);
+    const juce::Rectangle<float> pRect(pp.x - tilePx * 0.4f, pp.y - tilePx * 0.4f + bobY, tilePx * 0.8f, tilePx * 0.8f);
     if (state2d_.hasCustomSprite && state2d_.playerSprite.gridSize > 0u && !state2d_.playerSprite.pixelsArgb.empty()) {
         const uint32_t gs = state2d_.playerSprite.gridSize;
         const float pxCell = pRect.getWidth() / static_cast<float>(gs);
         for (uint32_t sy = 0; sy < gs; ++sy) {
             for (uint32_t sx = 0; sx < gs; ++sx) {
-                const size_t idx = static_cast<size_t>(sy) * gs + sx;
+                const uint32_t srcX = state2d_.facingRight ? sx : (gs - 1u - sx);
+                const size_t idx = static_cast<size_t>(sy) * gs + srcX;
                 if (idx >= state2d_.playerSprite.pixelsArgb.size()) continue;
                 const uint32_t argb = state2d_.playerSprite.pixelsArgb[idx];
                 if ((argb >> 24u) == 0u) continue;

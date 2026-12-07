@@ -85,7 +85,7 @@ private:
     bool handleRackMouseDrag(const model::SceneWidgetModel& w, const juce::MouseEvent& e, juce::Point<float> sp);
     bool handleRackMouseUp(const model::SceneWidgetModel& w, juce::Point<float> sp);
     [[nodiscard]] juce::Point<float> toSceneCoords(juce::Point<float> p) const noexcept;
-    void triggerKeyboardAt(const model::SceneWidgetModel& w, float sceneX);
+    void triggerKeyboardAt(const model::SceneWidgetModel& w, juce::Point<float> scenePt);
     void randomizeSceneParameters();
 
     PlugitAudioProcessor& processor_;
@@ -102,6 +102,7 @@ private:
     float startNormX_ = 0.0f;
     float startNormY_ = 0.0f;
     int activeMidiNote_ = -1;
+    std::array<bool, 128> heldMidiNotes_{};
     int mseHandleIndex_ = -1;
     uint64_t jackDragSrcId_ = 0;
     uint64_t jackDragMovingWireId_ = 0;

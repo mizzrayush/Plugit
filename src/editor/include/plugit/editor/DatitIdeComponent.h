@@ -86,6 +86,8 @@ private:
     void setIdeViewMode(IdeViewMode mode);
     void toggleReferenceDrawer();
     void toggleEditOutside();
+    void toggleLineProfiler();
+    void populateTemplateSelector();
     void setActiveNodeProfiling(bool enabled);
     void pollLineProfiler();
     void pollExternalFileWatcher();
@@ -145,7 +147,9 @@ private:
     bool pendingCompile_ = false;
     int pendingCountdownTicks_ = 0;
 
-    // Per-line profiler cache (ns/sample indexed by 1-based line)
+    // Per-line profiler cache (ns/sample indexed by 1-based line; opt-in via Profile Line CPU)
+    bool profilerEnabled_ = false;
+    std::vector<std::string> userLibSources_;
     std::vector<std::pair<uint32_t, double>> lineProfile_;
     double maxLineNs_ = 1.0;
 

@@ -140,6 +140,24 @@
         "signalType": "SceneObject",
         "srcNodeId": 4,
         "srcPort": 0
+      },
+      {
+        "dstNodeId": 5,
+        "dstPort": 1,
+        "id": 27,
+        "joints": [],
+        "signalType": "CV",
+        "srcNodeId": 4,
+        "srcPort": 1
+      },
+      {
+        "dstNodeId": 7,
+        "dstPort": 1,
+        "id": 28,
+        "joints": [],
+        "signalType": "CV",
+        "srcNodeId": 4,
+        "srcPort": 2
       }
     ],
     "groupFrames": [],
@@ -448,15 +466,15 @@
         "statePosX": 0.15000000596046448,
         "statePosY": 0.15000000596046448,
         "widgetValues": {
-          "34": 0.3125000298023224,
-          "37": 0.6200000047683716,
-          "38": 0.4794382154941559,
-          "39": 0.2551020383834839,
-          "40": 0.3913043439388275,
-          "41": 0.2800000011920929,
-          "42": 0.3199999928474426,
-          "43": 0.707317054271698,
-          "44": 0.42500001192092896
+          "36": 0.3125000298023224,
+          "39": 0.6200000047683716,
+          "40": 0.4794382154941559,
+          "41": 0.2551020383834839,
+          "42": 0.3913043439388275,
+          "43": 0.2800000011920929,
+          "44": 0.3199999928474426,
+          "45": 0.707317054271698,
+          "46": 0.42500001192092896
         }
       },
       {
@@ -466,15 +484,15 @@
         "statePosX": 0.8500000238418579,
         "statePosY": 0.20000000298023224,
         "widgetValues": {
-          "34": 0.3125000298023224,
-          "37": 0.6600000262260437,
-          "38": 0.379159152507782,
-          "39": 0.11510203778743744,
-          "40": 0.43130433559417725,
-          "41": 0.5,
-          "42": 0.17999999225139618,
-          "43": 0.7473170757293701,
-          "44": 0.6450000405311584
+          "36": 0.3125000298023224,
+          "39": 0.3799999952316284,
+          "40": 0.33915916085243225,
+          "41": 0.10510203242301941,
+          "42": 0.6113043427467346,
+          "43": 0.5199999809265137,
+          "44": 0.5,
+          "45": 0.5573170185089111,
+          "46": 0.6449999809265137
         }
       },
       {
@@ -484,15 +502,15 @@
         "statePosX": 0.20000000298023224,
         "statePosY": 0.8500000238418579,
         "widgetValues": {
-          "34": 0.3125000298023224,
-          "37": 0.8400000333786011,
-          "38": 0.05000000074505806,
-          "39": 0.295102059841156,
-          "40": 0.6113043427467346,
-          "41": 0.14000000059604645,
-          "42": 0.36000001430511475,
-          "43": 0.9273170828819275,
-          "44": 0.2850000262260437
+          "36": 0.3125000298023224,
+          "39": 0.8799999952316284,
+          "40": 0.379159152507782,
+          "41": 0.5551020503044128,
+          "42": 0.21130433678627014,
+          "43": 0.5399999618530273,
+          "44": 0.09999999403953552,
+          "45": 0.40731704235076904,
+          "46": 0.24500000476837158
         }
       },
       {
@@ -502,15 +520,15 @@
         "statePosX": 0.8500000238418579,
         "statePosY": 0.8500000238418579,
         "widgetValues": {
-          "34": 0.3125000298023224,
-          "37": 0.48000001907348633,
-          "38": 0.1991591602563858,
-          "39": 0.4751020669937134,
-          "40": 0.2513043284416199,
-          "41": 0.3199999928474426,
-          "42": 0.5400000214576721,
-          "43": 0.5673170685768127,
-          "44": 0.4650000333786011
+          "36": 0.3125000298023224,
+          "39": 0.7599999904632568,
+          "40": 0.49915915727615356,
+          "41": 0.5351020097732544,
+          "42": 0.07130435109138489,
+          "43": 0.42000001668930054,
+          "44": 0.6599999666213989,
+          "45": 0.4273170530796051,
+          "46": 0.10500001907348633
         }
       }
     ],
@@ -542,7 +560,7 @@
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 27,
+        "id": 29,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -618,7 +636,7 @@
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 28,
+        "id": 30,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -694,7 +712,7 @@
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 29,
+        "id": 31,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -770,7 +788,7 @@
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 30,
+        "id": 32,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -846,7 +864,7 @@
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 31,
+        "id": 33,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -922,7 +940,7 @@
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 32,
+        "id": 34,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -998,7 +1016,7 @@
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 33,
+        "id": 35,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -1088,7 +1106,7 @@
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 34,
+        "id": 36,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -1164,7 +1182,7 @@
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 35,
+        "id": 37,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -1240,7 +1258,7 @@
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 36,
+        "id": 38,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -1316,7 +1334,7 @@
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 37,
+        "id": 39,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -1392,7 +1410,7 @@
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 38,
+        "id": 40,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -1468,7 +1486,7 @@
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 39,
+        "id": 41,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -1544,7 +1562,7 @@
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 40,
+        "id": 42,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -1620,7 +1638,7 @@
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 41,
+        "id": 43,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -1696,7 +1714,7 @@
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 42,
+        "id": 44,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -1772,7 +1790,7 @@
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 43,
+        "id": 45,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -1848,7 +1866,7 @@
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 44,
+        "id": 46,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -1924,7 +1942,7 @@
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 45,
+        "id": 47,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -2000,7 +2018,7 @@
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 46,
+        "id": 48,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -2076,7 +2094,7 @@
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 47,
+        "id": 49,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -2152,7 +2170,7 @@
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 48,
+        "id": 50,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -2228,7 +2246,7 @@
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 49,
+        "id": 51,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -2304,7 +2322,7 @@
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 50,
+        "id": 52,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,

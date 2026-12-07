@@ -397,6 +397,90 @@ void paintSingleElement(
     case ScriptElemKind::View3D:
         paintView3DElement(g, rect, el, fillCol, strokeCol, a);
         break;
+    case ScriptElemKind::Arc: {
+        juce::Path arcP;
+        const float rx = std::max(2.0f, rect.getWidth() * 0.5f);
+        const float ry = std::max(2.0f, rect.getHeight() * 0.5f);
+        arcP.addCentredArc(
+            rect.getCentreX(), rect.getCentreY(), rx, ry, 0.0f,
+            el.startAngleDeg * kDegToRad, el.endAngleDeg * kDegToRad, true);
+        g.setColour(fillCol);
+        g.strokePath(arcP, juce::PathStrokeType(std::max(1.5f, el.cornerRadius), juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        break;
+    }
+    case ScriptElemKind::Polygon: {
+        juce::Path polyP;
+        if (!el.polyPts.empty()) {
+            for (size_t i = 0; i < el.polyPts.size(); ++i) {
+                const float px = origin.x + el.polyPts[i].x * sx;
+                const float py = origin.y + el.polyPts[i].y * sy;
+                if (i == 0) polyP.startNewSubPath(px, py);
+                else polyP.lineTo(px, py);
+            }
+            polyP.closeSubPath();
+        } else {
+            polyP.addPolygon(rect.getCentre(), std::clamp(el.points, 3, 16), std::min(rect.getWidth(), rect.getHeight()) * 0.48f);
+        }
+        g.setColour(fillCol);
+        g.fillPath(polyP);
+        if ((el.strokeArgb & 0xff000000u) != 0u) {
+            g.setColour(strokeCol);
+            g.strokePath(polyP, juce::PathStrokeType(1.6f));
+        }
+        break;
+    }
+    case ScriptElemKind::Knob: {
+        const float v = std::clamp(el.value, 0.0f, 1.0f);
+        const bool hasLbl = !el.text.empty() || !el.tag.empty();
+        const float dia = std::max(14.0f, std::min(rect.getWidth(), rect.getHeight() - (hasLbl ? 16.0f : 2.0f)));
+        const auto dial = juce::Rectangle<float>(rect.getCentreX() - dia * 0.5f, rect.getY() + 1.0f, dia, dia);
+        g.setColour(juce::Colour(0xff0f172a).withMultipliedAlpha(a));
+        g.fillEllipse(dial);
+        constexpr float kA0 = -2.35619f;
+        constexpr float kA1 =  2.35619f;
+        const float aVal = kA0 + v * (kA1 - kA0);
+        juce::Path trk, arcP;
+        trk.addCentredArc(dial.getCentreX(), dial.getCentreY(), dia * 0.44f, dia * 0.44f, 0.0f, kA0, kA1, true);
+        arcP.addCentredArc(dial.getCentreX(), dial.getCentreY(), dia * 0.44f, dia * 0.44f, 0.0f, kA0, aVal, true);
+        g.setColour(juce::Colour(0xff233144).withMultipliedAlpha(a));
+        g.strokePath(trk, juce::PathStrokeType(2.5f));
+        g.setColour(fillCol);
+        g.strokePath(arcP, juce::PathStrokeType(2.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        g.setColour(strokeCol);
+        g.drawLine(dial.getCentreX(), dial.getCentreY(),
+                   dial.getCentreX() + std::sin(aVal) * (dia * 0.36f),
+                   dial.getCentreY() - std::cos(aVal) * (dia * 0.36f), 2.0f);
+        if (hasLbl) {
+            g.setColour(strokeCol);
+            g.setFont(10.5f);
+            g.drawText(el.text.empty() ? el.tag : el.text, rect.withTop(dial.getBottom() + 1.0f), juce::Justification::centred, true);
+        }
+        break;
+    }
+    case ScriptElemKind::Slider: {
+        const float v = std::clamp(el.value, 0.0f, 1.0f);
+        g.setColour(juce::Colour(0xff0f172a).withMultipliedAlpha(a));
+        g.fillRoundedRectangle(rect, 4.0f);
+        const bool horiz = (rect.getWidth() >= rect.getHeight());
+        g.setColour(fillCol);
+        if (horiz) {
+            const float fw = rect.getWidth() * v;
+            g.fillRoundedRectangle(rect.withWidth(fw), 4.0f);
+            g.setColour(strokeCol);
+            g.fillRoundedRectangle(rect.getX() + fw - 3.0f, rect.getY() - 1.0f, 6.0f, rect.getHeight() + 2.0f, 2.0f);
+        } else {
+            const float fh = rect.getHeight() * v;
+            g.fillRoundedRectangle(rect.withTop(rect.getBottom() - fh), 4.0f);
+            g.setColour(strokeCol);
+            g.fillRoundedRectangle(rect.getX() - 1.0f, rect.getBottom() - fh - 3.0f, rect.getWidth() + 2.0f, 6.0f, 2.0f);
+        }
+        if (!el.text.empty() || !el.tag.empty()) {
+            g.setColour(strokeCol);
+            g.setFont(10.0f);
+            g.drawText(el.text.empty() ? el.tag : el.text, rect.reduced(4.0f, 0.0f), juce::Justification::centred, true);
+        }
+        break;
+    }
     }
     g.restoreState();
 }

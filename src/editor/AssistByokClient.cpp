@@ -1,7 +1,9 @@
 #include "plugit/editor/AssistByokClient.h"
 #include "plugit/model/McpDocsIndex.h"
+#include "plugit/model/PatchValidator.h"
 #include "plugit/nodes/CoreNodes.h"
 #include <juce_events/juce_events.h>
+#include <juce_graphics/juce_graphics.h>
 #include <algorithm>
 #include <sstream>
 
@@ -96,23 +98,130 @@ nlohmann::json loadReferenceImagesJson(const model::AssistExecutionOptions& opti
         else continue;
 
         const juce::File f(p.string());
-        if (!f.existsAsFile() || f.getSize() <= 0 || f.getSize() > 4 * 1024 * 1024)
+        if (!f.existsAsFile() || f.getSize() <= 0 || f.getSize() > 16 * 1024 * 1024)
             continue;
-        juce::MemoryBlock mb;
-        if (f.loadFileAsData(mb) && mb.getSize() > 0) {
-            arr.push_back({
-                {"mimeType", mime},
-                {"base64", juce::Base64::toBase64(mb.getData(), mb.getSize()).toStdString()}
-            });
+
+        // Decode & downscale oversized reference images to <= 1024px max edge cleanly
+        const juce::Image img = juce::ImageFileFormat::loadFrom(f);
+        if (img.isValid() && (img.getWidth() > 1024 || img.getHeight() > 1024)) {
+            const float scale = 1024.0f / static_cast<float>(std::max(img.getWidth(), img.getHeight()));
+            const int nw = std::max(1, static_cast<int>(std::round(static_cast<float>(img.getWidth()) * scale)));
+            const int nh = std::max(1, static_cast<int>(std::round(static_cast<float>(img.getHeight()) * scale)));
+            const juce::Image scaled = img.rescaled(nw, nh, juce::Graphics::highResamplingQuality);
+            juce::MemoryOutputStream mos;
+            bool encoded = false;
+            if (mime == "image/jpeg") {
+                juce::JPEGImageFormat jpg;
+                jpg.setQuality(0.88f);
+                encoded = jpg.writeImageToStream(scaled, mos);
+            } else {
+                juce::PNGImageFormat png;
+                encoded = png.writeImageToStream(scaled, mos);
+                mime = "image/png";
+            }
+            if (encoded && mos.getDataSize() > 0) {
+                arr.push_back({
+                    {"mimeType", mime},
+                    {"base64", juce::Base64::toBase64(mos.getData(), mos.getDataSize()).toStdString()}
+                });
+                continue;
+            }
+        }
+
+        if (f.getSize() <= 4 * 1024 * 1024) {
+            juce::MemoryBlock mb;
+            if (f.loadFileAsData(mb) && mb.getSize() > 0) {
+                arr.push_back({
+                    {"mimeType", mime},
+                    {"base64", juce::Base64::toBase64(mb.getData(), mb.getSize()).toStdString()}
+                });
+            }
         }
     }
     return arr;
 }
 
+int resolveMaxTokensForEffort(std::string_view effort) noexcept
+{
+    if (effort == "Quick") return 2048;
+    if (effort == "Crafted") return 8192;
+    return 4096;
+}
+
+nlohmann::json extractHistoryArray(const std::vector<model::AssistHistoryItem>& items)
+{
+    nlohmann::json hArr = nlohmann::json::array();
+    const size_t start = (items.size() > 6) ? (items.size() - 6) : 0;
+    for (size_t i = start; i < items.size(); ++i) {
+        if (!items[i].prompt.empty()) {
+            hArr.push_back({
+                {"prompt", items[i].prompt},
+                {"summary", items[i].summary}
+            });
+        }
+    }
+    return hArr;
+}
+
+std::string readSseOrJsonStream(
+    juce::InputStream& stream,
+    const std::string& provider,
+    const std::function<void(std::string)>& onProgress)
+{
+    std::string rawAll;
+    std::string sseTextAccum;
+    bool sawSse = false;
+    size_t nextProgressAt = 240;
+
+    while (!stream.isExhausted()) {
+        const juce::String lineJ = stream.readNextLine();
+        const std::string line = lineJ.toStdString();
+        rawAll += line + "\n";
+
+        if (line.rfind("data:", 0) == 0) {
+            sawSse = true;
+            std::string payloadStr = line.substr(5);
+            while (!payloadStr.empty() && payloadStr[0] == ' ')
+                payloadStr.erase(payloadStr.begin());
+            if (payloadStr == "[DONE]")
+                break;
+            try {
+                const auto ev = nlohmann::json::parse(payloadStr);
+                if (ev.contains("choices") && ev["choices"].is_array() && !ev["choices"].empty()) {
+                    const auto& c0 = ev["choices"][0];
+                    if (c0.contains("delta") && c0["delta"].contains("content") && c0["delta"]["content"].is_string())
+                        sseTextAccum += c0["delta"]["content"].get<std::string>();
+                } else if (ev.contains("delta") && ev["delta"].is_object() && ev["delta"].contains("text") && ev["delta"]["text"].is_string()) {
+                    sseTextAccum += ev["delta"]["text"].get<std::string>();
+                }
+            } catch (...) {}
+        } else if (provider == "Ollama" && !line.empty() && line[0] == '{') {
+            try {
+                const auto ev = nlohmann::json::parse(line);
+                if (ev.contains("message") && ev["message"].is_object() && ev["message"].contains("content")
+                    && ev["message"]["content"].is_string() && ev.contains("done")) {
+                    sawSse = true;
+                    sseTextAccum += ev["message"]["content"].get<std::string>();
+                    if (ev.value("done", false))
+                        break;
+                }
+            } catch (...) {}
+        }
+
+        if (sawSse && onProgress && sseTextAccum.size() >= nextProgressAt) {
+            nextProgressAt = sseTextAccum.size() + 240;
+            onProgress("Streaming " + provider + " (" + std::to_string(sseTextAccum.size()) + " chars)...");
+        }
+    }
+
+    return (sawSse && !sseTextAccum.empty()) ? sseTextAccum : rawAll;
+}
+
 ByokResponse executeByokHttp(
     const StudioPreferences& prefs,
     const nlohmann::json& structuredPayload,
-    int timeoutMs)
+    int timeoutMs,
+    const std::function<void(std::string)>& onProgress = nullptr)
 {
     ByokResponse resp;
     resp.usedRemote = true;
@@ -124,17 +233,28 @@ ByokResponse executeByokHttp(
     }
 
     nlohmann::json refImgs = nlohmann::json::array();
+    nlohmann::json historyArr = nlohmann::json::array();
     nlohmann::json textPayload = structuredPayload;
     if (textPayload.contains("referenceImages") && textPayload["referenceImages"].is_array()) {
         refImgs = textPayload["referenceImages"];
         textPayload.erase("referenceImages");
     }
+    if (textPayload.contains("history") && textPayload["history"].is_array()) {
+        historyArr = textPayload["history"];
+        textPayload.erase("history");
+    }
+    const int maxTokens = resolveMaxTokensForEffort(structuredPayload.value("effort", "Standard"));
     const std::string userText = textPayload.dump();
 
     nlohmann::json httpBody;
     juce::String extraHeaders = "Content-Type: application/json\r\n";
 
     if (prefs.assistByokProvider == "Ollama") {
+        nlohmann::json msgs = nlohmann::json::array({{{"role", "system"}, {"content", structuredPayload["system"]}}});
+        for (const auto& h : historyArr) {
+            msgs.push_back({{"role", "user"}, {"content", h.value("prompt", "")}});
+            msgs.push_back({{"role", "assistant"}, {"content", h.value("summary", "Applied prior patch turn.")}});
+        }
         nlohmann::json userMsg = {{"role", "user"}, {"content", userText}};
         if (!refImgs.empty()) {
             nlohmann::json b64List = nlohmann::json::array();
@@ -142,17 +262,21 @@ ByokResponse executeByokHttp(
                 b64List.push_back(im.value("base64", ""));
             userMsg["images"] = std::move(b64List);
         }
+        msgs.push_back(std::move(userMsg));
         httpBody = {
             {"model", prefs.assistByokModel.empty() ? "llama3.2" : prefs.assistByokModel},
-            {"stream", false},
+            {"stream", onProgress != nullptr},
             {"format", "json"},
-            {"messages", {
-                {{"role", "system"}, {"content", structuredPayload["system"]}},
-                std::move(userMsg)
-            }}
+            {"options", {{"num_predict", maxTokens}}},
+            {"messages", std::move(msgs)}
         };
     } else if (prefs.assistByokProvider == "Anthropic") {
         extraHeaders += "x-api-key: " + juce::String(prefs.assistByokApiKey) + "\r\nanthropic-version: 2023-06-01\r\n";
+        nlohmann::json msgs = nlohmann::json::array();
+        for (const auto& h : historyArr) {
+            msgs.push_back({{"role", "user"}, {"content", h.value("prompt", "")}});
+            msgs.push_back({{"role", "assistant"}, {"content", h.value("summary", "Applied prior patch turn.")}});
+        }
         nlohmann::json userMsg;
         if (refImgs.empty()) {
             userMsg = {{"role", "user"}, {"content", userText}};
@@ -167,27 +291,40 @@ ByokResponse executeByokHttp(
             blocks.push_back({{"type", "text"}, {"text", userText}});
             userMsg = {{"role", "user"}, {"content", std::move(blocks)}};
         }
+        msgs.push_back(std::move(userMsg));
         httpBody = {
             {"model", prefs.assistByokModel.empty() ? "claude-sonnet-4-20250514" : prefs.assistByokModel},
-            {"max_tokens", 4096},
+            {"max_tokens", maxTokens},
+            {"stream", onProgress != nullptr},
             {"system", structuredPayload["system"]},
-            {"messages", {std::move(userMsg)}}
+            {"messages", std::move(msgs)}
         };
     } else if (prefs.assistByokProvider == "Gemini") {
         extraHeaders += "x-goog-api-key: " + juce::String(prefs.assistByokApiKey) + "\r\n";
+        nlohmann::json contents = nlohmann::json::array();
+        for (const auto& h : historyArr) {
+            contents.push_back({{"role", "user"}, {"parts", {{{"text", h.value("prompt", "")}}}}});
+            contents.push_back({{"role", "model"}, {"parts", {{{"text", h.value("summary", "Applied prior patch turn.")}}}}});
+        }
         nlohmann::json parts = nlohmann::json::array({{{"text", userText}}});
         for (const auto& im : refImgs) {
             parts.push_back({{"inlineData", {{"mimeType", im.value("mimeType", "image/png")}, {"data", im.value("base64", "")}}}});
         }
+        contents.push_back({{"role", "user"}, {"parts", std::move(parts)}});
         httpBody = {
             {"systemInstruction", {{"parts", {{{"text", structuredPayload["system"]}}}}}},
-            {"contents", {{{"role", "user"}, {"parts", std::move(parts)}}}},
-            {"generationConfig", {{"responseMimeType", "application/json"}}}
+            {"contents", std::move(contents)},
+            {"generationConfig", {{"responseMimeType", "application/json"}, {"maxOutputTokens", maxTokens}}}
         };
     } else {
         // OpenAI / Custom OpenAI-compatible
         if (!prefs.assistByokApiKey.empty())
             extraHeaders += "Authorization: Bearer " + juce::String(prefs.assistByokApiKey) + "\r\n";
+        nlohmann::json msgs = nlohmann::json::array({{{"role", "system"}, {"content", structuredPayload["system"]}}});
+        for (const auto& h : historyArr) {
+            msgs.push_back({{"role", "user"}, {"content", h.value("prompt", "")}});
+            msgs.push_back({{"role", "assistant"}, {"content", h.value("summary", "Applied prior patch turn.")}});
+        }
         nlohmann::json userMsg;
         if (refImgs.empty()) {
             userMsg = {{"role", "user"}, {"content", userText}};
@@ -201,13 +338,13 @@ ByokResponse executeByokHttp(
             }
             userMsg = {{"role", "user"}, {"content", std::move(blocks)}};
         }
+        msgs.push_back(std::move(userMsg));
         httpBody = {
             {"model", prefs.assistByokModel.empty() ? "gpt-4o-mini" : prefs.assistByokModel},
+            {"max_tokens", maxTokens},
+            {"stream", onProgress != nullptr},
             {"response_format", {{"type", "json_object"}}},
-            {"messages", {
-                {{"role", "system"}, {"content", structuredPayload["system"]}},
-                std::move(userMsg)
-            }}
+            {"messages", std::move(msgs)}
         };
     }
 
@@ -224,7 +361,7 @@ ByokResponse executeByokHttp(
         return resp;
     }
 
-    const std::string raw = stream->readEntireStreamAsString().toStdString();
+    const std::string raw = readSseOrJsonStream(*stream, prefs.assistByokProvider, onProgress);
     std::string parseErr;
     if (!AssistByokClient::extractCandidatePatchJson(raw, resp.candidatePatchJson, parseErr)) {
         resp.diagnostic = parseErr + " (HTTP " + std::to_string(statusCode) + "); fell back to offline Assist.";
@@ -272,13 +409,16 @@ nlohmann::json AssistByokClient::buildStructuredRequestPayload(
     const model::PatchDocument& doc,
     const model::AssistExecutionOptions& options)
 {
+    const std::string effortStr = options.effort == model::AssistEffortTier::Quick ? "Quick"
+        : (options.effort == model::AssistEffortTier::Crafted ? "Crafted" : "Standard");
     nlohmann::json payload{
         {"provider", prefs.assistByokProvider},
         {"model", prefs.assistByokModel.empty() ? "default" : prefs.assistByokModel},
+        {"maxTokens", resolveMaxTokensForEffort(effortStr)},
         {"system", buildSystemInstructions(options, prompt)},
         {"userPrompt", std::string(prompt)},
-        {"effort", options.effort == model::AssistEffortTier::Quick ? "Quick"
-                   : (options.effort == model::AssistEffortTier::Crafted ? "Crafted" : "Standard")},
+        {"effort", effortStr},
+        {"history", extractHistoryArray(doc.assistHistory())},
         {"patchOutline", model::AssistEngine::buildStructuralOutline(doc)}
     };
     auto imgs = loadReferenceImagesJson(options);
@@ -365,30 +505,83 @@ ByokResponse AssistByokClient::tryRequestPatchJson(
 void AssistByokClient::requestPatchJsonAsync(
     StudioPreferences prefs,
     std::string prompt,
-    nlohmann::json /*docSnapshotJson*/,
+    nlohmann::json docSnapshotJson,
     nlohmann::json outlineJson,
     model::AssistExecutionOptions options,
     std::shared_ptr<std::atomic<bool>> cancelFlag,
-    std::function<void(ByokResponse)> onComplete)
+    std::function<void(ByokResponse)> onComplete,
+    std::function<void(std::string)> onProgress)
 {
+    const std::string effortStr = options.effort == model::AssistEffortTier::Quick ? "Quick"
+        : (options.effort == model::AssistEffortTier::Crafted ? "Crafted" : "Standard");
+    nlohmann::json histArr = nlohmann::json::array();
+    if (docSnapshotJson.is_object() && docSnapshotJson.contains("assistHistory") && docSnapshotJson["assistHistory"].is_array()) {
+        const auto& ah = docSnapshotJson["assistHistory"];
+        const size_t start = (ah.size() > 6) ? (ah.size() - 6) : 0;
+        for (size_t i = start; i < ah.size(); ++i) {
+            if (ah[i].is_object() && !ah[i].value("prompt", "").empty()) {
+                histArr.push_back({{"prompt", ah[i].value("prompt", "")}, {"summary", ah[i].value("summary", "")}});
+            }
+        }
+    }
+
     nlohmann::json structured = {
         {"provider", prefs.assistByokProvider},
         {"model", prefs.assistByokModel.empty() ? "default" : prefs.assistByokModel},
+        {"maxTokens", resolveMaxTokensForEffort(effortStr)},
         {"system", buildSystemInstructions(options, prompt)},
         {"userPrompt", prompt},
-        {"effort", options.effort == model::AssistEffortTier::Quick ? "Quick"
-                   : (options.effort == model::AssistEffortTier::Crafted ? "Crafted" : "Standard")},
+        {"effort", effortStr},
+        {"history", std::move(histArr)},
         {"patchOutline", std::move(outlineJson)}
     };
     auto imgs = loadReferenceImagesJson(options);
     if (!imgs.empty())
         structured["referenceImages"] = std::move(imgs);
 
-    sharedByokPool().addJob([prefs = std::move(prefs), structured = std::move(structured), cancelFlag = std::move(cancelFlag),
-                             onComplete = std::move(onComplete)]() mutable {
+    sharedByokPool().addJob([prefs = std::move(prefs), structured = std::move(structured),
+                             cancelFlag = std::move(cancelFlag), onComplete = std::move(onComplete),
+                             onProgress = std::move(onProgress)]() mutable {
         if (cancelFlag && cancelFlag->load(std::memory_order_acquire))
             return;
-        ByokResponse r = isConfigured(prefs) ? executeByokHttp(prefs, structured, 30000) : ByokResponse{};
+
+        auto postProgress = [&](std::string msg) {
+            if (!onProgress || (cancelFlag && cancelFlag->load(std::memory_order_acquire)))
+                return;
+            juce::MessageManager::callAsync([m = std::move(msg), cancelFlag, cb = onProgress]() mutable {
+                if (cancelFlag && cancelFlag->load(std::memory_order_acquire)) return;
+                cb(std::move(m));
+            });
+        };
+
+        ByokResponse r = isConfigured(prefs)
+            ? executeByokHttp(prefs, structured, 30000, onProgress ? postProgress : std::function<void(std::string)>{})
+            : ByokResponse{};
+
+        // Validator-Retry loop: validate candidatePatchJson and run up to 1 auto-correction turn if errors exist
+        if (r.success && !(cancelFlag && cancelFlag->load(std::memory_order_acquire))) {
+            nodes::NodeRegistry tmpReg;
+            nodes::registerAllBuiltinNodes(tmpReg);
+            model::PatchDocument candDoc;
+            candDoc.fromJson(r.candidatePatchJson, tmpReg);
+            const auto rep = model::PatchValidator::validateAndRepair(candDoc, tmpReg, true, 2);
+            if (rep.errorCount > 0 || !rep.sanity.compiledOk) {
+                postProgress("Validator-Retry (" + std::to_string(rep.errorCount) + " errs)...");
+                nlohmann::json retryPayload = structured;
+                nlohmann::json retryHist = retryPayload.contains("history") ? retryPayload["history"] : nlohmann::json::array();
+                retryHist.push_back({{"prompt", structured["userPrompt"]}, {"summary", r.candidatePatchJson.dump()}});
+                retryPayload["history"] = std::move(retryHist);
+                retryPayload["userPrompt"] = "Fix every PatchValidator error/warning below and return corrected valid JSON ONLY:\n"
+                    + model::PatchValidator::formatCopyableReport(rep);
+                const ByokResponse r2 = executeByokHttp(prefs, retryPayload, 30000,
+                                                        onProgress ? postProgress : std::function<void(std::string)>{});
+                if (r2.success) {
+                    r = r2;
+                    r.diagnostic += " (validator-repaired)";
+                }
+            }
+        }
+
         if (cancelFlag && cancelFlag->load(std::memory_order_acquire))
             return;
         juce::MessageManager::callAsync([r = std::move(r), cancelFlag, cb = std::move(onComplete)]() mutable {

@@ -32,14 +32,31 @@ public:
         return kParams;
     }
     void prepare(double sr, size_t) override { sr_ = std::max(8000.0, sr); reset(); }
-    void reset() noexcept override { ph_ = 0.0f; smoothed_ = 0.0f; }
+    void reset() noexcept override { ph_ = 0.0f; smoothed_ = 0.0f; prevClk_ = 0.0f; clkStep_ = 0; seenClk_ = false; }
     void setParameter(uint32_t idx, float v) noexcept override
     {
         if (idx == 0) rate_.store(std::clamp(v, 0.25f, 32.0f), std::memory_order_relaxed);
         else if (idx == 1) glide_.store(std::clamp(v, 0.0f, 0.98f), std::memory_order_relaxed);
         else if (idx == 2) steps_.store(static_cast<size_t>(std::clamp(std::round(v), 2.0f, 16.0f)), std::memory_order_relaxed);
     }
-    void processSubBlock(const ProcessContext& ctx, std::span<const PortView>, std::span<PortView> outputs) noexcept override
+    bool setProgramSource(std::string_view src, std::string* = nullptr) override
+    {
+        src_ = std::string(src);
+        customPat_ = !src_.empty();
+        size_t pos = 0, idx = 0;
+        while (pos < src.size() && idx < 16) {
+            while (pos < src.size() && (src[pos] == ' ' || src[pos] == ',' || src[pos] == '\n')) ++pos;
+            if (pos >= src.size()) break;
+            size_t end = pos;
+            while (end < src.size() && src[end] != ' ' && src[end] != ',' && src[end] != '\n') ++end;
+            const float val = std::strtof(std::string(src.substr(pos, end - pos)).c_str(), nullptr);
+            if (std::isfinite(val)) pat_[idx++].store(std::clamp(val, -1.0f, 1.0f), std::memory_order_relaxed);
+            pos = end;
+        }
+        return true;
+    }
+    std::string_view getProgramSource() const noexcept override { return src_; }
+    void processSubBlock(const ProcessContext& ctx, std::span<const PortView> inputs, std::span<PortView> outputs) noexcept override
     {
         static constexpr std::array<float, 16> kPat = {1.0f, 0.2f, 0.75f, 0.0f, 0.85f, 0.4f, 0.95f, 0.15f,
                                                        0.6f, 0.9f, 0.3f, 0.5f, 0.8f, 0.1f, 0.65f, 0.35f};
@@ -50,10 +67,20 @@ public:
         const float inc = rate / static_cast<float>(sr_);
         const float gC = std::pow(glide, 0.1f) * 0.98f;
         for (size_t i = 0; i < n; ++i) {
-            ph_ += inc;
-            if (ph_ >= static_cast<float>(steps)) ph_ -= static_cast<float>(steps);
-            const size_t st = static_cast<size_t>(ph_) % steps;
-            smoothed_ = kPat[st] * (1.0f - gC) + smoothed_ * gC;
+            const float clk = inputs[0].audioOrCv[i];
+            if (clk > 0.5f && prevClk_ <= 0.5f) {
+                seenClk_ = true;
+                clkStep_ = (clkStep_ + 1) % steps;
+            }
+            prevClk_ = clk;
+            size_t st = clkStep_;
+            if (!seenClk_) {
+                ph_ += inc;
+                if (ph_ >= static_cast<float>(steps)) ph_ -= static_cast<float>(steps);
+                st = static_cast<size_t>(ph_) % steps;
+            }
+            const float target = customPat_ ? pat_[st].load(std::memory_order_relaxed) : kPat[st];
+            smoothed_ = target * (1.0f - gC) + smoothed_ * gC;
             outputs[0].audioOrCv[i] = smoothed_;
         }
     }
@@ -61,8 +88,12 @@ public:
 private:
     double sr_ = 48000.0;
     std::atomic<float> rate_{4.0f}, glide_{0.25f};
-    float ph_ = 0.0f, smoothed_ = 0.0f;
+    float ph_ = 0.0f, smoothed_ = 0.0f, prevClk_ = 0.0f;
     std::atomic<size_t> steps_{16};
+    size_t clkStep_ = 0;
+    bool seenClk_ = false, customPat_ = false;
+    std::array<std::atomic<float>, 16> pat_{};
+    std::string src_;
 };
 
 // 10. mod.random_walk — Brownian Drunk-Walk Smooth Random CV
@@ -150,11 +181,23 @@ public:
         const int mask = maskMode_.load(std::memory_order_relaxed);
         int lastStep = prevStep_;
         size_t dc = 0;
+        static constexpr float kDiatonicNorm[7] = {0.0f, 2.0f/12.0f, 4.0f/12.0f, 5.0f/12.0f, 7.0f/12.0f, 9.0f/12.0f, 11.0f/12.0f};
         for (size_t i = 0; i < n; ++i) {
             const float inOct = inputs[0].audioOrCv[i] - rootOct;
             int step = static_cast<int>(std::round(inOct * static_cast<float>(edo)));
-            if (mask == 1 && (std::abs(step) % std::max(1, edo / 5) != 0) && edo >= 10)
+            if (mask == 1 && (std::abs(step) % std::max(1, edo / 5) != 0) && edo >= 10) {
                 step -= (std::abs(step) % std::max(1, edo / 5));
+            } else if (mask == 2) {
+                const int baseOct = static_cast<int>(std::floor(static_cast<float>(step) / static_cast<float>(edo)));
+                const float frac = inOct - static_cast<float>(baseOct);
+                float bestDist = 10.0f;
+                int bestDeg = 0;
+                for (int d = 0; d < 7; ++d) {
+                    const float dist = std::abs(frac - kDiatonicNorm[d]);
+                    if (dist < bestDist) { bestDist = dist; bestDeg = d; }
+                }
+                step = baseOct * edo + static_cast<int>(std::round(kDiatonicNorm[bestDeg] * static_cast<float>(edo)));
+            }
             const float outOct = static_cast<float>(step) / static_cast<float>(edo) + rootOct;
             outputs[0].audioOrCv[i] = sanitizeAudio(outOct);
             if (step != lastStep) {
@@ -204,22 +247,80 @@ public:
         if (idx == 0) preset_.store(static_cast<int>(std::clamp(std::round(v), 0.0f, 3.0f)), std::memory_order_relaxed);
         else if (idx == 1) detuneOct_.store(std::clamp(v, -50.0f, 50.0f) / 1200.0f, std::memory_order_relaxed);
     }
+    bool setProgramSource(std::string_view src, std::string* = nullptr) override
+    {
+        sclSource_ = std::string(src);
+        std::array<double, 64> parsed{};
+        size_t cnt = 0;
+        size_t pos = 0;
+        int nonCommentLines = 0;
+        while (pos < src.size() && cnt < 64) {
+            size_t eol = src.find('\n', pos);
+            if (eol == std::string_view::npos) eol = src.size();
+            auto line = src.substr(pos, eol - pos);
+            pos = (eol < src.size()) ? (eol + 1) : eol;
+            while (!line.empty() && (line.front() == ' ' || line.front() == '\t' || line.front() == '\r')) line.remove_prefix(1);
+            while (!line.empty() && (line.back() == ' ' || line.back() == '\t' || line.back() == '\r')) line.remove_suffix(1);
+            if (line.empty() || line.front() == '!') continue;
+            ++nonCommentLines;
+            if (nonCommentLines <= 2) continue; // Scala description + count lines
+            const size_t slash = line.find('/');
+            if (slash != std::string_view::npos) {
+                const double num = std::strtod(std::string(line.substr(0, slash)).c_str(), nullptr);
+                const double den = std::strtod(std::string(line.substr(slash + 1)).c_str(), nullptr);
+                if (num > 0.0 && den > 0.0)
+                    parsed[cnt++] = std::log2(num / den);
+            } else {
+                const double cents = std::strtod(std::string(line).c_str(), nullptr);
+                if (std::isfinite(cents) && cents > 0.0)
+                    parsed[cnt++] = cents / 1200.0;
+            }
+        }
+        if (cnt > 0) {
+            for (size_t i = 0; i < cnt; ++i)
+                customOctSteps_[i].store(parsed[i], std::memory_order_relaxed);
+            customLen_.store(cnt, std::memory_order_relaxed);
+        } else {
+            customLen_.store(0, std::memory_order_relaxed);
+        }
+        return true;
+    }
+    std::string_view getProgramSource() const noexcept override { return sclSource_; }
+
     void processSubBlock(const ProcessContext& ctx, std::span<const PortView> inputs, std::span<PortView> outputs) noexcept override
     {
         static constexpr float k5Limit[12] = {1.0f, 16.0f/15.0f, 9.0f/8.0f, 6.0f/5.0f, 5.0f/4.0f, 4.0f/3.0f,
                                               45.0f/32.0f, 3.0f/2.0f, 8.0f/5.0f, 5.0f/3.0f, 9.0f/5.0f, 15.0f/8.0f};
         static constexpr float k7Limit[12] = {1.0f, 15.0f/14.0f, 8.0f/7.0f, 7.0f/6.0f, 5.0f/4.0f, 4.0f/3.0f,
                                               7.0f/5.0f, 3.0f/2.0f, 14.0f/9.0f, 5.0f/3.0f, 7.0f/4.0f, 15.0f/8.0f};
+        static constexpr float kBohlenPierce[13] = {1.0f, 27.0f/25.0f, 25.0f/21.0f, 9.0f/7.0f, 7.0f/5.0f, 75.0f/49.0f,
+                                                    5.0f/3.0f, 9.0f/5.0f, 49.0f/25.0f, 15.0f/7.0f, 7.0f/3.0f, 63.0f/25.0f, 27.0f/10.0f};
         const size_t n = std::min(ctx.numSamples, kSubBlockSize);
         const int preset = preset_.load(std::memory_order_relaxed);
         const float detuneOct = detuneOct_.load(std::memory_order_relaxed);
+        const size_t sclLen = customLen_.load(std::memory_order_relaxed);
         for (size_t i = 0; i < n; ++i) {
             const float oct = inputs[0].audioOrCv[i];
             const int semi = static_cast<int>(std::round(oct * 12.0f));
-            const int deg = ((semi % 12) + 12) % 12;
-            const int baseOct = static_cast<int>(std::floor(static_cast<float>(semi) / 12.0f));
-            const float ratio = (preset == 1 || scalaMode_) ? k7Limit[deg] : k5Limit[deg];
-            const float outOct = static_cast<float>(baseOct) + std::log2(ratio) + detuneOct;
+            float outOct = 0.0f;
+            if (scalaMode_ && sclLen > 0) {
+                const int deg = ((semi % static_cast<int>(sclLen)) + static_cast<int>(sclLen)) % static_cast<int>(sclLen);
+                const int octNum = static_cast<int>(std::floor(static_cast<float>(semi) / static_cast<float>(sclLen)));
+                const double periodOct = customOctSteps_[sclLen - 1].load(std::memory_order_relaxed);
+                const double degOct = (deg == 0) ? 0.0 : customOctSteps_[static_cast<size_t>(deg - 1)].load(std::memory_order_relaxed);
+                outOct = static_cast<float>(static_cast<double>(octNum) * periodOct + degOct) + detuneOct;
+            } else if (preset == 2) { // Bohlen-Pierce 13-step tritave (3/1)
+                const int deg = ((semi % 13) + 13) % 13;
+                const int trit = static_cast<int>(std::floor(static_cast<float>(semi) / 13.0f));
+                outOct = static_cast<float>(trit) * std::log2(3.0f) + std::log2(kBohlenPierce[deg]) + detuneOct;
+            } else if (preset == 3) { // Wendy Carlos Alpha scale (78.0 cents per step)
+                outOct = static_cast<float>(semi) * (78.0f / 1200.0f) + detuneOct;
+            } else {
+                const int deg = ((semi % 12) + 12) % 12;
+                const int baseOct = static_cast<int>(std::floor(static_cast<float>(semi) / 12.0f));
+                const float ratio = (preset == 1) ? k7Limit[deg] : k5Limit[deg];
+                outOct = static_cast<float>(baseOct) + std::log2(ratio) + detuneOct;
+            }
             outputs[0].audioOrCv[i] = sanitizeAudio(outOct);
         }
     }
@@ -229,6 +330,9 @@ private:
     bool scalaMode_ = false;
     std::atomic<int> preset_{0};
     std::atomic<float> detuneOct_{0.0f};
+    std::array<std::atomic<double>, 64> customOctSteps_{};
+    std::atomic<size_t> customLen_{0};
+    std::string sclSource_;
 };
 
 // 14-15. Pitch Glide & Vibrato Expression

@@ -206,7 +206,19 @@ void LiveScene2DRenderer::paintSubgraph(
     }
 
     const int portFilter = (root->typeId == "scene.root") ? 4 : -1;
-    for (uint64_t up : collectUpstreamObjectInputs(doc, rootNodeId, portFilter)) {
+    const auto topUps = collectUpstreamObjectInputs(doc, rootNodeId, portFilter);
+    regularControlCount_ = 0;
+    for (uint64_t up : topUps) {
+        if (const auto* un = doc.findNode(up); un && !un->bypassed && un->processor) {
+            if (const auto* sn = dynamic_cast<const nodes::SceneGraphNodeBase*>(un->processor.get())) {
+                if (const auto* sc = sn->asSceneControlDesc()) {
+                    if (sc->kind != SceneControlKind::GameMenu)
+                        ++regularControlCount_;
+                }
+            }
+        }
+    }
+    for (uint64_t up : topUps) {
         paintObjectNode(g, bounds, doc, up, tele, inputBank, animPhaseSec, 0);
     }
 }
@@ -290,9 +302,34 @@ void LiveScene2DRenderer::paintControlNode(
 {
     const float val = getNodeParamOrDefault(node, "value", ctrl.value);
     const float valY = getNodeParamOrDefault(node, "valueY", ctrl.valueY);
-    const auto ctrlRect = bounds.withSizeKeepingCentre(
-        std::clamp(bounds.getWidth() * 0.26f, 44.0f, 180.0f),
-        std::clamp(bounds.getHeight() * 0.26f, 34.0f, 160.0f));
+    size_t ctrlIdx = 0;
+    for (const auto& prev : lastControls_) {
+        if (prev.kind != SceneControlKind::GameMenu)
+            ++ctrlIdx;
+    }
+    const float cellW = std::clamp(bounds.getWidth() * 0.21f, 54.0f, 150.0f);
+    const float cellH = std::clamp(bounds.getHeight() * 0.22f, 44.0f, 110.0f);
+    const float gap = 10.0f;
+    const size_t cols = static_cast<size_t>(std::max(1, static_cast<int>((bounds.getWidth() - 24.0f) / (cellW + gap))));
+    const float autoX = bounds.getX() + 14.0f + static_cast<float>(ctrlIdx % cols) * (cellW + gap);
+    const float autoY = bounds.getY() + 14.0f + static_cast<float>(ctrlIdx / cols) * (cellH + gap);
+
+    juce::Rectangle<float> ctrlRect = (regularControlCount_ <= 1 && ctrl.kind != SceneControlKind::GameMenu)
+        ? juce::Rectangle<float>(bounds.getCentreX() - cellW * 0.5f, bounds.getCentreY() - cellH * 0.5f, cellW, cellH)
+        : juce::Rectangle<float>(autoX, autoY, cellW, cellH);
+    if (node.state.is_object()) {
+        const float px = node.state.value("posX", -1.0f);
+        const float py = node.state.value("posY", -1.0f);
+        const float pw = node.state.value("width", 0.0f);
+        const float ph = node.state.value("height", 0.0f);
+        if (px >= 0.0f && py >= 0.0f) {
+            const float rw = (pw > 1.0f) ? pw : ((pw > 0.0f) ? pw * bounds.getWidth() : cellW);
+            const float rh = (ph > 1.0f) ? ph : ((ph > 0.0f) ? ph * bounds.getHeight() : cellH);
+            const float rx = (px <= 1.0f) ? (bounds.getX() + px * bounds.getWidth()) : (bounds.getX() + px);
+            const float ry = (py <= 1.0f) ? (bounds.getY() + py * bounds.getHeight()) : (bounds.getY() + py);
+            ctrlRect = juce::Rectangle<float>(rx, ry, rw, rh);
+        }
+    }
     const auto hitRect = (ctrl.kind == SceneControlKind::GameMenu)
         ? bounds.reduced(bounds.getWidth() * 0.22f, bounds.getHeight() * 0.16f)
         : ctrlRect;
@@ -369,29 +406,109 @@ void LiveScene2DRenderer::paintControlNode(
         return;
     }
 
+    const juce::String caption = node.label.empty() ? juce::String("Control") : juce::String::fromUTF8(node.label.c_str());
+
     if (ctrl.kind == SceneControlKind::Knob) {
-        const auto sq = ctrlRect.withSizeKeepingCentre(std::min(ctrlRect.getWidth(), ctrlRect.getHeight()),
-                                                       std::min(ctrlRect.getWidth(), ctrlRect.getHeight())).reduced(4.0f);
+        const auto bodyArea = ctrlRect.withTrimmedBottom(14.0f);
+        const float d = std::min(bodyArea.getWidth(), bodyArea.getHeight()) - 4.0f;
+        const auto sq = bodyArea.withSizeKeepingCentre(std::max(16.0f, d), std::max(16.0f, d));
         g.setColour(juce::Colour(0xff1e293b));
         g.fillEllipse(sq);
+        g.setColour(juce::Colour(0xff334155));
+        g.drawEllipse(sq, 1.0f);
         juce::Path arc;
-        arc.addCentredArc(sq.getCentreX(), sq.getCentreY(), sq.getWidth() * 0.45f, sq.getHeight() * 0.45f,
+        arc.addCentredArc(sq.getCentreX(), sq.getCentreY(), sq.getWidth() * 0.44f, sq.getHeight() * 0.44f,
                           0.0f, -2.356f, -2.356f + val * 4.712f, true);
         g.setColour(juce::Colour(0xff22d3ee));
         g.strokePath(arc, juce::PathStrokeType(2.5f));
-    } else if (ctrl.kind == SceneControlKind::XyPad) {
-        g.setColour(juce::Colour(0xff0f172a));
-        g.fillRoundedRectangle(ctrlRect, 6.0f);
-        g.setColour(juce::Colour(0xff22d3ee));
-        g.drawRoundedRectangle(ctrlRect, 6.0f, 1.2f);
-        const float px = ctrlRect.getX() + val * ctrlRect.getWidth();
-        const float py = ctrlRect.getBottom() - valY * ctrlRect.getHeight();
-        g.fillEllipse(px - 5.0f, py - 5.0f, 10.0f, 10.0f);
-    } else {
+        const float ang = -2.356f + val * 4.712f;
+        g.setColour(juce::Colours::white);
+        g.drawLine(sq.getCentreX(), sq.getCentreY(),
+                   sq.getCentreX() + std::sin(ang) * sq.getWidth() * 0.36f,
+                   sq.getCentreY() - std::cos(ang) * sq.getHeight() * 0.36f, 1.6f);
+        g.setColour(juce::Colour(0xffcbd5e1));
+        g.setFont(10.0f);
+        g.drawText(caption, ctrlRect.removeFromBottom(14.0f), juce::Justification::centred, true);
+    } else if (ctrl.kind == SceneControlKind::Slider) {
+        auto bodyArea = ctrlRect.withTrimmedBottom(14.0f);
+        auto track = bodyArea.withSizeKeepingCentre(std::max(28.0f, bodyArea.getWidth() - 10.0f), 8.0f);
         g.setColour(juce::Colour(0xff1e293b));
-        g.fillRoundedRectangle(ctrlRect.withHeight(18.0f), 4.0f);
+        g.fillRoundedRectangle(track, 4.0f);
         g.setColour(juce::Colour(0xff22d3ee));
-        g.fillRoundedRectangle(ctrlRect.withHeight(18.0f).withWidth(ctrlRect.getWidth() * val), 4.0f);
+        const float fillW = std::max(4.0f, track.getWidth() * std::clamp(val, 0.0f, 1.0f));
+        g.fillRoundedRectangle(track.withWidth(fillW), 4.0f);
+        const float tx = track.getX() + track.getWidth() * std::clamp(val, 0.0f, 1.0f);
+        g.setColour(juce::Colours::white);
+        g.fillEllipse(tx - 5.5f, track.getCentreY() - 5.5f, 11.0f, 11.0f);
+        g.setColour(juce::Colour(0xffcbd5e1));
+        g.setFont(10.0f);
+        g.drawText(caption, ctrlRect.removeFromBottom(14.0f), juce::Justification::centred, true);
+    } else if (ctrl.kind == SceneControlKind::Toggle) {
+        const bool on = (val >= 0.5f);
+        auto bodyArea = ctrlRect.withTrimmedBottom(14.0f);
+        const auto pill = bodyArea.withSizeKeepingCentre(44.0f, 22.0f);
+        g.setColour(on ? juce::Colour(0xff10b981) : juce::Colour(0xff1e293b));
+        g.fillRoundedRectangle(pill, 11.0f);
+        g.setColour(on ? juce::Colour(0xff6ee7b7) : juce::Colour(0xff475569));
+        g.drawRoundedRectangle(pill, 11.0f, 1.2f);
+        const float thumbX = on ? (pill.getRight() - 19.0f) : (pill.getX() + 3.0f);
+        g.setColour(juce::Colours::white);
+        g.fillEllipse(thumbX, pill.getY() + 3.0f, 16.0f, 16.0f);
+        g.setColour(juce::Colour(0xffcbd5e1));
+        g.setFont(10.0f);
+        g.drawText(caption, ctrlRect.removeFromBottom(14.0f), juce::Justification::centred, true);
+    } else if (ctrl.kind == SceneControlKind::Button) {
+        const bool active = (val >= 0.5f);
+        const auto btnBox = ctrlRect.reduced(4.0f, 6.0f);
+        g.setColour(active ? juce::Colour(0xff0ea5e9) : juce::Colour(0xff1e293b));
+        g.fillRoundedRectangle(btnBox, 6.0f);
+        g.setColour(juce::Colour(0xff38bdf8));
+        g.drawRoundedRectangle(btnBox, 6.0f, 1.4f);
+        g.setColour(juce::Colours::white);
+        g.setFont(juce::FontOptions(11.0f, juce::Font::bold));
+        g.drawText(caption, btnBox, juce::Justification::centred, true);
+    } else if (ctrl.kind == SceneControlKind::Menu) {
+        auto bodyArea = ctrlRect.withTrimmedBottom(14.0f);
+        const auto box = bodyArea.withSizeKeepingCentre(std::max(40.0f, bodyArea.getWidth() - 6.0f), 24.0f);
+        g.setColour(juce::Colour(0xff0f172a));
+        g.fillRoundedRectangle(box, 5.0f);
+        g.setColour(juce::Colour(0xff38bdf8));
+        g.drawRoundedRectangle(box, 5.0f, 1.2f);
+        std::vector<std::string> items;
+        std::string cur;
+        for (char ch : ctrl.menuSpec) {
+            if (ch == '|') { if (!cur.empty()) items.push_back(cur); cur.clear(); }
+            else cur.push_back(ch);
+        }
+        if (!cur.empty()) items.push_back(cur);
+        std::string chosen = caption.toStdString();
+        if (!items.empty()) {
+            const size_t idx = static_cast<size_t>(std::clamp(static_cast<int>(std::round(val * static_cast<float>(items.size() - 1))), 0, static_cast<int>(items.size() - 1)));
+            chosen = items[idx];
+        }
+        g.setColour(juce::Colours::white);
+        g.setFont(10.5f);
+        g.drawText(juce::String::fromUTF8(chosen.c_str()), box.reduced(6.0f, 0.0f).withTrimmedRight(12.0f), juce::Justification::centredLeft, true);
+        g.drawText("v", box.reduced(4.0f, 0.0f), juce::Justification::centredRight);
+        g.setColour(juce::Colour(0xffcbd5e1));
+        g.setFont(9.5f);
+        g.drawText(caption, ctrlRect.removeFromBottom(14.0f), juce::Justification::centred, true);
+    } else if (ctrl.kind == SceneControlKind::XyPad) {
+        const auto padBox = ctrlRect.withTrimmedBottom(14.0f);
+        g.setColour(juce::Colour(0xff0f172a));
+        g.fillRoundedRectangle(padBox, 6.0f);
+        g.setColour(juce::Colour(0xff22d3ee));
+        g.drawRoundedRectangle(padBox, 6.0f, 1.2f);
+        g.setColour(juce::Colour(0x3322d3ee));
+        g.drawLine(padBox.getCentreX(), padBox.getY(), padBox.getCentreX(), padBox.getBottom(), 0.8f);
+        g.drawLine(padBox.getX(), padBox.getCentreY(), padBox.getRight(), padBox.getCentreY(), 0.8f);
+        const float px = padBox.getX() + val * padBox.getWidth();
+        const float py = padBox.getBottom() - valY * padBox.getHeight();
+        g.setColour(juce::Colour(0xff22d3ee));
+        g.fillEllipse(px - 5.0f, py - 5.0f, 10.0f, 10.0f);
+        g.setColour(juce::Colour(0xffcbd5e1));
+        g.setFont(10.0f);
+        g.drawText(caption, ctrlRect.removeFromBottom(14.0f), juce::Justification::centred, true);
     }
 }
 
@@ -550,7 +667,17 @@ void LiveScene2DRenderer::paintObjectNode(
     }
     case Scene2DPrimKind::Text: {
         std::string txt = d->textOrSvgOrPath.empty() ? std::string("Plugit Scene") : d->textOrSvgOrPath;
-        if (d->rtlLayout) std::reverse(txt.begin(), txt.end());
+        if (d->rtlLayout) {
+            const juce::String u = juce::String::fromUTF8(txt.c_str());
+            std::vector<juce::juce_wchar> cps;
+            cps.reserve(static_cast<size_t>(u.length()));
+            for (int ci = 0; ci < u.length(); ++ci)
+                cps.push_back(u[ci]);
+            juce::String rev;
+            for (auto it = cps.rbegin(); it != cps.rend(); ++it)
+                rev << juce::String::charToString(*it);
+            txt = rev.toStdString();
+        }
         g.setColour(fillCol);
         float fontSize = std::clamp(rect.getHeight() * 0.45f, 10.0f, 36.0f);
         if (d->maxTextWidth > 10.0f && static_cast<float>(txt.size()) * fontSize * 0.55f > d->maxTextWidth)

@@ -195,9 +195,43 @@ public:
             }
         }
         if (kind_ == Kind::ChordDetect && mc > 0 && outD < outputs[1].dataEvents.size()) {
-            int activeNotes = 0;
-            for (uint8_t h : held_) if (h) ++activeNotes;
-            outputs[1].dataEvents[outD++] = DataAtom{DataAtom::Kind::Int, static_cast<double>(activeNotes), 0};
+            uint16_t pcMask = 0u;
+            int count = 0;
+            for (int n = 0; n < 128; ++n) {
+                if (held_[static_cast<size_t>(n)]) {
+                    pcMask |= static_cast<uint16_t>(1u << (n % 12));
+                    ++count;
+                }
+            }
+            struct ChordTmpl { uint16_t mask; int code; };
+            static constexpr ChordTmpl kChords[] = {
+                {0x0891u, 7},  // Maj7: 0,4,7,11
+                {0x0489u, 8},  // Min7: 0,3,7,10
+                {0x0491u, 9},  // Dom7: 0,4,7,10
+                {0x0249u, 10}, // Dim7: 0,3,6,9
+                {0x0091u, 1},  // Maj:  0,4,7
+                {0x0089u, 2},  // Min:  0,3,7
+                {0x0049u, 3},  // Dim:  0,3,6
+                {0x0111u, 4},  // Aug:  0,4,8
+                {0x0085u, 5},  // Sus2: 0,2,7
+                {0x00A1u, 6},  // Sus4: 0,5,7
+            };
+            int matchedRoot = -1;
+            int matchedQuality = 0;
+            for (int r = 0; r < 12 && matchedQuality == 0; ++r) {
+                const uint16_t rot = static_cast<uint16_t>(((pcMask >> r) | (pcMask << (12 - r))) & 0x0FFFu);
+                for (const auto& t : kChords) {
+                    if ((rot & t.mask) == t.mask) {
+                        matchedRoot = r;
+                        matchedQuality = t.code;
+                        break;
+                    }
+                }
+            }
+            const int encoded = (matchedQuality > 0) ? (matchedRoot * 100 + matchedQuality) : count;
+            lastChordRoot_.store(matchedRoot, std::memory_order_relaxed);
+            lastChordQual_.store(matchedQuality, std::memory_order_relaxed);
+            outputs[1].dataEvents[outD++] = DataAtom{DataAtom::Kind::Int, static_cast<double>(encoded), 0};
         }
         if (kind_ == Kind::DataToNote) {
             for (size_t i = 0; i < dc; ++i) {
@@ -208,10 +242,18 @@ public:
         *outputs[1].dataCount = outD;
     }
 
+    bool readVisualTelemetry(NodeVisualTelemetry& out) const noexcept override
+    {
+        if (kind_ != Kind::ChordDetect) return false;
+        out.stage = lastChordQual_.load(std::memory_order_relaxed);
+        out.primaryValue = static_cast<float>(lastChordRoot_.load(std::memory_order_relaxed));
+        return true;
+    }
+
 private:
     const char* typeId_;
     Kind kind_;
-    std::atomic<int> prog_{0}, vel_{100};
+    std::atomic<int> prog_{0}, vel_{100}, lastChordRoot_{-1}, lastChordQual_{0};
     int prevProg_ = -1;
     std::array<uint8_t, 128> held_{};
 };

@@ -208,7 +208,12 @@ private:
 class FlagshipRouteNode final : public NodeProcessor {
 public:
     enum class Kind { VectorMix4, Matrix16x16, DataMatrix16, RadioLink, OutputOrder };
-    FlagshipRouteNode(const char* id, Kind k) : typeId_(id), kind_(k) {}
+    FlagshipRouteNode(const char* id, Kind k) : typeId_(id), kind_(k)
+    {
+        for (size_t r = 0; r < 4; ++r)
+            for (size_t c = 0; c < 4; ++c)
+                matrixGains_[r * 4 + c].store((r == c) ? 1.0f : 0.0f, std::memory_order_relaxed);
+    }
     const char* getTypeId() const noexcept override { return typeId_; }
 
     std::span<const PortDescriptor> getPorts() const noexcept override
@@ -228,20 +233,60 @@ public:
 
     std::span<const ParameterDescriptor> getParameters() const noexcept override
     {
-        static constexpr ParameterDescriptor kParams[] = {
-            {"posX", "X / Active Index", 0.0f, 15.0f, 0.5f, 1.0f, ""},
-            {"posY", "Y / Cross Bleed", 0.0f, 1.0f, 0.5f, 1.0f, ""},
+        static constexpr ParameterDescriptor kVecParams[] = {
+            {"posX", "Vector X", 0.0f, 1.0f, 0.5f, 1.0f, ""},
+            {"posY", "Vector Y", 0.0f, 1.0f, 0.5f, 1.0f, ""},
         };
-        return kParams;
+        static constexpr ParameterDescriptor kMatrixParams[] = {
+            {"posX", "Crosspoint Cell (0..15)", 0.0f, 15.0f, 0.0f, 1.0f, "", "", 1.0f},
+            {"posY", "Cell Gain / Cross Bleed", -1.0f, 2.0f, 1.0f, 1.0f, ""},
+        };
+        static constexpr ParameterDescriptor kOrderParams[] = {
+            {"posX", "Active Output / Step", 0.0f, 3.0f, 0.0f, 1.0f, "", "", 1.0f},
+            {"posY", "Clock Auto-Step", 0.0f, 1.0f, 1.0f, 1.0f, "", "Manual|Clocked", 1.0f},
+        };
+        if (kind_ == Kind::VectorMix4) return kVecParams;
+        if (kind_ == Kind::Matrix16x16 || kind_ == Kind::DataMatrix16) return kMatrixParams;
+        return kOrderParams;
     }
 
     void prepare(double, size_t) override { reset(); }
-    void reset() noexcept override { activeIdx_ = 0; }
+    void reset() noexcept override { activeIdx_ = 0; prevClk_ = 0.0f; }
     void setParameter(uint32_t idx, float v) noexcept override
     {
-        if (idx == 0) pA_.store(std::clamp(v, 0.0f, 15.0f), std::memory_order_relaxed);
-        else if (idx == 1) pB_.store(std::clamp(v, 0.0f, 1.0f), std::memory_order_relaxed);
+        if (idx == 0) {
+            pA_.store(std::clamp(v, 0.0f, 15.0f), std::memory_order_relaxed);
+        } else if (idx == 1) {
+            const float cl = (kind_ == Kind::Matrix16x16 || kind_ == Kind::DataMatrix16)
+                ? std::clamp(v, -1.0f, 2.0f) : std::clamp(v, 0.0f, 1.0f);
+            pB_.store(cl, std::memory_order_relaxed);
+            if (kind_ == Kind::Matrix16x16 || kind_ == Kind::DataMatrix16) {
+                const size_t cell = std::min<size_t>(15, static_cast<size_t>(std::max(0, static_cast<int>(std::round(pA_.load(std::memory_order_relaxed))))));
+                matrixGains_[cell].store(cl, std::memory_order_relaxed);
+            }
+        }
     }
+
+    bool setProgramSource(std::string_view src, std::string* = nullptr) override
+    {
+        src_ = std::string(src);
+        if (kind_ != Kind::Matrix16x16 && kind_ != Kind::DataMatrix16)
+            return true;
+        // Parse comma/space-separated 16 crosspoint weights when supplied
+        size_t pos = 0, idx = 0;
+        while (pos < src.size() && idx < 16) {
+            while (pos < src.size() && (src[pos] == ' ' || src[pos] == ',' || src[pos] == '\n' || src[pos] == '[' || src[pos] == ']')) ++pos;
+            if (pos >= src.size()) break;
+            size_t end = pos;
+            while (end < src.size() && src[end] != ' ' && src[end] != ',' && src[end] != '\n' && src[end] != ']') ++end;
+            const float val = std::strtof(std::string(src.substr(pos, end - pos)).c_str(), nullptr);
+            if (std::isfinite(val))
+                matrixGains_[idx++].store(std::clamp(val, -2.0f, 2.0f), std::memory_order_relaxed);
+            pos = end;
+        }
+        return true;
+    }
+    std::string_view getProgramSource() const noexcept override { return src_; }
 
     void processSubBlock(const ProcessContext& ctx, std::span<const PortView> inputs, std::span<PortView> outputs) noexcept override
     {
@@ -259,28 +304,87 @@ public:
             return;
         }
 
-        const int sel = std::clamp(static_cast<int>(std::round(pA)), 0, 3);
-        for (size_t i = 0; i < n; ++i) {
-            for (int c = 0; c < 4; ++c) {
-                if (kind_ == Kind::RadioLink) {
-                    outputs[static_cast<size_t>(c)].audioOrCv[i] = (c == sel) ? 1.0f : 0.0f;
-                } else {
-                    const float thru = inputs[static_cast<size_t>((c + sel) % 4)].audioOrCv[i];
-                    outputs[static_cast<size_t>(c)].audioOrCv[i] = sanitizeAudio(thru);
+        if (kind_ == Kind::Matrix16x16 || kind_ == Kind::DataMatrix16) {
+            for (size_t i = 0; i < n; ++i) {
+                for (size_t r = 0; r < 4; ++r) {
+                    float sum = 0.0f;
+                    for (size_t c = 0; c < 4; ++c)
+                        sum += inputs[c].audioOrCv[i] * matrixGains_[r * 4 + c].load(std::memory_order_relaxed);
+                    outputs[r].audioOrCv[i] = sanitizeAudio(sum);
                 }
             }
+            const int cell = std::clamp(static_cast<int>(std::round(pA)), 0, 15);
+            if (outputs.size() > 4 && outputs[4].dataCount) {
+                *outputs[4].dataCount = 1;
+                outputs[4].dataEvents[0] = DataAtom{DataAtom::Kind::Int, static_cast<double>(cell), 0u};
+            }
+            return;
+        }
+
+        if (kind_ == Kind::RadioLink) {
+            // Mutually exclusive 4-way radio selector: monitors rising edges on in0..in3, else manual posX
+            const int manualSel = std::clamp(static_cast<int>(std::round(pA)), 0, 3);
+            if (activeIdx_ == 0 && pA > 0.5f) activeIdx_ = manualSel;
+            size_t dc = 0;
+            for (size_t i = 0; i < n; ++i) {
+                for (int c = 0; c < 4; ++c) {
+                    const float trig = inputs[static_cast<size_t>(c)].audioOrCv[i];
+                    if (trig > 0.5f && prevRadio_[static_cast<size_t>(c)] <= 0.5f && activeIdx_ != c) {
+                        activeIdx_ = c;
+                        if (outputs.size() > 4 && dc < outputs[4].dataEvents.size())
+                            outputs[4].dataEvents[dc++] = DataAtom{DataAtom::Kind::Int, static_cast<double>(activeIdx_), static_cast<uint32_t>(i)};
+                    }
+                    prevRadio_[static_cast<size_t>(c)] = trig;
+                }
+                const int sel = activeIdx_;
+                for (int c = 0; c < 4; ++c)
+                    outputs[static_cast<size_t>(c)].audioOrCv[i] = (c == sel) ? 1.0f : 0.0f;
+            }
+            if (outputs.size() > 4 && outputs[4].dataCount) {
+                if (dc == 0) {
+                    outputs[4].dataEvents[0] = DataAtom{DataAtom::Kind::Int, static_cast<double>(activeIdx_), 0u};
+                    dc = 1;
+                }
+                *outputs[4].dataCount = dc;
+            }
+            return;
+        }
+
+        // OutputOrder: round-robin / stepped signal router (in0 routed sequentially to out0..out3 on in1 clock or posX)
+        const bool clocked = (pB >= 0.5f);
+        size_t dc = 0;
+        for (size_t i = 0; i < n; ++i) {
+            const float clk = inputs[1].audioOrCv[i];
+            if (clocked && clk > 0.5f && prevClk_ <= 0.5f) {
+                activeIdx_ = (activeIdx_ + 1) % 4;
+                if (outputs.size() > 4 && dc < outputs[4].dataEvents.size())
+                    outputs[4].dataEvents[dc++] = DataAtom{DataAtom::Kind::Int, static_cast<double>(activeIdx_), static_cast<uint32_t>(i)};
+            } else if (!clocked) {
+                activeIdx_ = std::clamp(static_cast<int>(std::round(pA)), 0, 3);
+            }
+            prevClk_ = clk;
+            const float sig = inputs[0].audioOrCv[i];
+            for (int c = 0; c < 4; ++c)
+                outputs[static_cast<size_t>(c)].audioOrCv[i] = (c == activeIdx_) ? sanitizeAudio(sig) : 0.0f;
         }
         if (outputs.size() > 4 && outputs[4].dataCount) {
-            *outputs[4].dataCount = 1;
-            outputs[4].dataEvents[0] = DataAtom{DataAtom::Kind::Int, static_cast<double>(sel), 0u};
+            if (dc == 0) {
+                outputs[4].dataEvents[0] = DataAtom{DataAtom::Kind::Int, static_cast<double>(activeIdx_), 0u};
+                dc = 1;
+            }
+            *outputs[4].dataCount = dc;
         }
     }
 
 private:
     const char* typeId_;
     Kind kind_;
-    std::atomic<float> pA_{0.5f}, pB_{0.5f};
+    std::atomic<float> pA_{0.0f}, pB_{1.0f};
+    std::array<std::atomic<float>, 16> matrixGains_{};
+    std::array<float, 4> prevRadio_{};
+    float prevClk_ = 0.0f;
     int activeIdx_ = 0;
+    std::string src_;
 };
 
 // 22-24. mod.ahd_env, mod.trig_env, mod.prob_pairs8
@@ -301,19 +405,31 @@ public:
 
     std::span<const ParameterDescriptor> getParameters() const noexcept override
     {
-        static constexpr ParameterDescriptor kParams[] = {
-            {"attackMs", "Attack / Prob", 0.5f, 1000.0f, 12.0f, 0.35f, "ms"},
+        static constexpr ParameterDescriptor kEnvParams[] = {
+            {"attackMs", "Attack Ms", 0.5f, 1000.0f, 12.0f, 0.35f, "ms"},
             {"holdMs", "Hold Ms", 0.0f, 1000.0f, 35.0f, 0.35f, "ms"},
             {"decayMs", "Decay Ms", 5.0f, 4000.0f, 280.0f, 0.35f, "ms"},
         };
-        return kParams;
+        static constexpr ParameterDescriptor kProbParams[] = {
+            {"prob", "Pair Probability", 0.0f, 1.0f, 0.65f, 1.0f, ""},
+            {"pairIndex", "Active Pair (1..8)", 1.0f, 8.0f, 1.0f, 1.0f, "", "", 1.0f},
+            {"seedBias", "Pair Variance", 0.0f, 1.0f, 0.25f, 1.0f, ""},
+        };
+        return (kind_ == Kind::ProbPairs8) ? std::span<const ParameterDescriptor>(kProbParams)
+                                           : std::span<const ParameterDescriptor>(kEnvParams);
     }
 
     void prepare(double sr, size_t) override { sr_ = std::max(8000.0, sr); reset(); }
-    void reset() noexcept override { env_ = 0.0f; stage_ = 0; holdRem_ = 0; prevTrig_ = 0.0f; latched_ = false; }
+    void reset() noexcept override { env_ = 0.0f; stage_ = 0; holdRem_ = 0; prevTrig_ = 0.0f; latched_ = false; stepCounter_ = 0; }
 
     void setParameter(uint32_t idx, float v) noexcept override
     {
+        if (kind_ == Kind::ProbPairs8) {
+            if (idx == 0) probNorm_.store(std::clamp(v, 0.0f, 1.0f), std::memory_order_relaxed);
+            else if (idx == 1) pairIdx_.store(static_cast<int>(std::clamp(std::round(v), 1.0f, 8.0f)), std::memory_order_relaxed);
+            else if (idx == 2) variance_.store(std::clamp(v, 0.0f, 1.0f), std::memory_order_relaxed);
+            return;
+        }
         if (idx == 0) attMs_.store(std::clamp(v, 0.5f, 1000.0f), std::memory_order_relaxed);
         else if (idx == 1) holdMs_.store(std::clamp(v, 0.0f, 1000.0f), std::memory_order_relaxed);
         else if (idx == 2) decMs_.store(std::clamp(v, 5.0f, 4000.0f), std::memory_order_relaxed);
@@ -326,6 +442,9 @@ public:
         const float attMs = attMs_.load(std::memory_order_relaxed);
         const float holdMs = holdMs_.load(std::memory_order_relaxed);
         const float decMs = decMs_.load(std::memory_order_relaxed);
+        const float probNorm = probNorm_.load(std::memory_order_relaxed);
+        const int pairIdx = pairIdx_.load(std::memory_order_relaxed);
+        const float variance = variance_.load(std::memory_order_relaxed);
         const float attStep = 1.0f / std::max(1.0f, srF * attMs * 0.001f);
         const float decCoeff = std::exp(-4.5f / std::max(8.0f, srF * decMs * 0.001f));
 
@@ -336,9 +455,11 @@ public:
 
             if (kind_ == Kind::ProbPairs8) {
                 if (edge) {
-                    rng_ = rng_ * 1664525u + 1013904223u;
+                    const int activeLane = ((stepCounter_++) + (pairIdx - 1)) % 8;
+                    rng_ = rng_ * 1664525u + (1013904223u + static_cast<uint32_t>(activeLane * 7919));
                     const float u = static_cast<float>(rng_ >> 8) / 16777216.0f;
-                    const float p = std::clamp(attMs * 0.001f + inputs[1].audioOrCv[i], 0.0f, 1.0f);
+                    const float laneOffset = (static_cast<float>(activeLane) / 7.0f - 0.5f) * variance * 0.5f;
+                    const float p = std::clamp(probNorm + laneOffset + inputs[1].audioOrCv[i], 0.0f, 1.0f);
                     latched_ = (u <= p);
                 }
                 outputs[0].audioOrCv[i] = (latched_ && tr > 0.5f) ? 1.0f : 0.0f;
@@ -369,8 +490,10 @@ private:
     Kind kind_;
     double sr_ = 48000.0;
     std::atomic<float> attMs_{12.0f}, holdMs_{35.0f}, decMs_{280.0f};
+    std::atomic<float> probNorm_{0.65f}, variance_{0.25f};
+    std::atomic<int> pairIdx_{1};
     float env_ = 0.0f, prevTrig_ = 0.0f;
-    int stage_ = 0, holdRem_ = 0;
+    int stage_ = 0, holdRem_ = 0, stepCounter_ = 0;
     bool latched_ = false;
     uint32_t rng_ = 0x9933AABB;
 };

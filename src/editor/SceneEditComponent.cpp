@@ -60,15 +60,16 @@ SceneEditComponent::SceneEditComponent(runtime::PlugitAudioProcessor& processor)
         m.addItem(10, "XY Pad");
         m.addItem(11, "Shader Orb");
         m.addItem(12, "Performance Keyboard");
+        m.addItem(13, "Momentary Button");
         juce::Component::SafePointer<SceneEditComponent> safeThis(this);
         m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&addControlsMenuBtn_), [safeThis](int r) {
             if (!safeThis || r <= 0) return;
             static constexpr K kMap[] = {
                 K::RotaryKnob, K::VerticalSlider, K::HorizontalSlider, K::SliderThumbV,
                 K::SliderThumbH, K::RangeSlider, K::ToggleButton, K::ComboBox,
-                K::RadioGroup, K::XYPad, K::ShaderOrb, K::Keyboard
+                K::RadioGroup, K::XYPad, K::ShaderOrb, K::Keyboard, K::MomentaryButton
             };
-            if (r >= 1 && r <= 12) safeThis->spawnWidget(kMap[r - 1]);
+            if (r >= 1 && r <= 13) safeThis->spawnWidget(kMap[r - 1]);
         });
     };
 
@@ -89,15 +90,18 @@ SceneEditComponent::SceneEditComponent(runtime::PlugitAudioProcessor& processor)
         m.addItem(8, "Loop Ring");
         m.addItem(9, "File Drop");
         m.addItem(10, "MIDI Drag Exporter");
+        m.addSeparator();
+        m.addItem(11, "Image Display");
+        m.addItem(12, "FilmStrip (Frames)");
         juce::Component::SafePointer<SceneEditComponent> safeThis(this);
         m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&addDisplaysMenuBtn_), [safeThis](int r) {
             if (!safeThis || r <= 0) return;
             static constexpr K kMap[] = {
                 K::ScopeDisplay, K::SpectrumAnalyzer, K::LevelMeter, K::MseEditor,
                 K::EnvelopeView, K::SampleView, K::Sampler, K::LoopRing,
-                K::FileDrop, K::MidiDragExporter
+                K::FileDrop, K::MidiDragExporter, K::Image, K::FilmStrip
             };
-            if (r >= 1 && r <= 10) safeThis->spawnWidget(kMap[r - 1]);
+            if (r >= 1 && r <= 12) safeThis->spawnWidget(kMap[r - 1]);
         });
     };
 
@@ -967,6 +971,9 @@ void SceneEditComponent::spawnWidget(model::SceneWidgetKind kind)
         case model::SceneWidgetKind::VerticalSlider: w.label = "Fader"; w.w = 56; w.h = 156; break;
         case model::SceneWidgetKind::XYPad:          w.label = "XY Pad"; w.w = 180; w.h = 160; break;
         case model::SceneWidgetKind::ToggleButton:   w.label = "Toggle"; w.w = 96; w.h = 40; break;
+        case model::SceneWidgetKind::MomentaryButton: w.label = "Trigger"; w.w = 96; w.h = 40; break;
+        case model::SceneWidgetKind::Image:           w.label = "Image"; w.w = 160; w.h = 120; break;
+        case model::SceneWidgetKind::FilmStrip:       w.label = "Strip Knob"; w.w = 96; w.h = 112; w.filmstripFrames = 32; break;
         case model::SceneWidgetKind::ScopeDisplay:   w.label = "Scope"; w.w = 240; w.h = 128; break;
         case model::SceneWidgetKind::Keyboard:       w.label = "Keys"; w.w = 640; w.h = 80; break;
         case model::SceneWidgetKind::MseEditor:      w.label = "MULTI ENVELOPE"; w.w = 320; w.h = 160; break;
@@ -1331,9 +1338,19 @@ void SceneEditComponent::mouseDrag(const juce::MouseEvent& e)
     }
 
     if (auto* w = doc.scene().findWidget(selectedWidgetId_)) {
-        const float grid = doc.scene().snapToGrid ? static_cast<float>(doc.scene().gridSize) : 1.0f;
+        const float grid = (doc.scene().snapToGrid && !e.mods.isAltDown()) ? static_cast<float>(doc.scene().gridSize) : 1.0f;
         auto snap = [grid](float v) { return std::round(v / grid) * grid; };
-        if (movingWidget_) {
+        if (movingWidget_ && gizmo_.mode() == SceneTransformGizmo::Mode::Rotate
+            && gizmoActiveAxis_ != SceneTransformGizmo::Axis::None
+            && (w->kind == model::SceneWidgetKind::Shape || w->kind == model::SceneWidgetKind::PolygonShadow)
+            && w->shapeType == 3)
+        {
+            const float stepDeg = e.mods.isAltDown() ? 1.0f : 15.0f;
+            const float span = w->arcEndDeg - w->arcStartDeg;
+            const float nextStart = std::round((delta.x * 1.2f) / stepDeg) * stepDeg;
+            w->arcStartDeg = -135.0f + nextStart;
+            w->arcEndDeg = w->arcStartDeg + span;
+        } else if (movingWidget_) {
             const float dx = (gizmoActiveAxis_ == SceneTransformGizmo::Axis::Y) ? 0.0f : delta.x;
             const float dy = (gizmoActiveAxis_ == SceneTransformGizmo::Axis::X) ? 0.0f : delta.y;
             float nx = std::max(0.0f, snap(widgetStartRect_.getX() + dx));

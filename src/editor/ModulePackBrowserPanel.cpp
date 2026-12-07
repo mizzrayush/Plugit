@@ -73,8 +73,12 @@ void ModulePackBrowserPanel::refreshLibraryScan()
 
     std::error_code ec;
     if (std::filesystem::is_directory(modsRoot, ec)) {
-        for (const auto& entry : std::filesystem::recursive_directory_iterator(modsRoot, ec)) {
-            if (!entry.is_regular_file()) continue;
+        auto it = std::filesystem::recursive_directory_iterator(
+            modsRoot, std::filesystem::directory_options::skip_permission_denied, ec);
+        for (; !ec && it != std::filesystem::recursive_directory_iterator(); it.increment(ec)) {
+            const auto& entry = *it;
+            std::error_code fEc;
+            if (!entry.is_regular_file(fEc) || fEc) continue;
             const auto ext = entry.path().extension().string();
             if (ext == ".plugmod" || ext == ".plugmodpack") {
                 model::ModulePackBundle pack;
@@ -105,9 +109,14 @@ void ModulePackBrowserPanel::refreshLibraryScan()
     }
 
     const auto presetsRoot = libRoot / "Library" / "Modules" / "Presets";
+    ec.clear();
     if (std::filesystem::is_directory(presetsRoot, ec)) {
-        for (const auto& entry : std::filesystem::recursive_directory_iterator(presetsRoot, ec)) {
-            if (entry.is_regular_file() && entry.path().extension() == ".plugmprst") {
+        auto it = std::filesystem::recursive_directory_iterator(
+            presetsRoot, std::filesystem::directory_options::skip_permission_denied, ec);
+        for (; !ec && it != std::filesystem::recursive_directory_iterator(); it.increment(ec)) {
+            const auto& entry = *it;
+            std::error_code fEc;
+            if (entry.is_regular_file(fEc) && !fEc && entry.path().extension() == ".plugmprst") {
                 allRows_.push_back(CatalogRow{
                     entry.path().stem().string(),
                     "Module Preset (" + entry.path().parent_path().filename().string() + ")",

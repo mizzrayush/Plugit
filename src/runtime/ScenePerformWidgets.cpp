@@ -237,10 +237,60 @@ bool ScenePerformComponent::handleRackMouseDown(
     }
 
     if (hit.kind == RackHitResult::Kind::ModuleJack) {
-        rackOverlay_.cableDragging = true;
+        if (e.mods.isRightButtonDown()) {
+            std::vector<uint64_t> cableIds;
+            for (const auto& c : w.rackState.cables) {
+                if ((c.srcModuleId == hit.moduleId && c.srcJackId == hit.jackId)
+                    || (c.dstModuleId == hit.moduleId && c.dstJackId == hit.jackId))
+                    cableIds.push_back(c.id);
+            }
+            if (!cableIds.empty()) {
+                juce::PopupMenu jm;
+                for (size_t ci = 0; ci < cableIds.size(); ++ci)
+                    jm.addItem(100 + static_cast<int>(ci), "Disconnect Cable #" + juce::String(cableIds[ci]));
+                jm.addSeparator();
+                jm.addItem(1, "Disconnect All on Jack");
+                juce::Component::SafePointer<ScenePerformComponent> safeThis(this);
+                const uint64_t wid = w.id;
+                jm.showMenuAsync(juce::PopupMenu::Options(), [safeThis, wid, cableIds](int res) {
+                    if (!safeThis || res <= 0) return;
+                    bool changed = false;
+                    {
+                        std::lock_guard<std::mutex> lock(safeThis->processor_.modelMutex());
+                        auto& doc = safeThis->processor_.patchDocument();
+                        if (auto* rw = doc.scene().findWidget(wid)) {
+                            safeThis->rackUndo_.push(rw->rackState);
+                            if (res == 1) {
+                                for (uint64_t cid : cableIds)
+                                    changed |= rw->rackState.removeCable(cid);
+                            } else if (res >= 100 && static_cast<size_t>(res - 100) < cableIds.size()) {
+                                changed = rw->rackState.removeCable(cableIds[static_cast<size_t>(res - 100)]);
+                            }
+                            if (changed) RackCanvasRuntime::syncRackToPatchGraph(rw->rackState, doc, safeThis->processor_.registry());
+                        }
+                    }
+                    if (changed) safeThis->processor_.recompileGraph();
+                    safeThis->repaint();
+                });
+            }
+            return true;
+        }
+        rackOverlay_.dragMovingCableId = 0;
         rackOverlay_.dragCableSrcModId = hit.moduleId;
         rackOverlay_.dragCableSrcJackId = hit.jackId;
         rackOverlay_.dragCableSignal = hit.signalType;
+        if (!hit.jackIsOutput) {
+            for (auto it = w.rackState.cables.rbegin(); it != w.rackState.cables.rend(); ++it) {
+                if (it->dstModuleId == hit.moduleId && it->dstJackId == hit.jackId) {
+                    rackOverlay_.dragMovingCableId = it->id;
+                    rackOverlay_.dragCableSrcModId = it->srcModuleId;
+                    rackOverlay_.dragCableSrcJackId = it->srcJackId;
+                    rackOverlay_.dragCableSignal = it->signalType;
+                    break;
+                }
+            }
+        }
+        rackOverlay_.cableDragging = true;
         rackOverlay_.dragCableCursor = sp;
         repaint();
         return true;
@@ -350,20 +400,23 @@ bool ScenePerformComponent::handleRackMouseUp(const model::SceneWidgetModel& w, 
     if (rackOverlay_.cableDragging) {
         const juce::Rectangle<float> rb(w.x, w.y, w.w, w.h);
         const auto dst = RackCanvasRuntime::hitTest(rb, w.rackState, sp, true);
-        if (dst.kind == RackHitResult::Kind::ModuleJack && dst.moduleId != rackOverlay_.dragCableSrcModId) {
+        const bool canConnect = (dst.kind == RackHitResult::Kind::ModuleJack && dst.moduleId != rackOverlay_.dragCableSrcModId);
+        if (canConnect || rackOverlay_.dragMovingCableId != 0) {
             std::lock_guard<std::mutex> lock(processor_.modelMutex());
             auto& doc = processor_.patchDocument();
             if (auto* rw = doc.scene().findWidget(w.id)) {
                 rackUndo_.push(rw->rackState);
-                if (rw->rackState.addCable(rackOverlay_.dragCableSrcModId, rackOverlay_.dragCableSrcJackId,
-                                           dst.moduleId, dst.jackId, rackOverlay_.dragCableSignal) != 0)
-                {
-                    RackCanvasRuntime::syncRackToPatchGraph(rw->rackState, doc, processor_.registry());
+                if (rackOverlay_.dragMovingCableId != 0)
+                    graphDirty |= rw->rackState.removeCable(rackOverlay_.dragMovingCableId);
+                if (canConnect && rw->rackState.addCable(rackOverlay_.dragCableSrcModId, rackOverlay_.dragCableSrcJackId,
+                                                         dst.moduleId, dst.jackId, rackOverlay_.dragCableSignal) != 0)
                     graphDirty = true;
-                }
+                if (graphDirty)
+                    RackCanvasRuntime::syncRackToPatchGraph(rw->rackState, doc, processor_.registry());
             }
         }
         rackOverlay_.cableDragging = false;
+        rackOverlay_.dragMovingCableId = 0;
         handled = true;
     }
     if (rackDraggingModId_ != 0 || rackDraggingPan_ || rackKnobModId_ != 0)

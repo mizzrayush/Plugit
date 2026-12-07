@@ -25,6 +25,7 @@ struct RackInteractionOverlay {
     std::unordered_set<uint64_t> selectedModuleIds;
     uint64_t dragCableSrcModId = 0;
     std::string dragCableSrcJackId;
+    uint64_t dragMovingCableId = 0;
     uint8_t dragCableSignal = 0;
     juce::Point<float> dragCableCursor;
     bool cableDragging = false;

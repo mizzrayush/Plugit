@@ -296,7 +296,7 @@ public:
             const size_t cap = outputs[3].midiEvents.size();
             for (size_t i = 0; i < drained && count < cap; ++i) {
                 outputs[3].midiEvents[count++] = core::MidiEvent{
-                    static_cast<uint8_t>(buf[i].noteOn ? 0x90u : 0x80u),
+                    buf[i].status,
                     static_cast<uint8_t>(buf[i].note & 0x7fu),
                     static_cast<uint8_t>(buf[i].velocity & 0x7fu),
                     0u
