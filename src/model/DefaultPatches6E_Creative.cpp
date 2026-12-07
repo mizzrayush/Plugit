@@ -36,13 +36,17 @@ bool loadCreativeShowcasePreset(PatchDocument& doc, const std::string& id, const
         const uint64_t out = b.addNode("core.audio_out", 1260.0f, 110.0f);
 
         b.setSource(script,
-            "let bx = 0.5; let by = 0.5; let vx = 0.34; let vy = 0.27;\n"
-            "function update(dt) {\n"
+            "canvas(1); c.size(360, 270); c.bg('#090e18');\n"
+            "let bx = 0.5, by = 0.5, vx = 0.34, vy = 0.27;\n"
+            "onTick(function(dt) {\n"
             "  bx += vx * dt; by += vy * dt;\n"
-            "  if (bx < 0.05 || bx > 0.95) { vx = -vx; sendNote(60 + floor(by * 12), 96); }\n"
+            "  if (bx < 0.06 || bx > 0.94) { vx = -vx; noteOn(60 + Math.floor(by * 12), 96); }\n"
             "  if (by < 0.08 || by > 0.92) { vy = -vy; }\n"
-            "  circle(bx * width, by * height, 10, '#22d3ee');\n"
-            "}\n");
+            "  c.clear();\n"
+            "  c.circle(bx * 360, by * 270, 10, 'ball').fill('#22d3ee');\n"
+            "  out(1, bx);\n"
+            "  out(2, by);\n"
+            "});\n");
 
         b.setParam(osc, "pw", 0.35f);
         b.setParam(flt, "cutoffHz", 3200.0f);
@@ -70,8 +74,7 @@ bool loadCreativeShowcasePreset(PatchDocument& doc, const std::string& id, const
         b.addStatesAndMorpher(360.0f, 10.0f, 340.0f, 32.0f, true);
         b.addLabel(712.0f, 12.0f, 248.0f, 28.0f, "PONG SYNTH  //  ARCADE DSP", 13.0f);
 
-        b.addSectionPlate(18.0f, 52.0f, 360.0f, 270.0f, "ARCADE PADDLE VECTOR");
-        b.addXyPad(34.0f, 84.0f, 328.0f, 224.0f, "PADDLE x CUTOFF", osc, "pw", flt, "cutoffHz");
+        b.addSectionPlate(18.0f, 52.0f, 360.0f, 270.0f, "LIVE PONG STAGE (INTERACTIVE)", 0x0c090e18u);
 
         b.addSectionPlate(392.0f, 52.0f, 570.0f, 270.0f, "CHIP ENGINE & CRUSHER");
         const uint64_t k1 = b.addKnob(408.0f, 86.0f, 86.0f, 94.0f, "PWM DETUNE", osc, "detuneCents", 0.0f, 50.0f, 12.0f);
@@ -147,8 +150,7 @@ bool loadCreativeShowcasePreset(PatchDocument& doc, const std::string& id, const
         b.addStatesAndMorpher(360.0f, 10.0f, 340.0f, 32.0f, true);
         b.addLabel(712.0f, 12.0f, 248.0f, 28.0f, "PAINT SYNTH  //  BRUSH CANVAS", 13.0f);
 
-        b.addSectionPlate(18.0f, 52.0f, 360.0f, 270.0f, "BRUSH CANVAS XY");
-        b.addXyPad(34.0f, 84.0f, 328.0f, 224.0f, "POSITION x DENSITY", gran, "position", gran, "density");
+        b.addSectionPlate(18.0f, 52.0f, 360.0f, 270.0f, "LIVE BRUSH CANVAS (MOVE / CLICK)", 0x0c101222u);
 
         b.addSectionPlate(392.0f, 52.0f, 570.0f, 270.0f, "GRAIN BRUSH & SHIMMER");
         const uint64_t k1 = b.addKnob(408.0f, 86.0f, 86.0f, 94.0f, "SIZE", gran, "sizeSec", 0.02f, 0.8f, 0.15f, 1.0f, "s");
@@ -222,23 +224,17 @@ bool loadCreativeShowcasePreset(PatchDocument& doc, const std::string& id, const
         b.addStatesAndMorpher(360.0f, 10.0f, 340.0f, 32.0f, true);
         b.addLabel(712.0f, 12.0f, 248.0f, 28.0f, "WORLD RUNNER  //  3D BINAURAL", 13.0f);
 
-        b.addSectionPlate(18.0f, 52.0f, 464.0f, 260.0f, "WORLD PHYSICS & SKY");
-        const uint64_t k1 = b.addKnob(34.0f, 84.0f, 88.0f, 96.0f, "SUN HEIGHT", sky, "sunHeight", -1.0f, 1.0f, 0.35f);
-        const uint64_t k2 = b.addKnob(138.0f, 84.0f, 88.0f, 96.0f, "SUN TURN", sky, "sunTurn", 0.0f, 1.0f, 0.25f);
-        const uint64_t k3 = b.addKnob(242.0f, 84.0f, 88.0f, 96.0f, "GRAVITY", phys, "gravity", -20.0f, -1.0f, -9.8f);
-        const uint64_t k4 = b.addKnob(346.0f, 84.0f, 88.0f, 96.0f, "SPEED", player, "speed", 1.0f, 20.0f, 7.5f);
-        b.addKnob(34.0f, 198.0f, 88.0f, 96.0f, "BLOOM", view, "bloom", 0.0f, 2.0f, 0.65f);
-        b.addKnob(138.0f, 198.0f, 88.0f, 96.0f, "GTAO", view, "gtao", 0.0f, 1.0f, 0.55f);
-        b.addKnob(242.0f, 198.0f, 88.0f, 96.0f, "DOPPLER", snd, "doppler", 0.0f, 1.0f, 0.6f);
-        b.addKnob(346.0f, 198.0f, 88.0f, 96.0f, "REVERB", fdn, "mix", 0.0f, 1.0f, 0.38f);
+        b.addSectionPlate(18.0f, 52.0f, 464.0f, 260.0f, "LIVE 3D WORLD VIEWPORT (WASD / SPACE)", 0x0c09111au);
 
-        b.addSectionPlate(496.0f, 52.0f, 466.0f, 260.0f, "3D SOUND STAGE & AMBIENT SYNTH");
-        const uint64_t k5 = b.addKnob(512.0f, 84.0f, 88.0f, 96.0f, "DETUNE", pad, "detune", 0.0f, 1.0f, 0.3f);
-        const uint64_t k6 = b.addKnob(616.0f, 84.0f, 88.0f, 96.0f, "SPREAD", pad, "spread", 0.0f, 1.0f, 0.8f);
-        const uint64_t k7 = b.addKnob(720.0f, 84.0f, 88.0f, 96.0f, "SPACE", fdn, "size", 0.1f, 1.0f, 0.82f);
-        const uint64_t k8 = b.addKnob(824.0f, 84.0f, 88.0f, 96.0f, "MASTER", out, "gain", 0.0f, 1.5f, 0.90f);
-        b.addXyPad(512.0f, 198.0f, 300.0f, 96.0f, "3D SOURCE X/Z", snd, "posX", snd, "posZ");
-        b.addLevelMeter(824.0f, 198.0f, 122.0f, 96.0f, "3D OUT");
+        b.addSectionPlate(496.0f, 52.0f, 466.0f, 260.0f, "3D PHYSICS & SOUND STAGE", 0xa009111au);
+        const uint64_t k1 = b.addKnob(512.0f, 84.0f, 88.0f, 96.0f, "SUN HEIGHT", sky, "sunHeight", -1.0f, 1.0f, 0.35f);
+        const uint64_t k2 = b.addKnob(616.0f, 84.0f, 88.0f, 96.0f, "GRAVITY", phys, "gravity", -20.0f, -1.0f, -9.8f);
+        const uint64_t k3 = b.addKnob(720.0f, 84.0f, 88.0f, 96.0f, "SPEED", player, "speed", 1.0f, 20.0f, 7.5f);
+        const uint64_t k4 = b.addKnob(824.0f, 84.0f, 88.0f, 96.0f, "BLOOM", view, "bloom", 0.0f, 2.0f, 0.65f);
+        const uint64_t k5 = b.addKnob(512.0f, 198.0f, 88.0f, 96.0f, "DETUNE", pad, "detune", 0.0f, 1.0f, 0.3f);
+        const uint64_t k6 = b.addKnob(616.0f, 198.0f, 88.0f, 96.0f, "SPREAD", pad, "spread", 0.0f, 1.0f, 0.8f);
+        const uint64_t k7 = b.addKnob(720.0f, 198.0f, 88.0f, 96.0f, "REVERB", fdn, "mix", 0.0f, 1.0f, 0.38f);
+        const uint64_t k8 = b.addKnob(824.0f, 198.0f, 88.0f, 96.0f, "MASTER", out, "gain", 0.0f, 1.5f, 0.90f);
 
         b.addSectionPlate(18.0f, 326.0f, 944.0f, 222.0f, "SPATIAL SPECTRUM & KEYBOARD");
         b.addSpectrum(34.0f, 356.0f, 460.0f, 84.0f, "BINAURAL SPECTRUM");
@@ -293,23 +289,23 @@ bool loadCreativeShowcasePreset(PatchDocument& doc, const std::string& id, const
         b.addStatesAndMorpher(360.0f, 10.0f, 340.0f, 32.0f, true);
         b.addLabel(712.0f, 12.0f, 248.0f, 28.0f, "PIXEL QUEST  //  2D CHIPTUNE", 13.0f);
 
-        b.addSectionPlate(18.0f, 52.0f, 464.0f, 260.0f, "2D WORLD & HERO ENGINE");
-        const uint64_t k1 = b.addKnob(34.0f, 84.0f, 88.0f, 96.0f, "GRAVITY", w2d, "gravity", 1.0f, 30.0f, 9.8f);
-        const uint64_t k2 = b.addKnob(138.0f, 84.0f, 88.0f, 96.0f, "HERO SPD", hero, "speed", 1.0f, 20.0f, 6.0f);
-        const uint64_t k3 = b.addKnob(242.0f, 84.0f, 88.0f, 96.0f, "JUMP", hero, "jump", 1.0f, 20.0f, 8.0f);
-        const uint64_t k4 = b.addKnob(346.0f, 84.0f, 88.0f, 96.0f, "SCROLL", bg, "scroll", 0.0f, 5.0f, 1.0f);
-        const uint64_t k5 = b.addKnob(34.0f, 198.0f, 88.0f, 96.0f, "PULSE W", osc, "pw", 0.05f, 0.95f, 0.25f);
-        const uint64_t k6 = b.addKnob(138.0f, 198.0f, 88.0f, 96.0f, "DETUNE", osc, "detuneCents", 0.0f, 50.0f, 10.0f);
-        const uint64_t k7 = b.addKnob(242.0f, 198.0f, 88.0f, 96.0f, "BIT DEPTH", crush, "bits", 2.0f, 16.0f, 8.0f);
-        const uint64_t k8 = b.addKnob(346.0f, 198.0f, 88.0f, 96.0f, "CHIP ECHO", delay, "mix", 0.0f, 1.0f, 0.25f);
+        b.addSectionPlate(18.0f, 52.0f, 464.0f, 260.0f, "LIVE 2D PLATFORMER STAGE (WASD / SPACE)", 0x0c101426u);
 
-        b.addSectionPlate(496.0f, 52.0f, 466.0f, 260.0f, "8-BIT WAVEFORM & OUTPUT");
-        b.addSpectrum(512.0f, 84.0f, 300.0f, 110.0f, "PULSE HARMONICS");
-        b.addLevelMeter(824.0f, 84.0f, 122.0f, 110.0f, "CHIP OUT");
-        b.addScope(512.0f, 204.0f, 434.0f, 94.0f, tap, "8-BIT SQUARE WAVE");
+        b.addSectionPlate(496.0f, 52.0f, 466.0f, 260.0f, "HERO & CHIPTUNE SYNTH", 0xa0101426u);
+        const uint64_t k1 = b.addKnob(512.0f, 84.0f, 88.0f, 96.0f, "GRAVITY", w2d, "gravity", 1.0f, 30.0f, 9.8f);
+        const uint64_t k2 = b.addKnob(616.0f, 84.0f, 88.0f, 96.0f, "HERO SPD", hero, "speed", 1.0f, 20.0f, 6.0f);
+        const uint64_t k3 = b.addKnob(720.0f, 84.0f, 88.0f, 96.0f, "JUMP", hero, "jump", 1.0f, 20.0f, 8.0f);
+        const uint64_t k4 = b.addKnob(824.0f, 84.0f, 88.0f, 96.0f, "SCROLL", bg, "scroll", 0.0f, 5.0f, 1.0f);
+        const uint64_t k5 = b.addKnob(512.0f, 198.0f, 88.0f, 96.0f, "PULSE W", osc, "pw", 0.05f, 0.95f, 0.25f);
+        const uint64_t k6 = b.addKnob(616.0f, 198.0f, 88.0f, 96.0f, "DETUNE", osc, "detuneCents", 0.0f, 50.0f, 10.0f);
+        const uint64_t k7 = b.addKnob(720.0f, 198.0f, 88.0f, 96.0f, "BIT DEPTH", crush, "bits", 2.0f, 16.0f, 8.0f);
+        const uint64_t k8 = b.addKnob(824.0f, 198.0f, 88.0f, 96.0f, "CHIP ECHO", delay, "mix", 0.0f, 1.0f, 0.25f);
 
-        b.addSectionPlate(18.0f, 326.0f, 944.0f, 222.0f, "ARCADE PERFORMANCE KEYBOARD");
-        b.addKeyboard(34.0f, 356.0f, 912.0f, 178.0f);
+        b.addSectionPlate(18.0f, 326.0f, 944.0f, 222.0f, "WAVEFORM & ARCADE KEYBOARD");
+        b.addSpectrum(34.0f, 356.0f, 390.0f, 78.0f, "PULSE HARMONICS");
+        b.addScope(436.0f, 356.0f, 390.0f, 78.0f, tap, "8-BIT SQUARE WAVE");
+        b.addLevelMeter(838.0f, 356.0f, 108.0f, 78.0f, "CHIP OUT");
+        b.addKeyboard(34.0f, 444.0f, 912.0f, 88.0f);
 
         b.generateFourBalancedStates({k1, k2, k3, k4, k5, k6, k7, k8});
         return true;
