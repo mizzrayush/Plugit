@@ -165,7 +165,7 @@ void ScenePerformComponent::handleStateMorpherInteraction(const model::SceneWidg
     const juce::Rectangle<float> r(w.x, w.y, w.w, w.h);
     const bool compactStrip = (r.getHeight() <= 56.0f);
     const juce::Rectangle<float> lockR = compactStrip
-        ? juce::Rectangle<float>(r.getX() + 4.0f, r.getBottom() - 16.0f, std::min(58.0f, r.getWidth() * 0.45f), 14.0f)
+        ? juce::Rectangle<float>(r.getX() + 4.0f, r.getBottom() - 16.0f, std::min(50.0f, r.getWidth() * 0.42f), 13.5f)
         : juce::Rectangle<float>(r.getRight() - 62.0f, r.getY() + 2.0f, 56.0f, 14.0f);
     if (!isDrag && lockR.contains(sp)) {
         {
@@ -177,14 +177,16 @@ void ScenePerformComponent::handleStateMorpherInteraction(const model::SceneWidg
     }
 
     const auto pad = compactStrip
-        ? juce::Rectangle<float>(lockR.getRight() + 6.0f, r.getY() + 3.0f,
-                                  std::max(16.0f, r.getRight() - lockR.getRight() - 10.0f),
-                                  std::max(10.0f, r.getHeight() - 6.0f))
+        ? juce::Rectangle<float>(lockR.getRight() + 5.0f, r.getY() + 4.0f,
+                                  std::max(16.0f, r.getRight() - lockR.getRight() - 9.0f),
+                                  std::max(10.0f, r.getHeight() - 8.0f))
         : r.reduced(8.0f, 8.0f).withTrimmedTop(14.0f);
     const float nx = std::clamp((sp.x - pad.getX()) / std::max(10.0f, pad.getWidth()), 0.0f, 1.0f);
-    const float ny = std::clamp((pad.getBottom() - sp.y) / std::max(10.0f, pad.getHeight()), 0.0f, 1.0f);
+    const float ny = compactStrip
+        ? 0.5f
+        : std::clamp((pad.getBottom() - sp.y) / std::max(10.0f, pad.getHeight()), 0.0f, 1.0f);
 
-    if (!isDrag) {
+    if (!isDrag && !compactStrip) {
         draggingStateDotIdx_ = -1;
         std::lock_guard<std::mutex> lock(processor_.modelMutex());
         auto& sc = processor_.patchDocument().scene();

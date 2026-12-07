@@ -256,3 +256,94 @@ TEST_CASE("Wave4 All factory presets have zero overlapping non-plate widgets and
     perform.mouseDown(ev);
     CHECK(proc.patchDocument().scene().morphLockPositions == !beforeLock);
 }
+
+TEST_CASE("Wave4 Morph preserves plain parameter units (cutoffs/gains) and non-silent Lorenz audio", "[wave4][morph][audio]")
+{
+    nodes::NodeRegistry reg;
+    nodes::registerAllBuiltinNodes(reg);
+
+    auto lowerStr = [](std::string s) {
+        for (char& ch : s) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        return s;
+    };
+
+    const std::pair<float, float> morphCoords[] = {
+        { 0.85f, 0.20f }, { 0.20f, 0.85f }, { 0.85f, 0.85f }
+    };
+
+    int presetsWithStates = 0;
+    for (const auto& entry : model::PatchDocument::factoryPresets()) {
+        model::PatchDocument doc;
+        REQUIRE(doc.loadFactoryPreset(entry.id, reg));
+        if (doc.scene().states.empty())
+            continue;
+        ++presetsWithStates;
+
+        for (const auto& [mx, my] : morphCoords) {
+            doc.morphStatesXY(mx, my, true);
+            for (const auto& w : doc.scene().widgets) {
+                if (w.binding.targetNodeId == 0 || w.binding.targetParamName.empty())
+                    continue;
+                const auto* nm = doc.findNodeRecursive(w.binding.targetNodeId);
+                if (!nm) continue;
+                const auto pit = nm->params.find(w.binding.targetParamName);
+                if (pit == nm->params.end()) continue;
+                const float val = pit->second;
+
+                const float minV = w.binding.minValue;
+                const float maxV = w.binding.maxValue;
+
+                const auto lbl = lowerStr(w.label);
+                const auto pid = lowerStr(w.binding.targetParamName);
+                if ((pid.find("cutoff") != std::string::npos || lbl.find("cut") != std::string::npos)
+                    && maxV >= 2000.0f && minV >= 10.0f) {
+                    INFO("Preset " << entry.id << " widget " << w.label << " morph(" << mx << "," << my << ")");
+                    CHECK(val >= 200.0f);
+                }
+                if ((pid == "master" || pid == "gain" || pid == "output"
+                     || lbl == "master" || lbl == "output")
+                    && minV >= 0.0f && maxV >= 0.99f && maxV <= 2.5f) {
+                    INFO("Preset " << entry.id << " widget " << w.label << " morph(" << mx << "," << my << ")");
+                    CHECK(val >= 0.35f);
+                }
+            }
+        }
+    }
+    CHECK(presetsWithStates >= 50);
+
+    // Render live audio across Pluja Storm & Lorenz Chaos Sub Drone after morphing
+    for (const char* pid : { "lorenz_chaos_drone", "pluja_storm" }) {
+        runtime::PlugitAudioProcessor proc;
+        nodes::registerAllBuiltinNodes(proc.registry());
+        REQUIRE(proc.patchDocument().loadFactoryPreset(pid, proc.registry()));
+        proc.prepareToPlay(44100.0, 256);
+
+        for (const auto& [mx, my] : morphCoords) {
+            proc.patchDocument().morphStatesXY(mx, my, true);
+            proc.recompileGraph();
+
+            juce::AudioBuffer<float> buf(2, 256);
+            juce::MidiBuffer midi;
+            midi.addEvent(juce::MidiMessage::noteOn(1, 48, static_cast<juce::uint8>(100)), 0);
+
+            float peak = 0.0f;
+            bool allFinite = true;
+            for (int blk = 0; blk < 16; ++blk) {
+                buf.clear();
+                if (blk > 0) midi.clear();
+                proc.processBlock(buf, midi);
+                for (int ch = 0; ch < buf.getNumChannels(); ++ch) {
+                    const float* rd = buf.getReadPointer(ch);
+                    for (int s = 0; s < buf.getNumSamples(); ++s) {
+                        if (!std::isfinite(rd[s])) allFinite = false;
+                        peak = std::max(peak, std::abs(rd[s]));
+                    }
+                }
+            }
+            INFO("Audio after morph(" << mx << "," << my << ") on " << pid);
+            CHECK(allFinite);
+            if (std::string(pid) == "lorenz_chaos_drone")
+                CHECK(peak > 1.0e-4f);
+        }
+    }
+}

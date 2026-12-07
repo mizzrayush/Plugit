@@ -15,7 +15,7 @@ void HardwareSkinRenderer::paintShaderOrbWidget(
     const juce::String& label)
 {
     const float rms = std::clamp(0.5f * (tele.rmsL + tele.rmsR), 0.0f, 1.0f);
-    const float dia = std::max(36.0f, std::min(r.getWidth(), r.getHeight() - 18.0f));
+    const float dia = std::max(36.0f, std::min(r.getWidth() - 4.0f, r.getHeight() - 24.0f));
     const auto orbRect = juce::Rectangle<float>(r.getCentreX() - dia * 0.5f, r.getY() + 2.0f, dia, dia);
     const auto c = orbRect.getCentre();
     const float rad = dia * 0.5f;
@@ -67,9 +67,9 @@ void HardwareSkinRenderer::paintShaderOrbWidget(
     g.fillEllipse(hx - 2.6f, hy - 2.6f, 5.2f, 5.2f);
 
     if (label.isNotEmpty()) {
-        g.setColour(juce::Colours::white.withAlpha(0.75f));
-        g.setFont(11.0f);
-        g.drawText(label, r.withTop(r.getBottom() - 16.0f), juce::Justification::centred);
+        g.setColour(juce::Colours::white.withAlpha(0.82f));
+        g.setFont(10.5f);
+        g.drawText(label, r.withTop(r.getBottom() - 18.0f), juce::Justification::centred);
     }
 }
 
@@ -124,6 +124,13 @@ void HardwareSkinRenderer::paintSpectrumAnalyzerWidget(
     g.setColour(juce::Colour(0xff94a3b8));
     g.setFont(10.0f);
     g.drawText(label.isEmpty() ? "SPECTRUM 64-BIN" : label, r.withHeight(18.0f).reduced(8.0f, 2.0f), juce::Justification::centredLeft);
+    if (plot.getWidth() >= 180.0f && plot.getHeight() >= 70.0f) {
+        g.setColour(juce::Colour(0x4094a3b8));
+        g.setFont(8.0f);
+        g.drawText("100Hz", plot.getX() + 4.0f, plot.getBottom() - 11.0f, 34.0f, 10.0f, juce::Justification::centredLeft);
+        g.drawText("1kHz", plot.getCentreX() - 18.0f, plot.getBottom() - 11.0f, 36.0f, 10.0f, juce::Justification::centred);
+        g.drawText("10kHz", plot.getRight() - 38.0f, plot.getBottom() - 11.0f, 34.0f, 10.0f, juce::Justification::centredRight);
+    }
 }
 
 void HardwareSkinRenderer::paintTabRackWidget(

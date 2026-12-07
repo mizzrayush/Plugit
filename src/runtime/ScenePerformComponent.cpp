@@ -342,6 +342,14 @@ void ScenePerformComponent::mouseMove(const juce::MouseEvent& e)
             if (!scene.isWidgetEffectivelyVisible(*it)) continue;
             if (juce::Rectangle<float>(it->x, it->y, it->w, it->h).contains(sp)) {
                 tip = juce::String(it->tooltip);
+                if (it->kind == model::SceneWidgetKind::States && tip.isEmpty() && !scene.states.empty()) {
+                    const float saveW = 42.0f, recW = 38.0f;
+                    const float pillsW = std::max(40.0f, it->w - saveW - recW - 10.0f);
+                    const int count = std::max(4, static_cast<int>(scene.states.size()));
+                    const int idx = std::clamp(static_cast<int>(((sp.x - (it->x + 4.0f)) / pillsW) * static_cast<float>(count)), 0, count - 1);
+                    if (static_cast<size_t>(idx) < scene.states.size())
+                        tip = "S" + juce::String(idx + 1) + ": " + juce::String(scene.states[static_cast<size_t>(idx)].name) + " (Right-click for menu)";
+                }
                 hovId = it->id;
                 break;
             }

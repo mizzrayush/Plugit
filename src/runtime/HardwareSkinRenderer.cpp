@@ -50,14 +50,24 @@ void HardwareSkinRenderer::paintPanelHeaderAndChrome(
         paintWoodCheek(w - 18.0f, 18.0f);
     }
 
+    bool hasTopWidgets = false;
+    for (const auto& sw : scene.widgets) {
+        if (sw.y < 46.0f
+            && sw.kind != model::SceneWidgetKind::Label
+            && sw.kind != model::SceneWidgetKind::Shape)
+        {
+            hasTopWidgets = true;
+            break;
+        }
+    }
+
     switch (scene.skin) {
     case model::SceneSkinPreset::Rhythm808Analog: {
-        // Warm analog hardware rivets + twin copper divider bars + power LED badge
         g.setColour(juce::Colour(0xff272925));
-        g.fillRoundedRectangle(18.0f, 10.0f, w - 36.0f, 40.0f, 6.0f);
+        g.fillRoundedRectangle(12.0f, 6.0f, w - 24.0f, 40.0f, 7.0f);
         g.setColour(juce::Colour(0xffc96d3bu));
-        g.fillRect(18.0f, 52.0f, w - 36.0f, 2.0f);
-        g.fillRect(18.0f, h - 16.0f, w - 36.0f, 1.5f);
+        g.fillRect(18.0f, 48.0f, w - 36.0f, 1.5f);
+        g.fillRect(18.0f, h - 14.0f, w - 36.0f, 1.5f);
         auto drawRivet = [&](float x, float y) {
             g.setColour(juce::Colour(0x66000000));
             g.fillEllipse(x - 4.5f, y - 3.5f, 10.0f, 10.0f);
@@ -68,95 +78,103 @@ void HardwareSkinRenderer::paintPanelHeaderAndChrome(
         };
         drawRivet(14.0f, 14.0f); drawRivet(w - 14.0f, 14.0f);
         drawRivet(14.0f, h - 14.0f); drawRivet(w - 14.0f, h - 14.0f);
-        g.setColour(juce::Colour(0x40ef4444));
-        g.fillEllipse(24.0f, 22.0f, 14.0f, 14.0f);
-        g.setColour(juce::Colour(0xffef4444));
-        g.fillEllipse(27.0f, 25.0f, 8.0f, 8.0f);
-        g.setColour(juce::Colour(0xffe07b42u));
-        g.setFont(juce::FontOptions(fontChoice, 17.5f, juce::Font::bold));
-        g.drawText(dispTitle, 44.0f, 12.0f, w * 0.45f, 36.0f, juce::Justification::centredLeft);
+        if (!hasTopWidgets) {
+            g.setColour(juce::Colour(0x40ef4444));
+            g.fillEllipse(24.0f, 22.0f, 14.0f, 14.0f);
+            g.setColour(juce::Colour(0xffef4444));
+            g.fillEllipse(27.0f, 25.0f, 8.0f, 8.0f);
+            g.setColour(juce::Colour(0xffe07b42u));
+            g.setFont(juce::FontOptions(fontChoice, 17.5f, juce::Font::bold));
+            g.drawText(dispTitle, 44.0f, 12.0f, w * 0.45f, 36.0f, juce::Justification::centredLeft);
+        }
         break;
     }
     case model::SceneSkinPreset::NacrePearl: {
-        // Translucent frosted pearl top bar + bottom glass console tray
-        const auto hdr = juce::Rectangle<float>(24.0f, 12.0f, w - 48.0f, 38.0f);
+        const auto hdr = juce::Rectangle<float>(12.0f, 6.0f, w - 24.0f, 40.0f);
         g.setColour(juce::Colour(0x32121b1b));
         g.fillRoundedRectangle(hdr, 10.0f);
         g.setColour(juce::Colour(0x48ffffff));
         g.drawRoundedRectangle(hdr, 10.0f, 1.0f);
-        g.setColour(juce::Colour(0x44121b1b));
-        g.fillRoundedRectangle(24.0f, h * 0.66f, w - 48.0f, h * 0.30f, 14.0f);
-        g.setColour(juce::Colour(0x55ffffff));
-        g.drawRoundedRectangle(24.0f, h * 0.66f, w - 48.0f, h * 0.30f, 14.0f, 1.0f);
-        g.setColour(juce::Colour(0xffeaf6f4u));
-        g.setFont(juce::FontOptions(fontChoice, 16.0f, juce::Font::bold));
-        g.drawText(dispTitle, 38.0f, 12.0f, w * 0.45f, 38.0f, juce::Justification::centredLeft);
+        if (!hasTopWidgets) {
+            g.setColour(juce::Colour(0x44121b1b));
+            g.fillRoundedRectangle(24.0f, h * 0.66f, w - 48.0f, h * 0.30f, 14.0f);
+            g.setColour(juce::Colour(0x55ffffff));
+            g.drawRoundedRectangle(24.0f, h * 0.66f, w - 48.0f, h * 0.30f, 14.0f, 1.0f);
+            g.setColour(juce::Colour(0xffeaf6f4u));
+            g.setFont(juce::FontOptions(fontChoice, 16.0f, juce::Font::bold));
+            g.drawText(dispTitle, 38.0f, 12.0f, w * 0.45f, 38.0f, juce::Justification::centredLeft);
+        }
         break;
     }
     case model::SceneSkinPreset::GlassLight: {
-        const float mx = scene.hasWoodCheeks ? 22.0f : 20.0f;
-        const auto hdr = juce::Rectangle<float>(mx, 12.0f, w - mx * 2.0f, 38.0f);
+        const float mx = scene.hasWoodCheeks ? 20.0f : 12.0f;
+        const auto hdr = juce::Rectangle<float>(mx, 6.0f, w - mx * 2.0f, 40.0f);
         g.setColour(juce::Colour(0x180f172a));
         g.fillRoundedRectangle(hdr.translated(0.0f, 2.0f), 8.0f);
         g.setColour(juce::Colour(0xd8ffffff));
         g.fillRoundedRectangle(hdr, 8.0f);
         g.setColour(juce::Colour(0x280f172a));
         g.drawRoundedRectangle(hdr, 8.0f, 1.0f);
-        g.setColour(juce::Colour(scene.accentColor));
-        g.fillRoundedRectangle(mx, 12.0f, 5.0f, 38.0f, 2.5f);
-        g.setColour(juce::Colour(0xff0f172au));
-        g.setFont(juce::FontOptions(fontChoice, 15.5f, juce::Font::bold));
-        g.drawText(dispTitle, mx + 14.0f, 12.0f, w - mx * 2.0f - 28.0f, 38.0f, juce::Justification::centredLeft);
+        if (!hasTopWidgets) {
+            g.setColour(juce::Colour(scene.accentColor));
+            g.fillRoundedRectangle(mx, 6.0f, 5.0f, 40.0f, 2.5f);
+            g.setColour(juce::Colour(0xff0f172au));
+            g.setFont(juce::FontOptions(fontChoice, 15.5f, juce::Font::bold));
+            g.drawText(dispTitle, mx + 14.0f, 6.0f, w - mx * 2.0f - 28.0f, 40.0f, juce::Justification::centredLeft);
+        }
         break;
     }
     case model::SceneSkinPreset::RadioDeepNavy: {
-        const float mx = scene.hasWoodCheeks ? 22.0f : 16.0f;
-        const auto hdr = juce::Rectangle<float>(mx, 12.0f, w - mx * 2.0f, 38.0f);
+        const float mx = scene.hasWoodCheeks ? 20.0f : 12.0f;
+        const auto hdr = juce::Rectangle<float>(mx, 6.0f, w - mx * 2.0f, 40.0f);
         g.setColour(juce::Colour(0xd4081320));
         g.fillRoundedRectangle(hdr, 9.0f);
         g.setColour(juce::Colour(0xff38bdf8).withAlpha(0.32f));
         g.drawRoundedRectangle(hdr, 9.0f, 1.1f);
-        // Illuminated MHz broadcast frequency dial strip in header center
-        const float dialX = mx + 230.0f;
-        const float dialW = std::max(80.0f, w * 0.24f);
-        if (dialX + dialW < w - 260.0f) {
-            const juce::Rectangle<float> scaleR(dialX, 18.0f, dialW, 26.0f);
-            g.setColour(juce::Colour(0xff040a12));
-            g.fillRoundedRectangle(scaleR, 4.0f);
-            g.setColour(juce::Colour(0x2838bdf8));
-            g.drawRoundedRectangle(scaleR, 4.0f, 1.0f);
-            for (int t = 0; t <= 16; ++t) {
-                const float tx = scaleR.getX() + 8.0f + (scaleR.getWidth() - 16.0f) * (static_cast<float>(t) / 16.0f);
-                const float th = (t % 4 == 0) ? 10.0f : 5.0f;
-                g.setColour(juce::Colour(0xff7dd3fc).withAlpha(t % 4 == 0 ? 0.65f : 0.30f));
-                g.drawLine(tx, scaleR.getBottom() - 4.0f, tx, scaleR.getBottom() - 4.0f - th, 1.0f);
+        if (!hasTopWidgets) {
+            const float dialX = mx + 230.0f;
+            const float dialW = std::max(80.0f, w * 0.24f);
+            if (dialX + dialW < w - 260.0f) {
+                const juce::Rectangle<float> scaleR(dialX, 14.0f, dialW, 24.0f);
+                g.setColour(juce::Colour(0xff040a12));
+                g.fillRoundedRectangle(scaleR, 4.0f);
+                g.setColour(juce::Colour(0x2838bdf8));
+                g.drawRoundedRectangle(scaleR, 4.0f, 1.0f);
+                for (int t = 0; t <= 16; ++t) {
+                    const float tx = scaleR.getX() + 8.0f + (scaleR.getWidth() - 16.0f) * (static_cast<float>(t) / 16.0f);
+                    const float th = (t % 4 == 0) ? 10.0f : 5.0f;
+                    g.setColour(juce::Colour(0xff7dd3fc).withAlpha(t % 4 == 0 ? 0.65f : 0.30f));
+                    g.drawLine(tx, scaleR.getBottom() - 4.0f, tx, scaleR.getBottom() - 4.0f - th, 1.0f);
+                }
+                const float needleX = scaleR.getX() + scaleR.getWidth() * 0.42f;
+                g.setColour(juce::Colour(0xfff59e0b));
+                g.fillRect(needleX - 1.0f, scaleR.getY() + 3.0f, 2.0f, scaleR.getHeight() - 6.0f);
             }
-            const float needleX = scaleR.getX() + scaleR.getWidth() * 0.42f;
-            g.setColour(juce::Colour(0xfff59e0b));
-            g.fillRect(needleX - 1.0f, scaleR.getY() + 3.0f, 2.0f, scaleR.getHeight() - 6.0f);
+            g.setColour(juce::Colour(scene.accentColor));
+            g.fillRoundedRectangle(mx, 6.0f, 5.0f, 40.0f, 2.5f);
+            g.setColour(juce::Colours::white);
+            g.setFont(juce::FontOptions(fontChoice, 15.5f, juce::Font::bold));
+            g.drawText(dispTitle, mx + 14.0f, 6.0f, 210.0f, 40.0f, juce::Justification::centredLeft);
         }
-        g.setColour(juce::Colour(scene.accentColor));
-        g.fillRoundedRectangle(mx, 12.0f, 5.0f, 38.0f, 2.5f);
-        g.setColour(juce::Colours::white);
-        g.setFont(juce::FontOptions(fontChoice, 15.5f, juce::Font::bold));
-        g.drawText(dispTitle, mx + 14.0f, 12.0f, 210.0f, 38.0f, juce::Justification::centredLeft);
         break;
     }
     case model::SceneSkinPreset::ObsidianCyan:
     default: {
-        const float mx = scene.hasWoodCheeks ? 22.0f : 16.0f;
-        const auto hdr = juce::Rectangle<float>(mx, 12.0f, w - mx * 2.0f, 38.0f);
+        const float mx = scene.hasWoodCheeks ? 20.0f : 12.0f;
+        const auto hdr = juce::Rectangle<float>(mx, 6.0f, w - mx * 2.0f, 40.0f);
         g.setColour(scene.lookMode == "software" ? juce::Colour(0xff0b1119) : juce::Colour(0xc80c131d));
         g.fillRoundedRectangle(hdr, 9.0f);
-        g.setColour(juce::Colour(0x30ffffff));
-        g.drawRoundedRectangle(hdr, 9.0f, 1.0f);
         g.setColour(juce::Colour(scene.accentColor).withAlpha(0.28f));
-        g.fillRoundedRectangle(mx - 1.5f, 10.5f, 8.0f, 41.0f, 3.0f);
-        g.setColour(juce::Colour(scene.accentColor));
-        g.fillRoundedRectangle(mx, 12.0f, 5.0f, 38.0f, 2.5f);
-        g.setColour(juce::Colours::white);
-        g.setFont(juce::FontOptions(fontChoice, 15.5f, juce::Font::bold));
-        g.drawText(dispTitle, mx + 14.0f, 12.0f, w - mx * 2.0f - 28.0f, 38.0f, juce::Justification::centredLeft);
+        g.drawRoundedRectangle(hdr, 9.0f, 1.0f);
+        if (!hasTopWidgets) {
+            g.setColour(juce::Colour(scene.accentColor).withAlpha(0.28f));
+            g.fillRoundedRectangle(mx - 1.5f, 4.5f, 8.0f, 43.0f, 3.0f);
+            g.setColour(juce::Colour(scene.accentColor));
+            g.fillRoundedRectangle(mx, 6.0f, 5.0f, 40.0f, 2.5f);
+            g.setColour(juce::Colours::white);
+            g.setFont(juce::FontOptions(fontChoice, 15.5f, juce::Font::bold));
+            g.drawText(dispTitle, mx + 14.0f, 6.0f, w - mx * 2.0f - 28.0f, 40.0f, juce::Justification::centredLeft);
+        }
         break;
     }
     }

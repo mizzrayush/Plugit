@@ -84,22 +84,27 @@ struct ScenePaintContext {
 
 [[nodiscard]] inline int pianoHitTestNote(juce::Rectangle<float> r, juce::Point<float> pt) noexcept
 {
-    // 2 octaves C3..B4 (MIDI 48..71): 14 white keys + 10 overlaid black sharp/flat keys.
-    static constexpr int kWhiteSemis[14] = {0, 2, 4, 5, 7, 9, 11, 12, 14, 16, 17, 19, 21, 23};
-    static constexpr int kBlackWhiteSlot[10] = {0, 1, 3, 4, 5, 7, 8, 10, 11, 12};
-    static constexpr int kBlackSemis[10] = {1, 3, 6, 8, 10, 13, 15, 18, 20, 22};
+    static constexpr int kWhiteSemis[21] = {
+        0, 2, 4, 5, 7, 9, 11, 12, 14, 16, 17, 19, 21, 23, 24, 26, 28, 29, 31, 33, 35};
+    static constexpr int kBlackWhiteSlot[15] = {
+        0, 1, 3, 4, 5, 7, 8, 10, 11, 12, 14, 15, 17, 18, 19};
+    static constexpr int kBlackSemis[15] = {
+        1, 3, 6, 8, 10, 13, 15, 18, 20, 22, 25, 27, 30, 32, 34};
 
+    const bool threeOct = (r.getWidth() >= 560.0f);
+    const int numWhite = threeOct ? 21 : 14;
+    const int numBlack = threeOct ? 15 : 10;
     const auto keysArea = r.reduced(3.0f, 3.0f);
-    const float ww = keysArea.getWidth() / 14.0f;
+    const float ww = keysArea.getWidth() / static_cast<float>(numWhite);
     const float bw = ww * 0.62f;
     const float bh = keysArea.getHeight() * 0.60f;
-    for (int i = 0; i < 10; ++i) {
+    for (int i = 0; i < numBlack; ++i) {
         const float bx = keysArea.getX() + (static_cast<float>(kBlackWhiteSlot[i]) + 1.0f) * ww - bw * 0.5f;
         const juce::Rectangle<float> br(bx, keysArea.getY(), bw, bh);
         if (br.contains(pt))
             return 48 + kBlackSemis[i];
     }
-    const int wIdx = std::clamp(static_cast<int>((pt.x - keysArea.getX()) / std::max(1.0f, ww)), 0, 13);
+    const int wIdx = std::clamp(static_cast<int>((pt.x - keysArea.getX()) / std::max(1.0f, ww)), 0, numWhite - 1);
     return 48 + kWhiteSemis[wIdx];
 }
 
@@ -260,24 +265,30 @@ inline void paintSceneWidget(juce::Graphics& g, const model::SceneWidgetModel& w
         g.drawText(st.customText, r, juce::Justification::centredLeft);
         break;
     case model::SceneWidgetKind::Keyboard: {
-        static constexpr int kWhiteSemis[14] = {0, 2, 4, 5, 7, 9, 11, 12, 14, 16, 17, 19, 21, 23};
-        static constexpr int kBlackWhiteSlot[10] = {0, 1, 3, 4, 5, 7, 8, 10, 11, 12};
-        static constexpr int kBlackSemis[10] = {1, 3, 6, 8, 10, 13, 15, 18, 20, 22};
+        static constexpr int kWhiteSemis[21] = {
+            0, 2, 4, 5, 7, 9, 11, 12, 14, 16, 17, 19, 21, 23, 24, 26, 28, 29, 31, 33, 35};
+        static constexpr int kBlackWhiteSlot[15] = {
+            0, 1, 3, 4, 5, 7, 8, 10, 11, 12, 14, 15, 17, 18, 19};
+        static constexpr int kBlackSemis[15] = {
+            1, 3, 6, 8, 10, 13, 15, 18, 20, 22, 25, 27, 30, 32, 34};
 
         g.setColour(juce::Colour(0xff0b1016));
         g.fillRoundedRectangle(r, 6.0f);
         g.setColour(accent.withAlpha(0.25f));
         g.drawRoundedRectangle(r, 6.0f, 1.0f);
 
+        const bool threeOct = (r.getWidth() >= 560.0f);
+        const int numWhite = threeOct ? 21 : 14;
+        const int numBlack = threeOct ? 15 : 10;
         const auto keysArea = r.reduced(3.0f, 3.0f);
-        const float ww = keysArea.getWidth() / 14.0f;
+        const float ww = keysArea.getWidth() / static_cast<float>(numWhite);
         auto isHeld = [&ctx](int midiNote) noexcept {
             return (midiNote == ctx.activeMidiNote)
                 || (ctx.heldNotes != nullptr && midiNote >= 0 && midiNote < 128
                     && (*ctx.heldNotes)[static_cast<size_t>(midiNote)]);
         };
 
-        for (int i = 0; i < 14; ++i) {
+        for (int i = 0; i < numWhite; ++i) {
             const int note = 48 + kWhiteSemis[i];
             const bool active = isHeld(note);
             const juce::Rectangle<float> wr(
@@ -301,7 +312,7 @@ inline void paintSceneWidget(juce::Graphics& g, const model::SceneWidgetModel& w
 
         const float bw = ww * 0.62f;
         const float bh = keysArea.getHeight() * 0.60f;
-        for (int i = 0; i < 10; ++i) {
+        for (int i = 0; i < numBlack; ++i) {
             const int note = 48 + kBlackSemis[i];
             const bool active = isHeld(note);
             const float bx = keysArea.getX() + (static_cast<float>(kBlackWhiteSlot[i]) + 1.0f) * ww - bw * 0.5f;
@@ -339,9 +350,13 @@ inline void paintSceneWidget(juce::Graphics& g, const model::SceneWidgetModel& w
             g.setFont(9.5f);
             g.drawText(w.label.empty() ? "STEREO OUT" : juce::String(w.label), hdr, juce::Justification::centredLeft, true);
             const auto scaleRow = inner.removeFromBottom(11.0f).withTrimmedLeft(16.0f);
-            g.setColour(txt.withAlpha(0.45f));
-            g.setFont(8.0f);
-            g.drawText("-24          -12           -6           0dB", scaleRow, juce::Justification::centredRight, false);
+            g.setColour(txt.withAlpha(0.55f));
+            g.setFont(7.8f);
+            const float sw = scaleRow.getWidth();
+            g.drawText("-24", scaleRow.getX(), scaleRow.getY(), 24.0f, scaleRow.getHeight(), juce::Justification::centredLeft);
+            g.drawText("-12", scaleRow.getX() + sw * 0.38f, scaleRow.getY(), 24.0f, scaleRow.getHeight(), juce::Justification::centred);
+            g.drawText("-6", scaleRow.getX() + sw * 0.66f, scaleRow.getY(), 20.0f, scaleRow.getHeight(), juce::Justification::centred);
+            g.drawText("0dB", scaleRow.getRight() - 22.0f, scaleRow.getY(), 22.0f, scaleRow.getHeight(), juce::Justification::centredRight);
 
             const float chH = std::max(6.0f, (inner.getHeight() - 6.0f) * 0.5f);
             auto topRow = inner.removeFromTop(chH);
@@ -396,7 +411,12 @@ inline void paintSceneWidget(juce::Graphics& g, const model::SceneWidgetModel& w
         g.fillRoundedRectangle(r, st.cornerRadius);
         g.setColour(accent.withAlpha(0.35f));
         g.drawRoundedRectangle(r, st.cornerRadius, 1.2f);
-        const auto waveRect = r.reduced(8.0f, 10.0f);
+        if (!w.label.empty()) {
+            g.setColour(juce::Colour(0xff94a3b8));
+            g.setFont(10.0f);
+            g.drawText(w.label, r.withHeight(18.0f).reduced(8.0f, 2.0f), juce::Justification::centredLeft, true);
+        }
+        const auto waveRect = r.reduced(8.0f, 8.0f).withTrimmedTop(w.label.empty() ? 2.0f : 14.0f);
         g.setColour(juce::Colour(0xff16212e));
         g.drawHorizontalLine(static_cast<int>(waveRect.getCentreY()), waveRect.getX(), waveRect.getRight());
         g.drawVerticalLine(static_cast<int>(waveRect.getCentreX()), waveRect.getY(), waveRect.getBottom());

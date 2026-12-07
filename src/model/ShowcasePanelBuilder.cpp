@@ -637,14 +637,25 @@ void ShowcasePanelBuilder::addStateSnapshot(
     snap.statePosX = std::clamp(morphX, 0.0f, 1.0f);
     snap.statePosY = std::clamp(morphY, 0.0f, 1.0f);
     for (const auto& w : doc_.scene().widgets) {
-        if (w.binding.targetNodeId != 0) {
-            const float range = std::max(1.0e-5f, w.binding.maxValue - w.binding.minValue);
-            const float norm = std::clamp((w.binding.defaultValue - w.binding.minValue) / range, 0.0f, 1.0f);
-            snap.widgetValues[w.id] = std::pow(norm, std::max(0.05f, w.binding.skew));
+        if (w.binding.targetNodeId != 0 && !w.binding.targetParamName.empty()) {
+            float plainVal = w.binding.defaultValue;
+            if (const auto* nm = doc_.findNodeRecursive(w.binding.targetNodeId)) {
+                if (const auto it = nm->params.find(w.binding.targetParamName); it != nm->params.end())
+                    plainVal = it->second;
+            }
+            snap.widgetValues[w.id] = std::clamp(plainVal, w.binding.minValue, w.binding.maxValue);
         }
     }
-    for (const auto& [wid, normVal] : overrides)
-        snap.widgetValues[wid] = std::clamp(normVal, 0.0f, 1.0f);
+    for (const auto& [wid, normVal] : overrides) {
+        if (const auto* wm = doc_.scene().findWidget(wid)) {
+            const float visNorm = std::clamp(normVal, 0.0f, 1.0f);
+            const float linNorm = std::pow(visNorm, 1.0f / std::max(0.05f, wm->binding.skew));
+            const float plain = wm->binding.minValue + linNorm * (wm->binding.maxValue - wm->binding.minValue);
+            snap.widgetValues[wid] = std::clamp(plain, wm->binding.minValue, wm->binding.maxValue);
+        } else {
+            snap.widgetValues[wid] = normVal;
+        }
+    }
     doc_.scene().states.push_back(std::move(snap));
 }
 
@@ -655,24 +666,36 @@ void ShowcasePanelBuilder::generateFourBalancedStates(const std::vector<uint64_t
     static constexpr float kMy[4] = {0.15f, 0.20f, 0.85f, 0.85f};
     static constexpr float kBias[4][4] = {
         { 0.00f,  0.00f,  0.00f,  0.00f},
-        {-0.24f,  0.18f, -0.15f,  0.22f},
-        { 0.26f, -0.22f,  0.30f, -0.18f},
-        { 0.14f,  0.34f, -0.28f, -0.32f}
+        {-0.18f,  0.16f, -0.14f,  0.18f},
+        { 0.20f, -0.16f,  0.22f, -0.14f},
+        { 0.14f,  0.24f, -0.20f, -0.18f}
     };
     for (int s = 0; s < 4; ++s) {
         std::vector<std::pair<uint64_t, float>> ov;
         for (size_t i = 0; i < ids.size(); ++i) {
             if (s == 0) continue;
             const float delta = kBias[s][i % 4];
-            float base = 0.5f;
+            float baseVis = 0.5f;
+            float minSafe = 0.08f;
             if (const auto* wm = doc_.scene().findWidget(ids[i])) {
                 const float r = std::max(1.0e-5f, wm->binding.maxValue - wm->binding.minValue);
-                base = std::clamp((wm->binding.defaultValue - wm->binding.minValue) / r, 0.0f, 1.0f);
+                float plain = wm->binding.defaultValue;
+                if (const auto* nm = doc_.findNodeRecursive(wm->binding.targetNodeId)) {
+                    if (const auto it = nm->params.find(wm->binding.targetParamName); it != nm->params.end())
+                        plain = it->second;
+                }
+                const float lin = std::clamp((plain - wm->binding.minValue) / r, 0.0f, 1.0f);
+                baseVis = std::pow(lin, std::max(0.05f, wm->binding.skew));
+                const std::string& pname = wm->binding.targetParamName;
+                if (pname.find("cutoff") != std::string::npos || pname.find("Cutoff") != std::string::npos)
+                    minSafe = 0.30f;
+                else if (pname == "gain" || wm->label == "MASTER" || wm->label == "OUTPUT")
+                    minSafe = 0.42f;
             }
-            float shifted = base + delta;
-            if (shifted > 0.94f || shifted < 0.06f)
-                shifted = base - delta;
-            ov.emplace_back(ids[i], std::clamp(shifted, 0.05f, 0.95f));
+            float shifted = baseVis + delta;
+            if (shifted > 0.94f || shifted < minSafe)
+                shifted = baseVis - delta;
+            ov.emplace_back(ids[i], std::clamp(shifted, minSafe, 0.94f));
         }
         addStateSnapshot(kNames[s], kMx[s], kMy[s], ov);
     }
