@@ -758,6 +758,7 @@ StudioEditor::StudioEditor(runtime::PlugitAudioProcessor& processor)
         canvas_.exitToRoot();
         datitIde_.refreshNodeList();
         refreshFromDocument();
+        scenePerform_.notifyPatchReloaded();
     };
     datitIde_.onPatchMutated = [this]() {
         canvas_.exitToRoot();
@@ -1268,6 +1269,7 @@ void StudioEditor::openPatchDialog()
                 safeThis->canvas_.exitToRoot();
                 safeThis->processor_.recompileGraph();
                 safeThis->refreshFromDocument();
+                safeThis->scenePerform_.notifyPatchReloaded();
             }
         });
     });
@@ -1321,6 +1323,7 @@ void StudioEditor::createNewProject()
         canvas_.exitToRoot();
         processor_.recompileGraph();
         refreshFromDocument();
+        scenePerform_.notifyPatchReloaded();
     });
 }
 
@@ -1455,6 +1458,7 @@ void StudioEditor::cycleFactoryPreset(int delta)
     canvas_.exitToRoot();
     processor_.recompileGraph();
     refreshFromDocument();
+    scenePerform_.notifyPatchReloaded();
 }
 
 void StudioEditor::showPaletteAt(juce::Point<float> worldPos, juce::Point<int> localPos, uint64_t swapTargetNodeId)
@@ -1722,7 +1726,7 @@ void StudioEditor::showVersionsMenu()
                         std::filesystem::path(versions[idx].fullPath), libRoot,
                         safeThis->processor_.patchDocument(), safeThis->processor_.registry());
                 }
-                if (ok) { safeThis->canvas_.exitToRoot(); safeThis->processor_.recompileGraph(); safeThis->refreshFromDocument(); }
+                if (ok) { safeThis->canvas_.exitToRoot(); safeThis->processor_.recompileGraph(); safeThis->refreshFromDocument(); safeThis->scenePerform_.notifyPatchReloaded(); }
             }
         }
     });
@@ -1782,7 +1786,7 @@ void StudioEditor::refreshFromDocument()
         assistDrawer_->syncHistoryFromDocument();
     canvas_.repaint();
     sceneEdit_.repaint();
-    scenePerform_.repaint();
+    scenePerform_.refreshUiNow();
 }
 
 void StudioEditor::showFileMenu()
@@ -2396,6 +2400,7 @@ void StudioEditor::openLearnTutorials()
             safeThis->canvas_.exitToRoot();
             safeThis->datitIde_.refreshNodeList();
             safeThis->refreshFromDocument();
+            safeThis->scenePerform_.notifyPatchReloaded();
             safeThis->setWorkspaceMode(WorkspaceMode::Patch);
         }
     };
@@ -2431,6 +2436,7 @@ void StudioEditor::showWelcomeModal()
         safeThis->processor_.recompileGraph();
         safeThis->closeWelcomeModal();
         safeThis->refreshFromDocument();
+        safeThis->scenePerform_.notifyPatchReloaded();
         safeThis->setWorkspaceMode(WorkspaceMode::Patch);
     };
     welcomeOverlay_->onLoadPatch = [safeThis](bool isFactory, const std::string& idOrPath) {
@@ -2453,6 +2459,7 @@ void StudioEditor::showWelcomeModal()
             safeThis->datitIde_.refreshNodeList();
             safeThis->closeWelcomeModal();
             safeThis->refreshFromDocument();
+            safeThis->scenePerform_.notifyPatchReloaded();
         }
     };
     welcomeOverlay_->onOpenFile = [safeThis]() { if (safeThis) { safeThis->closeWelcomeModal(); safeThis->openPatchDialog(); } };

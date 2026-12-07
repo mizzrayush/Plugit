@@ -378,8 +378,32 @@ void ScenePerformComponent::openSaveDevicePresetDialog(const model::SceneWidgetM
     }));
 }
 
+void ScenePerformComponent::closeDevicePresetOverlay()
+{
+    if (devicePresetOverlay_)
+        devicePresetOverlay_->setVisible(false);
+
+    bool wantGpu = false;
+    {
+        std::lock_guard<std::mutex> lock(processor_.modelMutex());
+        wantGpu = processor_.patchDocument().scene().gpuShaderEnabled;
+    }
+    if (!processor_.liveSceneRuntime().getActiveShaderCode().empty())
+        wantGpu = true;
+    if (wantGpu && isShowing() && getPeer() != nullptr) {
+        const float scale = resolveEffectiveScaleFactor();
+        gpuRenderer_.updateViewportSize(getWidth(), getHeight(), scale);
+        gpuRenderer_.attachIfReady(*this);
+    }
+    refreshUiNow();
+}
+
 void ScenePerformComponent::openDevicePresetBrowserModal(const model::SceneWidgetModel&)
 {
+    // Detach OpenGL native surface before showing JUCE child overlay so it paints visibly
+    // and never becomes an invisible background click-catcher under OpenGL.
+    gpuRenderer_.detach();
+
     const auto root = defaultDeviceLibraryRoot(libraryRoot_);
     if (!devicePresetOverlay_) {
         devicePresetOverlay_ = std::make_unique<DevicePresetBrowserOverlay>(processor_, root);
@@ -387,13 +411,13 @@ void ScenePerformComponent::openDevicePresetBrowserModal(const model::SceneWidge
         juce::Component::SafePointer<ScenePerformComponent> safeThis(this);
         devicePresetOverlay_->onPresetApplied = [safeThis]() {
             if (!safeThis) return;
-            safeThis->refreshUiNow();
+            safeThis->closeDevicePresetOverlay();
+            safeThis->grabKeyboardFocus();
         };
         devicePresetOverlay_->onRequestClose = [safeThis]() {
             if (!safeThis) return;
             safeThis->closeDevicePresetOverlay();
             safeThis->grabKeyboardFocus();
-            safeThis->refreshUiNow();
         };
     } else {
         devicePresetOverlay_->setLibraryRoot(root);
@@ -407,6 +431,7 @@ void ScenePerformComponent::openDevicePresetBrowserModal(const model::SceneWidge
     devicePresetOverlay_->setVisible(true);
     devicePresetOverlay_->toFront(true);
     devicePresetOverlay_->grabKeyboardFocus();
+    repaint();
 }
 
 bool ScenePerformComponent::handlePerformAccessibilityKeyPress(const juce::KeyPress& key)

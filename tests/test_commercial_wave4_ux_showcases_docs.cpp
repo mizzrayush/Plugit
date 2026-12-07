@@ -347,3 +347,63 @@ TEST_CASE("Wave4 Morph preserves plain parameter units (cutoffs/gains) and non-s
         }
     }
 }
+
+TEST_CASE("Wave4 Perform PresetManager < / > / Center modal & passive Shape/Label pass-through", "[wave4][ui][perform][presetmgr]")
+{
+    runtime::PlugitAudioProcessor proc;
+    nodes::registerAllBuiltinNodes(proc.registry());
+    REQUIRE(proc.patchDocument().loadFactoryPreset("lorenz_chaos_drone", proc.registry()));
+
+    runtime::ScenePerformComponent perform(proc);
+    perform.setSize(960, 528);
+
+    const model::SceneWidgetModel* pm = nullptr;
+    for (const auto& w : proc.patchDocument().scene().widgets) {
+        if (w.kind == model::SceneWidgetKind::PresetManager) { pm = &w; break; }
+    }
+    REQUIRE(pm != nullptr);
+
+    auto clickScenePt = [&](float sxScene, float syScene) {
+        const float sx = static_cast<float>(perform.getWidth()) / std::max(1.0f, proc.patchDocument().scene().width);
+        const float sy = static_cast<float>(perform.getHeight()) / std::max(1.0f, proc.patchDocument().scene().height);
+        const float scale = std::min(sx, sy);
+        const float offX = (static_cast<float>(perform.getWidth()) - proc.patchDocument().scene().width * scale) * 0.5f;
+        const float offY = (static_cast<float>(perform.getHeight()) - proc.patchDocument().scene().height * scale) * 0.5f;
+        const juce::Point<float> pt(offX + sxScene * scale, offY + syScene * scale);
+        juce::MouseEvent ev(juce::Desktop::getInstance().getMainMouseSource(), pt,
+                            juce::ModifierKeys::leftButtonModifier, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                            &perform, &perform, juce::Time::getCurrentTime(), pt, juce::Time::getCurrentTime(), 1, false);
+        perform.mouseDown(ev);
+        perform.mouseUp(ev);
+    };
+
+    // Add a passive Label on top of PresetManager to ensure passive labels never steal clicks
+    {
+        model::SceneWidgetModel overlayLbl;
+        overlayLbl.id = proc.patchDocument().allocateId();
+        overlayLbl.kind = model::SceneWidgetKind::Label;
+        overlayLbl.label = "";
+        overlayLbl.x = pm->x; overlayLbl.y = pm->y; overlayLbl.w = pm->w; overlayLbl.h = pm->h;
+        proc.patchDocument().addSceneWidget(std::move(overlayLbl), false);
+    }
+
+    const std::string startId = proc.patchDocument().meta().patchId;
+    const float cy = pm->y + pm->h * 0.5f;
+    // '>' Next button lies in [overStart - 40 - min(22,h), overStart - 40] = [pm->w - 86, pm->w - 64]
+    clickScenePt(pm->x + pm->w - 75.0f, cy);
+    const std::string nextId = proc.patchDocument().meta().patchId;
+    CHECK(nextId != startId);
+
+    // '<' Prev button lies in [0, min(24,h)]
+    clickScenePt(pm->x + 12.0f, cy);
+    CHECK(proc.patchDocument().meta().patchId == startId);
+
+    // Center title opens DevicePresetBrowserOverlay cleanly & notifyPatchReloaded closes it
+    clickScenePt(pm->x + pm->w * 0.40f, cy);
+    REQUIRE(perform.hasOverlayModal());
+    REQUIRE(perform.devicePresetOverlay() != nullptr);
+    CHECK(perform.devicePresetOverlay()->isVisible());
+
+    perform.notifyPatchReloaded();
+    CHECK_FALSE(perform.hasOverlayModal());
+}

@@ -52,7 +52,7 @@ void ScenePerformComponent::parentHierarchyChanged()
 
 void ScenePerformComponent::visibilityChanged()
 {
-    if (!isShowing() || getPeer() == nullptr) {
+    if (!isShowing() || getPeer() == nullptr || hasOverlayModal()) {
         endActiveGestures();
         gpuRenderer_.detach();
         return;
@@ -122,6 +122,13 @@ void ScenePerformComponent::timerCallback()
         wantGpu = true;
         presetId = "custom";
         customGlsl = nodeShaderCode;
+    }
+
+    if (hasOverlayModal()) {
+        if (gpuRenderer_.isContextActive())
+            gpuRenderer_.detach();
+        repaint();
+        return;
     }
 
     if (wantGpu && isShowing() && getPeer() != nullptr) {
@@ -294,6 +301,28 @@ void ScenePerformComponent::paintOverlayAndUpload()
     gpuRenderer_.uploadUiOverlay(uiOverlayImage_);
 }
 
+void ScenePerformComponent::notifyPatchReloaded()
+{
+    endActiveGestures();
+    activeWidgetId_ = 0;
+    hoveredWidgetId_ = 0;
+    focusedTabWidgetId_ = 0;
+    jackDragSrcId_ = 0;
+    jackDragMovingWireId_ = 0;
+    jackDragHoverDstId_ = 0;
+    draggingStateDotIdx_ = -1;
+    activeMidiNote_ = -1;
+    heldMidiNotes_.fill(false);
+    hoveredTooltip_.clear();
+    cachedBgImagePath_.clear();
+    cachedBgImage_ = {};
+    if (hasOverlayModal()) {
+        closeDevicePresetOverlay();
+        return;
+    }
+    refreshUiNow();
+}
+
 void ScenePerformComponent::refreshUiNow()
 {
     if (gpuRenderer_.isContextActive()) {
@@ -340,6 +369,11 @@ void ScenePerformComponent::mouseMove(const juce::MouseEvent& e)
         const auto& scene = processor_.patchDocument().scene();
         for (auto it = scene.widgets.rbegin(); it != scene.widgets.rend(); ++it) {
             if (!scene.isWidgetEffectivelyVisible(*it)) continue;
+            if (it->kind == model::SceneWidgetKind::Shape
+                || it->kind == model::SceneWidgetKind::PolygonShadow)
+                continue;
+            if (it->kind == model::SceneWidgetKind::Label && it->tooltip.empty())
+                continue;
             if (juce::Rectangle<float>(it->x, it->y, it->w, it->h).contains(sp)) {
                 tip = juce::String(it->tooltip);
                 if (it->kind == model::SceneWidgetKind::States && tip.isEmpty() && !scene.states.empty()) {
@@ -417,6 +451,10 @@ void ScenePerformComponent::mouseDown(const juce::MouseEvent& e)
         const auto& widgets = scene.widgets;
         for (auto it = widgets.rbegin(); it != widgets.rend(); ++it) {
             if (!scene.isWidgetEffectivelyVisible(*it))
+                continue;
+            if (it->kind == model::SceneWidgetKind::Shape
+                || it->kind == model::SceneWidgetKind::PolygonShadow
+                || it->kind == model::SceneWidgetKind::Label)
                 continue;
             if (juce::Rectangle<float>(it->x, it->y, it->w, it->h).contains(sp)) {
                 hitWidget = *it;

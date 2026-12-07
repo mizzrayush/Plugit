@@ -29,11 +29,10 @@ public:
             devicePresetOverlay_->setLibraryRoot(libraryRoot_);
     }
     [[nodiscard]] DevicePresetBrowserOverlay* devicePresetOverlay() noexcept { return devicePresetOverlay_.get(); }
-    void closeDevicePresetOverlay()
-    {
-        if (devicePresetOverlay_)
-            devicePresetOverlay_->setVisible(false);
-    }
+    [[nodiscard]] bool hasOverlayModal() const noexcept { return devicePresetOverlay_ && devicePresetOverlay_->isVisible(); }
+    void closeDevicePresetOverlay();
+    void refreshUiNow();
+    void notifyPatchReloaded();
 
     std::unique_ptr<juce::AccessibilityHandler> createAccessibilityHandler() override;
 
@@ -67,7 +66,6 @@ private:
     void timerCallback() override;
     void paintOverlayLocked(juce::Graphics& g, const model::PatchDocument& doc, const model::SceneModel& scene, bool gpuBackdropActive);
     void paintOverlayAndUpload();
-    void refreshUiNow();
     void endActiveGestures();
     void loadCachedBgImage(const std::string& path);
     void applyLiveAppearanceChangers();

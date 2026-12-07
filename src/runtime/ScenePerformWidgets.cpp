@@ -75,46 +75,33 @@ void ScenePerformComponent::filesDropped(const juce::StringArray& files, int x, 
 
 void ScenePerformComponent::handlePresetManagerClick(const model::SceneWidgetModel& w, float sceneX)
 {
+    // Match exact sub-button rects drawn by WidgetRendererExtra.h:
+    // [prev '<' (min(24,h))] [title 'v'] [next '>' (min(22,h))] ['Save' (38px+2px)] ['...' (min(24,h))]
+    const float hw = w.h;
+    const float prevEnd = std::min(24.0f, hw);
+    const float overStart = std::max(prevEnd, w.w - std::min(24.0f, hw));
+    const float saveStart = std::max(prevEnd, overStart - 40.0f);
+    const float nextStart = std::max(prevEnd, saveStart - std::min(22.0f, hw));
     const float localX = sceneX - w.x;
-    if (localX > w.w - 24.0f) {
-        juce::PopupMenu ov;
-        ov.addItem(1, "Browse Device Presets (.plugdevpreset)...");
-        ov.addItem(2, "Save Device Preset...");
-        ov.addItem(3, "Rescan Device Presets");
-        juce::Component::SafePointer<ScenePerformComponent> safeThis(this);
-        ov.showMenuAsync(juce::PopupMenu::Options(), [safeThis, w](int r) {
-            if (!safeThis) return;
-            if (r == 1) safeThis->openDevicePresetBrowserModal(w);
-            else if (r == 2) safeThis->openSaveDevicePresetDialog(w);
-            else if (r == 3) safeThis->refreshUiNow();
-        });
-        return;
-    }
-    if (localX > w.w - 64.0f) {
-        openSaveDevicePresetDialog(w);
-        return;
-    }
-    if (localX > 24.0f && localX < w.w - 86.0f) {
-        openDevicePresetBrowserModal(w);
-        return;
-    }
 
     const auto presets = model::PatchDocument::factoryPresets();
-    if (presets.empty()) return;
-
-    const float relX = std::clamp((sceneX - w.x) / std::max(1.0f, w.w), 0.0f, 1.0f);
-    std::string curName;
+    std::string curName, curId;
     {
         std::lock_guard<std::mutex> lock(processor_.modelMutex());
         curName = processor_.patchDocument().name();
+        curId = processor_.patchDocument().meta().patchId;
     }
 
     int curIdx = 0;
     for (size_t i = 0; i < presets.size(); ++i) {
-        if (presets[i].name == curName) { curIdx = static_cast<int>(i); break; }
+        if ((!curId.empty() && presets[i].id == curId) || presets[i].name == curName) {
+            curIdx = static_cast<int>(i);
+            break;
+        }
     }
 
     auto loadByIndex = [this, &presets](int idx) {
+        if (presets.empty()) return;
         const auto& fp = presets[static_cast<size_t>(idx)];
         {
             std::lock_guard<std::mutex> lock(processor_.modelMutex());
@@ -123,32 +110,58 @@ void ScenePerformComponent::handlePresetManagerClick(const model::SceneWidgetMod
         processor_.recompileGraph();
         if (processor_.onPatchReloaded)
             processor_.onPatchReloaded();
-        repaint();
+        notifyPatchReloaded();
     };
 
-    if (relX < 0.22f) {
-        loadByIndex((curIdx + static_cast<int>(presets.size()) - 1) % static_cast<int>(presets.size()));
-    } else if (relX > 0.78f) {
-        loadByIndex((curIdx + 1) % static_cast<int>(presets.size()));
-    } else {
-        juce::PopupMenu m;
-        for (size_t i = 0; i < presets.size(); ++i)
-            m.addItem(static_cast<int>(i) + 1, presets[i].name + " (" + presets[i].category + ")",
-                      true, static_cast<int>(i) == curIdx);
+    if (localX >= overStart) {
+        juce::PopupMenu facMenu;
+        for (size_t i = 0; i < presets.size(); ++i) {
+            facMenu.addItem(100 + static_cast<int>(i),
+                            presets[i].name + " (" + presets[i].category + ")",
+                            true, static_cast<int>(i) == curIdx);
+        }
+        juce::PopupMenu ov;
+        ov.addItem(1, "Browse Device & Patch Presets...");
+        ov.addSubMenu("Switch Showcase Patch", facMenu);
+        ov.addSeparator();
+        ov.addItem(2, "Save Device Preset...");
+        ov.addItem(3, "Rescan Device Presets");
         juce::Component::SafePointer<ScenePerformComponent> safeThis(this);
-        m.showMenuAsync(juce::PopupMenu::Options(), [safeThis, presets](int r) {
-            if (!safeThis || r <= 0 || static_cast<size_t>(r - 1) >= presets.size()) return;
-            const auto& fp = presets[static_cast<size_t>(r - 1)];
-            {
-                std::lock_guard<std::mutex> lock(safeThis->processor_.modelMutex());
-                safeThis->processor_.patchDocument().loadFactoryPreset(fp.id, safeThis->processor_.registry());
+        ov.showMenuAsync(juce::PopupMenu::Options(), [safeThis, w, presets](int r) {
+            if (!safeThis) return;
+            if (r == 1) safeThis->openDevicePresetBrowserModal(w);
+            else if (r == 2) safeThis->openSaveDevicePresetDialog(w);
+            else if (r == 3) safeThis->refreshUiNow();
+            else if (r >= 100 && static_cast<size_t>(r - 100) < presets.size()) {
+                const auto& fp = presets[static_cast<size_t>(r - 100)];
+                {
+                    std::lock_guard<std::mutex> lock(safeThis->processor_.modelMutex());
+                    safeThis->processor_.patchDocument().loadFactoryPreset(fp.id, safeThis->processor_.registry());
+                }
+                safeThis->processor_.recompileGraph();
+                if (safeThis->processor_.onPatchReloaded)
+                    safeThis->processor_.onPatchReloaded();
+                safeThis->notifyPatchReloaded();
             }
-            safeThis->processor_.recompileGraph();
-            if (safeThis->processor_.onPatchReloaded)
-                safeThis->processor_.onPatchReloaded();
-            safeThis->repaint();
         });
+        return;
     }
+    if (localX >= saveStart) {
+        openSaveDevicePresetDialog(w);
+        return;
+    }
+    if (localX >= nextStart) {
+        if (!presets.empty())
+            loadByIndex((curIdx + 1) % static_cast<int>(presets.size()));
+        return;
+    }
+    if (localX <= prevEnd) {
+        if (!presets.empty())
+            loadByIndex((curIdx + static_cast<int>(presets.size()) - 1) % static_cast<int>(presets.size()));
+        return;
+    }
+
+    openDevicePresetBrowserModal(w);
 }
 
 bool ScenePerformComponent::handleRackMouseDown(
