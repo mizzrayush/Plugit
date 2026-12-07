@@ -208,6 +208,19 @@ void PlugitLookAndFeel::drawVectorIcon(juce::Graphics& g, RailIcon icon, juce::R
         g.drawLine(c.x - r * 0.15f, c.y - r * 0.35f, c.x + r * 0.15f, c.y + r * 0.4f, 1.4f);
         break;
     }
+    case RailIcon::Patch: {
+        // Modular patch graph icon: two source/process nodes wired into an output node
+        g.drawRoundedRectangle(c.x - r * 0.92f, c.y - r * 0.78f, r * 0.76f, r * 0.56f, 1.4f, 1.35f);
+        g.drawRoundedRectangle(c.x + r * 0.16f, c.y - r * 0.78f, r * 0.76f, r * 0.56f, 1.4f, 1.35f);
+        g.drawRoundedRectangle(c.x - r * 0.38f, c.y + r * 0.22f, r * 0.76f, r * 0.56f, 1.4f, 1.35f);
+        juce::Path cable;
+        cable.startNewSubPath(c.x - r * 0.54f, c.y - r * 0.22f);
+        cable.cubicTo(c.x - r * 0.54f, c.y + r * 0.08f, c.x - r * 0.12f, c.y - r * 0.02f, c.x - r * 0.12f, c.y + r * 0.22f);
+        cable.startNewSubPath(c.x + r * 0.54f, c.y - r * 0.22f);
+        cable.cubicTo(c.x + r * 0.54f, c.y + r * 0.08f, c.x + r * 0.12f, c.y - r * 0.02f, c.x + r * 0.12f, c.y + r * 0.22f);
+        g.strokePath(cable, juce::PathStrokeType(1.3f));
+        break;
+    }
     case RailIcon::Datit: {
         juce::Path p;
         p.startNewSubPath(c.x - r * 0.35f, c.y - r * 0.55f);

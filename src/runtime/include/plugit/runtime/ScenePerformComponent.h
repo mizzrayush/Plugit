@@ -69,6 +69,7 @@ private:
     void paintOverlayAndUpload();
     void refreshUiNow();
     void endActiveGestures();
+    void loadCachedBgImage(const std::string& path);
     void applyLiveAppearanceChangers();
     void startExternalMidiFileDrag(const model::SceneWidgetModel& w);
     void openPerformTextInput(uint64_t widgetId);
@@ -117,6 +118,8 @@ private:
     juce::Point<float> rackDragHoverPt_;
     std::filesystem::path libraryRoot_;
     juce::String hoveredTooltip_;
+    std::string cachedBgImagePath_;
+    juce::Image cachedBgImage_;
 
     // Interactive RackCanvas state
     RackInteractionOverlay rackOverlay_;

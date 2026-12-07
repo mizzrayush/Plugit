@@ -29,8 +29,10 @@ public:
     void uploadUiOverlay(const juce::Image& image);
     [[nodiscard]] bool hasOverlayPixelsForTest() const;
     void updateShaderConfig(const std::string& presetId, const std::string& customGlsl,
-                            uint32_t accentArgb, float xyX, float xyY);
+                            uint32_t accentArgb, float xyX, float xyY,
+                            model::SceneSkinPreset skin = model::SceneSkinPreset::ObsidianCyan);
     void updateTelemetry(const core::VisualTelemetryFrame& frame);
+    [[nodiscard]] static const char* defaultShaderIdForSkin(model::SceneSkinPreset skin) noexcept;
 
     [[nodiscard]] bool isContextActive() const noexcept { return attached_; }
     [[nodiscard]] bool isGl3DPbrActive() const noexcept { return attached_ && gl3dEngine_.isInitialized(); }
@@ -62,6 +64,7 @@ private:
     std::mutex shaderMutex_;
     std::string desiredPresetId_{"obsidian_grid"};
     std::string desiredCustomGlsl_;
+    model::SceneSkinPreset desiredSkin_{model::SceneSkinPreset::ObsidianCyan};
     bool shaderDirty_ = true;
     std::string lastError_;
 

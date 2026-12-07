@@ -52,6 +52,7 @@ LeftRailComponent::LeftRailComponent()
         {"Modules",  PlugitLookAndFeel::RailIcon::Modules,  {}, 2},
         {"Lab",      PlugitLookAndFeel::RailIcon::Lab,      {}, 3},
         {"Assist",   PlugitLookAndFeel::RailIcon::Assist,   {}, 4},
+        {"Patch",    PlugitLookAndFeel::RailIcon::Patch,    {}, 10},
         {"Datit",    PlugitLookAndFeel::RailIcon::Datit,    {}, 5},
         {"Scene",    PlugitLookAndFeel::RailIcon::Scene,    {}, 6},
         {"Perform",  PlugitLookAndFeel::RailIcon::Perform,  {}, 7},
@@ -118,7 +119,7 @@ void LeftRailComponent::paint(juce::Graphics& g)
     g.setColour(theme::live(ThemeToken::Borders));
     g.drawLine(static_cast<float>(getWidth()) - 0.5f, 0.0f, static_cast<float>(getWidth()) - 0.5f, static_cast<float>(getHeight()), 1.0f);
 
-    // Subtle hairline between Drawers (0..4) and Mode toggles (5..7)
+    // Subtle hairline between Drawers (0..4) and Mode toggles (Patch, Datit, Scene, Perform)
     if (items_.size() >= 6) {
         const float midSepY = static_cast<float>(items_[4].bounds.getBottom() + items_[5].bounds.getY()) * 0.5f;
         g.setColour(theme::live(ThemeToken::Borders).withAlpha(0.55f));
@@ -126,11 +127,12 @@ void LeftRailComponent::paint(juce::Graphics& g)
     }
 
     // MNodes-style bottom separator line above Utility group (Export/Settings) and directly above Settings
-    if (items_.size() >= 10) {
-        const float utilSepY = static_cast<float>(items_[8].bounds.getY()) - 4.0f;
+    if (items_.size() >= 2) {
+        const size_t n = items_.size();
+        const float utilSepY = static_cast<float>(items_[n - 2].bounds.getY()) - 4.0f;
         g.setColour(theme::live(ThemeToken::Borders).withAlpha(0.70f));
         g.drawHorizontalLine(static_cast<int>(utilSepY), 7.0f, static_cast<float>(getWidth()) - 7.0f);
-        const float settingsSepY = static_cast<float>(items_[8].bounds.getBottom() + items_[9].bounds.getY()) * 0.5f;
+        const float settingsSepY = static_cast<float>(items_[n - 2].bounds.getBottom() + items_[n - 1].bounds.getY()) * 0.5f;
         g.setColour(theme::live(ThemeToken::Borders).withAlpha(0.50f));
         g.drawHorizontalLine(static_cast<int>(settingsSepY), 10.0f, static_cast<float>(getWidth()) - 10.0f);
     }
@@ -142,7 +144,8 @@ void LeftRailComponent::paint(juce::Graphics& g)
         const bool isHover = (item.id == hoveredId_);
         const bool isActiveDrawer = (itemTab != ToolTab::None && activeDrawer_ == itemTab);
         const bool isRememberedDrawer = (itemTab != ToolTab::None && activeDrawer_ == ToolTab::None && rememberedDrawer_ == itemTab);
-        const bool isActiveWorkspace = (item.id == 5 && workspaceMode_ == 3)
+        const bool isActiveWorkspace = (item.id == 10 && workspaceMode_ == 0)
+                                    || (item.id == 5 && workspaceMode_ == 3)
                                     || (item.id == 6 && workspaceMode_ == 1)
                                     || (item.id == 7 && workspaceMode_ == 2);
         const bool isActive = isActiveDrawer || isActiveWorkspace;
@@ -193,22 +196,23 @@ void LeftRailComponent::resized()
 {
     const int w = getWidth();
     const int availH = std::max(320, getHeight());
-    const int cellH = std::clamp((availH - 36) / 10, 32, 43);
+    const int cellH = std::clamp((availH - 40) / 11, 28, 40);
     const int pitch = cellH + 2;
 
     int topY = 6;
     for (auto& item : items_) {
-        if (item.id < 8) {
+        if (item.id != 8 && item.id != 9) {
             item.bounds = {0, topY, w, cellH};
             topY += pitch + (item.id == 4 ? 7 : 0);
         }
     }
     int botY = availH - 6;
     for (int idx = static_cast<int>(items_.size()) - 1; idx >= 0; --idx) {
-        if (items_[static_cast<size_t>(idx)].id >= 8) {
+        const int id = items_[static_cast<size_t>(idx)].id;
+        if (id == 8 || id == 9) {
             botY -= cellH;
             items_[static_cast<size_t>(idx)].bounds = {0, botY, w, cellH};
-            botY -= (idx == 9 ? 6 : 2);
+            botY -= (id == 9 ? 6 : 2);
         }
     }
 }
@@ -256,7 +260,8 @@ void LeftRailComponent::activateItemById(int itemId, bool secondaryAction)
         return;
     }
 
-    if (itemId == 5 && onSwitchDatit) onSwitchDatit();
+    if (itemId == 10 && onSwitchPatch) onSwitchPatch();
+    else if (itemId == 5 && onSwitchDatit) onSwitchDatit();
     else if (itemId == 6 && onSwitchScene) onSwitchScene();
     else if (itemId == 7 && onSwitchPerform) onSwitchPerform();
     else if (itemId == 8 && onOpenExport) onOpenExport();

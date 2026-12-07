@@ -59,7 +59,7 @@ public:
     juce::Font getLabelFont(juce::Label&) override;
     juce::Font getPopupMenuFont() override;
 
-    enum class RailIcon { Files, Nodes, Modules, Lab, Assist, Datit, Scene, Perform, Export, Settings };
+    enum class RailIcon { Files, Nodes, Modules, Lab, Assist, Patch, Datit, Scene, Perform, Export, Settings };
     static void drawVectorIcon(juce::Graphics& g, RailIcon icon, juce::Rectangle<float> bounds, juce::Colour col);
 };
 

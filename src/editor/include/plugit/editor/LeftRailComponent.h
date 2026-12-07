@@ -33,6 +33,7 @@ public:
 
     std::function<void(ToolTab tab)> onDrawerToggled;
     std::function<void()> onOpenModules;
+    std::function<void()> onSwitchPatch;
     std::function<void()> onSwitchDatit;
     std::function<void()> onSwitchScene;
     std::function<void()> onSwitchPerform;
@@ -44,7 +45,7 @@ private:
         juce::String label;
         PlugitLookAndFeel::RailIcon icon;
         juce::Rectangle<int> bounds;
-        int id = 0; // 0=Files, 1=Nodes, 2=Modules, 3=Lab, 4=Assist, 5=Datit, 6=Scene, 7=Perform, 8=Export, 9=Settings
+        int id = 0; // 0=Files, 1=Nodes, 2=Modules, 3=Lab, 4=Assist, 10=Patch, 5=Datit, 6=Scene, 7=Perform, 8=Export, 9=Settings
     };
 
     [[nodiscard]] static ToolTab tabForItemId(int id) noexcept;

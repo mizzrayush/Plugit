@@ -463,17 +463,13 @@ StudioEditor::StudioEditor(runtime::PlugitAudioProcessor& processor)
     addAndMakeVisible(*dockedPanelBar_);
 
     leftRail_.onDrawerToggled = [this](LeftRailComponent::ToolTab tab) {
-        if ((tab == LeftRailComponent::ToolTab::Nodes || tab == LeftRailComponent::ToolTab::Modules
-             || tab == LeftRailComponent::ToolTab::Lab)
-            && (mode_ == WorkspaceMode::SceneEdit || mode_ == WorkspaceMode::Perform)) {
-            setWorkspaceMode(WorkspaceMode::Patch);
-        }
         openLeftDrawer(tab);
     };
     leftRail_.onOpenModules = [this]() { openModulePackDialog(); };
-    leftRail_.onSwitchDatit = [this]() { setWorkspaceMode(mode_ == WorkspaceMode::DatitIde ? WorkspaceMode::Patch : WorkspaceMode::DatitIde); };
-    leftRail_.onSwitchScene = [this]() { setWorkspaceMode(mode_ == WorkspaceMode::SceneEdit ? WorkspaceMode::Patch : WorkspaceMode::SceneEdit); };
-    leftRail_.onSwitchPerform = [this]() { setWorkspaceMode(mode_ == WorkspaceMode::Perform ? WorkspaceMode::Patch : WorkspaceMode::Perform); };
+    leftRail_.onSwitchPatch = [this]() { setWorkspaceMode(WorkspaceMode::Patch); };
+    leftRail_.onSwitchDatit = [this]() { setWorkspaceMode(WorkspaceMode::DatitIde); };
+    leftRail_.onSwitchScene = [this]() { setWorkspaceMode(WorkspaceMode::SceneEdit); };
+    leftRail_.onSwitchPerform = [this]() { setWorkspaceMode(WorkspaceMode::Perform); };
     leftRail_.onOpenExport = [this]() { openExportDialog(); };
     leftRail_.onOpenSettings = [this]() { showSettingsModal(); };
 

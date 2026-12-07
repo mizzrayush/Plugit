@@ -69,6 +69,7 @@ private:
     void applySpriteFromPixelEditor(const core::scene::Sprite2DDesc& desc);
     [[nodiscard]] juce::Point<float> screenToScene(juce::Point<float> p) const noexcept;
     [[nodiscard]] juce::Rectangle<int> canvasBounds() const noexcept;
+    [[nodiscard]] int toolbarHeight() const noexcept { return toolbarCollapsed_ ? 38 : 78; }
 
     class CanvasSurface : public juce::Component {
     public:

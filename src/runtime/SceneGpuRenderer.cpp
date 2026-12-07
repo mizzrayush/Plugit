@@ -89,18 +89,32 @@ bool SceneGpuRenderer::hasOverlayPixelsForTest() const
         && overlayStagingRgba_.size() == static_cast<size_t>(overlayStagingW_) * static_cast<size_t>(overlayStagingH_) * 4u;
 }
 
+const char* SceneGpuRenderer::defaultShaderIdForSkin(model::SceneSkinPreset skin) noexcept
+{
+    switch (skin) {
+    case model::SceneSkinPreset::Rhythm808Analog: return "808_heat";
+    case model::SceneSkinPreset::NacrePearl:      return "nacre_pearl";
+    case model::SceneSkinPreset::GlassLight:      return "frost_crystal_glass";
+    case model::SceneSkinPreset::RadioDeepNavy:   return "aurora_ribbon";
+    case model::SceneSkinPreset::ObsidianCyan:
+    default:                                      return "obsidian_grid";
+    }
+}
+
 void SceneGpuRenderer::updateShaderConfig(
     const std::string& presetId, const std::string& customGlsl,
-    uint32_t accentArgb, float xyX, float xyY)
+    uint32_t accentArgb, float xyX, float xyY,
+    model::SceneSkinPreset skin)
 {
     accentArgb_.store(accentArgb, std::memory_order_relaxed);
     xyX_.store(xyX, std::memory_order_relaxed);
     xyY_.store(xyY, std::memory_order_relaxed);
 
     std::lock_guard<std::mutex> lock(shaderMutex_);
-    if (desiredPresetId_ != presetId || desiredCustomGlsl_ != customGlsl) {
+    if (desiredPresetId_ != presetId || desiredCustomGlsl_ != customGlsl || desiredSkin_ != skin) {
         desiredPresetId_ = presetId;
         desiredCustomGlsl_ = customGlsl;
+        desiredSkin_ = skin;
         shaderDirty_ = true;
 
         const bool isMp = (presetId == "custom")
@@ -267,10 +281,25 @@ void SceneGpuRenderer::rebuildShaderLocked()
 {
     shaderDirty_ = false;
     std::string fragSrc;
+    const bool useGlassFrost = (desiredSkin_ == model::SceneSkinPreset::GlassLight)
+        && (desiredPresetId_.empty() || desiredPresetId_ == "minimal_matte"
+            || (desiredPresetId_ == "custom" && desiredCustomGlsl_.empty()));
     if (desiredPresetId_ == "custom" && !desiredCustomGlsl_.empty()) {
         fragSrc = desiredCustomGlsl_;
-    } else if (const auto* p = ShaderPresets::find(desiredPresetId_)) {
-        fragSrc = p->fragmentSource;
+    } else if (useGlassFrost) {
+        if (const auto* frost = ShaderPresets::find("frost_crystal_glass"))
+            fragSrc = frost->fragmentSource;
+        else
+            fragSrc = ShaderPresets::catalog().front().fragmentSource;
+    } else if (desiredPresetId_ != "custom") {
+        if (const auto* p = ShaderPresets::find(desiredPresetId_))
+            fragSrc = p->fragmentSource;
+        else if (const auto* def = ShaderPresets::find(defaultShaderIdForSkin(desiredSkin_)))
+            fragSrc = def->fragmentSource;
+        else
+            fragSrc = ShaderPresets::catalog().front().fragmentSource;
+    } else if (const auto* def = ShaderPresets::find(defaultShaderIdForSkin(desiredSkin_))) {
+        fragSrc = def->fragmentSource;
     } else {
         fragSrc = ShaderPresets::catalog().front().fragmentSource;
     }
@@ -476,12 +505,17 @@ void SceneGpuRenderer::paintSoftwareShaderBackdrop(
     const core::VisualTelemetryFrame& tele,
     float phaseSec)
 {
+    const bool isGlassFrost = (scene.shaderPresetId == "frost_crystal_glass")
+        || (scene.skin == model::SceneSkinPreset::GlassLight
+            && (scene.shaderPresetId.empty() || scene.shaderPresetId == "minimal_matte"
+                || (scene.shaderPresetId == "custom" && scene.customFragmentShader.empty())));
+
     uint32_t bgHex = scene.backgroundColor;
     uint32_t accHex = scene.accentColor;
     switch (scene.skin) {
     case model::SceneSkinPreset::Rhythm808Analog: bgHex = 0xff1e201du; accHex = 0xffe07b42u; break;
     case model::SceneSkinPreset::NacrePearl:      bgHex = 0xff354544u; accHex = 0xffa7d5cbu; break;
-    case model::SceneSkinPreset::GlassLight:      bgHex = 0xffd9e5e9u; accHex = 0xff0d9488u; break;
+    case model::SceneSkinPreset::GlassLight:      bgHex = isGlassFrost ? 0xffdce7ebu : 0xff0d131du; accHex = 0xff0d9488u; break;
     case model::SceneSkinPreset::RadioDeepNavy:   bgHex = 0xff0a1724u; accHex = 0xff38bdf8u; break;
     case model::SceneSkinPreset::ObsidianCyan:    break;
     }
@@ -490,10 +524,17 @@ void SceneGpuRenderer::paintSoftwareShaderBackdrop(
     const juce::Colour acc(accHex);
     const float rms = std::clamp(0.5f * (tele.rmsL + tele.rmsR), 0.0f, 1.0f);
 
-    juce::ColourGradient grad(bg.brighter(0.06f), bounds.getCentreX(), bounds.getY(),
-                              bg.darker(0.28f), bounds.getCentreX(), bounds.getBottom(), true);
-    g.setGradientFill(grad);
-    g.fillRect(bounds);
+    if (isGlassFrost) {
+        juce::ColourGradient frostGrad(juce::Colour(0xfff2f7f9), bounds.getCentreX(), bounds.getY() + bounds.getHeight() * 0.35f,
+                                       juce::Colour(0xffd6e3e8), bounds.getX(), bounds.getBottom(), true);
+        g.setGradientFill(frostGrad);
+        g.fillRect(bounds);
+    } else {
+        juce::ColourGradient grad(bg.brighter(0.06f), bounds.getCentreX(), bounds.getY(),
+                                  bg.darker(0.28f), bounds.getCentreX(), bounds.getBottom(), true);
+        g.setGradientFill(grad);
+        g.fillRect(bounds);
+    }
 
     if (!scene.gpuShaderEnabled)
         return;

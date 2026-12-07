@@ -94,6 +94,7 @@ void ScenePerformComponent::timerCallback()
     bool wantGpu = false;
     std::string presetId, customGlsl;
     uint32_t acc = 0xff38bdf8u;
+    auto skin = model::SceneSkinPreset::ObsidianCyan;
     float orbX = 0.5f, orbY = 0.5f;
     {
         std::lock_guard<std::mutex> lock(processor_.modelMutex());
@@ -103,6 +104,7 @@ void ScenePerformComponent::timerCallback()
         presetId = sc.shaderPresetId;
         customGlsl = sc.customFragmentShader;
         acc = sc.accentColor;
+        skin = sc.skin;
         for (const auto& w : sc.widgets) {
             if (w.kind == model::SceneWidgetKind::ShaderOrb || w.kind == model::SceneWidgetKind::XYPad) {
                 orbX = resolveBindingNormalized(processor_, doc, w.binding);
@@ -122,7 +124,7 @@ void ScenePerformComponent::timerCallback()
         gpuRenderer_.attachIfReady(*this);
         const float scale = resolveEffectiveScaleFactor();
         gpuRenderer_.updateViewportSize(getWidth(), getHeight(), scale);
-        gpuRenderer_.updateShaderConfig(presetId, customGlsl, acc, orbX, orbY);
+        gpuRenderer_.updateShaderConfig(presetId, customGlsl, acc, orbX, orbY, skin);
         paintOverlayAndUpload();
         gpuRenderer_.updateTelemetry(latestTelemetry_);
     } else {
@@ -148,12 +150,26 @@ juce::Point<float> ScenePerformComponent::toSceneCoords(juce::Point<float> p) co
     return {(p.x - offX) / scale, (p.y - offY) / scale};
 }
 
+void ScenePerformComponent::loadCachedBgImage(const std::string& path)
+{
+    if (path == cachedBgImagePath_)
+        return;
+    cachedBgImagePath_ = path;
+    cachedBgImage_ = {};
+    if (path.empty())
+        return;
+    const juce::File f(path);
+    if (f.existsAsFile())
+        cachedBgImage_ = juce::ImageFileFormat::loadFrom(f);
+}
+
 void ScenePerformComponent::paintOverlayLocked(
     juce::Graphics& g,
     const model::PatchDocument& doc,
     const model::SceneModel& scene,
     bool gpuBackdropActive)
 {
+    loadCachedBgImage(scene.backgroundImagePath);
     if (gpuBackdropActive && processor_.liveSceneRuntime().hasLiveSceneContent()
         && processor_.liveSceneRuntime().has2DOverlay())
     {
@@ -172,6 +188,25 @@ void ScenePerformComponent::paintOverlayLocked(
 
     g.saveState();
     g.addTransform(juce::AffineTransform::scale(scale).translated(offX, offY));
+
+    if (cachedBgImage_.isValid()) {
+        const juce::Rectangle<float> sheet(0.0f, 0.0f, scene.width, scene.height);
+        g.saveState();
+        g.reduceClipRegion(sheet.toNearestInt());
+        if (scene.backgroundImageMode == 3) {
+            const int iw = std::max(1, cachedBgImage_.getWidth());
+            const int ih = std::max(1, cachedBgImage_.getHeight());
+            for (int ty = 0; ty < static_cast<int>(scene.height); ty += ih)
+                for (int tx = 0; tx < static_cast<int>(scene.width); tx += iw)
+                    g.drawImageAt(cachedBgImage_, tx, ty);
+        } else {
+            juce::RectanglePlacement rp = juce::RectanglePlacement::fillDestination;
+            if (scene.backgroundImageMode == 1) rp = juce::RectanglePlacement::centred;
+            else if (scene.backgroundImageMode == 2) rp = juce::RectanglePlacement::stretchToFit;
+            g.drawImage(cachedBgImage_, sheet, rp);
+        }
+        g.restoreState();
+    }
 
     const auto title = scene.panelTitle.empty() ? juce::String(doc.name()) : juce::String(scene.panelTitle);
     HardwareSkinRenderer::paintPanelHeaderAndChrome(g, scene, title);

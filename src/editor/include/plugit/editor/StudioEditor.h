@@ -63,6 +63,7 @@ public:
     void closeWelcomeModal();
     void openLeftDrawer(LeftRailComponent::ToolTab tab);
     [[nodiscard]] LeftRailComponent::ToolTab activeLeftDrawer() const noexcept { return leftDrawer_; }
+    [[nodiscard]] int workspaceModeIndex() const noexcept { return static_cast<int>(mode_); }
 
 private:
     enum class WorkspaceMode { Patch = 0, SceneEdit = 1, Perform = 2, DatitIde = 3 };

@@ -579,15 +579,15 @@ SceneEditComponent::SceneEditComponent(runtime::PlugitAudioProcessor& processor)
             auto& sc = doc.scene();
             sc.skin = static_cast<model::SceneSkinPreset>(idx);
             if (sc.skin == model::SceneSkinPreset::Rhythm808Analog) {
-                sc.accentColor = 0xffe07b42u; sc.shaderPresetId = "808_heat";
+                sc.backgroundColor = 0xff1e201du; sc.accentColor = 0xffe07b42u; sc.shaderPresetId = "808_heat";
             } else if (sc.skin == model::SceneSkinPreset::NacrePearl) {
-                sc.accentColor = 0xffa7d5cbu; sc.shaderPresetId = "nacre_pearl";
+                sc.backgroundColor = 0xff354544u; sc.accentColor = 0xffa7d5cbu; sc.shaderPresetId = "nacre_pearl";
             } else if (sc.skin == model::SceneSkinPreset::GlassLight) {
-                sc.accentColor = 0xff0d9488u; sc.shaderPresetId = "minimal_matte";
+                sc.backgroundColor = 0xffd9e5e9u; sc.accentColor = 0xff0d9488u; sc.shaderPresetId = "frost_crystal_glass";
             } else if (sc.skin == model::SceneSkinPreset::RadioDeepNavy) {
-                sc.accentColor = 0xff38bdf8u; sc.shaderPresetId = "aurora_ribbon";
+                sc.backgroundColor = 0xff0a1724u; sc.accentColor = 0xff38bdf8u; sc.shaderPresetId = "aurora_ribbon";
             } else {
-                sc.accentColor = 0xff38bdf8u; sc.shaderPresetId = "obsidian_grid";
+                sc.backgroundColor = 0xff0d1117u; sc.accentColor = 0xff38bdf8u; sc.shaderPresetId = "obsidian_grid";
             }
         }
         refreshInspector();
@@ -1014,7 +1014,7 @@ void SceneEditComponent::timerCallback()
 
 juce::Rectangle<int> SceneEditComponent::canvasBounds() const noexcept
 {
-    const int topH = toolbarCollapsed_ ? 34 : 68;
+    const int topH = toolbarHeight();
     auto b = getLocalBounds().withTrimmedTop(topH).withTrimmedRight(240);
     if (showLayers_ && layersPalette_)
         b.removeFromLeft(layersPalette_->isMinimized() ? 150 : 216);
@@ -1039,7 +1039,7 @@ juce::Point<float> SceneEditComponent::screenToScene(juce::Point<float> p) const
 
 void SceneEditComponent::paint(juce::Graphics& g)
 {
-    const int topH = toolbarCollapsed_ ? 34 : 68;
+    const int topH = toolbarHeight();
     g.fillAll(juce::Colour(0xff161b22));
     g.setColour(juce::Colour(0xff30363d));
     g.fillRect(0, topH, getWidth(), 1);
@@ -1550,7 +1550,10 @@ void SceneEditComponent::resized()
 
     const bool showRow2 = !toolbarCollapsed_;
     if (showRow2) {
-        auto row2 = area.removeFromTop(36).reduced(8, 4);
+        auto row2 = area.removeFromTop(42);
+        row2.removeFromTop(3);
+        row2.removeFromBottom(11);
+        row2 = row2.reduced(8, 0);
         const auto r2Solved = LayoutMetrics::layoutHorizontalRowWithOverflow(row2, row2Widths, 6, 36);
         for (size_t i = 0; i < row2Widths.size(); ++i) {
             const auto& rb = r2Solved.visibleBounds[i];
@@ -1561,6 +1564,7 @@ void SceneEditComponent::resized()
         if (r2Solved.overflowCount > 0)
             row2OverflowBtn_.setBounds(r2Solved.overflowButtonBounds);
     } else {
+        area.removeFromTop(2);
         for (auto* c : row2Items) c->setVisible(false);
         row2OverflowBtn_.setVisible(false);
     }

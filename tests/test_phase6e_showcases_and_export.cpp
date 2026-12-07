@@ -318,13 +318,17 @@ TEST_CASE("Phase 6E UI Closure: Welcome Create safe dismissal, Scene tab sync, E
     REQUIRE(clickedCreate);
     REQUIRE_FALSE(ed->hasBlockingModalOverlay());
 
-    // 2. Switching LeftRail from Scene -> Modules/Nodes returns cleanly to Patch
+    // 2. LeftRail sticky workspace view when browsing side drawers + explicit Patch button (id=10)
     for (int i = 0; i < ed->getNumChildComponents(); ++i) {
         if (auto* rail = dynamic_cast<plugit::editor::LeftRailComponent*>(ed->getChildComponent(i))) {
-            rail->activateItemById(6, false); // Scene
+            rail->activateItemById(6, false); // Scene (mode 1)
             REQUIRE(ed->activeLeftDrawer() == plugit::editor::LeftRailComponent::ToolTab::None);
-            rail->activateItemById(2, false); // Modules auto-exits Scene to Patch
+            REQUIRE(ed->workspaceModeIndex() == 1);
+            rail->activateItemById(2, false); // Modules drawer stays sticky on Scene
             REQUIRE(ed->activeLeftDrawer() == plugit::editor::LeftRailComponent::ToolTab::Modules);
+            REQUIRE(ed->workspaceModeIndex() == 1);
+            rail->activateItemById(10, false); // Patch button switches back to Patch (mode 0)
+            REQUIRE(ed->workspaceModeIndex() == 0);
             break;
         }
     }
@@ -361,4 +365,51 @@ TEST_CASE("Phase 6E UI Closure: Welcome Create safe dismissal, Scene tab sync, E
         se.setSize(w, h); se.resized(); verifyChildrenFitNoOverlap(se, "SceneEdit");
         di.setSize(w, h); di.resized(); verifyChildrenFitNoOverlap(di, "DatitIde");
     }
+
+    // 4. SceneEdit Row-2 toolbar bottom padding inside 78px header
+    se.setBounds(0, 0, 1280, 720);
+    se.resized();
+    int toolbarChildCount = 0;
+    for (int i = 0; i < se.getNumChildComponents(); ++i) {
+        auto* c = se.getChildComponent(i);
+        if (!c || !c->isVisible()) continue;
+        const auto r = c->getBounds();
+        if (r.getY() < 78) {
+            ++toolbarChildCount;
+            REQUIRE(r.getBottom() <= 70);
+        }
+    }
+    REQUIRE(toolbarChildCount >= 5);
+
+    // 5. GlassLight Scene Edit & Perform backdrop polarity parity (bright frosted surface)
+    REQUIRE(std::string(plugit::runtime::SceneGpuRenderer::defaultShaderIdForSkin(
+                plugit::model::SceneSkinPreset::GlassLight)) == "frost_crystal_glass");
+    {
+        std::lock_guard<std::mutex> lock(proc.modelMutex());
+        auto& sc = proc.patchDocument().scene();
+        sc.skin = plugit::model::SceneSkinPreset::GlassLight;
+        sc.shaderPresetId = "frost_crystal_glass";
+        sc.backgroundColor = 0xffd9e5e9u;
+        sc.accentColor = 0xff0d9488u;
+    }
+    juce::Image editBg(juce::Image::ARGB, 320, 200, true);
+    {
+        juce::Graphics eg(editBg);
+        std::lock_guard<std::mutex> lock(proc.modelMutex());
+        plugit::core::VisualTelemetryFrame tele{};
+        plugit::runtime::SceneGpuRenderer::paintSoftwareShaderBackdrop(
+            eg, juce::Rectangle<float>(0.0f, 0.0f, 320.0f, 200.0f),
+            proc.patchDocument().scene(), tele, 0.0f);
+    }
+    plugit::runtime::ScenePerformComponent perf(proc);
+    perf.setBounds(0, 0, 320, 200);
+    juce::Image perfImg(juce::Image::ARGB, 320, 200, true);
+    {
+        juce::Graphics pg(perfImg);
+        perf.paint(pg);
+    }
+    const auto editPx = editBg.getPixelAt(160, 140);
+    const auto perfPx = perfImg.getPixelAt(160, 140);
+    REQUIRE(editPx.getBrightness() > 0.70f);
+    REQUIRE(perfPx.getBrightness() > 0.70f);
 }
