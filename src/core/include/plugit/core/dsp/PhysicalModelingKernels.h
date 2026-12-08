@@ -26,6 +26,7 @@ public:
         sympLine_.reset();
         bridgeLp_ = 0.0f;
         thiranState_ = 0.0f;
+        prevRaw_ = 0.0f;
         sympLp_ = 0.0f;
         excSamplesLeft_ = 0;
     }

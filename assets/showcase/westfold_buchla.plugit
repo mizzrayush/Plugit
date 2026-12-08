@@ -67,7 +67,7 @@
         "joints": [],
         "signalType": "CV",
         "srcNodeId": 2,
-        "srcPort": 1
+        "srcPort": 2
       },
       {
         "dstNodeId": 6,

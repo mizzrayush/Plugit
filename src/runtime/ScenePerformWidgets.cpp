@@ -182,14 +182,40 @@ bool ScenePerformComponent::handleRackMouseDown(
                     auto& doc = safeThis->processor_.patchDocument();
                     if (auto* rw = doc.scene().findWidget(wid)) {
                         safeThis->rackUndo_.push(rw->rackState);
-                        const uint64_t mid = RackCanvasRuntime::instantiateModule(typeId, 0, 0, rw->rackState);
+                        const auto* tmpl = RackCanvasRuntime::findTemplate(typeId);
+                        const int addW = tmpl ? tmpl->widthHp : 10;
+                        int spawnRow = 0;
+                        int spawnCol = 0;
+                        bool foundSlot = false;
+                        for (int r = 0; r < rw->rackState.rows && !foundSlot; ++r) {
+                            for (int c = 0; c + addW <= rw->rackState.hpPerRow; ++c) {
+                                bool blocked = false;
+                                for (const auto& existing : rw->rackState.modules) {
+                                    if (existing.row == r && c < existing.colHp + existing.widthHp && c + addW > existing.colHp) {
+                                        blocked = true;
+                                        break;
+                                    }
+                                }
+                                if (!blocked) {
+                                    spawnRow = r;
+                                    spawnCol = c;
+                                    foundSlot = true;
+                                    break;
+                                }
+                            }
+                        }
+                        if (!foundSlot) {
+                            spawnRow = std::max(0, rw->rackState.rows - 1);
+                            spawnCol = 0;
+                        }
+                        const uint64_t mid = RackCanvasRuntime::instantiateModule(typeId, spawnRow, spawnCol, rw->rackState);
                         safeThis->rackOverlay_.selectedModuleIds.clear();
                         safeThis->rackOverlay_.selectedModuleIds.insert(mid);
                         RackCanvasRuntime::syncRackToPatchGraph(rw->rackState, doc, safeThis->processor_.registry());
                     }
                 }
                 safeThis->processor_.recompileGraph();
-                safeThis->repaint();
+                safeThis->refreshUiNow();
             });
         return true;
     }
@@ -198,7 +224,7 @@ bool ScenePerformComponent::handleRackMouseDown(
         std::lock_guard<std::mutex> lock(processor_.modelMutex());
         if (auto* rw = processor_.patchDocument().scene().findWidget(w.id))
             RackCanvasRuntime::fitRackView(rb, rw->rackState);
-        repaint();
+        refreshUiNow();
         return true;
     }
 
@@ -214,7 +240,7 @@ bool ScenePerformComponent::handleRackMouseDown(
             }
         }
         if (did) processor_.recompileGraph();
-        repaint();
+        refreshUiNow();
         return true;
     }
 
@@ -244,7 +270,7 @@ bool ScenePerformComponent::handleRackMouseDown(
                 }
             }
             if (changed) safeThis->processor_.recompileGraph();
-            safeThis->repaint();
+            safeThis->refreshUiNow();
         });
         return true;
     }
@@ -283,7 +309,7 @@ bool ScenePerformComponent::handleRackMouseDown(
                         }
                     }
                     if (changed) safeThis->processor_.recompileGraph();
-                    safeThis->repaint();
+                    safeThis->refreshUiNow();
                 });
             }
             return true;
@@ -305,7 +331,7 @@ bool ScenePerformComponent::handleRackMouseDown(
         }
         rackOverlay_.cableDragging = true;
         rackOverlay_.dragCableCursor = sp;
-        repaint();
+        refreshUiNow();
         return true;
     }
 
@@ -328,7 +354,7 @@ bool ScenePerformComponent::handleRackMouseDown(
             rackDragStartRow_ = m->row;
             rackUndo_.push(w.rackState);
         }
-        repaint();
+        refreshUiNow();
         return true;
     }
 
@@ -343,7 +369,7 @@ bool ScenePerformComponent::handleRackMouseDrag(
 {
     if (rackOverlay_.cableDragging) {
         rackOverlay_.dragCableCursor = sp;
-        repaint();
+        refreshUiNow();
         return true;
     }
     if (rackKnobModId_ != 0) {
@@ -375,7 +401,7 @@ bool ScenePerformComponent::handleRackMouseDrag(
                     doc.setNodeParam(rm->backingNodeId, rackKnobParamKey_, next, false);
             }
         }
-        repaint();
+        refreshUiNow();
         return true;
     }
     if (rackDraggingModId_ != 0) {
@@ -391,7 +417,7 @@ bool ScenePerformComponent::handleRackMouseDrag(
                     rw->rackState.resolveHorizontalOverlap(rm->id);
             }
         }
-        repaint();
+        refreshUiNow();
         return true;
     }
     if (rackDraggingPan_) {
@@ -400,7 +426,7 @@ bool ScenePerformComponent::handleRackMouseDrag(
             rw->rackState.panX = rackPanStartX_ + (sp.x - dragStartScene_.x);
             rw->rackState.panY = rackPanStartY_ + (sp.y - dragStartScene_.y);
         }
-        repaint();
+        refreshUiNow();
         return true;
     }
     return false;
@@ -441,7 +467,7 @@ bool ScenePerformComponent::handleRackMouseUp(const model::SceneWidgetModel& w, 
     if (graphDirty)
         processor_.recompileGraph();
     if (handled)
-        repaint();
+        refreshUiNow();
     return handled;
 }
 

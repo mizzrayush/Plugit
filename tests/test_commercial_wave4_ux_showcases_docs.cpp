@@ -6,6 +6,7 @@
 #include "plugit/model/PatchVersioning.h"
 #include "plugit/nodes/CoreNodes.h"
 #include "plugit/runtime/PlugitAudioProcessor.h"
+#include "plugit/runtime/RackCanvasRuntime.h"
 #include "plugit/runtime/ScenePerformComponent.h"
 #include <algorithm>
 #include <chrono>
@@ -755,4 +756,119 @@ TEST_CASE("Generative and sequencer presets play immediately on keypress and exp
         REQUIRE(perform.keyPressed(juce::KeyPress(juce::KeyPress::spaceKey)));
         REQUIRE_FALSE(proc.standalonePlaying());
     }
+}
+
+TEST_CASE("Multi-note retrigger regression: Karplus Harp, DX4, Modal Marimba, Organ, Solina & Westfold + Eurorack", "[wave4][regression][karplus][eurorack]")
+{
+    std::unique_ptr<juce::ScopedJuceInitialiser_GUI> guiInit;
+    if (juce::MessageManager::getInstanceWithoutCreating() == nullptr)
+        guiInit = std::make_unique<juce::ScopedJuceInitialiser_GUI>();
+
+    runtime::PlugitAudioProcessor proc;
+    nodes::registerAllBuiltinNodes(proc.registry());
+    proc.prepareToPlay(48000.0, 512);
+
+    juce::AudioBuffer<float> buf(2, 512);
+    juce::MidiBuffer midi;
+
+    // 1. Re-pluck & release regression across all 6 fixed presets (especially karplus_acoustic_harp)
+    const std::vector<std::string> instrIds = {
+        "karplus_acoustic_harp",
+        "sympathetic_karplus_harp",
+        "dx4_fm_bell_chorus",
+        "modal_marimba_fdn",
+        "drawbar_organ_rotary",
+        "solina_bbd_strings",
+        "westfold_vactrol_synth",
+    };
+
+    for (const auto& pid : instrIds) {
+        INFO("Testing multi-note playback on: " << pid);
+        REQUIRE(proc.patchDocument().loadFactoryPreset(pid, proc.registry()));
+        proc.recompileGraph();
+
+        // Trigger Note 1 (C4), release at block 4, then let tail decay across blocks 5..39
+        float pk1 = 0.0f;
+        float tailBeforeNote2 = 0.0f;
+        for (int b = 0; b < 40; ++b) {
+            buf.clear();
+            midi.clear();
+            if (b == 0) midi.addEvent(juce::MidiMessage::noteOn(1, 60, static_cast<uint8_t>(112)), 0);
+            if (b == 4) midi.addEvent(juce::MidiMessage::noteOff(1, 60), 0);
+            proc.processBlock(buf, midi);
+            const float blockPk = std::max(buf.getMagnitude(0, 0, 512), buf.getMagnitude(1, 0, 512));
+            if (b < 8) pk1 = std::max(pk1, blockPk);
+            if (b >= 36) tailBeforeNote2 = std::max(tailBeforeNote2, blockPk);
+        }
+        REQUIRE(pk1 > 0.02f);
+
+        // Trigger Note 2 (G4) AFTER releasing Note 1 — previously silent on karplus_acoustic_harp!
+        float pk2 = 0.0f;
+        for (int b = 0; b < 14; ++b) {
+            buf.clear();
+            midi.clear();
+            if (b == 0) midi.addEvent(juce::MidiMessage::noteOn(1, 67, static_cast<uint8_t>(110)), 0);
+            proc.processBlock(buf, midi);
+            pk2 = std::max(pk2, std::max(buf.getMagnitude(0, 0, 512), buf.getMagnitude(1, 0, 512)));
+        }
+        REQUIRE(pk2 > 0.04f);
+        REQUIRE(pk2 > tailBeforeNote2 * 1.25f);
+
+        // Trigger Note 3 (E5) LEGATO while Note 2 is held (after FDN/ring tail settles)
+        float tailBeforeNote3 = 0.0f;
+        for (int b = 0; b < 110; ++b) {
+            buf.clear();
+            midi.clear();
+            proc.processBlock(buf, midi);
+            if (b >= 104)
+                tailBeforeNote3 = std::max(tailBeforeNote3, std::max(buf.getMagnitude(0, 0, 512), buf.getMagnitude(1, 0, 512)));
+        }
+        float pk3 = 0.0f;
+        for (int b = 0; b < 6; ++b) {
+            buf.clear();
+            midi.clear();
+            if (b == 0) midi.addEvent(juce::MidiMessage::noteOn(1, 76, static_cast<uint8_t>(115)), 0);
+            if (b == 5) {
+                midi.addEvent(juce::MidiMessage::noteOff(1, 67), 0);
+                midi.addEvent(juce::MidiMessage::noteOff(1, 76), 1);
+            }
+            proc.processBlock(buf, midi);
+            pk3 = std::max(pk3, std::max(buf.getMagnitude(0, 0, 512), buf.getMagnitude(1, 0, 512)));
+        }
+        REQUIRE(pk3 > 0.03f);
+        if (pid == "karplus_acoustic_harp" || pid == "modal_marimba_fdn")
+            REQUIRE(pk3 > tailBeforeNote3 * 1.25f);
+    }
+
+    // 2. Eurorack 19-Param Studio full rack modules, non-colliding IDs, toolbar hits & audio output
+    REQUIRE(proc.patchDocument().loadFactoryPreset("eurorack_19param_studio", proc.registry()));
+    proc.recompileGraph();
+
+    const auto& widgets = proc.patchDocument().scene().widgets;
+    const model::SceneWidgetModel* rackW = nullptr;
+    for (const auto& w : widgets) {
+        if (w.kind == model::SceneWidgetKind::RackCanvas) { rackW = &w; break; }
+    }
+    REQUIRE(rackW != nullptr);
+    REQUIRE(rackW->rackState.modules.size() == 8);
+    REQUIRE(rackW->rackState.cables.size() == 10);
+    REQUIRE(rackW->rackState.nextModuleId == 9);
+    REQUIRE(rackW->rackState.nextCableId == 11);
+
+    const juce::Rectangle<float> rb(rackW->x, rackW->y, rackW->w, rackW->h);
+    REQUIRE(runtime::RackCanvasRuntime::hitTest(rb, rackW->rackState, {rackW->x + 30.0f, rackW->y + 10.0f}, true).kind
+            == runtime::RackHitResult::Kind::ToolbarAddMod);
+    REQUIRE(runtime::RackCanvasRuntime::hitTest(rb, rackW->rackState, {rackW->x + 100.0f, rackW->y + 10.0f}, true).kind
+            == runtime::RackHitResult::Kind::ToolbarFit);
+
+    float rackPeak = 0.0f;
+    for (int b = 0; b < 6; ++b) {
+        buf.clear();
+        midi.clear();
+        if (b == 0) midi.addEvent(juce::MidiMessage::noteOn(1, 60, static_cast<uint8_t>(112)), 0);
+        if (b == 4) midi.addEvent(juce::MidiMessage::noteOff(1, 60), 0);
+        proc.processBlock(buf, midi);
+        rackPeak = std::max(rackPeak, std::max(buf.getMagnitude(0, 0, 512), buf.getMagnitude(1, 0, 512)));
+    }
+    REQUIRE(rackPeak > 0.01f);
 }

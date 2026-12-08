@@ -449,7 +449,36 @@ void ScenePerformComponent::mouseMove(const juce::MouseEvent& e)
                 continue;
             if (juce::Rectangle<float>(it->x, it->y, it->w, it->h).contains(sp)) {
                 tip = juce::String(it->tooltip);
-                if (it->kind == model::SceneWidgetKind::States && tip.isEmpty() && !scene.states.empty()) {
+                if (it->kind == model::SceneWidgetKind::RackCanvas) {
+                    const auto rh = RackCanvasRuntime::hitTest(
+                        juce::Rectangle<float>(it->x, it->y, it->w, it->h),
+                        it->rackState, sp, it->rackState.showToolbar);
+                    if (rh.kind == RackHitResult::Kind::ToolbarAddMod)
+                        tip = "+ Module: Add a new Eurorack oscillator, filter, LFO, or effect module";
+                    else if (rh.kind == RackHitResult::Kind::ToolbarFit)
+                        tip = "Fit: Zoom & center rack rails inside the bay";
+                    else if (rh.kind == RackHitResult::Kind::ToolbarUndo)
+                        tip = "Undo last rack module, move, or cable change";
+                    else if (rh.kind == RackHitResult::Kind::ToolbarRedo)
+                        tip = "Redo undone rack change";
+                    else if (rh.kind == RackHitResult::Kind::ModuleJack) {
+                        const auto* rm = it->rackState.findModule(rh.moduleId);
+                        tip = juce::String(rm ? rm->title : "Module") + " [" + juce::String(rh.jackId)
+                            + (rh.jackIsOutput ? " Out] — Drag to an Input jack to patch" : " In] — Drag from Output to patch, Right-click to unplug");
+                    } else if (rh.kind == RackHitResult::Kind::ModuleKnob) {
+                        const auto* rm = it->rackState.findModule(rh.moduleId);
+                        float pv = 0.0f;
+                        if (rm && rm->params.contains(rh.paramKey)) pv = rm->params.at(rh.paramKey);
+                        tip = juce::String(rm ? rm->title : "Module") + " • " + juce::String(rh.paramKey)
+                            + " = " + juce::String(pv, 2) + " (Drag up/down to adjust)";
+                    } else if (rh.kind == RackHitResult::Kind::ModuleBody) {
+                        const auto* rm = it->rackState.findModule(rh.moduleId);
+                        tip = juce::String(rm ? rm->title : "Module")
+                            + " — Drag horizontally/between rows to move • Right-click to duplicate or delete";
+                    } else {
+                        tip = "Eurorack Bay: Drag background to pan • Mouse wheel to zoom • Click '+ Module' to add";
+                    }
+                } else if (it->kind == model::SceneWidgetKind::States && tip.isEmpty() && !scene.states.empty()) {
                     const float saveW = 42.0f, recW = 38.0f;
                     const float pillsW = std::max(40.0f, it->w - saveW - recW - 10.0f);
                     const int count = std::max(4, static_cast<int>(scene.states.size()));

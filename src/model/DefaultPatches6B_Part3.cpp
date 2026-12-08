@@ -55,7 +55,7 @@ bool loadShowcasePart3(PatchDocument& doc, const std::string& id, const nodes::N
 
         doc.addCable(core::SignalType::Midi, midiId, 0, cvId, 0, false);
         doc.addCable(core::SignalType::CV, cvId, 0, harpId, 0, false);
-        doc.addCable(core::SignalType::CV, cvId, 1, harpId, 1, false);
+        doc.addCable(core::SignalType::CV, cvId, 2, harpId, 1, false);
         doc.addCable(core::SignalType::Audio, harpId, 0, eqId, 0, false);
         doc.addCable(core::SignalType::Audio, harpId, 0, eqId, 1, false);
         doc.addCable(core::SignalType::Audio, eqId, 0, plateId, 0, false);
@@ -97,7 +97,7 @@ bool loadShowcasePart3(PatchDocument& doc, const std::string& id, const nodes::N
 
         doc.addCable(core::SignalType::Midi, midiId, 0, cvId, 0, false);
         doc.addCable(core::SignalType::CV, cvId, 0, fmId, 0, false);
-        doc.addCable(core::SignalType::CV, cvId, 1, fmId, 1, false);
+        doc.addCable(core::SignalType::CV, cvId, 2, fmId, 1, false);
         doc.addCable(core::SignalType::Audio, fmId, 0, chId, 0, false);
         doc.addCable(core::SignalType::Audio, fmId, 1, chId, 1, false);
         doc.addCable(core::SignalType::Audio, chId, 0, fdnId, 0, false);
@@ -138,7 +138,7 @@ bool loadShowcasePart3(PatchDocument& doc, const std::string& id, const nodes::N
 
         doc.addCable(core::SignalType::Midi, midiId, 0, cvId, 0, false);
         doc.addCable(core::SignalType::CV, cvId, 0, modId, 0, false);
-        doc.addCable(core::SignalType::CV, cvId, 1, modId, 1, false);
+        doc.addCable(core::SignalType::CV, cvId, 2, modId, 1, false);
         doc.addCable(core::SignalType::Audio, modId, 0, fdnId, 0, false);
         doc.addCable(core::SignalType::Audio, modId, 0, fdnId, 1, false);
         doc.addCable(core::SignalType::Audio, fdnId, 0, outId, 0, false);
@@ -297,7 +297,7 @@ bool loadShowcasePart3(PatchDocument& doc, const std::string& id, const nodes::N
 
         doc.addCable(core::SignalType::Midi, midiId, 0, cvId, 0, false);
         doc.addCable(core::SignalType::CV, cvId, 0, orgId, 0, false);
-        doc.addCable(core::SignalType::CV, cvId, 1, orgId, 1, false);
+        doc.addCable(core::SignalType::CV, cvId, 2, orgId, 1, false);
         doc.addCable(core::SignalType::Audio, orgId, 0, rotId, 0, false);
         doc.addCable(core::SignalType::Audio, orgId, 1, rotId, 1, false);
         doc.addCable(core::SignalType::Audio, rotId, 0, fdnId, 0, false);
@@ -339,7 +339,7 @@ bool loadShowcasePart3(PatchDocument& doc, const std::string& id, const nodes::N
 
         doc.addCable(core::SignalType::Midi, midiId, 0, cvId, 0, false);
         doc.addCable(core::SignalType::CV, cvId, 0, strId, 0, false);
-        doc.addCable(core::SignalType::CV, cvId, 1, strId, 1, false);
+        doc.addCable(core::SignalType::CV, cvId, 2, strId, 1, false);
         doc.addCable(core::SignalType::Audio, strId, 0, phsId, 0, false);
         doc.addCable(core::SignalType::Audio, strId, 1, phsId, 1, false);
         doc.addCable(core::SignalType::Audio, phsId, 0, plateId, 0, false);

@@ -27,7 +27,7 @@ public:
         return kPorts;
     }
     void prepare(double, size_t) override { reset(); }
-    void reset() noexcept override { activeNote_ = -1; pitchCv_ = 0.0f; velCv_ = 0.0f; gate_ = 0.0f; }
+    void reset() noexcept override { activeNote_ = -1; pitchCv_ = 0.0f; velCv_ = 0.0f; gate_ = 0.0f; prevGateOut_ = 0.0f; }
     void setParameter(uint32_t, float) noexcept override {}
 
     void processSubBlock(const ProcessContext& ctx, std::span<const PortView> inputs, std::span<PortView> outputs) noexcept override
@@ -38,6 +38,7 @@ public:
         size_t dataOutCount = 0;
 
         for (size_t i = 0; i < n; ++i) {
+            bool noteOnTriggered = false;
             while (evCursor < mCount && inputs[0].midiEvents[evCursor].sampleOffset <= i) {
                 const auto& ev = inputs[0].midiEvents[evCursor++];
                 const uint8_t kind = ev.status & 0xF0u;
@@ -46,6 +47,7 @@ public:
                     pitchCv_ = static_cast<float>(activeNote_ - 60) / 12.0f;
                     velCv_ = static_cast<float>(ev.data2) / 127.0f;
                     gate_ = 1.0f;
+                    noteOnTriggered = true;
                     if (dataOutCount < outputs[3].dataEvents.size()) {
                         outputs[3].dataEvents[dataOutCount++] = DataAtom{DataAtom::Kind::Bang, 1.0, static_cast<uint32_t>(i)};
                     }
@@ -56,9 +58,14 @@ public:
                     }
                 }
             }
+            // Emit a 1-sample low pulse if a new Note-On arrived while gate was still high
+            // (e.g. rapid glissando across keyboard or legato notes), so edge-triggered
+            // waveguide/percussion nodes reliably re-excite without losing sustain.
+            const float gateOut = (noteOnTriggered && prevGateOut_ > 0.5f) ? 0.0f : gate_;
+            prevGateOut_ = gateOut;
             outputs[0].audioOrCv[i] = pitchCv_;
             outputs[1].audioOrCv[i] = velCv_;
-            outputs[2].audioOrCv[i] = gate_;
+            outputs[2].audioOrCv[i] = gateOut;
         }
         *outputs[3].dataCount = dataOutCount;
     }
@@ -68,6 +75,7 @@ private:
     float pitchCv_ = 0.0f;
     float velCv_ = 0.0f;
     float gate_ = 0.0f;
+    float prevGateOut_ = 0.0f;
 };
 
 // 33. midi.transpose

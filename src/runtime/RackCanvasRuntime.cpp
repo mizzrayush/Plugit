@@ -138,7 +138,7 @@ std::vector<RackKnobCell> layoutModuleKnobs(const model::RackModuleInstance& mod
     const juce::Rectangle<float> area(mr.getX() + 5.0f * zoom, mr.getY() + mr.getHeight() * 0.23f,
                                       std::max(12.0f, mr.getWidth() - 10.0f * zoom),
                                       std::max(16.0f, mr.getHeight() * 0.44f));
-    const size_t cols = (total == 1) ? 1u : (total <= 4 && area.getWidth() < 86.0f * zoom ? 2u : std::min<size_t>(3u, total));
+    const size_t cols = (total == 1) ? 1u : (total <= 4 && area.getWidth() >= 108.0f * zoom ? total : (total <= 4 && area.getWidth() < 86.0f * zoom ? 2u : std::min<size_t>(3u, total)));
     const size_t rows = (total + cols - 1u) / cols;
     const float cellW = area.getWidth() / static_cast<float>(cols);
     const float cellH = area.getHeight() / static_cast<float>(rows);
@@ -158,6 +158,14 @@ std::vector<RackKnobCell> layoutModuleKnobs(const model::RackModuleInstance& mod
 
 float normalizeRackParamForDisplay(const std::string& key, float val) noexcept
 {
+    if (key == "rateHz") {
+        const float clamped = std::clamp(val, 0.05f, 25.0f);
+        return std::log2(clamped / 0.05f) / std::log2(25.0f / 0.05f);
+    }
+    if (key == "waveform")
+        return std::clamp(val / 3.0f, 0.0f, 1.0f);
+    if (key == "attack" || key == "decay" || key == "release")
+        return std::clamp(val / 2.0f, 0.0f, 1.0f);
     if (key.find("Hz") != std::string::npos || key.find("freq") != std::string::npos || key.find("cutoff") != std::string::npos) {
         const float clamped = std::clamp(val, 20.0f, 20000.0f);
         return std::log2(clamped / 20.0f) / std::log2(20000.0f / 20.0f);
@@ -225,7 +233,7 @@ const std::vector<RackModuleTemplate>& RackCanvasRuntime::moduleCatalog()
          {{"midiIn", "MIDI", 2, false, 0.2f, 0.84f}, {"pitchCv", "Pitch", 1, true, 0.52f, 0.84f}, {"gateCv", "Gate", 1, true, 0.82f, 0.84f}},
          {}},
         {"util.gain", "VCA Mix", "MIDI & Core", 8, 0xff151e28u, 0xffd8b65au,
-         {{"in", "In", 0, false, 0.25f, 0.84f}, {"gainCv", "CV", 1, false, 0.5f, 0.84f}, {"out", "Out", 0, true, 0.78f, 0.84f}},
+         {{"in", "In", 0, false, 0.25f, 0.84f}, {"modCv", "CV", 1, false, 0.5f, 0.84f}, {"out", "Out", 0, true, 0.78f, 0.84f}},
          {{"gain", 0.8f}}},
         {"core.audio_out", "Stereo Out", "MIDI & Core", 8, 0xff13221eu, 0xff10b981u,
          {{"inL", "In L", 0, false, 0.30f, 0.84f}, {"inR", "In R", 0, false, 0.70f, 0.84f}},
@@ -548,10 +556,10 @@ RackHitResult RackCanvasRuntime::hitTest(
         const auto bar = canvasBounds.withHeight(kToolbarH);
         if (bar.contains(pt)) {
             const float x = pt.x - bar.getX();
-            if (x < 68.0f) return {RackHitResult::Kind::ToolbarAddMod};
-            if (x < 108.0f) return {RackHitResult::Kind::ToolbarFit};
-            if (x < 154.0f) return {RackHitResult::Kind::ToolbarUndo};
-            if (x < 200.0f) return {RackHitResult::Kind::ToolbarRedo};
+            if (x < 86.0f) return {RackHitResult::Kind::ToolbarAddMod};
+            if (x < 124.0f) return {RackHitResult::Kind::ToolbarFit};
+            if (x < 170.0f) return {RackHitResult::Kind::ToolbarUndo};
+            if (x < 216.0f) return {RackHitResult::Kind::ToolbarRedo};
             return {RackHitResult::Kind::EmptyRail};
         }
     }
@@ -738,15 +746,21 @@ void RackCanvasRuntime::paintRackCanvas(
             g.setFont(10.5f);
             g.drawText(label, pr, juce::Justification::centred);
         };
-        drawPill(4.0f, 62.0f, "+ Mod", juce::Colour(0xff22d3ee));
-        drawPill(70.0f, 36.0f, "Fit", juce::Colour(0xff94a3b8));
-        drawPill(110.0f, 42.0f, "Undo", juce::Colour(0xff94a3b8));
-        drawPill(156.0f, 42.0f, "Redo", juce::Colour(0xff94a3b8));
+        drawPill(4.0f, 80.0f, "+ Module", juce::Colour(0xff22d3ee));
+        drawPill(88.0f, 34.0f, "Fit", juce::Colour(0xff94a3b8));
+        drawPill(126.0f, 42.0f, "Undo", juce::Colour(0xff94a3b8));
+        drawPill(172.0f, 42.0f, "Redo", juce::Colour(0xff94a3b8));
+        if (bar.getWidth() >= 560.0f) {
+            g.setColour(juce::Colour(0xff64748b));
+            g.setFont(10.0f);
+            g.drawText("Drag Jack -> Jack to Patch  •  Drag Knobs  •  Right-Click Unplug / Delete",
+                       bar.withTrimmedLeft(224.0f).withTrimmedRight(160.0f), juce::Justification::centredLeft, true);
+        }
         g.setColour(juce::Colour(0xff8b9bb0));
         g.setFont(10.5f);
         g.drawText(juce::String(static_cast<int>(std::round(state.zoom * 100.0f))) + "%  |  Mods: "
                        + juce::String(state.modules.size()) + "  Cables: " + juce::String(state.cables.size()),
-                   bar.withTrimmedLeft(208.0f).withTrimmedRight(8.0f), juce::Justification::centredRight);
+                   bar.withTrimmedLeft(224.0f).withTrimmedRight(8.0f), juce::Justification::centredRight);
     }
 
     g.setColour(juce::Colour(0xff293b4f));

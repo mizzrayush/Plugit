@@ -221,8 +221,25 @@ bool loadShowcasePart2(PatchDocument& doc, const std::string& id, const nodes::N
         const uint64_t envId = doc.addNode(reg, "mod.adsr", 280.0f, 280.0f, false);
         const uint64_t fltId = doc.addNode(reg, "flt.diode_ladder", 480.0f, 160.0f, false);
         const uint64_t vcaId = doc.addNode(reg, "util.gain", 600.0f, 160.0f, false);
-        const uint64_t outId = doc.addNode(reg, "core.audio_out", 760.0f, 160.0f, false);
+        const uint64_t revId = doc.addNode(reg, "fx.reverb", 730.0f, 160.0f, false);
+        const uint64_t outId = doc.addNode(reg, "core.audio_out", 890.0f, 160.0f, false);
+        doc.setNodeParam(oscId, "freqHz", 261.63f, false);
+        doc.setNodeParam(oscId, "waveform", 2.0f, false);
+        doc.setNodeParam(oscId, "level", 0.78f, false);
+        doc.setNodeParam(lfoId, "rateHz", 1.6f, false);
+        doc.setNodeParam(lfoId, "depth", 0.42f, false);
+        doc.setNodeParam(fltId, "cutoffHz", 950.0f, false);
+        doc.setNodeParam(fltId, "resonance", 0.52f, false);
+        doc.setNodeParam(fltId, "drive", 1.8f, false);
+        doc.setNodeParam(envId, "attack", 0.015f, false);
+        doc.setNodeParam(envId, "decay", 0.28f, false);
+        doc.setNodeParam(envId, "sustain", 0.65f, false);
+        doc.setNodeParam(envId, "release", 0.35f, false);
         doc.setNodeParam(vcaId, "gain", 0.0f, false);
+        doc.setNodeParam(revId, "size", 0.72f, false);
+        doc.setNodeParam(revId, "damp", 0.35f, false);
+        doc.setNodeParam(revId, "mix", 0.28f, false);
+        doc.setNodeParam(outId, "gain", 0.85f, false);
         (void)rckNode;
 
         doc.addCable(core::SignalType::Midi, midiId, 0, cvId, 0, false);
@@ -232,27 +249,65 @@ bool loadShowcasePart2(PatchDocument& doc, const std::string& id, const nodes::N
         doc.addCable(core::SignalType::Audio, oscId, 0, fltId, 0, false);
         doc.addCable(core::SignalType::Audio, fltId, 0, vcaId, 0, false);
         doc.addCable(core::SignalType::CV, envId, 0, vcaId, 1, false);
-        doc.addCable(core::SignalType::Audio, vcaId, 0, outId, 0, false);
-        doc.addCable(core::SignalType::Audio, vcaId, 0, outId, 1, false);
+        doc.addCable(core::SignalType::Audio, vcaId, 0, revId, 0, false);
+        doc.addCable(core::SignalType::Audio, vcaId, 0, revId, 1, false);
+        doc.addCable(core::SignalType::Audio, revId, 0, outId, 0, false);
+        doc.addCable(core::SignalType::Audio, revId, 1, outId, 1, false);
 
         SceneWidgetModel rackW;
         rackW.id = doc.allocateId();
         rackW.kind = SceneWidgetKind::RackCanvas;
         rackW.label = "Eurorack Modular Bay";
-        rackW.x = 36.0f; rackW.y = 64.0f; rackW.w = 844.0f; rackW.h = 320.0f;
+        rackW.x = 32.0f; rackW.y = 82.0f; rackW.w = 896.0f; rackW.h = 298.0f;
         rackW.rackState.rows = 2;
         rackW.rackState.hpPerRow = 64;
+        rackW.rackState.rowHeightPx = 122.0f;
+        rackW.rackState.railGapPx = 8.0f;
+        rackW.rackState.pxPerHp = 12.0f;
+        rackW.rackState.panX = 8.0f;
+        rackW.rackState.panY = 4.0f;
+        rackW.rackState.zoom = 1.0f;
         rackW.rackState.snapToHp = true;
         rackW.rackState.autoPushOverlap = true;
         rackW.rackState.cableDroop = 0.42f;
-        rackW.rackState.modules.push_back({1, "osc.basic", "VCO Basic", "Oscillator", 0, 0, 12, 0xff16202cu, 0xff22d3eeu, oscId,
-                                           {{"out", "Out", 0, true, 0.5f, 0.85f}}, {{"freqHz", 110.0f}}, false});
-        rackW.rackState.modules.push_back({2, "flt.diode_ladder", "Acid Diode 303", "Filter", 0, 14, 14, 0xff16202cu, 0xfff59e0bu, fltId,
-                                           {{"in", "In", 0, false, 0.25f, 0.85f}, {"out", "Out", 0, true, 0.75f, 0.85f}},
-                                           {{"cutoffHz", 900.0f}}, false});
-        rackW.rackState.cables.push_back({1, 1, "out", 2, "in", 0, 0xff22d3eeu});
+        rackW.rackState.modules.push_back({1, "midi.note_to_cv", "MIDI -> CV", "MIDI & Core", 0, 0, 9, 0xff271925u, 0xffff4d6du, cvId,
+                                           {{"pitchCv", "Pitch", 1, true, 0.28f, 0.84f}, {"gateCv", "Gate", 1, true, 0.72f, 0.84f}},
+                                           {}, false});
+        rackW.rackState.modules.push_back({2, "osc.basic", "VCO Basic", "Oscillators", 0, 9, 12, 0xff16202cu, 0xff22d3eeu, oscId,
+                                           {{"pitchCv", "Pitch", 1, false, 0.24f, 0.84f}, {"out", "Out", 0, true, 0.76f, 0.84f}},
+                                           {{"freqHz", 261.63f}, {"waveform", 2.0f}, {"level", 0.78f}}, false});
+        rackW.rackState.modules.push_back({3, "flt.diode_ladder", "Acid Diode 303", "Filters", 0, 21, 13, 0xff16202cu, 0xfff59e0bu, fltId,
+                                           {{"in", "In", 0, false, 0.20f, 0.84f}, {"cutoffCv", "Cut", 1, false, 0.50f, 0.84f}, {"out", "Out", 0, true, 0.80f, 0.84f}},
+                                           {{"cutoffHz", 950.0f}, {"resonance", 0.52f}, {"drive", 1.8f}}, false});
+        rackW.rackState.modules.push_back({4, "util.gain", "VCA Mix", "MIDI & Core", 0, 34, 10, 0xff151e28u, 0xffd8b65au, vcaId,
+                                           {{"in", "In", 0, false, 0.22f, 0.84f}, {"modCv", "CV", 1, false, 0.50f, 0.84f}, {"out", "Out", 0, true, 0.78f, 0.84f}},
+                                           {{"gain", 0.0f}}, false});
+        rackW.rackState.modules.push_back({5, "fx.reverb", "Space Reverb", "Effects", 0, 44, 12, 0xff1d1e2cu, 0xffa78bfau, revId,
+                                           {{"inL", "In L", 0, false, 0.20f, 0.84f}, {"inR", "In R", 0, false, 0.40f, 0.84f}, {"outL", "Out L", 0, true, 0.64f, 0.84f}, {"outR", "Out R", 0, true, 0.84f, 0.84f}},
+                                           {{"size", 0.72f}, {"damp", 0.35f}, {"mix", 0.28f}}, false});
+        rackW.rackState.modules.push_back({6, "core.audio_out", "Stereo Out", "MIDI & Core", 0, 56, 8, 0xff13221eu, 0xff10b981u, outId,
+                                           {{"inL", "In L", 0, false, 0.30f, 0.84f}, {"inR", "In R", 0, false, 0.70f, 0.84f}},
+                                           {{"gain", 0.85f}}, false});
+        rackW.rackState.modules.push_back({7, "mod.lfo_wide", "Multi LFO", "Modulation", 1, 0, 12, 0xff132624u, 0xff34d399u, lfoId,
+                                           {{"fmCv", "FM", 1, false, 0.26f, 0.84f}, {"out", "CV", 1, true, 0.74f, 0.84f}},
+                                           {{"rateHz", 1.6f}, {"depth", 0.42f}}, false});
+        rackW.rackState.modules.push_back({8, "mod.adsr", "ADSR Env", "Modulation", 1, 12, 14, 0xff142522u, 0xff82dca0u, envId,
+                                           {{"gateCv", "Gate", 1, false, 0.24f, 0.84f}, {"envOut", "Env", 1, true, 0.76f, 0.84f}},
+                                           {{"attack", 0.015f}, {"decay", 0.28f}, {"sustain", 0.65f}, {"release", 0.35f}}, false});
+        rackW.rackState.cables.push_back({1, 1, "pitchCv", 2, "pitchCv", 1, 0xff82dca0u});
+        rackW.rackState.cables.push_back({2, 1, "gateCv", 8, "gateCv", 1, 0xff82dca0u});
+        rackW.rackState.cables.push_back({3, 2, "out", 3, "in", 0, 0xff22d3eeu});
+        rackW.rackState.cables.push_back({4, 7, "out", 3, "cutoffCv", 1, 0xff82dca0u});
+        rackW.rackState.cables.push_back({5, 3, "out", 4, "in", 0, 0xfff59e0bu});
+        rackW.rackState.cables.push_back({6, 8, "envOut", 4, "modCv", 1, 0xff82dca0u});
+        rackW.rackState.cables.push_back({7, 4, "out", 5, "inL", 0, 0xffd8b65au});
+        rackW.rackState.cables.push_back({8, 4, "out", 5, "inR", 0, 0xffd8b65au});
+        rackW.rackState.cables.push_back({9, 5, "outL", 6, "inL", 0, 0xffa78bfau});
+        rackW.rackState.cables.push_back({10, 5, "outR", 6, "inR", 0, 0xffa78bfau});
+        rackW.rackState.nextModuleId = 9;
+        rackW.rackState.nextCableId = 11;
         doc.addSceneWidget(std::move(rackW), false);
-        addPanelChrome6B2(doc, "EURORACK 19-PARAM STUDIO — Live Perform Patching + Undo", 0xff22d3eeu, true);
+        addPanelChrome6B2(doc, "EURORACK STUDIO — '+ Module' Add • Drag Jacks to Patch • Turn Knobs", 0xff22d3eeu, true);
         return true;
     }
 

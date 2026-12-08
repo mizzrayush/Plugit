@@ -129,7 +129,7 @@ bool loadWorkstationShowcasePreset(PatchDocument& doc, const std::string& id, co
         b.wirePort(core::SignalType::CV, noteCv, 0, modOsc, 0);
         b.wirePort(core::SignalType::Audio, modOsc, 0, modA2c, 0);
         b.wirePort(core::SignalType::CV, modA2c, 0, osc, 1);
-        b.wirePort(core::SignalType::CV, noteCv, 1, env, 0);
+        b.wirePort(core::SignalType::CV, noteCv, 2, env, 0);
         b.wireSignal(core::SignalType::Audio, osc, wf, true);
         b.wireSignal(core::SignalType::Audio, wf, lpg, true);
         b.wirePort(core::SignalType::CV, env, 0, lpg, 1);
