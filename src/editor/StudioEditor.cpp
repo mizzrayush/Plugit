@@ -1142,7 +1142,7 @@ void StudioEditor::timerCallback()
     {
         const bool stPlay = processor_.standalonePlaying();
         const bool lvPlay = processor_.livePlaying();
-        const juce::String wantTxt = stPlay ? "Stop" : (lvPlay ? "Key..." : "Play");
+        const juce::String wantTxt = stPlay ? "Stop" : (lvPlay ? "Live" : "Play");
         if (transportBtn_.getButtonText() != wantTxt) {
             transportBtn_.setButtonText(wantTxt);
             transportBtn_.setColour(juce::TextButton::buttonColourId,
@@ -2222,16 +2222,17 @@ void StudioEditor::resized()
         meterBar_->setBounds(topBar.removeFromRight(76));
     topBar.removeFromRight(6);
     masterVolSlider_.setBounds(topBar.removeFromRight(92));
-    masterVolLbl_.setBounds(topBar.removeFromRight(28));
+    masterVolLbl_.setBounds(topBar.removeFromRight(34));
     topBar.removeFromRight(6);
     transportBtn_.setVisible(true);
-    transportBtn_.setBounds(topBar.removeFromRight(46));
+    transportBtn_.setBounds(topBar.removeFromRight(mode_ == WorkspaceMode::Perform ? 64 : 46));
     topBar.removeFromRight(4);
     audioEngineBtn_.setVisible(true);
     audioEngineBtn_.setBounds(topBar.removeFromRight(68));
     topBar.removeFromRight(6);
 
-    const bool compactHeader = (getWidth() < 1100);
+    // Perform view keeps only transport essentials in the header; editing actions live in "..."
+    const bool compactHeader = (getWidth() < 1100) || (mode_ == WorkspaceMode::Perform);
     headerOverflowBtn_.setVisible(compactHeader);
     if (compactHeader) {
         headerOverflowBtn_.setBounds(topBar.removeFromRight(32));

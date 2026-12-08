@@ -8,6 +8,11 @@
 
 ## 1. Current State Summary
 
+- **UI Tweak Pass (`2026-12-08`, post-`6E`):**
+  - **Widget Inspector Deadlock Fixed:** `SceneEditComponent::applyInspectorChanges()` called `LayersPaletteComponent::setSelectedWidgetId()` while still holding `processor_.modelMutex()`; the second, non-recursive lock threw `std::system_error` (`EDEADLK`) and the uncaught exception aborted `PlugitStudio.exe` (`ucrtbase.dll`, `0xc0000409`) on any inspector edit such as the `(Inherit Scene Style)` dropdown. The layers-tree sync now runs after the model lock is released. Regression guard: `tests/test_scene_widget_style_inspector.cpp` (`[boutique][inspector]`) applies all 15 widget styles with synchronous notifications and a full repaint.
+  - **Perform Header Decluttered:** In `Perform` mode `Undo / Redo / Learn / Export / + Node` collapse into the existing `...` overflow menu, the transport pill widens (`64px`) and reports `Live` instead of the clipped `Key...`, and the `Vol` caption gets its full width back.
+  - **GLSL Editor Legibility:** `SceneLookStudioPanel` now applies the same GitHub-dark `CodeEditorComponent::ColourScheme` as the Datit IDE (error/comment/keyword/operator/identifier/integer/float/string/bracket/punctuation/preprocessor), a 12.5pt mono font, accent caret and 4-space tabs instead of the light-background stock C++ palette.
+
 - **Codebase Size (Exact C++20/Header Audit across `src/`, `tests/`, & `tools/`, excl. `third_party/`, `build/`, & generated `plugit_docs_bundle.h`):** **`170,488` non-blank (`nb`) LOC** (**`186,639` raw LOC**) across **`597` files**:
   - `src/app`: `2` files | `25` nb | `30` raw
   - `src/cli`: `2` files | `723` nb | `784` raw

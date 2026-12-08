@@ -133,6 +133,7 @@ add_executable(plugit_runtime_tests
     test_commercial_wave3_scene_3d_game_rack.cpp
     test_commercial_wave4_ux_showcases_docs.cpp
     test_boutique_ui_look_and_canvas.cpp
+    test_scene_widget_style_inspector.cpp
 )
 
 target_include_directories(plugit_runtime_tests

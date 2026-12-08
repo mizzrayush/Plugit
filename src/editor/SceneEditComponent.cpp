@@ -987,7 +987,6 @@ void SceneEditComponent::applyInspectorChanges()
         w->modulationDisplay = modRingToggle_.getToggleState();
         w->knobRelativeDepth = relDepthToggle_.getToggleState();
         w->stereoPairGroup = stereoGroupEdit_.getText().trim().toStdString();
-        if (layersPalette_) layersPalette_->setSelectedWidgetId(w->id);
         w->binding.dawSlotIndex = dawSlotCombo_.getSelectedId() - 2;
         w->tabGroupIndex = tabGroupCombo_.getSelectedId() - 2;
         w->tabPageIndex = std::max(0, tabPageCombo_.getSelectedId() - 1);
@@ -1018,6 +1017,11 @@ void SceneEditComponent::applyInspectorChanges()
         if (w->kind == model::SceneWidgetKind::RackCanvas)
             rackInspector_.writeToState(w->rackState);
     }
+
+    // Sync the Layers tree outside the model lock: setSelectedWidgetId() locks the same
+    // non-recursive mutex, which would throw std::system_error (EDEADLK) and abort the app.
+    if (layersPalette_)
+        layersPalette_->setSelectedWidgetId(selectedWidgetId_);
 
     processor_.recompileGraph();
     canvasArea_.repaint();

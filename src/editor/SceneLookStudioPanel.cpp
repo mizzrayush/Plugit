@@ -294,11 +294,30 @@ void SceneLookStudioPanel::setupControls()
     content_.addAndMakeVisible(shaderPresetCombo_);
 
     glslEditor_ = std::make_unique<juce::CodeEditorComponent>(glslDoc_, &glslTokeniser_);
-    glslEditor_->setFont(juce::FontOptions(juce::Font::getDefaultMonospacedFontName(), 11.5f, juce::Font::plain));
+    glslEditor_->setFont(juce::FontOptions(juce::Font::getDefaultMonospacedFontName(), 12.5f, juce::Font::plain));
     glslEditor_->setColour(juce::CodeEditorComponent::backgroundColourId, juce::Colour(0xff0b1117u));
     glslEditor_->setColour(juce::CodeEditorComponent::defaultTextColourId, juce::Colour(0xffe6edf3u));
     glslEditor_->setColour(juce::CodeEditorComponent::lineNumberBackgroundId, juce::Colour(0xff101720u));
     glslEditor_->setColour(juce::CodeEditorComponent::lineNumberTextId, juce::Colour(0xff6e7681u));
+    glslEditor_->setColour(juce::CaretComponent::caretColourId, juce::Colour(0xff38bdf8u));
+    glslEditor_->setTabSize(4, true);
+    // The stock C++ tokeniser palette is built for light backgrounds and is unreadable here;
+    // use the same GitHub-dark token colours as the Datit IDE.
+    {
+        juce::CodeEditorComponent::ColourScheme cs;
+        cs.set("Error",             juce::Colour(0xffff7b72u));
+        cs.set("Comment",           juce::Colour(0xff8b949eu));
+        cs.set("Keyword",           juce::Colour(0xffff7b72u));
+        cs.set("Operator",          juce::Colour(0xffc9d1d9u));
+        cs.set("Identifier",        juce::Colour(0xffe6edf3u));
+        cs.set("Integer",           juce::Colour(0xffa5d6ffu));
+        cs.set("Float",             juce::Colour(0xffa5d6ffu));
+        cs.set("String",            juce::Colour(0xff7ee787u));
+        cs.set("Bracket",           juce::Colour(0xffd2a8ffu));
+        cs.set("Punctuation",       juce::Colour(0xffc9d1d9u));
+        cs.set("Preprocessor Text", juce::Colour(0xffffa657u));
+        glslEditor_->setColourScheme(cs);
+    }
     content_.addAndMakeVisible(*glslEditor_);
 
     styleBtn(compileShaderBtn_, 0xff103d52u, 0xff22d3eeu);
