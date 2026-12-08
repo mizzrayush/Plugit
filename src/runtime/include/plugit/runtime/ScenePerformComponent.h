@@ -73,7 +73,7 @@ private:
     void paintOverlayLocked(juce::Graphics& g, const model::PatchDocument& doc, const model::SceneModel& scene, bool gpuBackdropActive);
     void paintOverlayAndUpload();
     void endActiveGestures();
-    void loadCachedBgImage(const std::string& path);
+    void loadCachedBgImage(const std::string& path, const std::string& base64Data = {});
     void applyLiveAppearanceChangers();
     void startExternalMidiFileDrag(const model::SceneWidgetModel& w);
     void openPerformTextInput(uint64_t widgetId);

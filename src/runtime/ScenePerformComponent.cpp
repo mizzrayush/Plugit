@@ -103,6 +103,7 @@ void ScenePerformComponent::timerCallback()
     uint32_t acc = 0xff38bdf8u;
     auto skin = model::SceneSkinPreset::ObsidianCyan;
     float orbX = 0.5f, orbY = 0.5f;
+    std::array<float, 8> paramUniformVals{0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f};
     {
         std::lock_guard<std::mutex> lock(processor_.modelMutex());
         const auto& doc = processor_.patchDocument();
@@ -117,6 +118,18 @@ void ScenePerformComponent::timerCallback()
                 orbX = resolveBindingNormalized(processor_, doc, w.binding);
                 orbY = resolveBindingNormalized(processor_, doc, w.bindingY);
                 break;
+            }
+        }
+        for (const auto& ub : sc.shaderUniformBindings) {
+            if (ub.uniformIndex < 8 && ub.targetNodeId != 0 && !ub.targetParamName.empty()) {
+                model::ParameterBindingModel tmp{};
+                tmp.targetNodeId = ub.targetNodeId;
+                tmp.targetParamName = ub.targetParamName;
+                tmp.minValue = ub.minValue;
+                tmp.maxValue = ub.maxValue;
+                tmp.skew = ub.skew;
+                tmp.defaultValue = ub.minValue + 0.5f * (ub.maxValue - ub.minValue);
+                paramUniformVals[ub.uniformIndex] = resolveBindingNormalized(processor_, doc, tmp);
             }
         }
     }
@@ -138,6 +151,7 @@ void ScenePerformComponent::timerCallback()
         gpuRenderer_.attachIfReady(*this);
         const float scale = resolveEffectiveScaleFactor();
         gpuRenderer_.updateViewportSize(getWidth(), getHeight(), scale);
+        gpuRenderer_.updateParamUniforms(paramUniformVals);
         gpuRenderer_.updateShaderConfig(presetId, customGlsl, acc, orbX, orbY, skin);
         paintOverlayAndUpload();
         gpuRenderer_.updateTelemetry(latestTelemetry_);
@@ -176,12 +190,23 @@ juce::Point<float> ScenePerformComponent::toSceneCoords(juce::Point<float> p) co
     return {(p.x - offX) / scale, (p.y - offY) / scale};
 }
 
-void ScenePerformComponent::loadCachedBgImage(const std::string& path)
+void ScenePerformComponent::loadCachedBgImage(const std::string& path, const std::string& base64Data)
 {
-    if (path == cachedBgImagePath_)
+    const std::string effectiveKey = !base64Data.empty()
+        ? ("b64:" + std::to_string(base64Data.size()) + ":" + base64Data.substr(0, std::min<size_t>(24, base64Data.size())))
+        : path;
+    if (effectiveKey == cachedBgImagePath_)
         return;
-    cachedBgImagePath_ = path;
+    cachedBgImagePath_ = effectiveKey;
     cachedBgImage_ = {};
+    if (!base64Data.empty()) {
+        juce::MemoryOutputStream mos;
+        if (juce::Base64::convertFromBase64(mos, juce::String(base64Data)) && mos.getDataSize() > 8) {
+            cachedBgImage_ = juce::ImageFileFormat::loadFrom(mos.getData(), mos.getDataSize());
+            if (cachedBgImage_.isValid())
+                return;
+        }
+    }
     if (path.empty())
         return;
     const juce::File f(path);
@@ -218,7 +243,7 @@ void ScenePerformComponent::paintOverlayLocked(
         return false;
     };
     patchHasTransportCached_ = nodeTreeHasTransport(nodeTreeHasTransport, doc);
-    loadCachedBgImage(scene.backgroundImagePath);
+    loadCachedBgImage(scene.backgroundImagePath, scene.backgroundImageDataBase64);
     if (gpuBackdropActive && processor_.liveSceneRuntime().hasLiveSceneContent()
         && processor_.liveSceneRuntime().has2DOverlay())
     {
@@ -799,6 +824,46 @@ void ScenePerformComponent::mouseDown(const juce::MouseEvent& e)
         handlePresetManagerClick(hitWidget, sp.x);
     } else if (hitWidget.kind == model::SceneWidgetKind::TextInput) {
         openPerformTextInput(hitWidget.id);
+    } else if (hitWidget.kind == model::SceneWidgetKind::ChordStrip) {
+        juce::StringArray chords;
+        chords.addTokens(juce::String(hitWidget.itemsList.empty() ? "Cmaj9|Am9|Fmaj9|Dm7|G6/9|Em7|C6|Fmaj9" : hitWidget.itemsList), "|", "");
+        const int n = std::max(1, chords.size());
+        const int idx = std::clamp(static_cast<int>(((sp.x - (hitWidget.x + 6.0f)) / std::max(8.0f, hitWidget.w - 12.0f)) * static_cast<float>(n)), 0, n - 1);
+        const float norm = (n > 1) ? (static_cast<float>(idx) / static_cast<float>(n - 1)) : 0.0f;
+        processor_.applyWidgetParamChange(hitWidget.binding, normalizedToPlainWithSkew(norm, hitWidget.binding));
+        static constexpr int kRoots[8] = {48, 57, 53, 50, 55, 52, 48, 53};
+        const int rootNote = kRoots[idx % 8];
+        if (activeMidiNote_ >= 0 && activeMidiNote_ < 128) {
+            heldMidiNotes_[static_cast<size_t>(activeMidiNote_)] = false;
+            processor_.pushEditorMidi(0x80u, static_cast<uint8_t>(activeMidiNote_), 0);
+        }
+        activeMidiNote_ = rootNote;
+        heldMidiNotes_[static_cast<size_t>(rootNote)] = true;
+        processor_.pushEditorMidi(0x90u, static_cast<uint8_t>(rootNote), 108);
+    } else if (hitWidget.kind == model::SceneWidgetKind::StepLaneGrid) {
+        const int steps = std::clamp(hitWidget.gridDiv * 4, 8, 16);
+        const int lanes = 2;
+        const auto inner = juce::Rectangle<float>(hitWidget.x, hitWidget.y, hitWidget.w, hitWidget.h)
+            .reduced(8.0f, 5.0f).withTrimmedTop(13.0f);
+        if (inner.contains(sp)) {
+            const int st = std::clamp(static_cast<int>(((sp.x - inner.getX()) / std::max(1.0f, inner.getWidth())) * static_cast<float>(steps)), 0, steps - 1);
+            const int lane = std::clamp(static_cast<int>(((sp.y - inner.getY()) / std::max(1.0f, inner.getHeight())) * static_cast<float>(lanes)), 0, lanes - 1);
+            const size_t idx = static_cast<size_t>(lane * steps + st);
+            std::lock_guard<std::mutex> lock(processor_.modelMutex());
+            if (auto* rw = processor_.patchDocument().scene().findWidget(hitWidget.id)) {
+                if (rw->itemsList.size() < static_cast<size_t>(steps * lanes)
+                    || rw->itemsList.find('|') != std::string::npos)
+                {
+                    rw->itemsList.assign(static_cast<size_t>(steps * lanes), '1');
+                }
+                rw->itemsList[idx] = (rw->itemsList[idx] == '1') ? '0' : '1';
+                if (rw->binding.targetNodeId != 0) {
+                    const std::string pName = "step" + std::to_string(st % 8);
+                    processor_.patchDocument().setNodeParam(
+                        rw->binding.targetNodeId, pName, (rw->itemsList[idx] == '1') ? 1.0f : 0.0f, false);
+                }
+            }
+        }
     } else if (hitWidget.kind == model::SceneWidgetKind::ShaderOrb) {
         const float dia = std::max(36.0f, std::min(hitWidget.w, hitWidget.h - 18.0f));
         const float left = hitWidget.x + (hitWidget.w - dia) * 0.5f;
@@ -1121,7 +1186,9 @@ void ScenePerformComponent::mouseUp(const juce::MouseEvent& e)
         }
     }
 
-    if (activeKind_ == model::SceneWidgetKind::Keyboard && activeMidiNote_ >= 0) {
+    if ((activeKind_ == model::SceneWidgetKind::Keyboard || activeKind_ == model::SceneWidgetKind::ChordStrip)
+        && activeMidiNote_ >= 0)
+    {
         if (activeMidiNote_ < 128)
             heldMidiNotes_[static_cast<size_t>(activeMidiNote_)] = false;
         processor_.pushEditorMidi(0x80u, static_cast<uint8_t>(activeMidiNote_), 0);

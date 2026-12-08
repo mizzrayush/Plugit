@@ -116,8 +116,10 @@ struct NodeLayoutInfo {
         }
     }
 
+    const bool isDatitExp = (showBody && node.typeId == "datit.vm"
+        && node.state.is_object() && node.state.value("datitLiveExpanded", false));
     const float extraScopeHeight = (showBody && node.typeId == "util.scope_tap") ? 36.0f : 0.0f;
-    const float inlineH = showBody ? inlineHeightForNode(node.typeId) : 0.0f;
+    const float inlineH = showBody ? (isDatitExp ? 304.0f : inlineHeightForNode(node.typeId)) : 0.0f;
 
     float minContentH = kNodeHeaderHeight
                       + static_cast<float>(portRows) * kPortRowHeight
@@ -136,7 +138,11 @@ struct NodeLayoutInfo {
     info.rightPinCols = std::max(1, (static_cast<int>(visibleOuts.size()) + maxRowsPerCol - 1) / maxRowsPerCol);
 
     const float pinMargins = static_cast<float>(std::max(0, info.leftPinCols - 1) + std::max(0, info.rightPinCols - 1)) * kWrappedPinColWidth;
-    const float baseW = showBody ? ((inlineH > 0.0f) ? 222.0f : kNodeWidth) : 138.0f;
+    float baseW = showBody ? ((inlineH > 0.0f) ? 222.0f : kNodeWidth) : 138.0f;
+    if (isDatitExp)
+        baseW = 620.0f;
+    else if (showBody && node.typeId == "host.vst3")
+        baseW = 248.0f;
     const float nodeW = baseW + pinMargins;
 
     info.bounds = juce::Rectangle<float>(node.x, node.y, nodeW, finalH);

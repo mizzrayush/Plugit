@@ -31,6 +31,7 @@ private:
     void unloadPlugin();
     void openEditor(uint64_t parentHwnd);
     void closeEditor();
+    std::string captureEditorThumbnailBase64();
     bool isParentAlive() const noexcept;
 
     plugit::core::host::SharedWorkerSessionMemory* shm_ = nullptr;

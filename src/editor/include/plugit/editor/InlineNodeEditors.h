@@ -18,7 +18,9 @@ enum class InlineNodeKind : uint8_t {
     SequencerGrid,
     UiWidgetInline,
     SceneLivePreview,
-    MaterialPreviewSphere
+    MaterialPreviewSphere,
+    Vst3PluginCard,
+    DatitLiveEditor
 };
 
 [[nodiscard]] InlineNodeKind classifyInlineNode(std::string_view typeId) noexcept;

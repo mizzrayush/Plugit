@@ -4,6 +4,8 @@
 #include "plugit/core/VisualTelemetry.h"
 #include "plugit/model/SceneModel.h"
 #include "plugit/runtime/HardwareSkinRenderer.h"
+#include "plugit/runtime/BoutiqueWidgetStyles.h"
+#include "plugit/runtime/PlugitFontManager.h"
 #include "plugit/runtime/PlugitAudioProcessor.h"
 #include "plugit/runtime/RackCanvasRuntime.h"
 #include "plugit/runtime/WidgetImageCache.h"
@@ -389,16 +391,20 @@ inline void paintExtraSceneWidget(
     }
     case model::SceneWidgetKind::Shape:
     case model::SceneWidgetKind::PolygonShadow: {
+        if (!ctx.doc.scene().showSectionPlates && w.shapeType == 0 && w.kind == model::SceneWidgetKind::Shape)
+            break;
+        const float effRadius = (ctx.doc.scene().layoutStyle == "pixel_flat") ? 0.0f : cornerRadius;
+        const float effBorderAlpha = std::clamp(ctx.doc.scene().borderOpacity, 0.04f, 0.9f);
         auto drawGeo = [&](juce::Rectangle<float> box, bool strokeToo) {
             const float sw = std::clamp(w.strokeWidth, 0.5f, 12.0f);
             if (w.shapeType == 1) {
                 g.fillEllipse(box);
-                if (strokeToo) { g.setColour(accent.withAlpha(0.7f)); g.drawEllipse(box, sw); }
+                if (strokeToo) { g.setColour(accent.withAlpha(effBorderAlpha)); g.drawEllipse(box, sw); }
             } else if (w.shapeType == 2) {
                 juce::Path tri;
                 tri.addTriangle(box.getCentreX(), box.getY(), box.getRight(), box.getBottom(), box.getX(), box.getBottom());
                 g.fillPath(tri);
-                if (strokeToo) { g.setColour(accent.withAlpha(0.7f)); g.strokePath(tri, juce::PathStrokeType(sw)); }
+                if (strokeToo) { g.setColour(accent.withAlpha(effBorderAlpha)); g.strokePath(tri, juce::PathStrokeType(sw)); }
             } else if (w.shapeType == 3) {
                 juce::Path arc;
                 const float rad = std::max(4.0f, std::min(box.getWidth(), box.getHeight()) * 0.45f);
@@ -414,10 +420,10 @@ inline void paintExtraSceneWidget(
                 const int sides = std::clamp(w.polygonSides, 3, 16);
                 poly.addPolygon(box.getCentre(), sides, std::min(box.getWidth(), box.getHeight()) * 0.46f);
                 g.fillPath(poly);
-                if (strokeToo) { g.setColour(accent.withAlpha(0.7f)); g.strokePath(poly, juce::PathStrokeType(sw)); }
+                if (strokeToo) { g.setColour(accent.withAlpha(effBorderAlpha)); g.strokePath(poly, juce::PathStrokeType(sw)); }
             } else {
-                g.fillRoundedRectangle(box, cornerRadius);
-                if (strokeToo) { g.setColour(accent.withAlpha(0.45f)); g.drawRoundedRectangle(box, cornerRadius, sw); }
+                g.fillRoundedRectangle(box, effRadius);
+                if (strokeToo) { g.setColour(accent.withAlpha(effBorderAlpha)); g.drawRoundedRectangle(box, effRadius, sw); }
             }
         };
         if (w.kind == model::SceneWidgetKind::PolygonShadow) {
@@ -431,25 +437,38 @@ inline void paintExtraSceneWidget(
         if (w.shapeType == 0 && !w.label.empty() && w.label != "Knob" && r.getHeight() >= 48.0f && r.getWidth() >= 72.0f) {
             float tx = r.getX() + 12.0f;
             const auto& scene = ctx.doc.scene();
-            if (!scene.noSectionBadges) {
+            if (!scene.noSectionBadges && scene.layoutStyle != "pixel_flat") {
                 g.setColour(accent);
                 g.fillEllipse(tx, r.getY() + 11.5f, 5.5f, 5.5f);
                 tx += 11.0f;
             }
-            const auto& fontChoice = scene.fontName.empty() ? std::string("Inter") : scene.fontName;
-            g.setFont(juce::FontOptions(fontChoice, 11.0f, juce::Font::bold));
-            g.setColour(txt.withAlpha(0.92f));
-            const juce::String hdrText = (scene.uppercaseLabels || scene.lookMode == "hardware" || scene.lookMode == "software")
+            if (scene.layoutStyle == "pixel_flat") {
+                g.setColour(accent);
+                g.fillRect(r.getX(), r.getY(), r.getWidth(), 22.0f);
+                g.setColour(juce::Colour(0xff090c18));
+            } else {
+                g.setColour(txt.withAlpha(0.92f));
+            }
+            const auto hdrFont = PlugitFontManager::instance().makeFont(&scene, 11.0f, true);
+            const juce::String hdrText = (scene.uppercaseLabels || scene.lookMode == "hardware" || scene.lookMode == "software" || scene.layoutStyle == "pixel_flat")
                 ? juce::String(w.label).toUpperCase()
                 : juce::String(w.label);
-            g.drawFittedText(hdrText, static_cast<int>(tx), static_cast<int>(r.getY() + 5.0f),
-                               std::max(24, static_cast<int>(r.getRight() - tx - 10.0f)), 18,
-                               juce::Justification::centredLeft, 1);
-            g.setColour(accent.withAlpha(0.18f));
-            g.drawLine(r.getX() + 10.0f, r.getY() + 25.0f, r.getRight() - 10.0f, r.getY() + 25.0f, 0.8f);
+            PlugitFontManager::drawTrackedText(g, hdrText,
+                juce::Rectangle<float>(tx, r.getY() + 3.0f, std::max(24.0f, r.getRight() - tx - 10.0f), 18.0f),
+                hdrFont, juce::Justification::centredLeft, scene.letterTracking * 0.5f);
+            if (scene.layoutStyle != "pixel_flat") {
+                g.setColour(accent.withAlpha(effBorderAlpha));
+                g.drawLine(r.getX() + 10.0f, r.getY() + 25.0f, r.getRight() - 10.0f, r.getY() + 25.0f, 0.8f);
+            }
         }
         break;
     }
+    case model::SceneWidgetKind::ChordStrip:
+        BoutiqueWidgetStyles::paintChordStripWidget(g, w, resolvedNorm, accent, bg, txt, &ctx.doc.scene());
+        break;
+    case model::SceneWidgetKind::StepLaneGrid:
+        BoutiqueWidgetStyles::paintStepLaneGridWidget(g, w, accent, bg, txt, ctx.telemetry, &ctx.doc.scene());
+        break;
     case model::SceneWidgetKind::RackCanvas: {
         RackInteractionOverlay ov = ctx.rackOverlay ? *ctx.rackOverlay : RackInteractionOverlay{};
         ov.showToolbar = !ctx.editMode;

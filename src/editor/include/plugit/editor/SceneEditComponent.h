@@ -2,7 +2,9 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "plugit/editor/LayersPaletteComponent.h"
 #include "plugit/editor/RackCanvasInspectorSection.h"
+#include "plugit/editor/SceneLookStudioPanel.h"
 #include "plugit/editor/SceneTransformGizmo.h"
+#include <filesystem>
 #include "plugit/runtime/PlugitAudioProcessor.h"
 #include "plugit/runtime/WidgetRenderer.h"
 
@@ -30,8 +32,12 @@ public:
     void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override;
     bool keyPressed(const juce::KeyPress& key) override;
 
-    void refreshInspector();
+    void refreshInspector(bool syncLookStudio = true);
     void highlightWidgetPulse(uint64_t widgetId);
+    void setUserLooksDirectory(std::filesystem::path dir);
+    void setLookStudioActive(bool active);
+    [[nodiscard]] bool isLookStudioActive() const noexcept { return lookStudioMode_; }
+    [[nodiscard]] SceneLookStudioPanel* lookStudioPanel() noexcept { return lookStudioPanel_.get(); }
     void setPanelZoom(float z);
     void resetPanelViewToFit();
     void alignSelected(model::PatchDocument::AlignMode mode);
@@ -60,7 +66,7 @@ private:
     void applyInspectorChanges();
     void showWidgetContextMenu(uint64_t widgetId);
     void pickBackgroundImage();
-    void loadCachedBgImage(const std::string& path);
+    void loadCachedBgImage(const std::string& path, const std::string& base64Data = {});
     void copySelectedWidgets();
     void pasteWidgets();
     void duplicateSelectedWidgets();
@@ -69,6 +75,7 @@ private:
     void applySpriteFromPixelEditor(const core::scene::Sprite2DDesc& desc);
     [[nodiscard]] juce::Point<float> screenToScene(juce::Point<float> p) const noexcept;
     [[nodiscard]] juce::Rectangle<int> canvasBounds() const noexcept;
+    [[nodiscard]] int rightPaneWidth() const noexcept { return lookStudioMode_ ? 388 : 240; }
     [[nodiscard]] int toolbarHeight() const noexcept { return toolbarCollapsed_ ? 38 : 78; }
 
     class CanvasSurface : public juce::Component {
@@ -110,6 +117,8 @@ private:
     juce::TextButton layersBtn_{"Layers"};
     juce::TextButton detachBtn_{"Detach"};
     juce::TextButton toolbarCollapseBtn_{"^"};
+    juce::TextButton layoutModeBtn_{"Layout"};
+    juce::TextButton lookStudioModeBtn_{"Look & Shader"};
     juce::TextButton zoomFitBtn_{"Fit"};
     juce::TextButton zoom100Btn_{"100%"};
     juce::TextButton row1OverflowBtn_{"..."};
@@ -152,6 +161,8 @@ private:
     juce::TextEditor suffixEdit_;
     juce::TextEditor filmstripFramesEdit_;
     juce::ComboBox shapeTypeCombo_;
+    juce::ComboBox widgetStyleCombo_;
+    juce::TextEditor itemsListEdit_;
     juce::TextButton pickImageBtn_{"Pick Image..."};
     std::vector<uint64_t> appearanceNodeIds_;
     core::VisualTelemetryFrame sceneTelemetry_{};
@@ -162,6 +173,8 @@ private:
 
     std::unique_ptr<LayersPaletteComponent> layersPalette_;
     bool showLayers_ = false;
+    bool lookStudioMode_ = false;
+    std::unique_ptr<SceneLookStudioPanel> lookStudioPanel_;
     std::unique_ptr<juce::FileChooser> lookChooser_;
 
     std::vector<ParamChoice> paramChoices_;

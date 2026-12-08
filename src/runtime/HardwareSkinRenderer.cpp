@@ -1,4 +1,6 @@
 #include "plugit/runtime/HardwareSkinRenderer.h"
+#include "plugit/runtime/BoutiqueWidgetStyles.h"
+#include "plugit/runtime/PlugitFontManager.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -59,6 +61,42 @@ void HardwareSkinRenderer::paintPanelHeaderAndChrome(
             hasTopWidgets = true;
             break;
         }
+    }
+
+    if (scene.dockPosition == "left" && scene.dockSizePx > 16.0f) {
+        const float dw = std::min(w * 0.45f, scene.dockSizePx);
+        g.setColour(juce::Colour(scene.dockColor));
+        g.fillRect(0.0f, 0.0f, dw, h);
+        g.setColour(juce::Colour(0x20000000));
+        g.drawLine(dw, 0.0f, dw, h, 1.0f);
+    } else if (scene.dockPosition == "bottom" && scene.dockSizePx > 16.0f) {
+        const float dh = std::min(h * 0.45f, scene.dockSizePx);
+        g.setColour(juce::Colour(scene.dockColor));
+        g.fillRect(0.0f, h - dh, w, dh);
+        g.setColour(juce::Colour(scene.textColor).withAlpha(0.10f));
+        g.drawLine(0.0f, h - dh, w, h - dh, 1.0f);
+    } else if (scene.dockPosition == "right" && scene.dockSizePx > 16.0f) {
+        const float dw = std::min(w * 0.45f, scene.dockSizePx);
+        g.setColour(juce::Colour(scene.dockColor));
+        g.fillRect(w - dw, 0.0f, dw, h);
+        g.setColour(juce::Colour(scene.textColor).withAlpha(0.12f));
+        g.drawLine(w - dw, 0.0f, w - dw, h, 1.0f);
+    }
+
+    if (scene.layoutStyle == "pixel_flat") {
+        g.setColour(juce::Colour(scene.accentColor).withAlpha(0.72f));
+        g.drawRect(0.0f, 0.0f, w, h, 2.0f);
+    }
+
+    if (scene.headerStyle == "none" || scene.headerStyle == "minimal_pill") {
+        if (!hasTopWidgets && scene.headerStyle == "minimal_pill") {
+            const float mx = (scene.dockPosition == "left") ? (scene.dockSizePx + 18.0f) : 22.0f;
+            const auto titleFont = PlugitFontManager::instance().makeFont(&scene, 17.5f, false);
+            g.setColour(juce::Colour(scene.textColor).withAlpha(0.92f));
+            PlugitFontManager::drawTrackedText(g, dispTitle, juce::Rectangle<float>(mx, 10.0f, w * 0.42f, 34.0f),
+                                               titleFont, juce::Justification::centredLeft, std::max(0.08f, scene.letterTracking));
+        }
+        return;
     }
 
     switch (scene.skin) {
@@ -194,6 +232,12 @@ void HardwareSkinRenderer::paintSkinnedKnob(
 {
     const juce::String fontChoice = (sceneOpt && !sceneOpt->fontName.empty()) ? juce::String(sceneOpt->fontName) : "Inter";
     const juce::String styleMode = sceneOpt ? juce::String(sceneOpt->knobStyle) : "standard";
+    if (styleMode == "ceramic_3d") {
+        const juce::Colour dialAccent = (sceneOpt && sceneOpt->knobsColor != 0u && !sceneOpt->singleAccentOnly)
+            ? juce::Colour(sceneOpt->knobsColor) : accent;
+        BoutiqueWidgetStyles::paintKnob3DCeramic(g, r, dialAccent, textCol, label, valueStr, norm, sceneOpt);
+        return;
+    }
     const bool isHardware = (styleMode == "brushed_cap" || styleMode == "hardware_dial"
         || (sceneOpt && sceneOpt->lookMode == "hardware"));
     const bool isMinimal = (styleMode == "minimal") || (sceneOpt && sceneOpt->lookMode == "vector");
@@ -368,6 +412,15 @@ void HardwareSkinRenderer::paintSkinnedSlider(
     const model::SceneModel* sceneOpt,
     const juce::String& valueStr)
 {
+    const juce::String sMode = sceneOpt ? juce::String(sceneOpt->sliderStyle) : "standard";
+    if (sMode == "segmented_bar") {
+        BoutiqueWidgetStyles::paintSegmentedBarSlider(g, r, accent, textCol, label, valueStr, norm, vertical, sceneOpt);
+        return;
+    }
+    if (sMode == "hairline") {
+        BoutiqueWidgetStyles::paintHairlineSlider(g, r, accent, textCol, label, valueStr, norm, vertical, sceneOpt);
+        return;
+    }
     const juce::String fontChoice = (sceneOpt && !sceneOpt->fontName.empty()) ? juce::String(sceneOpt->fontName) : "Inter";
     const juce::String drawLbl = (sceneOpt && sceneOpt->uppercaseLabels) ? label.toUpperCase() : label;
     const bool light = (skin == model::SceneSkinPreset::GlassLight);

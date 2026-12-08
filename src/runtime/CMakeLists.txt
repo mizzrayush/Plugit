@@ -19,6 +19,9 @@ add_library(plugit_runtime STATIC
     SpatialAudioEngine.cpp
     HardwareSkinRenderer.cpp
     HardwareSkinWidgets.cpp
+    PlugitEmbeddedFontsData.cpp
+    PlugitFontManager.cpp
+    BoutiqueWidgetStyles.cpp
     XInputGamepadPoller.cpp
     LiveSceneZones.cpp
     LiveScene2DRenderer.cpp

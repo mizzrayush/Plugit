@@ -101,6 +101,12 @@ const char* SceneGpuRenderer::defaultShaderIdForSkin(model::SceneSkinPreset skin
     }
 }
 
+void SceneGpuRenderer::updateParamUniforms(const std::array<float, 8>& paramValues) noexcept
+{
+    for (size_t i = 0; i < 8; ++i)
+        paramUniforms_[i].store(paramValues[i], std::memory_order_relaxed);
+}
+
 void SceneGpuRenderer::updateShaderConfig(
     const std::string& presetId, const std::string& customGlsl,
     uint32_t accentArgb, float xyX, float xyY,
@@ -261,6 +267,7 @@ void SceneGpuRenderer::openGLContextClosing()
     multipassFbo_.release(glContext_);
     posAttr_.reset();
     uRes_.reset(); uTime_.reset(); uRms_.reset(); uPeak_.reset(); uAccent_.reset(); uXy_.reset(); uSpec_.reset();
+    for (auto& up : uParams_) up.reset();
     program_.reset();
     overlayProg_.reset();
     if (vbo_ != 0) { glContext_.extensions.glDeleteBuffers(1, &vbo_); vbo_ = 0; }
@@ -359,6 +366,7 @@ void SceneGpuRenderer::rebuildShaderLocked()
     lastError_.clear();
     posAttr_.reset();
     uRes_.reset(); uTime_.reset(); uRms_.reset(); uPeak_.reset(); uAccent_.reset(); uXy_.reset(); uSpec_.reset();
+    for (auto& up : uParams_) up.reset();
     program_ = std::move(prog);
     posAttr_ = std::make_unique<juce::OpenGLShaderProgram::Attribute>(*program_, "position");
     uRes_    = std::make_unique<juce::OpenGLShaderProgram::Uniform>(*program_, "u_resolution");
@@ -368,6 +376,12 @@ void SceneGpuRenderer::rebuildShaderLocked()
     uAccent_ = std::make_unique<juce::OpenGLShaderProgram::Uniform>(*program_, "u_accent");
     uXy_     = std::make_unique<juce::OpenGLShaderProgram::Uniform>(*program_, "u_xy");
     uSpec_   = std::make_unique<juce::OpenGLShaderProgram::Uniform>(*program_, "u_spectrum");
+    static constexpr const char* kParamNames[8] = {
+        "u_param0", "u_param1", "u_param2", "u_param3",
+        "u_param4", "u_param5", "u_param6", "u_param7"
+    };
+    for (size_t i = 0; i < 8; ++i)
+        uParams_[i] = std::make_unique<juce::OpenGLShaderProgram::Uniform>(*program_, kParamNames[i]);
 }
 
 void SceneGpuRenderer::renderPresetShader(int w, int h)
@@ -396,6 +410,10 @@ void SceneGpuRenderer::renderPresetShader(int w, int h)
         float bins[32]{};
         for (size_t i = 0; i < 32; ++i) bins[i] = spec_[i].load(std::memory_order_relaxed);
         uSpec_->set(bins, 32);
+    }
+    for (size_t i = 0; i < 8; ++i) {
+        if (uParams_[i])
+            uParams_[i]->set(paramUniforms_[i].load(std::memory_order_relaxed));
     }
 
     if (quadVao_ != 0 && juce::gl::glBindVertexArray != nullptr)
@@ -512,17 +530,89 @@ void SceneGpuRenderer::paintSoftwareShaderBackdrop(
 
     uint32_t bgHex = scene.backgroundColor;
     uint32_t accHex = scene.accentColor;
-    switch (scene.skin) {
-    case model::SceneSkinPreset::Rhythm808Analog: bgHex = 0xff1e201du; accHex = 0xffe07b42u; break;
-    case model::SceneSkinPreset::NacrePearl:      bgHex = 0xff354544u; accHex = 0xffa7d5cbu; break;
-    case model::SceneSkinPreset::GlassLight:      bgHex = isGlassFrost ? 0xffdce7ebu : 0xff0d131du; accHex = 0xff0d9488u; break;
-    case model::SceneSkinPreset::RadioDeepNavy:   bgHex = 0xff0a1724u; accHex = 0xff38bdf8u; break;
-    case model::SceneSkinPreset::ObsidianCyan:    break;
+    if (scene.layoutStyle == "boxed_rack" && scene.backgroundColor == 0xff12151cu) {
+        switch (scene.skin) {
+        case model::SceneSkinPreset::Rhythm808Analog: bgHex = 0xff1e201du; accHex = 0xffe07b42u; break;
+        case model::SceneSkinPreset::NacrePearl:      bgHex = 0xff354544u; accHex = 0xffa7d5cbu; break;
+        case model::SceneSkinPreset::GlassLight:      bgHex = isGlassFrost ? 0xffdce7ebu : 0xff0d131du; accHex = 0xff0d9488u; break;
+        case model::SceneSkinPreset::RadioDeepNavy:   bgHex = 0xff0a1724u; accHex = 0xff38bdf8u; break;
+        case model::SceneSkinPreset::ObsidianCyan:    break;
+        }
     }
 
     const juce::Colour bg(bgHex);
     const juce::Colour acc(accHex);
     const float rms = std::clamp(0.5f * (tele.rmsL + tele.rmsR), 0.0f, 1.0f);
+
+    if (scene.shaderPresetId == "aurora_ribbons") {
+        juce::ColourGradient auroraBg(
+            bg, bounds.getX(), bounds.getY(),
+            bg.interpolatedWith(juce::Colour(0xfff5d7c8u), 0.62f), bounds.getRight(), bounds.getBottom(), false);
+        auroraBg.addColour(0.5f, bg.interpolatedWith(acc, 0.25f));
+        g.setGradientFill(auroraBg);
+        g.fillRect(bounds);
+
+        if (scene.gpuShaderEnabled) {
+            for (int rIdx = 0; rIdx < 7; ++rIdx) {
+                const float f = static_cast<float>(rIdx) / 6.0f;
+                const float amp = bounds.getHeight() * (0.10f + 0.03f * f + rms * 0.06f);
+                juce::Path rib;
+                const float xStart = bounds.getWidth() * 0.14f;
+                const float xEnd = bounds.getWidth() * 0.86f;
+                for (int s = 0; s <= 48; ++s) {
+                    const float t = static_cast<float>(s) / 48.0f;
+                    const float env = std::sin(t * 3.14159265f);
+                    const float px = bounds.getX() + xStart + t * (xEnd - xStart);
+                    const float py = bounds.getCentreY() - 10.0f
+                        + std::sin(t * 5.2f + f * 0.9f + phaseSec * 0.65f) * amp * env
+                        + std::cos(t * 8.5f - f * 1.1f) * 14.0f * env;
+                    if (s == 0) rib.startNewSubPath(px, py);
+                    else rib.lineTo(px, py);
+                }
+                const auto rc = acc.interpolatedWith(juce::Colour(0xff67c3f3u), f);
+                g.setColour(rc.withAlpha(0.11f + 0.04f * (1.0f - f)));
+                g.strokePath(rib, juce::PathStrokeType(16.0f - f * 8.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+                g.setColour(juce::Colours::white.withAlpha(0.28f));
+                g.strokePath(rib, juce::PathStrokeType(1.1f));
+            }
+        }
+        return;
+    }
+
+    if (scene.shaderPresetId == "stillwater_caustics") {
+        juce::ColourGradient waterBg(
+            bg.darker(0.25f), bounds.getCentreX(), bounds.getY(),
+            bg.interpolatedWith(acc, 0.16f), bounds.getCentreX(), bounds.getBottom(), false);
+        g.setGradientFill(waterBg);
+        g.fillRect(bounds);
+        if (scene.gpuShaderEnabled) {
+            for (int ri = 0; ri < 4; ++ri) {
+                const float t = std::fmod(phaseSec * 0.28f + static_cast<float>(ri) * 0.31f, 1.0f);
+                const float cx = bounds.getX() + bounds.getWidth() * (0.22f + 0.56f * std::fmod(static_cast<float>(ri) * 0.37f, 1.0f));
+                const float cy = bounds.getY() + bounds.getHeight() * (0.28f + 0.34f * std::fmod(static_cast<float>(ri) * 0.61f, 1.0f));
+                const float rad = (24.0f + t * 145.0f) * (1.0f + rms * 0.35f);
+                g.setColour(acc.withAlpha((1.0f - t) * 0.24f));
+                g.drawEllipse(cx - rad, cy - rad * 0.42f, rad * 2.0f, rad * 0.84f, 1.4f);
+            }
+        }
+        return;
+    }
+
+    if (scene.shaderPresetId == "pixel_starfield") {
+        g.setColour(bg);
+        g.fillRect(bounds);
+        if (scene.gpuShaderEnabled) {
+            for (int s = 0; s < 36; ++s) {
+                const float fx = std::fmod(static_cast<float>(s * 173 + 29), 997.0f) / 997.0f;
+                const float fy = std::fmod(static_cast<float>(s * 317 + 71), 991.0f) / 991.0f;
+                const float tw = 0.25f + 0.55f * (0.5f + 0.5f * std::sin(phaseSec * 2.4f + static_cast<float>(s)));
+                g.setColour(((s % 3 == 0) ? acc : juce::Colours::white).withAlpha(tw));
+                g.fillRect(std::floor(bounds.getX() + fx * bounds.getWidth()),
+                           std::floor(bounds.getY() + fy * bounds.getHeight()), 2.0f, 2.0f);
+            }
+        }
+        return;
+    }
 
     if (isGlassFrost) {
         juce::ColourGradient frostGrad(juce::Colour(0xfff2f7f9), bounds.getCentreX(), bounds.getY() + bounds.getHeight() * 0.35f,

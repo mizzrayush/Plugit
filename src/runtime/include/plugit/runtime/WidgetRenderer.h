@@ -3,6 +3,8 @@
 #include "plugit/core/VisualTelemetry.h"
 #include "plugit/model/SceneModel.h"
 #include "plugit/runtime/HardwareSkinRenderer.h"
+#include "plugit/runtime/BoutiqueWidgetStyles.h"
+#include "plugit/runtime/PlugitFontManager.h"
 #include "plugit/runtime/PlugitAudioProcessor.h"
 #include <algorithm>
 #include <array>
@@ -178,7 +180,12 @@ inline void paintSceneWidget(juce::Graphics& g, const model::SceneWidgetModel& w
     case model::SceneWidgetKind::RotaryKnob: {
         const float norm = resolveBindingNormalized(ctx.processor, ctx.doc, w.binding);
         const auto valStr = formatWidgetBindingValue(norm, w.binding, ctx.doc.scene().skin);
-        HardwareSkinRenderer::paintSkinnedKnob(g, r, ctx.doc.scene().skin, accent, bg, txt, w.label, valStr, norm, &ctx.doc.scene());
+        const std::string effKnob = !w.widgetStyle.empty() ? w.widgetStyle : ctx.doc.scene().knobStyle;
+        if (effKnob == "ceramic_3d") {
+            BoutiqueWidgetStyles::paintKnob3DCeramic(g, r, accent, txt, w.label, valStr, norm, &ctx.doc.scene());
+        } else {
+            HardwareSkinRenderer::paintSkinnedKnob(g, r, ctx.doc.scene().skin, accent, bg, txt, w.label, valStr, norm, &ctx.doc.scene());
+        }
 
         // Modulation Ring + Relative Depth (Shift-drag mod amount)
         if (w.modulationDisplay || (w.knobRangeWhileMoving && ctx.selectedWidgetId == w.id)) {
@@ -202,12 +209,20 @@ inline void paintSceneWidget(juce::Graphics& g, const model::SceneWidgetModel& w
     case model::SceneWidgetKind::VerticalSlider:
     case model::SceneWidgetKind::HorizontalSlider: {
         const float norm = resolveBindingNormalized(ctx.processor, ctx.doc, w.binding);
-        const auto valStr = (!w.binding.prefix.empty() || !w.binding.suffix.empty() || !w.binding.unit.empty())
+        const auto valStr = (!w.binding.prefix.empty() || !w.binding.suffix.empty() || !w.binding.unit.empty()
+                             || ctx.doc.scene().sliderStyle == "hairline" || ctx.doc.scene().sliderStyle == "segmented_bar")
             ? formatWidgetBindingValue(norm, w.binding, ctx.doc.scene().skin)
             : juce::String();
-        HardwareSkinRenderer::paintSkinnedSlider(
-            g, r, ctx.doc.scene().skin, accent, bg, txt, w.label, norm,
-            w.kind == model::SceneWidgetKind::VerticalSlider, &ctx.doc.scene(), valStr);
+        const std::string effSlider = !w.widgetStyle.empty() ? w.widgetStyle : ctx.doc.scene().sliderStyle;
+        const bool isVert = (w.kind == model::SceneWidgetKind::VerticalSlider);
+        if (effSlider == "segmented_bar") {
+            BoutiqueWidgetStyles::paintSegmentedBarSlider(g, r, accent, txt, w.label, valStr, norm, isVert, &ctx.doc.scene());
+        } else if (effSlider == "hairline") {
+            BoutiqueWidgetStyles::paintHairlineSlider(g, r, accent, txt, w.label, valStr, norm, isVert, &ctx.doc.scene());
+        } else {
+            HardwareSkinRenderer::paintSkinnedSlider(
+                g, r, ctx.doc.scene().skin, accent, bg, txt, w.label, norm, isVert, &ctx.doc.scene(), valStr);
+        }
         break;
     }
     case model::SceneWidgetKind::XYPad: {
@@ -247,24 +262,36 @@ inline void paintSceneWidget(juce::Graphics& g, const model::SceneWidgetModel& w
     case model::SceneWidgetKind::MomentaryButton: {
         const float norm = resolveBindingNormalized(ctx.processor, ctx.doc, w.binding);
         const bool on = norm >= 0.5f;
+        const std::string effTog = !w.widgetStyle.empty() ? w.widgetStyle : ctx.doc.scene().toggleStyle;
+        if (effTog == "pill_switch" || effTog == "pixel_btn" || ctx.doc.scene().layoutStyle == "pixel_flat") {
+            BoutiqueWidgetStyles::paintPillToggle(g, r, accent, bg, txt, w.label, on, &ctx.doc.scene());
+            break;
+        }
         g.setColour(on ? accent.withAlpha(0.24f) : bg);
-        g.fillRoundedRectangle(r, 6.0f);
+        g.fillRoundedRectangle(r, st.cornerRadius);
         g.setColour(on ? accent : accent.withAlpha(0.35f));
-        g.drawRoundedRectangle(r, 6.0f, 1.3f);
+        g.drawRoundedRectangle(r, st.cornerRadius, 1.3f);
         // Hardware LED indicator dot
         g.setColour(on ? accent : juce::Colour(0xff2c3543));
         g.fillEllipse(r.getX() + 10.0f, r.getCentreY() - 3.5f, 7.0f, 7.0f);
-        g.setColour(juce::Colours::white);
-        g.setFont(w.fontSize);
+        g.setColour(txt);
+        g.setFont(PlugitFontManager::instance().makeFont(&ctx.doc.scene(), w.fontSize, false));
         g.drawText(w.label, r.withTrimmedLeft(12.0f), juce::Justification::centred);
         break;
     }
-    case model::SceneWidgetKind::Label:
+    case model::SceneWidgetKind::Label: {
         g.setColour(txt);
-        g.setFont(juce::FontOptions(w.fontSize, juce::Font::bold));
-        g.drawText(st.customText, r, juce::Justification::centredLeft);
+        const auto lblFont = PlugitFontManager::instance().makeFont(&ctx.doc.scene(), w.fontSize, true);
+        PlugitFontManager::drawTrackedText(g, st.customText, r, lblFont, juce::Justification::centredLeft, ctx.doc.scene().letterTracking);
         break;
+    }
     case model::SceneWidgetKind::Keyboard: {
+        const std::string effKb = !w.widgetStyle.empty() ? w.widgetStyle : ctx.doc.scene().keyboardStyle;
+        if (effKb == "frosted_scale" || effKb == "pixel_flat" || effKb == "mini_scale") {
+            BoutiqueWidgetStyles::paintThemeMatchedKeyboard(
+                g, r, effKb, accent, &ctx.doc.scene(), ctx.activeMidiNote, ctx.heldNotes);
+            break;
+        }
         static constexpr int kWhiteSemis[21] = {
             0, 2, 4, 5, 7, 9, 11, 12, 14, 16, 17, 19, 21, 23, 24, 26, 28, 29, 31, 33, 35};
         static constexpr int kBlackWhiteSlot[15] = {
@@ -339,10 +366,11 @@ inline void paintSceneWidget(juce::Graphics& g, const model::SceneWidgetModel& w
                 g, r, accent, bg, txt, l, rLvl, w.label, juce::String(ctx.doc.scene().fontName));
             break;
         }
-        g.setColour(juce::Colour(0xff0a0f15));
-        g.fillRoundedRectangle(r, 5.0f);
-        g.setColour(accent.withAlpha(0.25f));
-        g.drawRoundedRectangle(r, 5.0f, 1.0f);
+        const float effRadius = (ctx.doc.scene().layoutStyle == "pixel_flat") ? 0.0f : ctx.doc.scene().borderRadiusPx;
+        g.setColour(ctx.doc.scene().layoutStyle == "pixel_flat" ? juce::Colour(0xff080c1c) : juce::Colour(0xff0a0f15));
+        g.fillRoundedRectangle(r, effRadius);
+        g.setColour(accent.withAlpha(ctx.doc.scene().layoutStyle == "pixel_flat" ? 0.85f : ctx.doc.scene().borderOpacity));
+        g.drawRoundedRectangle(r, effRadius, 1.0f);
         auto inner = r.reduced(5.0f);
         if (r.getWidth() > r.getHeight() * 1.15f) {
             const auto hdr = inner.removeFromTop(14.0f);

@@ -73,7 +73,18 @@ enum class SceneWidgetKind : uint8_t {
     JackIn = 33,
     JackOut = 34,
     RackCanvas = 35,
-    ComboBox = 36
+    ComboBox = 36,
+    ChordStrip = 37,
+    StepLaneGrid = 38
+};
+
+struct ShaderUniformBinding {
+    uint32_t uniformIndex = 0; // 0..7 -> u_param0..u_param7
+    uint64_t targetNodeId = 0;
+    std::string targetParamName;
+    float minValue = 0.0f;
+    float maxValue = 1.0f;
+    float skew = 1.0f;
 };
 
 struct ParameterBindingModel {
@@ -179,6 +190,8 @@ struct SceneWidgetModel {
     float shadowOffsetX = 4.0f;
     float shadowOffsetY = 6.0f;
     uint64_t parentWidgetId = 0;
+    std::string widgetStyle; // Empty = inherit scene style; or explicit override ("ceramic_3d", "segmented_bar", "hairline", "pixel_flat", etc.)
+    std::string itemsList{"Cmaj9|Am9|Fmaj9|Dm7|G6/9|Em7|C6|Fmaj9"}; // Used by ChordStrip / StepLaneGrid / ComboBox
     RackCanvasState rackState{};
 };
 
@@ -210,14 +223,32 @@ struct SceneModel {
     std::string activeDevicePresetName{"Init"};
     std::string activeDevicePresetCategory{"Default"};
     std::string fontName{"Inter"};
+    std::string customFontName;
+    std::string customFontDataBase64;
     std::string lookMode{"Night"}; // software | vector | hardware | Night | Day | Flat | Warm
-    std::string knobStyle{"standard"}; // standard | brushed_cap | minimal | hardware_dial
+    std::string layoutStyle{"boxed_rack"}; // boxed_rack | frameless_shader | pixel_flat | split_cockpit
+    bool showSectionPlates = true;
+    float borderRadiusPx = 8.0f;
+    std::string headerStyle{"studio_full"}; // studio_full | minimal_pill | none
+    float borderOpacity = 0.16f;
+    float letterTracking = 0.0f;
+    std::string knobStyle{"standard"}; // standard | brushed_cap | minimal | hardware_dial | ceramic_3d
+    std::string sliderStyle{"standard"}; // standard | hairline | segmented_bar | fader_cap
+    std::string toggleStyle{"standard"}; // standard | pill_switch | pixel_btn
+    std::string keyboardStyle{"standard"}; // standard | frosted_scale | pixel_flat | mini_scale
     std::string meterStyle{"bar"}; // bar | needle_vu | seg_led
+    std::string dockPosition{"none"}; // none | bottom | left | right
+    float dockSizePx = 110.0f;
+    uint32_t dockColor = 0xd80b1016u;
+    uint32_t plateColor = 0xa8121926u;
+    uint32_t textColor = 0xfff0f6fcu;
     uint32_t knobsColor = 0xff38bdf8u;
     bool hasWoodCheeks = false;
     bool noSectionBadges = false;
     bool singleAccentOnly = false;
     bool uppercaseLabels = false;
+    std::string backgroundImageDataBase64;
+    std::vector<ShaderUniformBinding> shaderUniformBindings;
     std::vector<SceneWidgetModel> widgets;
     std::vector<SceneLayerGroup> layerGroups;
     std::vector<PanelJackWire> panelWires;
@@ -340,6 +371,8 @@ struct SceneModel {
     case SceneWidgetKind::JackOut:          return "JackOut";
     case SceneWidgetKind::RackCanvas:       return "RackCanvas";
     case SceneWidgetKind::ComboBox:         return "ComboBox";
+    case SceneWidgetKind::ChordStrip:       return "ChordStrip";
+    case SceneWidgetKind::StepLaneGrid:     return "StepLaneGrid";
     }
     return "RotaryKnob";
 }
@@ -382,6 +415,8 @@ struct SceneModel {
     if (s == "JackOut")          return SceneWidgetKind::JackOut;
     if (s == "RackCanvas")       return SceneWidgetKind::RackCanvas;
     if (s == "ComboBox")         return SceneWidgetKind::ComboBox;
+    if (s == "ChordStrip")       return SceneWidgetKind::ChordStrip;
+    if (s == "StepLaneGrid")     return SceneWidgetKind::StepLaneGrid;
     return SceneWidgetKind::RotaryKnob;
 }
 

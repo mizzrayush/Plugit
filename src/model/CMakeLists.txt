@@ -13,8 +13,10 @@ add_library(plugit_model STATIC
     DefaultPatches6B_Part3.cpp
     ShowcasePanelBuilder.cpp
     ShowcaseThemes6E.cpp
+    LookLibraryStore.cpp
     DefaultPatches6E_HeroPart1.cpp
     DefaultPatches6E_HeroPart2.cpp
+    DefaultPatches6E_Boutique.cpp
     DefaultPatches6E_Workstations.cpp
     DefaultPatches6E_Creative.cpp
     DefaultPatches6E_Synths.cpp

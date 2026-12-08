@@ -52,12 +52,21 @@ void SceneEditComponent::mouseWheelMove(const juce::MouseEvent& e, const juce::M
     canvasArea_.repaint();
 }
 
-void SceneEditComponent::loadCachedBgImage(const std::string& path)
+void SceneEditComponent::loadCachedBgImage(const std::string& path, const std::string& base64Data)
 {
-    if (path == cachedBgPath_)
+    const std::string cacheKey = !base64Data.empty()
+        ? ("b64:" + std::to_string(base64Data.size()) + ":" + base64Data.substr(0, std::min<size_t>(24, base64Data.size())))
+        : path;
+    if (cacheKey == cachedBgPath_)
         return;
-    cachedBgPath_ = path;
+    cachedBgPath_ = cacheKey;
     cachedBgImage_ = {};
+    if (!base64Data.empty()) {
+        juce::MemoryOutputStream mos;
+        if (juce::Base64::convertFromBase64(mos, base64Data) && mos.getDataSize() > 0)
+            cachedBgImage_ = juce::ImageFileFormat::loadFrom(mos.getData(), mos.getDataSize());
+        return;
+    }
     if (path.empty())
         return;
     const juce::File f(path);
@@ -82,6 +91,7 @@ void SceneEditComponent::pickBackgroundImage()
                 auto& doc = safeThis->processor_.patchDocument();
                 doc.commitHistoryCheckpoint("Set Panel Background Image");
                 doc.scene().backgroundImagePath = p;
+                doc.scene().backgroundImageDataBase64.clear();
             }
             safeThis->loadCachedBgImage(p);
             safeThis->canvasArea_.repaint();

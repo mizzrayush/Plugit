@@ -349,6 +349,30 @@ void WorkerControlServer::handleCommand(ControlCommandKind kind)
         juce::MessageManager::getInstance()->stopDispatchLoop();
         break;
     }
+    case ControlCommandKind::CaptureEditorThumbnail: {
+        if (!plugin_) {
+            ctl.responseStatus.store(static_cast<uint32_t>(ControlResponseStatus::NotLoaded), std::memory_order_release);
+            break;
+        }
+        const std::string b64 = captureEditorThumbnailBase64();
+        if (b64.empty()) {
+            writeResponseText("");
+            ctl.responseStatus.store(static_cast<uint32_t>(ControlResponseStatus::Failed), std::memory_order_release);
+        } else {
+            if (b64.size() >= kVst3MaxControlPayload - 1) {
+                const auto spillFile = juce::File::getSpecialLocation(juce::File::tempDirectory)
+                    .getChildFile("plugit_vst3_thumb_" + juce::String(juce::Random::getSystemRandom().nextInt64()) + ".b64");
+                if (spillFile.replaceWithText(juce::String(b64))) {
+                    writeResponseText("@file:" + spillFile.getFullPathName().toStdString());
+                    ctl.responseStatus.store(static_cast<uint32_t>(ControlResponseStatus::Ok), std::memory_order_release);
+                    break;
+                }
+            }
+            writeResponseText(b64);
+            ctl.responseStatus.store(static_cast<uint32_t>(ControlResponseStatus::Ok), std::memory_order_release);
+        }
+        break;
+    }
     default:
         ctl.responseStatus.store(static_cast<uint32_t>(ControlResponseStatus::Ok), std::memory_order_release);
         break;
@@ -457,6 +481,56 @@ void WorkerControlServer::closeEditor()
     if (shm_) {
         shm_->control.editorOpen.store(0u, std::memory_order_release);
     }
+}
+
+std::string WorkerControlServer::captureEditorThumbnailBase64()
+{
+    if (!plugin_ || !plugin_->hasEditor())
+        return {};
+
+    juce::Image snap;
+    if (editorWindow_) {
+        const auto lb = editorWindow_->getLocalBounds();
+        if (!lb.isEmpty())
+            snap = editorWindow_->createComponentSnapshot(lb, false);
+    }
+    if (!snap.isValid()) {
+        std::unique_ptr<juce::AudioProcessorEditor> ownedEd;
+        juce::AudioProcessorEditor* ed = plugin_->getActiveEditor();
+        if (!ed) {
+            ownedEd.reset(plugin_->createEditorAndMakeActive());
+            ed = ownedEd.get();
+        }
+        if (!ed)
+            return {};
+        int w = ed->getWidth() > 20 ? ed->getWidth() : 480;
+        int h = ed->getHeight() > 20 ? ed->getHeight() : 300;
+        w = std::clamp(w, 160, 1280);
+        h = std::clamp(h, 120, 860);
+        if (ownedEd)
+            ed->setSize(w, h);
+        snap = ed->createComponentSnapshot(juce::Rectangle<int>(0, 0, ed->getWidth(), ed->getHeight()), false);
+    }
+    if (!snap.isValid() || snap.getWidth() <= 0 || snap.getHeight() <= 0)
+        return {};
+
+    constexpr int kMaxW = 280;
+    constexpr int kMaxH = 180;
+    const float sx = static_cast<float>(kMaxW) / static_cast<float>(snap.getWidth());
+    const float sy = static_cast<float>(kMaxH) / static_cast<float>(snap.getHeight());
+    const float sc = std::min(1.0f, std::min(sx, sy));
+    const int tw = std::max(40, static_cast<int>(std::lround(static_cast<float>(snap.getWidth()) * sc)));
+    const int th = std::max(28, static_cast<int>(std::lround(static_cast<float>(snap.getHeight()) * sc)));
+    const juce::Image scaled = (tw == snap.getWidth() && th == snap.getHeight())
+        ? snap
+        : snap.rescaled(tw, th, juce::Graphics::mediumResamplingQuality);
+
+    juce::MemoryOutputStream mos;
+    juce::PNGImageFormat pngFmt;
+    if (!pngFmt.writeImageToStream(scaled, mos) || mos.getDataSize() == 0)
+        return {};
+
+    return Vst3CatalogStore::encodeBase64(static_cast<const uint8_t*>(mos.getData()), mos.getDataSize());
 }
 
 } // namespace plugit::host_worker

@@ -17,11 +17,11 @@ using namespace plugit::model;
 using namespace plugit::nodes;
 using namespace plugit::runtime;
 
-TEST_CASE("ShaderPresets catalog contains 32 valid GLSL shaders and validator rejects invalid GLSL", "[phase5c][shaders]")
+TEST_CASE("ShaderPresets catalog contains 35 valid GLSL shaders and validator rejects invalid GLSL", "[phase5c][shaders]")
 {
     const auto& cat = ShaderPresets::catalog();
     REQUIRE(cat.size() >= 8);
-    REQUIRE(cat.size() == 32);
+    REQUIRE(cat.size() == 35);
     for (const auto& s : cat) {
         REQUIRE(ShaderPresets::find(s.id) != nullptr);
         const auto res = ShaderPresets::validateFragmentSource(s.fragmentSource);

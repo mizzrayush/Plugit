@@ -19,10 +19,13 @@ add_library(plugit_editor STATIC
     CanvasInteractions.cpp
     CanvasAssetDrop.cpp
     InlineNodeEditors.cpp
+    InlineDatitNodeView.cpp
     InlineWaveformEditors.cpp
     NodePaletteComponent.cpp
     SceneEditComponent.cpp
     SceneEditActions.cpp
+    SceneLookStudioPanel.cpp
+    SceneLookStudioActions.cpp
     MaterialBrowserDialog.cpp
     SceneShaderEditorModal.cpp
     SceneShaderIdeDialog.cpp

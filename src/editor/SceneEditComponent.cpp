@@ -61,15 +61,19 @@ SceneEditComponent::SceneEditComponent(runtime::PlugitAudioProcessor& processor)
         m.addItem(11, "Shader Orb");
         m.addItem(12, "Performance Keyboard");
         m.addItem(13, "Momentary Button");
+        m.addSeparator();
+        m.addItem(14, "Chord Strip (8-Pad Chords)");
+        m.addItem(15, "Step Lane Grid (16 Steps)");
         juce::Component::SafePointer<SceneEditComponent> safeThis(this);
         m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&addControlsMenuBtn_), [safeThis](int r) {
             if (!safeThis || r <= 0) return;
             static constexpr K kMap[] = {
                 K::RotaryKnob, K::VerticalSlider, K::HorizontalSlider, K::SliderThumbV,
                 K::SliderThumbH, K::RangeSlider, K::ToggleButton, K::ComboBox,
-                K::RadioGroup, K::XYPad, K::ShaderOrb, K::Keyboard, K::MomentaryButton
+                K::RadioGroup, K::XYPad, K::ShaderOrb, K::Keyboard, K::MomentaryButton,
+                K::ChordStrip, K::StepLaneGrid
             };
-            if (r >= 1 && r <= 13) safeThis->spawnWidget(kMap[r - 1]);
+            if (r >= 1 && r <= 15) safeThis->spawnWidget(kMap[r - 1]);
         });
     };
 
@@ -469,6 +473,14 @@ SceneEditComponent::SceneEditComponent(runtime::PlugitAudioProcessor& processor)
     };
     addAndMakeVisible(toolbarCollapseBtn_);
 
+    layoutModeBtn_.setTooltip("Edit Widget Positions & Parameter Bindings");
+    layoutModeBtn_.onClick = [this]() { setLookStudioActive(false); };
+    addAndMakeVisible(layoutModeBtn_);
+
+    lookStudioModeBtn_.setTooltip("Look & Shader Studio: .pluglook v2 Browser, Tokens, Custom Fonts & Live GLSL");
+    lookStudioModeBtn_.onClick = [this]() { setLookStudioActive(true); };
+    addAndMakeVisible(lookStudioModeBtn_);
+
     zoomFitBtn_.setTooltip("Fit Front Panel to View");
     zoomFitBtn_.onClick = [this]() { resetPanelViewToFit(); };
     addAndMakeVisible(zoomFitBtn_);
@@ -730,8 +742,47 @@ SceneEditComponent::SceneEditComponent(runtime::PlugitAudioProcessor& processor)
     rackInspector_.setOnChange([this]() { applyInspectorChanges(); });
     inspectorContent_.addChildComponent(rackInspector_);
 
+    widgetStyleCombo_.addItemList({
+        "(Inherit Scene Style)", "ceramic_3d", "segmented_bar", "hairline", "fader_cap",
+        "pill_switch", "pixel_btn", "frosted_scale", "pixel_flat", "mini_scale",
+        "needle_vu", "seg_led", "minimal", "brushed_cap", "hardware_dial"
+    }, 1);
+    widgetStyleCombo_.setSelectedId(1, juce::dontSendNotification);
+    widgetStyleCombo_.onChange = [this]() { applyInspectorChanges(); };
+    inspectorContent_.addAndMakeVisible(widgetStyleCombo_);
+
+    styleEditor(itemsListEdit_, "Items List (Cmaj9|Am9|Fmaj9|Dm7)");
+
+    lookStudioPanel_ = std::make_unique<SceneLookStudioPanel>(processor_);
+    lookStudioPanel_->onLookChanged = [this]() {
+        refreshInspector(false);
+        canvasArea_.repaint();
+        if (onSceneChanged) onSceneChanged();
+    };
+    addChildComponent(*lookStudioPanel_);
+
+    setLookStudioActive(false);
     refreshInspector();
     startTimerHz(30);
+}
+
+void SceneEditComponent::setUserLooksDirectory(std::filesystem::path dir)
+{
+    if (lookStudioPanel_)
+        lookStudioPanel_->setUserLooksDirectory(std::move(dir));
+}
+
+void SceneEditComponent::setLookStudioActive(bool active)
+{
+    lookStudioMode_ = active;
+    layoutModeBtn_.setColour(juce::TextButton::buttonColourId, juce::Colour(active ? 0xff1e242eu : 0xff103d52u));
+    layoutModeBtn_.setColour(juce::TextButton::textColourOffId, juce::Colour(active ? 0xff9ca3afu : 0xff38bdf8u));
+    lookStudioModeBtn_.setColour(juce::TextButton::buttonColourId, juce::Colour(active ? 0xff103d52u : 0xff1e242eu));
+    lookStudioModeBtn_.setColour(juce::TextButton::textColourOffId, juce::Colour(active ? 0xff22d3eeu : 0xffc9d1d9u));
+    if (active && lookStudioPanel_)
+        lookStudioPanel_->refreshFromScene();
+    resized();
+    repaint();
 }
 
 SceneEditComponent::~SceneEditComponent()
@@ -783,10 +834,10 @@ void SceneEditComponent::populateParamChoices()
     }
 }
 
-void SceneEditComponent::refreshInspector()
+void SceneEditComponent::refreshInspector(bool syncLookStudio)
 {
     updatingInspector_ = true;
-    std::lock_guard<std::mutex> lock(processor_.modelMutex());
+    std::unique_lock<std::mutex> lock(processor_.modelMutex());
     populateParamChoices();
 
     const auto& sc = processor_.patchDocument().scene();
@@ -806,7 +857,7 @@ void SceneEditComponent::refreshInspector()
     }
     cableAlphaSlider_.setValue(sc.cableAlpha, juce::dontSendNotification);
     bgModeCombo_.setSelectedId(std::clamp(sc.backgroundImageMode, 0, 3) + 1, juce::dontSendNotification);
-    loadCachedBgImage(sc.backgroundImagePath);
+    loadCachedBgImage(sc.backgroundImagePath, sc.backgroundImageDataBase64);
     const auto& shCat = runtime::ShaderPresets::catalog();
     int shId = static_cast<int>(shCat.size()) + 1;
     for (int i = 0; i < static_cast<int>(shCat.size()); ++i) {
@@ -829,6 +880,8 @@ void SceneEditComponent::refreshInspector()
         suffixEdit_.setText("", juce::dontSendNotification);
         filmstripFramesEdit_.setText("", juce::dontSendNotification);
         shapeTypeCombo_.setSelectedId(1, juce::dontSendNotification);
+        widgetStyleCombo_.setSelectedId(1, juce::dontSendNotification);
+        itemsListEdit_.setText("", juce::dontSendNotification);
         modRingToggle_.setToggleState(false, juce::dontSendNotification);
         relDepthToggle_.setToggleState(false, juce::dontSendNotification);
         targetParamCombo_.setSelectedId(1, juce::dontSendNotification);
@@ -838,6 +891,8 @@ void SceneEditComponent::refreshInspector()
         tabPageCombo_.setSelectedId(1, juce::dontSendNotification);
         rackInspector_.setVisible(false);
         updatingInspector_ = false;
+        lock.unlock();
+        if (syncLookStudio && lookStudioMode_ && lookStudioPanel_) lookStudioPanel_->refreshFromScene();
         resized();
         return;
     }
@@ -855,6 +910,16 @@ void SceneEditComponent::refreshInspector()
     suffixEdit_.setText(w->binding.suffix, juce::dontSendNotification);
     filmstripFramesEdit_.setText(juce::String(w->filmstripFrames), juce::dontSendNotification);
     shapeTypeCombo_.setSelectedId(std::clamp(w->shapeType, 0, 5) + 1, juce::dontSendNotification);
+    if (w->widgetStyle.empty()) {
+        widgetStyleCombo_.setSelectedId(1, juce::dontSendNotification);
+    } else {
+        int wsId = 1;
+        for (int i = 1; i < widgetStyleCombo_.getNumItems(); ++i) {
+            if (widgetStyleCombo_.getItemText(i).toStdString() == w->widgetStyle) { wsId = i + 1; break; }
+        }
+        widgetStyleCombo_.setSelectedId(wsId, juce::dontSendNotification);
+    }
+    itemsListEdit_.setText(w->itemsList, juce::dontSendNotification);
     modRingToggle_.setToggleState(w->modulationDisplay, juce::dontSendNotification);
     relDepthToggle_.setToggleState(w->knobRelativeDepth, juce::dontSendNotification);
     tabGroupCombo_.setSelectedId(w->tabGroupIndex >= 0 ? (w->tabGroupIndex + 2) : 1, juce::dontSendNotification);
@@ -887,6 +952,8 @@ void SceneEditComponent::refreshInspector()
         rackInspector_.setVisible(false);
     }
     updatingInspector_ = false;
+    lock.unlock();
+    if (syncLookStudio && lookStudioMode_ && lookStudioPanel_) lookStudioPanel_->refreshFromScene();
     resized();
 }
 
@@ -915,6 +982,8 @@ void SceneEditComponent::applyInspectorChanges()
         if (filmstripFramesEdit_.getText().isNotEmpty())
             w->filmstripFrames = std::clamp(filmstripFramesEdit_.getText().getIntValue(), 1, 512);
         w->shapeType = std::clamp(shapeTypeCombo_.getSelectedId() - 1, 0, 5);
+        w->widgetStyle = (widgetStyleCombo_.getSelectedId() <= 1) ? std::string{} : widgetStyleCombo_.getText().toStdString();
+        w->itemsList = itemsListEdit_.getText().toStdString();
         w->modulationDisplay = modRingToggle_.getToggleState();
         w->knobRelativeDepth = relDepthToggle_.getToggleState();
         w->stereoPairGroup = stereoGroupEdit_.getText().trim().toStdString();
@@ -997,6 +1066,8 @@ void SceneEditComponent::spawnWidget(model::SceneWidgetKind kind)
         case model::SceneWidgetKind::StateMorpher:     w.label = "Morpher"; w.w = 200; w.h = 38; break;
         case model::SceneWidgetKind::JackIn:           w.label = "CV In"; w.w = 56; w.h = 64; w.jackSignalType = 1; break;
         case model::SceneWidgetKind::JackOut:          w.label = "CV Out"; w.w = 56; w.h = 64; w.jackSignalType = 1; w.jackOutput = true; break;
+        case model::SceneWidgetKind::ChordStrip:       w.label = "HARMONY"; w.w = 560; w.h = 46; break;
+        case model::SceneWidgetKind::StepLaneGrid:     w.label = "SEQ LANE"; w.w = 480; w.h = 34; break;
         default:                                       w.label = model::widgetKindToStr(kind); w.w = 150; w.h = 84; break;
         }
         newId = doc.addSceneWidget(std::move(w), true);
@@ -1022,7 +1093,7 @@ void SceneEditComponent::timerCallback()
 juce::Rectangle<int> SceneEditComponent::canvasBounds() const noexcept
 {
     const int topH = toolbarHeight();
-    auto b = getLocalBounds().withTrimmedTop(topH).withTrimmedRight(240);
+    auto b = getLocalBounds().withTrimmedTop(topH).withTrimmedRight(rightPaneWidth());
     if (showLayers_ && layersPalette_)
         b.removeFromLeft(layersPalette_->isMinimized() ? 150 : 216);
     return b;
@@ -1050,7 +1121,7 @@ void SceneEditComponent::paint(juce::Graphics& g)
     g.fillAll(juce::Colour(0xff161b22));
     g.setColour(juce::Colour(0xff30363d));
     g.fillRect(0, topH, getWidth(), 1);
-    g.fillRect(getWidth() - 240, topH, 1, getHeight() - topH);
+    g.fillRect(getWidth() - rightPaneWidth(), topH, 1, getHeight() - topH);
 }
 
 void SceneEditComponent::paintSceneCanvas(juce::Graphics& g)
@@ -1058,7 +1129,7 @@ void SceneEditComponent::paintSceneCanvas(juce::Graphics& g)
     std::lock_guard<std::mutex> lock(processor_.modelMutex());
     const auto& doc = processor_.patchDocument();
     const auto& scene = doc.scene();
-    loadCachedBgImage(scene.backgroundImagePath);
+    loadCachedBgImage(scene.backgroundImagePath, scene.backgroundImageDataBase64);
     g.fillAll(juce::Colour(0xff0d1117));
 
     const float fitScale = std::min(
@@ -1531,6 +1602,10 @@ void SceneEditComponent::resized()
     auto row1 = area.removeFromTop(36).reduced(8, 4);
     toolbarCollapseBtn_.setBounds(row1.removeFromLeft(28));
     row1.removeFromLeft(6);
+    layoutModeBtn_.setBounds(row1.removeFromLeft(62));
+    row1.removeFromLeft(3);
+    lookStudioModeBtn_.setBounds(row1.removeFromLeft(96));
+    row1.removeFromLeft(6);
     deleteWidgetBtn_.setBounds(row1.removeFromRight(56));
     row1.removeFromRight(6);
 
@@ -1592,7 +1667,16 @@ void SceneEditComponent::resized()
             layersPalette_->setBounds(area.removeFromLeft(layersPalette_->isMinimized() ? 150 : 216));
     }
 
-    auto rightPane = area.removeFromRight(240).reduced(10, 8);
+    auto rightPaneFull = area.removeFromRight(rightPaneWidth());
+    if (lookStudioPanel_) {
+        lookStudioPanel_->setVisible(lookStudioMode_);
+        if (lookStudioMode_)
+            lookStudioPanel_->setBounds(rightPaneFull);
+    }
+    inspectorHeader_.setVisible(!lookStudioMode_);
+    inspectorViewport_.setVisible(!lookStudioMode_);
+
+    auto rightPane = rightPaneFull.reduced(10, 8);
     inspectorHeader_.setBounds(rightPane.removeFromTop(22));
     rightPane.removeFromTop(4);
     inspectorViewport_.setBounds(rightPane);
@@ -1629,6 +1713,8 @@ void SceneEditComponent::resized()
     }
     placeRow(filmstripFramesEdit_, 22);
     placeRow(shapeTypeCombo_, 22);
+    placeRow(widgetStyleCombo_, 22);
+    placeRow(itemsListEdit_, 22);
     placeRow(pickImageBtn_, 22);
     placeRow(modRingToggle_, 20, 3);
     placeRow(relDepthToggle_, 20, 6);

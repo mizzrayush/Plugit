@@ -1,9 +1,12 @@
 #include "plugit/editor/InlineNodeEditors.h"
 #include "plugit/editor/InlineNodeEditors6B.h"
 #include "plugit/editor/PlugitLookAndFeel.h"
+#include "plugit/nodes/Vst3HostNode.h"
 #include "plugit/runtime/LiveSceneRuntime.h"
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <tuple>
 #include <unordered_map>
 
 namespace plugit::editor {
@@ -124,6 +127,10 @@ InlineNodeKind classifyInlineNode(std::string_view tid) noexcept
         return InlineNodeKind::SceneLivePreview;
     if (tid == "scene3d.material")
         return InlineNodeKind::MaterialPreviewSphere;
+    if (tid == "host.vst3")
+        return InlineNodeKind::Vst3PluginCard;
+    if (tid == "datit.vm")
+        return InlineNodeKind::DatitLiveEditor;
     return InlineNodeKind::None;
 }
 
@@ -143,6 +150,8 @@ float inlineHeightForNode(std::string_view tid) noexcept
     case InlineNodeKind::UiWidgetInline:        return tid == "ui.colour" ? 70.0f : 56.0f;
     case InlineNodeKind::SceneLivePreview:      return 148.0f;
     case InlineNodeKind::MaterialPreviewSphere: return 92.0f;
+    case InlineNodeKind::Vst3PluginCard:        return 128.0f;
+    case InlineNodeKind::DatitLiveEditor:       return 62.0f;
     case InlineNodeKind::None:                  return 0.0f;
     }
     return 0.0f;
@@ -594,6 +603,98 @@ void InlineNodePainter::paintInlineWidget(
             : ("Emit: " + juce::String(mat.emissionIntensity, 1));
         g.drawText(mStr, info.withTop(info.getY() + 18.0f).withHeight(14.0f), juce::Justification::centredLeft, true);
         g.drawText(eStr, info.withTop(info.getY() + 34.0f).withHeight(14.0f), juce::Justification::centredLeft, true);
+        break;
+    }
+    case InlineNodeKind::Vst3PluginCard: {
+        const auto* vh = dynamic_cast<const nodes::Vst3HostNode*>(node.processor.get());
+        const juce::String pName = (vh && !vh->pluginDisplayName().empty())
+            ? juce::String(vh->pluginDisplayName())
+            : juce::String(node.label);
+        const bool hasPlugin = (vh != nullptr && !vh->pluginPath().empty());
+
+        const auto hdr = inner.withHeight(16.0f);
+        g.setColour(juce::Colour(0xffe2e8f0));
+        g.setFont(juce::FontOptions(10.5f, juce::Font::bold));
+        g.drawText(pName, hdr, juce::Justification::centredLeft, true);
+
+        const auto btnStrip = inner.withTop(inner.getBottom() - 22.0f);
+        const auto thumbR = inner.withTrimmedTop(18.0f).withTrimmedBottom(26.0f);
+        g.setColour(juce::Colour(0xff080d14));
+        g.fillRoundedRectangle(thumbR, 4.0f);
+        g.setColour(accent.withAlpha(0.28f));
+        g.drawRoundedRectangle(thumbR, 4.0f, 1.0f);
+
+        bool drewThumb = false;
+        if (vh != nullptr && !vh->editorThumbnailBase64().empty()) {
+            const auto& b64 = vh->editorThumbnailBase64();
+            uint64_t h = 14695981039346656037ull;
+            for (unsigned char ch : b64) { h ^= ch; h *= 1099511628211ull; }
+            struct ThumbCacheEntry { uint64_t hash = 0; juce::Image img; };
+            static std::unordered_map<uint64_t, ThumbCacheEntry> sThumbCache;
+            auto& entry = sThumbCache[node.id];
+            if (entry.hash != h) {
+                if (sThumbCache.size() > 64) sThumbCache.clear();
+                entry.hash = h;
+                juce::MemoryOutputStream mos;
+                if (juce::Base64::convertFromBase64(mos, juce::String(b64)) && mos.getDataSize() > 8)
+                    entry.img = juce::ImageFileFormat::loadFrom(mos.getData(), mos.getDataSize());
+            }
+            if (entry.img.isValid()) {
+                g.drawImage(entry.img, thumbR.reduced(2.0f), juce::RectanglePlacement::centred, false);
+                drewThumb = true;
+            }
+        }
+        if (!drewThumb) {
+            g.setColour(juce::Colour(theme::kTextSecondary));
+            g.setFont(9.8f);
+            g.drawText(hasPlugin ? "Click Open Editor for GUI snapshot" : "No VST3 Plugin Loaded",
+                       thumbR.reduced(4.0f), juce::Justification::centred, true);
+        }
+
+        const float halfW = (btnStrip.getWidth() - 6.0f) * 0.5f;
+        const auto selBtn = btnStrip.withWidth(halfW);
+        const auto edBtn = btnStrip.withX(selBtn.getRight() + 6.0f).withWidth(halfW);
+        for (const auto& [bRect, lbl, enabled] : {
+                 std::tuple<juce::Rectangle<float>, const char*, bool>{selBtn, "Select Plugin", true},
+                 std::tuple<juce::Rectangle<float>, const char*, bool>{edBtn,  "Open Editor",   hasPlugin}})
+        {
+            g.setColour(juce::Colour(0xff141c24));
+            g.fillRoundedRectangle(bRect, 4.0f);
+            g.setColour(juce::Colour(enabled ? 0x45ffffff : 0x18ffffff));
+            g.drawRoundedRectangle(bRect, 4.0f, 1.0f);
+            g.setColour(enabled ? juce::Colour(0xffe2e8f0) : juce::Colour(0xff64748b));
+            g.setFont(juce::FontOptions(9.5f, juce::Font::bold));
+            g.drawText(lbl, bRect, juce::Justification::centred, true);
+        }
+        break;
+    }
+    case InlineNodeKind::DatitLiveEditor: {
+        const auto scopeR = inner.withTrimmedBottom(22.0f);
+        if (node.processor) {
+            std::array<float, 96> wave{};
+            const size_t got = node.processor->readScopePreview(wave);
+            if (got > 1) {
+                juce::Path p;
+                for (size_t i = 0; i < got; ++i) {
+                    const float x = scopeR.getX() + (static_cast<float>(i) / static_cast<float>(got - 1)) * scopeR.getWidth();
+                    const float y = scopeR.getCentreY() - std::clamp(wave[i], -1.0f, 1.0f) * (scopeR.getHeight() * 0.42f);
+                    if (i == 0) p.startNewSubPath(x, y);
+                    else p.lineTo(x, y);
+                }
+                g.setColour(accent);
+                g.strokePath(p, juce::PathStrokeType(1.4f));
+            }
+        }
+        const bool isExp = node.state.is_object() && node.state.value("datitLiveExpanded", false);
+        const auto btnR = inner.withTop(inner.getBottom() - 20.0f);
+        g.setColour(juce::Colour(0xff112836));
+        g.fillRoundedRectangle(btnR, 4.0f);
+        g.setColour(accent.withAlpha(0.55f));
+        g.drawRoundedRectangle(btnR, 4.0f, 1.0f);
+        g.setColour(juce::Colour(0xffe2e8f0));
+        g.setFont(juce::FontOptions(9.5f, juce::Font::bold));
+        g.drawText(isExp ? "Zoom In to Edit Split View" : "Live Split (Code + Graph) [+]",
+                   btnR, juce::Justification::centred, true);
         break;
     }
     case InlineNodeKind::None:

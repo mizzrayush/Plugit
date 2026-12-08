@@ -1,0 +1,7 @@
+Bundled Typefaces in assets/fonts/
+
+1. Roboto-Regular.ttf
+   - License: Apache License 2.0 (bundled via JoltPhysics third-party Assets/Fonts/Roboto-Regular.ttf)
+
+2. PlugitPixel.ttf
+   - Original crisp 5x7 arcade bitmap vector font created for Plugit Studio (MIT / Apache-2.0, first-party).

@@ -275,38 +275,79 @@
     "pluginRole": "Granular Rain & Spectral Cloud"
   },
   "scene": {
-    "accentColor": 4284524026,
+    "accentColor": 4286243795,
     "activeDevicePresetCategory": "Default",
     "activeDevicePresetName": "Init",
     "activeStateIndex": 0,
-    "backgroundColor": 4278981924,
+    "backgroundColor": 4278785819,
+    "backgroundImageDataBase64": "",
     "backgroundImageMode": 0,
     "backgroundImagePath": "",
+    "borderOpacity": 0.14000000059604645,
+    "borderRadiusPx": 12.0,
     "cableAlpha": 0.7200000286102295,
+    "customFontDataBase64": "",
+    "customFontName": "",
     "customFragmentShader": "",
     "deviceId": "plugit_6e_pluja",
-    "fontName": "Inter",
+    "dockColor": 3624209166,
+    "dockPosition": "bottom",
+    "dockSizePx": 104.0,
+    "fontName": "PlugitDisplay",
     "gpuShaderEnabled": true,
     "gridInFront": false,
     "gridSize": 16,
     "hasWoodCheeks": false,
+    "headerStyle": "minimal_pill",
     "height": 560.0,
-    "knobStyle": "standard",
-    "knobsColor": 4284524026,
+    "keyboardStyle": "mini_scale",
+    "knobStyle": "ceramic_3d",
+    "knobsColor": 4288606436,
     "layerGroups": [],
+    "layoutStyle": "frameless_shader",
     "legacyBindings": [],
-    "lookMode": "Night",
+    "letterTracking": 0.18000000715255737,
+    "lookMode": "software",
     "meterStyle": "bar",
     "morphLockPositions": false,
     "morphPadX": 0.5,
     "morphPadY": 0.5,
-    "noSectionBadges": false,
+    "noSectionBadges": true,
     "panelLocked": false,
     "panelTitle": "Pluja Storm",
     "panelWires": [],
-    "shaderPresetId": "pluja_rain_streaks",
+    "plateColor": 3356037141,
+    "shaderPresetId": "stillwater_caustics",
+    "shaderUniformBindings": [
+      {
+        "maxValue": 1.0,
+        "minValue": 0.0,
+        "skew": 1.0,
+        "targetNodeId": 2,
+        "targetParamName": "density",
+        "uniformIndex": 0
+      },
+      {
+        "maxValue": 1.0,
+        "minValue": 0.0,
+        "skew": 1.0,
+        "targetNodeId": 2,
+        "targetParamName": "spread",
+        "uniformIndex": 1
+      },
+      {
+        "maxValue": 1.0,
+        "minValue": 0.0,
+        "skew": 1.0,
+        "targetNodeId": 3,
+        "targetParamName": "mix",
+        "uniformIndex": 2
+      }
+    ],
+    "showSectionPlates": false,
     "singleAccentOnly": false,
-    "skin": "RadioDeepNavy",
+    "skin": "NacrePearl",
+    "sliderStyle": "hairline",
     "snapToGrid": true,
     "states": [
       {
@@ -316,17 +357,17 @@
         "statePosX": 0.15000000596046448,
         "statePosY": 0.15000000596046448,
         "widgetValues": {
-          "26": 2.0,
-          "29": 0.11999999731779099,
-          "30": 0.3499999940395355,
-          "31": 0.7200000286102295,
-          "32": 0.6399999856948853,
-          "33": 0.3499999940395355,
-          "34": 8.0,
-          "35": 0.25,
-          "36": 1.3799999952316284,
-          "37": 0.0,
-          "38": 0.0
+          "24": 2.0,
+          "25": 0.11999999731779099,
+          "26": 0.3499999940395355,
+          "27": 0.7200000286102295,
+          "28": 0.6399999856948853,
+          "29": 0.3499999940395355,
+          "30": 8.0,
+          "31": 0.25,
+          "32": 1.3799999952316284,
+          "33": 0.0,
+          "34": 0.0
         }
       },
       {
@@ -336,17 +377,17 @@
         "statePosX": 0.8500000238418579,
         "statePosY": 0.20000000298023224,
         "widgetValues": {
-          "26": 2.0,
-          "29": 0.05715584009885788,
-          "30": 0.503600001335144,
-          "31": 0.5800000429153442,
-          "32": 0.8199999928474426,
-          "33": 0.16999998688697815,
-          "34": 16.332801818847656,
-          "35": 0.10999999940395355,
-          "36": 1.7400000095367432,
-          "37": 0.0,
-          "38": 0.0
+          "24": 2.0,
+          "25": 0.05715584009885788,
+          "26": 0.503600001335144,
+          "27": 0.5800000429153442,
+          "28": 0.8199999928474426,
+          "29": 0.16999998688697815,
+          "30": 16.332801818847656,
+          "31": 0.10999999940395355,
+          "32": 1.7400000095367432,
+          "33": 0.0,
+          "34": 0.0
         }
       },
       {
@@ -356,17 +397,17 @@
         "statePosX": 0.20000000298023224,
         "statePosY": 0.8500000238418579,
         "widgetValues": {
-          "26": 2.0,
-          "29": 0.2228868454694748,
-          "30": 0.1963999718427658,
-          "31": 0.5,
-          "32": 0.5,
-          "33": 0.550000011920929,
-          "34": 2.8928003311157227,
-          "35": 0.4699999988079071,
-          "36": 1.100000023841858,
-          "37": 0.0,
-          "38": 0.0
+          "24": 2.0,
+          "25": 0.2228868454694748,
+          "26": 0.1963999718427658,
+          "27": 0.5,
+          "28": 0.5,
+          "29": 0.550000011920929,
+          "30": 2.8928003311157227,
+          "31": 0.4699999988079071,
+          "32": 1.100000023841858,
+          "33": 0.0,
+          "34": 0.0
         }
       },
       {
@@ -376,20 +417,22 @@
         "statePosX": 0.8500000238418579,
         "statePosY": 0.8500000238418579,
         "widgetValues": {
-          "26": 2.0,
-          "29": 0.18836677074432373,
-          "30": 0.5803999304771423,
-          "31": 0.5200000405311584,
-          "32": 0.4599999785423279,
-          "33": 0.49000000953674316,
-          "34": 21.708799362182617,
-          "35": 0.44999998807907104,
-          "36": 1.0199999809265137,
-          "37": 0.0,
-          "38": 0.0
+          "24": 2.0,
+          "25": 0.18836677074432373,
+          "26": 0.5803999304771423,
+          "27": 0.5200000405311584,
+          "28": 0.4599999785423279,
+          "29": 0.49000000953674316,
+          "30": 21.708799362182617,
+          "31": 0.44999998807907104,
+          "32": 1.0199999809265137,
+          "33": 0.0,
+          "34": 0.0
         }
       }
     ],
+    "textColor": 4293326065,
+    "toggleStyle": "pill_switch",
     "tooltipBgColor": 3892973591,
     "tooltipTextColor": 4294967295,
     "uppercaseLabels": false,
@@ -412,9 +455,9 @@
         },
         "bounds": {
           "h": 32.0,
-          "w": 250.0,
+          "w": 240.0,
           "x": 18.0,
-          "y": 10.0
+          "y": 12.0
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
@@ -455,18 +498,20 @@
           "strokeWidth": 1.5
         },
         "style": {
-          "accentColor": 4284524026,
+          "accentColor": 4286243795,
           "bgColor": 4280033838,
           "cornerRadius": 8.0,
           "fontSize": 13.0,
           "gridDiv": 4,
+          "itemsList": "Cmaj9|Am9|Fmaj9|Dm7|G6/9|Em7|C6|Fmaj9",
           "shadowBlur": 0.0,
           "snapGrid": true,
           "tabGroupIndex": -1,
           "tabLabels": "REVERB|DELAY|TONE",
           "tabOrder": 0,
           "tabPageIndex": 0,
-          "textColor": 4293981948
+          "textColor": 4279179050,
+          "widgetStyle": ""
         },
         "tooltip": ""
       },
@@ -489,8 +534,8 @@
         "bounds": {
           "h": 32.0,
           "w": 76.0,
-          "x": 276.0,
-          "y": 10.0
+          "x": 266.0,
+          "y": 12.0
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
@@ -531,18 +576,20 @@
           "strokeWidth": 1.5
         },
         "style": {
-          "accentColor": 4284524026,
+          "accentColor": 4286243795,
           "bgColor": 4280033838,
           "cornerRadius": 8.0,
           "fontSize": 13.0,
           "gridDiv": 4,
+          "itemsList": "Cmaj9|Am9|Fmaj9|Dm7|G6/9|Em7|C6|Fmaj9",
           "shadowBlur": 0.0,
           "snapGrid": true,
           "tabGroupIndex": -1,
           "tabLabels": "REVERB|DELAY|TONE",
           "tabOrder": 0,
           "tabPageIndex": 0,
-          "textColor": 4293981948
+          "textColor": 4293981948,
+          "widgetStyle": ""
         },
         "tooltip": "Randomize Controls"
       },
@@ -565,8 +612,8 @@
         "bounds": {
           "h": 32.0,
           "w": 206.0,
-          "x": 360.0,
-          "y": 10.0
+          "x": 350.0,
+          "y": 12.0
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
@@ -607,18 +654,20 @@
           "strokeWidth": 1.5
         },
         "style": {
-          "accentColor": 4284524026,
+          "accentColor": 4286243795,
           "bgColor": 4280033838,
           "cornerRadius": 8.0,
           "fontSize": 13.0,
           "gridDiv": 4,
+          "itemsList": "Cmaj9|Am9|Fmaj9|Dm7|G6/9|Em7|C6|Fmaj9",
           "shadowBlur": 0.0,
           "snapGrid": true,
           "tabGroupIndex": -1,
           "tabLabels": "REVERB|DELAY|TONE",
           "tabOrder": 0,
           "tabPageIndex": 0,
-          "textColor": 4293981948
+          "textColor": 4293981948,
+          "widgetStyle": ""
         },
         "tooltip": ""
       },
@@ -641,8 +690,8 @@
         "bounds": {
           "h": 32.0,
           "w": 128.0,
-          "x": 572.0,
-          "y": 10.0
+          "x": 562.0,
+          "y": 12.0
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
@@ -683,18 +732,20 @@
           "strokeWidth": 1.5
         },
         "style": {
-          "accentColor": 4284524026,
+          "accentColor": 4286243795,
           "bgColor": 4280033838,
           "cornerRadius": 8.0,
           "fontSize": 13.0,
           "gridDiv": 4,
+          "itemsList": "Cmaj9|Am9|Fmaj9|Dm7|G6/9|Em7|C6|Fmaj9",
           "shadowBlur": 0.0,
           "snapGrid": true,
           "tabGroupIndex": -1,
           "tabLabels": "REVERB|DELAY|TONE",
           "tabOrder": 0,
           "tabPageIndex": 0,
-          "textColor": 4293981948
+          "textColor": 4293981948,
+          "widgetStyle": ""
         },
         "tooltip": ""
       },
@@ -716,9 +767,9 @@
         },
         "bounds": {
           "h": 28.0,
-          "w": 248.0,
-          "x": 712.0,
-          "y": 12.0
+          "w": 258.0,
+          "x": 704.0,
+          "y": 14.0
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
@@ -741,7 +792,7 @@
           "rangeWhileMoving": false,
           "relativeDepth": false
         },
-        "label": "PLUJA  //  GRANULAR STORM",
+        "label": "P L U J A  //  S T I L L W A T E R",
         "layer": {
           "locked": false,
           "parentGroupId": 0,
@@ -759,170 +810,20 @@
           "strokeWidth": 1.5
         },
         "style": {
-          "accentColor": 4284524026,
+          "accentColor": 4286243795,
           "bgColor": 4280033838,
           "cornerRadius": 8.0,
-          "fontSize": 13.0,
+          "fontSize": 12.5,
           "gridDiv": 4,
+          "itemsList": "Cmaj9|Am9|Fmaj9|Dm7|G6/9|Em7|C6|Fmaj9",
           "shadowBlur": 0.0,
           "snapGrid": true,
           "tabGroupIndex": -1,
           "tabLabels": "REVERB|DELAY|TONE",
           "tabOrder": 0,
           "tabPageIndex": 0,
-          "textColor": 4293981948
-        },
-        "tooltip": ""
-      },
-      {
-        "appearanceNodeId": 0,
-        "binding": {
-          "dawSlotIndex": -1,
-          "defaultValue": 0.5,
-          "exposedParamId": "",
-          "max": 1.0,
-          "min": 0.0,
-          "prefix": "",
-          "skew": 1.0,
-          "step": 0.0,
-          "suffix": "",
-          "targetNodeId": 0,
-          "targetParamName": "",
-          "unit": ""
-        },
-        "bounds": {
-          "h": 268.0,
-          "w": 350.0,
-          "x": 18.0,
-          "y": 52.0
-        },
-        "filmstripFrames": 32,
-        "filmstripHorizontal": false,
-        "id": 24,
-        "imagePath": "",
-        "jack": {
-          "cableAlpha": 1.0,
-          "connAlpha": 1.0,
-          "isOutput": false,
-          "multipleCables": false,
-          "normalledCv": true,
-          "signalType": 1,
-          "stereoChannel": "",
-          "stereoPairGroup": ""
-        },
-        "kind": "Shape",
-        "knobMod": {
-          "modAmount": 0.5,
-          "modulationDisplay": false,
-          "rangeWhileMoving": false,
-          "relativeDepth": false
-        },
-        "label": "",
-        "layer": {
-          "locked": false,
-          "parentGroupId": 0,
-          "visible": true
-        },
-        "parentWidgetId": 0,
-        "scopeNodeId": 0,
-        "shape": {
-          "arcEndDeg": 135.0,
-          "arcStartDeg": -135.0,
-          "polygonSides": 6,
-          "shadowOffsetX": 4.0,
-          "shadowOffsetY": 6.0,
-          "shapeType": 0,
-          "strokeWidth": 1.100000023841858
-        },
-        "style": {
-          "accentColor": 1113630202,
-          "bgColor": 2819758374,
-          "cornerRadius": 11.0,
-          "fontSize": 13.0,
-          "gridDiv": 4,
-          "shadowBlur": 0.0,
-          "snapGrid": true,
-          "tabGroupIndex": -1,
-          "tabLabels": "REVERB|DELAY|TONE",
-          "tabOrder": 0,
-          "tabPageIndex": 0,
-          "textColor": 4293981948
-        },
-        "tooltip": ""
-      },
-      {
-        "appearanceNodeId": 0,
-        "binding": {
-          "dawSlotIndex": -1,
-          "defaultValue": 0.5,
-          "exposedParamId": "",
-          "max": 1.0,
-          "min": 0.0,
-          "prefix": "",
-          "skew": 1.0,
-          "step": 0.0,
-          "suffix": "",
-          "targetNodeId": 0,
-          "targetParamName": "",
-          "unit": ""
-        },
-        "bounds": {
-          "h": 18.0,
-          "w": 326.0,
-          "x": 30.0,
-          "y": 58.0
-        },
-        "filmstripFrames": 32,
-        "filmstripHorizontal": false,
-        "id": 25,
-        "imagePath": "",
-        "jack": {
-          "cableAlpha": 1.0,
-          "connAlpha": 1.0,
-          "isOutput": false,
-          "multipleCables": false,
-          "normalledCv": true,
-          "signalType": 1,
-          "stereoChannel": "",
-          "stereoPairGroup": ""
-        },
-        "kind": "Label",
-        "knobMod": {
-          "modAmount": 0.5,
-          "modulationDisplay": false,
-          "rangeWhileMoving": false,
-          "relativeDepth": false
-        },
-        "label": "STORM DENSITY FIELD",
-        "layer": {
-          "locked": false,
-          "parentGroupId": 0,
-          "visible": true
-        },
-        "parentWidgetId": 0,
-        "scopeNodeId": 0,
-        "shape": {
-          "arcEndDeg": 135.0,
-          "arcStartDeg": -135.0,
-          "polygonSides": 6,
-          "shadowOffsetX": 4.0,
-          "shadowOffsetY": 6.0,
-          "shapeType": 0,
-          "strokeWidth": 1.5
-        },
-        "style": {
-          "accentColor": 4281908728,
-          "bgColor": 4280033838,
-          "cornerRadius": 8.0,
-          "fontSize": 11.0,
-          "gridDiv": 4,
-          "shadowBlur": 0.0,
-          "snapGrid": true,
-          "tabGroupIndex": -1,
-          "tabLabels": "REVERB|DELAY|TONE",
-          "tabOrder": 0,
-          "tabPageIndex": 0,
-          "textColor": 4284524026
+          "textColor": 4279179050,
+          "widgetStyle": ""
         },
         "tooltip": ""
       },
@@ -931,7 +832,7 @@
         "binding": {
           "dawSlotIndex": 0,
           "defaultValue": 2.0,
-          "exposedParamId": "density_x_pitch_x",
+          "exposedParamId": "rain_density_x_pitch_x",
           "max": 65.0,
           "min": 2.0,
           "prefix": "",
@@ -945,7 +846,7 @@
         "bindingY": {
           "dawSlotIndex": 1,
           "defaultValue": 0.0,
-          "exposedParamId": "density_x_pitch_y",
+          "exposedParamId": "rain_density_x_pitch_y",
           "max": 24.0,
           "min": -24.0,
           "prefix": "",
@@ -957,14 +858,14 @@
           "unit": "st"
         },
         "bounds": {
-          "h": 222.0,
-          "w": 318.0,
-          "x": 34.0,
-          "y": 84.0
+          "h": 252.0,
+          "w": 336.0,
+          "x": 26.0,
+          "y": 64.0
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 26,
+        "id": 24,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -983,7 +884,7 @@
           "rangeWhileMoving": false,
           "relativeDepth": false
         },
-        "label": "DENSITY x PITCH",
+        "label": "RAIN DENSITY x PITCH",
         "layer": {
           "locked": false,
           "parentGroupId": 0,
@@ -1001,170 +902,20 @@
           "strokeWidth": 1.5
         },
         "style": {
-          "accentColor": 4284524026,
+          "accentColor": 4286243795,
           "bgColor": 4280033838,
           "cornerRadius": 8.0,
           "fontSize": 13.0,
           "gridDiv": 4,
+          "itemsList": "Cmaj9|Am9|Fmaj9|Dm7|G6/9|Em7|C6|Fmaj9",
           "shadowBlur": 0.0,
           "snapGrid": true,
           "tabGroupIndex": -1,
           "tabLabels": "REVERB|DELAY|TONE",
           "tabOrder": 0,
           "tabPageIndex": 0,
-          "textColor": 4293981948
-        },
-        "tooltip": ""
-      },
-      {
-        "appearanceNodeId": 0,
-        "binding": {
-          "dawSlotIndex": -1,
-          "defaultValue": 0.5,
-          "exposedParamId": "",
-          "max": 1.0,
-          "min": 0.0,
-          "prefix": "",
-          "skew": 1.0,
-          "step": 0.0,
-          "suffix": "",
-          "targetNodeId": 0,
-          "targetParamName": "",
-          "unit": ""
-        },
-        "bounds": {
-          "h": 268.0,
-          "w": 580.0,
-          "x": 382.0,
-          "y": 52.0
-        },
-        "filmstripFrames": 32,
-        "filmstripHorizontal": false,
-        "id": 27,
-        "imagePath": "",
-        "jack": {
-          "cableAlpha": 1.0,
-          "connAlpha": 1.0,
-          "isOutput": false,
-          "multipleCables": false,
-          "normalledCv": true,
-          "signalType": 1,
-          "stereoChannel": "",
-          "stereoPairGroup": ""
-        },
-        "kind": "Shape",
-        "knobMod": {
-          "modAmount": 0.5,
-          "modulationDisplay": false,
-          "rangeWhileMoving": false,
-          "relativeDepth": false
-        },
-        "label": "",
-        "layer": {
-          "locked": false,
-          "parentGroupId": 0,
-          "visible": true
-        },
-        "parentWidgetId": 0,
-        "scopeNodeId": 0,
-        "shape": {
-          "arcEndDeg": 135.0,
-          "arcStartDeg": -135.0,
-          "polygonSides": 6,
-          "shadowOffsetX": 4.0,
-          "shadowOffsetY": 6.0,
-          "shapeType": 0,
-          "strokeWidth": 1.100000023841858
-        },
-        "style": {
-          "accentColor": 1113630202,
-          "bgColor": 2819758374,
-          "cornerRadius": 11.0,
-          "fontSize": 13.0,
-          "gridDiv": 4,
-          "shadowBlur": 0.0,
-          "snapGrid": true,
-          "tabGroupIndex": -1,
-          "tabLabels": "REVERB|DELAY|TONE",
-          "tabOrder": 0,
-          "tabPageIndex": 0,
-          "textColor": 4293981948
-        },
-        "tooltip": ""
-      },
-      {
-        "appearanceNodeId": 0,
-        "binding": {
-          "dawSlotIndex": -1,
-          "defaultValue": 0.5,
-          "exposedParamId": "",
-          "max": 1.0,
-          "min": 0.0,
-          "prefix": "",
-          "skew": 1.0,
-          "step": 0.0,
-          "suffix": "",
-          "targetNodeId": 0,
-          "targetParamName": "",
-          "unit": ""
-        },
-        "bounds": {
-          "h": 18.0,
-          "w": 556.0,
-          "x": 394.0,
-          "y": 58.0
-        },
-        "filmstripFrames": 32,
-        "filmstripHorizontal": false,
-        "id": 28,
-        "imagePath": "",
-        "jack": {
-          "cableAlpha": 1.0,
-          "connAlpha": 1.0,
-          "isOutput": false,
-          "multipleCables": false,
-          "normalledCv": true,
-          "signalType": 1,
-          "stereoChannel": "",
-          "stereoPairGroup": ""
-        },
-        "kind": "Label",
-        "knobMod": {
-          "modAmount": 0.5,
-          "modulationDisplay": false,
-          "rangeWhileMoving": false,
-          "relativeDepth": false
-        },
-        "label": "DROPLETS, BLUR & PAUL STRETCH",
-        "layer": {
-          "locked": false,
-          "parentGroupId": 0,
-          "visible": true
-        },
-        "parentWidgetId": 0,
-        "scopeNodeId": 0,
-        "shape": {
-          "arcEndDeg": 135.0,
-          "arcStartDeg": -135.0,
-          "polygonSides": 6,
-          "shadowOffsetX": 4.0,
-          "shadowOffsetY": 6.0,
-          "shapeType": 0,
-          "strokeWidth": 1.5
-        },
-        "style": {
-          "accentColor": 4281908728,
-          "bgColor": 4280033838,
-          "cornerRadius": 8.0,
-          "fontSize": 11.0,
-          "gridDiv": 4,
-          "shadowBlur": 0.0,
-          "snapGrid": true,
-          "tabGroupIndex": -1,
-          "tabLabels": "REVERB|DELAY|TONE",
-          "tabOrder": 0,
-          "tabPageIndex": 0,
-          "textColor": 4284524026
+          "textColor": 4293981948,
+          "widgetStyle": ""
         },
         "tooltip": ""
       },
@@ -1185,14 +936,14 @@
           "unit": "s"
         },
         "bounds": {
-          "h": 94.0,
-          "w": 86.0,
-          "x": 398.0,
-          "y": 86.0
+          "h": 98.0,
+          "w": 92.0,
+          "x": 390.0,
+          "y": 70.0
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 29,
+        "id": 25,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -1229,18 +980,20 @@
           "strokeWidth": 1.5
         },
         "style": {
-          "accentColor": 4284524026,
-          "bgColor": 4279507750,
+          "accentColor": 4286243795,
+          "bgColor": 3639735801,
           "cornerRadius": 8.0,
           "fontSize": 13.0,
           "gridDiv": 4,
+          "itemsList": "Cmaj9|Am9|Fmaj9|Dm7|G6/9|Em7|C6|Fmaj9",
           "shadowBlur": 0.0,
           "snapGrid": true,
           "tabGroupIndex": -1,
           "tabLabels": "REVERB|DELAY|TONE",
-          "tabOrder": 10,
+          "tabOrder": 6,
           "tabPageIndex": 0,
-          "textColor": 4293981948
+          "textColor": 4279179050,
+          "widgetStyle": ""
         },
         "tooltip": ""
       },
@@ -1261,14 +1014,14 @@
           "unit": ""
         },
         "bounds": {
-          "h": 94.0,
-          "w": 86.0,
-          "x": 498.0,
-          "y": 86.0
+          "h": 98.0,
+          "w": 92.0,
+          "x": 496.0,
+          "y": 70.0
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 30,
+        "id": 26,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -1305,18 +1058,20 @@
           "strokeWidth": 1.5
         },
         "style": {
-          "accentColor": 4284524026,
-          "bgColor": 4279507750,
+          "accentColor": 4286243795,
+          "bgColor": 3639735801,
           "cornerRadius": 8.0,
           "fontSize": 13.0,
           "gridDiv": 4,
+          "itemsList": "Cmaj9|Am9|Fmaj9|Dm7|G6/9|Em7|C6|Fmaj9",
           "shadowBlur": 0.0,
           "snapGrid": true,
           "tabGroupIndex": -1,
           "tabLabels": "REVERB|DELAY|TONE",
-          "tabOrder": 11,
+          "tabOrder": 7,
           "tabPageIndex": 0,
-          "textColor": 4293981948
+          "textColor": 4279179050,
+          "widgetStyle": ""
         },
         "tooltip": ""
       },
@@ -1337,14 +1092,14 @@
           "unit": ""
         },
         "bounds": {
-          "h": 94.0,
-          "w": 86.0,
-          "x": 598.0,
-          "y": 86.0
+          "h": 98.0,
+          "w": 92.0,
+          "x": 602.0,
+          "y": 70.0
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 31,
+        "id": 27,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -1381,18 +1136,20 @@
           "strokeWidth": 1.5
         },
         "style": {
-          "accentColor": 4284524026,
-          "bgColor": 4279507750,
+          "accentColor": 4286243795,
+          "bgColor": 3639735801,
           "cornerRadius": 8.0,
           "fontSize": 13.0,
           "gridDiv": 4,
+          "itemsList": "Cmaj9|Am9|Fmaj9|Dm7|G6/9|Em7|C6|Fmaj9",
           "shadowBlur": 0.0,
           "snapGrid": true,
           "tabGroupIndex": -1,
           "tabLabels": "REVERB|DELAY|TONE",
-          "tabOrder": 12,
+          "tabOrder": 8,
           "tabPageIndex": 0,
-          "textColor": 4293981948
+          "textColor": 4279179050,
+          "widgetStyle": ""
         },
         "tooltip": ""
       },
@@ -1413,14 +1170,14 @@
           "unit": ""
         },
         "bounds": {
-          "h": 94.0,
-          "w": 86.0,
-          "x": 698.0,
-          "y": 86.0
+          "h": 98.0,
+          "w": 92.0,
+          "x": 708.0,
+          "y": 70.0
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 32,
+        "id": 28,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -1457,18 +1214,20 @@
           "strokeWidth": 1.5
         },
         "style": {
-          "accentColor": 4284524026,
-          "bgColor": 4279507750,
+          "accentColor": 4286243795,
+          "bgColor": 3639735801,
           "cornerRadius": 8.0,
           "fontSize": 13.0,
           "gridDiv": 4,
+          "itemsList": "Cmaj9|Am9|Fmaj9|Dm7|G6/9|Em7|C6|Fmaj9",
           "shadowBlur": 0.0,
           "snapGrid": true,
           "tabGroupIndex": -1,
           "tabLabels": "REVERB|DELAY|TONE",
-          "tabOrder": 13,
+          "tabOrder": 9,
           "tabPageIndex": 0,
-          "textColor": 4293981948
+          "textColor": 4279179050,
+          "widgetStyle": ""
         },
         "tooltip": ""
       },
@@ -1489,14 +1248,14 @@
           "unit": ""
         },
         "bounds": {
-          "h": 94.0,
-          "w": 86.0,
-          "x": 798.0,
-          "y": 86.0
+          "h": 98.0,
+          "w": 92.0,
+          "x": 814.0,
+          "y": 70.0
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 33,
+        "id": 29,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -1533,18 +1292,20 @@
           "strokeWidth": 1.5
         },
         "style": {
-          "accentColor": 4284524026,
-          "bgColor": 4279507750,
+          "accentColor": 4286243795,
+          "bgColor": 3639735801,
           "cornerRadius": 8.0,
           "fontSize": 13.0,
           "gridDiv": 4,
+          "itemsList": "Cmaj9|Am9|Fmaj9|Dm7|G6/9|Em7|C6|Fmaj9",
           "shadowBlur": 0.0,
           "snapGrid": true,
           "tabGroupIndex": -1,
           "tabLabels": "REVERB|DELAY|TONE",
-          "tabOrder": 14,
+          "tabOrder": 10,
           "tabPageIndex": 0,
-          "textColor": 4293981948
+          "textColor": 4279179050,
+          "widgetStyle": ""
         },
         "tooltip": ""
       },
@@ -1565,14 +1326,14 @@
           "unit": "x"
         },
         "bounds": {
-          "h": 94.0,
-          "w": 86.0,
-          "x": 398.0,
-          "y": 198.0
+          "h": 98.0,
+          "w": 92.0,
+          "x": 390.0,
+          "y": 192.0
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 34,
+        "id": 30,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -1609,18 +1370,20 @@
           "strokeWidth": 1.5
         },
         "style": {
-          "accentColor": 4284524026,
-          "bgColor": 4279507750,
+          "accentColor": 4286243795,
+          "bgColor": 3639735801,
           "cornerRadius": 8.0,
           "fontSize": 13.0,
           "gridDiv": 4,
+          "itemsList": "Cmaj9|Am9|Fmaj9|Dm7|G6/9|Em7|C6|Fmaj9",
           "shadowBlur": 0.0,
           "snapGrid": true,
           "tabGroupIndex": -1,
           "tabLabels": "REVERB|DELAY|TONE",
-          "tabOrder": 15,
+          "tabOrder": 11,
           "tabPageIndex": 0,
-          "textColor": 4293981948
+          "textColor": 4279179050,
+          "widgetStyle": ""
         },
         "tooltip": ""
       },
@@ -1641,14 +1404,14 @@
           "unit": ""
         },
         "bounds": {
-          "h": 94.0,
-          "w": 86.0,
-          "x": 498.0,
-          "y": 198.0
+          "h": 98.0,
+          "w": 92.0,
+          "x": 496.0,
+          "y": 192.0
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 35,
+        "id": 31,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -1685,18 +1448,20 @@
           "strokeWidth": 1.5
         },
         "style": {
-          "accentColor": 4284524026,
-          "bgColor": 4279507750,
+          "accentColor": 4286243795,
+          "bgColor": 3639735801,
           "cornerRadius": 8.0,
           "fontSize": 13.0,
           "gridDiv": 4,
+          "itemsList": "Cmaj9|Am9|Fmaj9|Dm7|G6/9|Em7|C6|Fmaj9",
           "shadowBlur": 0.0,
           "snapGrid": true,
           "tabGroupIndex": -1,
           "tabLabels": "REVERB|DELAY|TONE",
-          "tabOrder": 16,
+          "tabOrder": 12,
           "tabPageIndex": 0,
-          "textColor": 4293981948
+          "textColor": 4279179050,
+          "widgetStyle": ""
         },
         "tooltip": ""
       },
@@ -1717,14 +1482,14 @@
           "unit": ""
         },
         "bounds": {
-          "h": 94.0,
-          "w": 86.0,
-          "x": 598.0,
-          "y": 198.0
+          "h": 98.0,
+          "w": 92.0,
+          "x": 602.0,
+          "y": 192.0
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 36,
+        "id": 32,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -1761,18 +1526,20 @@
           "strokeWidth": 1.5
         },
         "style": {
-          "accentColor": 4284524026,
-          "bgColor": 4279507750,
+          "accentColor": 4286243795,
+          "bgColor": 3639735801,
           "cornerRadius": 8.0,
           "fontSize": 13.0,
           "gridDiv": 4,
+          "itemsList": "Cmaj9|Am9|Fmaj9|Dm7|G6/9|Em7|C6|Fmaj9",
           "shadowBlur": 0.0,
           "snapGrid": true,
           "tabGroupIndex": -1,
           "tabLabels": "REVERB|DELAY|TONE",
-          "tabOrder": 17,
+          "tabOrder": 13,
           "tabPageIndex": 0,
-          "textColor": 4293981948
+          "textColor": 4279179050,
+          "widgetStyle": ""
         },
         "tooltip": ""
       },
@@ -1793,14 +1560,14 @@
           "unit": ""
         },
         "bounds": {
-          "h": 34.0,
-          "w": 120.0,
-          "x": 700.0,
-          "y": 206.0
+          "h": 36.0,
+          "w": 126.0,
+          "x": 708.0,
+          "y": 198.0
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 37,
+        "id": 33,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -1837,18 +1604,20 @@
           "strokeWidth": 1.5
         },
         "style": {
-          "accentColor": 4284524026,
-          "bgColor": 4279508008,
+          "accentColor": 4286243795,
+          "bgColor": 3638749424,
           "cornerRadius": 8.0,
           "fontSize": 11.5,
           "gridDiv": 4,
+          "itemsList": "Cmaj9|Am9|Fmaj9|Dm7|G6/9|Em7|C6|Fmaj9",
           "shadowBlur": 0.0,
           "snapGrid": true,
           "tabGroupIndex": -1,
           "tabLabels": "REVERB|DELAY|TONE",
           "tabOrder": 0,
           "tabPageIndex": 0,
-          "textColor": 4293981948
+          "textColor": 4279179050,
+          "widgetStyle": ""
         },
         "tooltip": ""
       },
@@ -1869,14 +1638,14 @@
           "unit": ""
         },
         "bounds": {
-          "h": 34.0,
-          "w": 120.0,
-          "x": 700.0,
-          "y": 250.0
+          "h": 36.0,
+          "w": 126.0,
+          "x": 708.0,
+          "y": 246.0
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 38,
+        "id": 34,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -1913,18 +1682,20 @@
           "strokeWidth": 1.5
         },
         "style": {
-          "accentColor": 4284524026,
-          "bgColor": 4279508008,
+          "accentColor": 4286243795,
+          "bgColor": 3638749424,
           "cornerRadius": 8.0,
           "fontSize": 11.5,
           "gridDiv": 4,
+          "itemsList": "Cmaj9|Am9|Fmaj9|Dm7|G6/9|Em7|C6|Fmaj9",
           "shadowBlur": 0.0,
           "snapGrid": true,
           "tabGroupIndex": -1,
           "tabLabels": "REVERB|DELAY|TONE",
           "tabOrder": 0,
           "tabPageIndex": 0,
-          "textColor": 4293981948
+          "textColor": 4279179050,
+          "widgetStyle": ""
         },
         "tooltip": ""
       },
@@ -1945,14 +1716,14 @@
           "unit": ""
         },
         "bounds": {
-          "h": 94.0,
-          "w": 114.0,
-          "x": 832.0,
-          "y": 198.0
+          "h": 98.0,
+          "w": 110.0,
+          "x": 848.0,
+          "y": 192.0
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 39,
+        "id": 35,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -1989,18 +1760,20 @@
           "strokeWidth": 1.5
         },
         "style": {
-          "accentColor": 4284524026,
+          "accentColor": 4286243795,
           "bgColor": 4280033838,
           "cornerRadius": 8.0,
           "fontSize": 13.0,
           "gridDiv": 4,
+          "itemsList": "Cmaj9|Am9|Fmaj9|Dm7|G6/9|Em7|C6|Fmaj9",
           "shadowBlur": 0.0,
           "snapGrid": true,
           "tabGroupIndex": -1,
           "tabLabels": "REVERB|DELAY|TONE",
           "tabOrder": 0,
           "tabPageIndex": 0,
-          "textColor": 4293981948
+          "textColor": 4293981948,
+          "widgetStyle": ""
         },
         "tooltip": ""
       },
@@ -2021,166 +1794,14 @@
           "unit": ""
         },
         "bounds": {
-          "h": 214.0,
-          "w": 944.0,
-          "x": 18.0,
-          "y": 334.0
+          "h": 84.0,
+          "w": 548.0,
+          "x": 26.0,
+          "y": 464.0
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 40,
-        "imagePath": "",
-        "jack": {
-          "cableAlpha": 1.0,
-          "connAlpha": 1.0,
-          "isOutput": false,
-          "multipleCables": false,
-          "normalledCv": true,
-          "signalType": 1,
-          "stereoChannel": "",
-          "stereoPairGroup": ""
-        },
-        "kind": "Shape",
-        "knobMod": {
-          "modAmount": 0.5,
-          "modulationDisplay": false,
-          "rangeWhileMoving": false,
-          "relativeDepth": false
-        },
-        "label": "",
-        "layer": {
-          "locked": false,
-          "parentGroupId": 0,
-          "visible": true
-        },
-        "parentWidgetId": 0,
-        "scopeNodeId": 0,
-        "shape": {
-          "arcEndDeg": 135.0,
-          "arcStartDeg": -135.0,
-          "polygonSides": 6,
-          "shadowOffsetX": 4.0,
-          "shadowOffsetY": 6.0,
-          "shapeType": 0,
-          "strokeWidth": 1.100000023841858
-        },
-        "style": {
-          "accentColor": 1113630202,
-          "bgColor": 2819758374,
-          "cornerRadius": 11.0,
-          "fontSize": 13.0,
-          "gridDiv": 4,
-          "shadowBlur": 0.0,
-          "snapGrid": true,
-          "tabGroupIndex": -1,
-          "tabLabels": "REVERB|DELAY|TONE",
-          "tabOrder": 0,
-          "tabPageIndex": 0,
-          "textColor": 4293981948
-        },
-        "tooltip": ""
-      },
-      {
-        "appearanceNodeId": 0,
-        "binding": {
-          "dawSlotIndex": -1,
-          "defaultValue": 0.5,
-          "exposedParamId": "",
-          "max": 1.0,
-          "min": 0.0,
-          "prefix": "",
-          "skew": 1.0,
-          "step": 0.0,
-          "suffix": "",
-          "targetNodeId": 0,
-          "targetParamName": "",
-          "unit": ""
-        },
-        "bounds": {
-          "h": 18.0,
-          "w": 920.0,
-          "x": 30.0,
-          "y": 340.0
-        },
-        "filmstripFrames": 32,
-        "filmstripHorizontal": false,
-        "id": 41,
-        "imagePath": "",
-        "jack": {
-          "cableAlpha": 1.0,
-          "connAlpha": 1.0,
-          "isOutput": false,
-          "multipleCables": false,
-          "normalledCv": true,
-          "signalType": 1,
-          "stereoChannel": "",
-          "stereoPairGroup": ""
-        },
-        "kind": "Label",
-        "knobMod": {
-          "modAmount": 0.5,
-          "modulationDisplay": false,
-          "rangeWhileMoving": false,
-          "relativeDepth": false
-        },
-        "label": "GRANULAR TEXTURE & SPECTRUM",
-        "layer": {
-          "locked": false,
-          "parentGroupId": 0,
-          "visible": true
-        },
-        "parentWidgetId": 0,
-        "scopeNodeId": 0,
-        "shape": {
-          "arcEndDeg": 135.0,
-          "arcStartDeg": -135.0,
-          "polygonSides": 6,
-          "shadowOffsetX": 4.0,
-          "shadowOffsetY": 6.0,
-          "shapeType": 0,
-          "strokeWidth": 1.5
-        },
-        "style": {
-          "accentColor": 4281908728,
-          "bgColor": 4280033838,
-          "cornerRadius": 8.0,
-          "fontSize": 11.0,
-          "gridDiv": 4,
-          "shadowBlur": 0.0,
-          "snapGrid": true,
-          "tabGroupIndex": -1,
-          "tabLabels": "REVERB|DELAY|TONE",
-          "tabOrder": 0,
-          "tabPageIndex": 0,
-          "textColor": 4284524026
-        },
-        "tooltip": ""
-      },
-      {
-        "appearanceNodeId": 0,
-        "binding": {
-          "dawSlotIndex": -1,
-          "defaultValue": 0.5,
-          "exposedParamId": "",
-          "max": 1.0,
-          "min": 0.0,
-          "prefix": "",
-          "skew": 1.0,
-          "step": 0.0,
-          "suffix": "",
-          "targetNodeId": 0,
-          "targetParamName": "",
-          "unit": ""
-        },
-        "bounds": {
-          "h": 168.0,
-          "w": 540.0,
-          "x": 34.0,
-          "y": 364.0
-        },
-        "filmstripFrames": 32,
-        "filmstripHorizontal": false,
-        "id": 42,
+        "id": 36,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -2217,18 +1838,20 @@
           "strokeWidth": 1.5
         },
         "style": {
-          "accentColor": 4284524026,
+          "accentColor": 4286243795,
           "bgColor": 4280033838,
           "cornerRadius": 8.0,
           "fontSize": 13.0,
           "gridDiv": 4,
+          "itemsList": "Cmaj9|Am9|Fmaj9|Dm7|G6/9|Em7|C6|Fmaj9",
           "shadowBlur": 0.0,
           "snapGrid": true,
           "tabGroupIndex": -1,
           "tabLabels": "REVERB|DELAY|TONE",
           "tabOrder": 0,
           "tabPageIndex": 0,
-          "textColor": 4293981948
+          "textColor": 4293981948,
+          "widgetStyle": ""
         },
         "tooltip": ""
       },
@@ -2249,14 +1872,14 @@
           "unit": ""
         },
         "bounds": {
-          "h": 168.0,
-          "w": 358.0,
-          "x": 588.0,
-          "y": 364.0
+          "h": 84.0,
+          "w": 368.0,
+          "x": 590.0,
+          "y": 464.0
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 43,
+        "id": 37,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -2275,7 +1898,7 @@
           "rangeWhileMoving": false,
           "relativeDepth": false
         },
-        "label": "RAIN ENVELOPE",
+        "label": "CAUSTIC ENVELOPE",
         "layer": {
           "locked": false,
           "parentGroupId": 0,
@@ -2293,18 +1916,20 @@
           "strokeWidth": 1.5
         },
         "style": {
-          "accentColor": 4284524026,
+          "accentColor": 4286243795,
           "bgColor": 4280033838,
           "cornerRadius": 8.0,
           "fontSize": 13.0,
           "gridDiv": 4,
+          "itemsList": "Cmaj9|Am9|Fmaj9|Dm7|G6/9|Em7|C6|Fmaj9",
           "shadowBlur": 0.0,
           "snapGrid": true,
           "tabGroupIndex": -1,
           "tabLabels": "REVERB|DELAY|TONE",
           "tabOrder": 0,
           "tabPageIndex": 0,
-          "textColor": 4293981948
+          "textColor": 4293981948,
+          "widgetStyle": ""
         },
         "tooltip": ""
       }

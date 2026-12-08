@@ -60,6 +60,9 @@ public:
     void setStateChunkBase64(std::string b64) { stateChunkBase64_ = std::move(b64); }
     [[nodiscard]] const std::string& stateChunkBase64() const noexcept { return stateChunkBase64_; }
 
+    void setEditorThumbnailBase64(std::string b64) { editorThumbnailBase64_ = std::move(b64); }
+    [[nodiscard]] const std::string& editorThumbnailBase64() const noexcept { return editorThumbnailBase64_; }
+
     void setCurrentProgramIndex(int index) noexcept { currentProgramIndex_ = index; }
     [[nodiscard]] int currentProgramIndex() const noexcept { return currentProgramIndex_; }
 
@@ -128,6 +131,7 @@ private:
     std::string pluginUid_;
     std::string pluginDisplayName_ = "VST3 Host";
     std::string stateChunkBase64_;
+    std::string editorThumbnailBase64_;
     int currentProgramIndex_ = 0;
 
     std::atomic<uint8_t> bypassTailMode_{static_cast<uint8_t>(plugit::core::host::BypassTailMode::RingOut)};

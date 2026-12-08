@@ -585,6 +585,15 @@ StudioEditor::StudioEditor(runtime::PlugitAudioProcessor& processor)
     };
     canvas_.onRequestNodeHelp = [this](uint64_t nid) { openNodeHelp(nid); };
     canvas_.onOpenVst3Editor = [this](uint64_t nid) { openVst3HostWindow(nid); };
+    canvas_.onSelectVst3Plugin = [this](uint64_t nid) {
+        showPaletteAt(canvas_.viewportCenterWorld(), {getWidth() / 2 - 140, 64}, nid);
+        if (palette_)
+            palette_->setSourceMode(NodePaletteComponent::SourceMode::Vst3);
+    };
+    canvas_.onOpenDatitIdeForNode = [this](uint64_t nid) {
+        setWorkspaceMode(WorkspaceMode::DatitIde);
+        datitIde_.focusNode(nid);
+    };
     canvas_.onReloadVst3Worker = [this](uint64_t nid) {
         if (auto* sup = processor_.vst3Supervisor()) {
             nodes::Vst3HostNode* vh = nullptr;
@@ -754,6 +763,8 @@ StudioEditor::StudioEditor(runtime::PlugitAudioProcessor& processor)
     };
 
     sceneEdit_.onSceneChanged = [this]() { updateStatusLabel(); scenePerform_.repaint(); };
+    sceneEdit_.setUserLooksDirectory(std::filesystem::path(
+        StudioPreferences::prefsFile().getParentDirectory().getChildFile("Looks").getFullPathName().toStdString()));
     presetBrowser_.onPresetLoaded = [this]() {
         canvas_.exitToRoot();
         datitIde_.refreshNodeList();
@@ -1094,6 +1105,7 @@ void StudioEditor::setWorkspaceMode(WorkspaceMode mode)
     styleTab(datitTabBtn_, mode == WorkspaceMode::DatitIde);
 
     addNodeBtn_.setVisible(mode == WorkspaceMode::Patch);
+    if (mode == WorkspaceMode::Patch) canvas_.syncInlineNodeComponents();
     if (mode == WorkspaceMode::SceneEdit) sceneEdit_.refreshInspector();
     if (mode == WorkspaceMode::DatitIde) datitIde_.refreshNodeList();
     patchTabBtn_.repaint();
@@ -1824,6 +1836,7 @@ void StudioEditor::refreshFromDocument()
             canvas_.primarySelectedNodeId());
     if (assistDrawer_)
         assistDrawer_->syncHistoryFromDocument();
+    canvas_.syncInlineNodeComponents();
     canvas_.repaint();
     sceneEdit_.repaint();
     scenePerform_.refreshUiNow();

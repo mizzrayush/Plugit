@@ -1113,6 +1113,43 @@ void NodeCanvasComponent::mouseDown(const juce::MouseEvent& e)
                         pickerNodeId = it->id;
                         break;
                     }
+                    if (it->typeId == "host.vst3") {
+                        const auto innerV = layout.inlineEditorBounds.reduced(5.0f, 5.0f);
+                        const auto btnStrip = innerV.withTop(innerV.getBottom() - 22.0f);
+                        if (btnStrip.contains(worldPos)) {
+                            const uint64_t vstNodeId = it->id;
+                            const bool clickLeft = (worldPos.x < btnStrip.getCentreX());
+                            selectedNodeIds_.clear();
+                            selectedNodeIds_.insert(vstNodeId);
+                            notifySelectionChanged();
+                            juce::MessageManager::callAsync([safe = juce::Component::SafePointer<NodeCanvasComponent>(this), vstNodeId, clickLeft]() {
+                                if (!safe) return;
+                                if (clickLeft && safe->onSelectVst3Plugin)
+                                    safe->onSelectVst3Plugin(vstNodeId);
+                                else if (!clickLeft && safe->onOpenVst3Editor)
+                                    safe->onOpenVst3Editor(vstNodeId);
+                            });
+                            return;
+                        }
+                    }
+                    if (it->typeId == "datit.vm") {
+                        const bool isExp = it->state.is_object() && it->state.value("datitLiveExpanded", false);
+                        if (!isExp) {
+                            doc.commitHistoryCheckpoint("Expand Live Datit Split Node");
+                            if (auto* mutableNode = doc.findNode(it->id)) {
+                                if (!mutableNode->state.is_object())
+                                    mutableNode->state = nlohmann::json::object();
+                                mutableNode->state["datitLiveExpanded"] = true;
+                            }
+                            selectedNodeIds_.clear();
+                            selectedNodeIds_.insert(it->id);
+                            notifySelectionChanged();
+                            juce::MessageManager::callAsync([safe = juce::Component::SafePointer<NodeCanvasComponent>(this)]() {
+                                if (safe) { safe->syncInlineNodeComponents(); safe->repaint(); }
+                            });
+                            return;
+                        }
+                    }
                     if (it->typeId == "ui.widget_text") {
                         const uint64_t textNid = it->id;
                         juce::MessageManager::callAsync([safe = juce::Component::SafePointer<NodeCanvasComponent>(this), textNid]() {
@@ -1350,6 +1387,7 @@ void NodeCanvasComponent::mouseDrag(const juce::MouseEvent& e)
         panOffset_ = panStartOffset_ + deltaScreen;
         targetPanOffset_ = panOffset_;
         cameraAnimating_ = false;
+        syncInlineNodeComponents();
         repaint();
         break;
     case DragMode::MarqueeSelect: {
@@ -1416,6 +1454,7 @@ void NodeCanvasComponent::mouseDrag(const juce::MouseEvent& e)
             }
             doc.moveNode(sid, nx, ny, false);
         }
+        syncInlineNodeComponents();
         repaint();
         break;
     }
@@ -1423,6 +1462,7 @@ void NodeCanvasComponent::mouseDrag(const juce::MouseEvent& e)
         std::lock_guard<std::mutex> lock(processor_.modelMutex());
         const float nextH = std::max(54.0f, resizeNodeStartH_ + deltaScreen.y / zoom_);
         activeDocument().setNodeCustomHeight(activeNodeId_, nextH, false);
+        syncInlineNodeComponents();
         repaint();
         break;
     }

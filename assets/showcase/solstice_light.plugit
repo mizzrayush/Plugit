@@ -750,21 +750,33 @@
     "activeDevicePresetName": "Init",
     "activeStateIndex": 0,
     "backgroundColor": 4293324274,
+    "backgroundImageDataBase64": "",
     "backgroundImageMode": 0,
     "backgroundImagePath": "",
+    "borderOpacity": 0.1599999964237213,
+    "borderRadiusPx": 8.0,
     "cableAlpha": 0.7200000286102295,
+    "customFontDataBase64": "",
+    "customFontName": "",
     "customFragmentShader": "",
     "deviceId": "solstice_light",
+    "dockColor": 3624603670,
+    "dockPosition": "none",
+    "dockSizePx": 110.0,
     "fontName": "Inter",
     "gpuShaderEnabled": true,
     "gridInFront": false,
     "gridSize": 16,
     "hasWoodCheeks": false,
+    "headerStyle": "studio_full",
     "height": 580.0,
+    "keyboardStyle": "standard",
     "knobStyle": "minimal",
     "knobsColor": 4279080072,
     "layerGroups": [],
+    "layoutStyle": "boxed_rack",
     "legacyBindings": [],
+    "letterTracking": 0.0,
     "lookMode": "Day",
     "meterStyle": "bar",
     "morphLockPositions": false,
@@ -774,9 +786,13 @@
     "panelLocked": false,
     "panelTitle": "Solstice Light",
     "panelWires": [],
+    "plateColor": 2819758374,
     "shaderPresetId": "solstice_light_porcelain",
+    "shaderUniformBindings": [],
+    "showSectionPlates": true,
     "singleAccentOnly": false,
     "skin": "GlassLight",
+    "sliderStyle": "standard",
     "snapToGrid": true,
     "states": [
       {
@@ -884,6 +900,8 @@
         }
       }
     ],
+    "textColor": 4293981948,
+    "toggleStyle": "standard",
     "tooltipBgColor": 3892973591,
     "tooltipTextColor": 4294967295,
     "uppercaseLabels": false,
@@ -954,13 +972,15 @@
           "cornerRadius": 8.0,
           "fontSize": 13.0,
           "gridDiv": 4,
+          "itemsList": "Cmaj9|Am9|Fmaj9|Dm7|G6/9|Em7|C6|Fmaj9",
           "shadowBlur": 0.0,
           "snapGrid": true,
           "tabGroupIndex": -1,
           "tabLabels": "REVERB|DELAY|TONE",
           "tabOrder": 0,
           "tabPageIndex": 0,
-          "textColor": 4279179050
+          "textColor": 4279179050,
+          "widgetStyle": ""
         },
         "tooltip": ""
       },
@@ -1030,13 +1050,15 @@
           "cornerRadius": 8.0,
           "fontSize": 13.0,
           "gridDiv": 4,
+          "itemsList": "Cmaj9|Am9|Fmaj9|Dm7|G6/9|Em7|C6|Fmaj9",
           "shadowBlur": 0.0,
           "snapGrid": true,
           "tabGroupIndex": -1,
           "tabLabels": "REVERB|DELAY|TONE",
           "tabOrder": 0,
           "tabPageIndex": 0,
-          "textColor": 4279179050
+          "textColor": 4279179050,
+          "widgetStyle": ""
         },
         "tooltip": "Randomize Controls"
       },
@@ -1106,13 +1128,15 @@
           "cornerRadius": 8.0,
           "fontSize": 13.0,
           "gridDiv": 4,
+          "itemsList": "Cmaj9|Am9|Fmaj9|Dm7|G6/9|Em7|C6|Fmaj9",
           "shadowBlur": 0.0,
           "snapGrid": true,
           "tabGroupIndex": -1,
           "tabLabels": "REVERB|DELAY|TONE",
           "tabOrder": 0,
           "tabPageIndex": 0,
-          "textColor": 4279179050
+          "textColor": 4279179050,
+          "widgetStyle": ""
         },
         "tooltip": ""
       },
@@ -1182,13 +1206,15 @@
           "cornerRadius": 8.0,
           "fontSize": 13.0,
           "gridDiv": 4,
+          "itemsList": "Cmaj9|Am9|Fmaj9|Dm7|G6/9|Em7|C6|Fmaj9",
           "shadowBlur": 0.0,
           "snapGrid": true,
           "tabGroupIndex": -1,
           "tabLabels": "REVERB|DELAY|TONE",
           "tabOrder": 0,
           "tabPageIndex": 0,
-          "textColor": 4279179050
+          "textColor": 4279179050,
+          "widgetStyle": ""
         },
         "tooltip": ""
       },
@@ -1258,13 +1284,15 @@
           "cornerRadius": 8.0,
           "fontSize": 13.0,
           "gridDiv": 4,
+          "itemsList": "Cmaj9|Am9|Fmaj9|Dm7|G6/9|Em7|C6|Fmaj9",
           "shadowBlur": 0.0,
           "snapGrid": true,
           "tabGroupIndex": -1,
           "tabLabels": "REVERB|DELAY|TONE",
           "tabOrder": 0,
           "tabPageIndex": 0,
-          "textColor": 4279179050
+          "textColor": 4279179050,
+          "widgetStyle": ""
         },
         "tooltip": ""
       },
@@ -1334,13 +1362,15 @@
           "cornerRadius": 8.0,
           "fontSize": 13.0,
           "gridDiv": 4,
+          "itemsList": "Cmaj9|Am9|Fmaj9|Dm7|G6/9|Em7|C6|Fmaj9",
           "shadowBlur": 0.0,
           "snapGrid": true,
           "tabGroupIndex": 0,
           "tabLabels": "SYNTH ENGINES|MOD & ENVELOPES|FX RACK",
           "tabOrder": 0,
           "tabPageIndex": 0,
-          "textColor": 4279179050
+          "textColor": 4279179050,
+          "widgetStyle": ""
         },
         "tooltip": ""
       },
@@ -1410,13 +1440,15 @@
           "cornerRadius": 11.0,
           "fontSize": 13.0,
           "gridDiv": 4,
+          "itemsList": "Cmaj9|Am9|Fmaj9|Dm7|G6/9|Em7|C6|Fmaj9",
           "shadowBlur": 0.0,
           "snapGrid": true,
           "tabGroupIndex": 0,
           "tabLabels": "REVERB|DELAY|TONE",
           "tabOrder": 0,
           "tabPageIndex": 0,
-          "textColor": 4279179050
+          "textColor": 4279179050,
+          "widgetStyle": ""
         },
         "tooltip": ""
       },
@@ -1486,13 +1518,15 @@
           "cornerRadius": 8.0,
           "fontSize": 11.0,
           "gridDiv": 4,
+          "itemsList": "Cmaj9|Am9|Fmaj9|Dm7|G6/9|Em7|C6|Fmaj9",
           "shadowBlur": 0.0,
           "snapGrid": true,
           "tabGroupIndex": 0,
           "tabLabels": "REVERB|DELAY|TONE",
           "tabOrder": 0,
           "tabPageIndex": 0,
-          "textColor": 4279179050
+          "textColor": 4279179050,
+          "widgetStyle": ""
         },
         "tooltip": ""
       },
@@ -1562,13 +1596,15 @@
           "cornerRadius": 8.0,
           "fontSize": 13.0,
           "gridDiv": 4,
+          "itemsList": "Cmaj9|Am9|Fmaj9|Dm7|G6/9|Em7|C6|Fmaj9",
           "shadowBlur": 0.0,
           "snapGrid": true,
           "tabGroupIndex": 0,
           "tabLabels": "REVERB|DELAY|TONE",
           "tabOrder": 8,
           "tabPageIndex": 0,
-          "textColor": 4279179050
+          "textColor": 4279179050,
+          "widgetStyle": ""
         },
         "tooltip": ""
       },
@@ -1638,13 +1674,15 @@
           "cornerRadius": 8.0,
           "fontSize": 13.0,
           "gridDiv": 4,
+          "itemsList": "Cmaj9|Am9|Fmaj9|Dm7|G6/9|Em7|C6|Fmaj9",
           "shadowBlur": 0.0,
           "snapGrid": true,
           "tabGroupIndex": 0,
           "tabLabels": "REVERB|DELAY|TONE",
           "tabOrder": 9,
           "tabPageIndex": 0,
-          "textColor": 4279179050
+          "textColor": 4279179050,
+          "widgetStyle": ""
         },
         "tooltip": ""
       },
@@ -1714,13 +1752,15 @@
           "cornerRadius": 8.0,
           "fontSize": 13.0,
           "gridDiv": 4,
+          "itemsList": "Cmaj9|Am9|Fmaj9|Dm7|G6/9|Em7|C6|Fmaj9",
           "shadowBlur": 0.0,
           "snapGrid": true,
           "tabGroupIndex": 0,
           "tabLabels": "REVERB|DELAY|TONE",
           "tabOrder": 10,
           "tabPageIndex": 0,
-          "textColor": 4279179050
+          "textColor": 4279179050,
+          "widgetStyle": ""
         },
         "tooltip": ""
       },
@@ -1790,13 +1830,15 @@
           "cornerRadius": 8.0,
           "fontSize": 13.0,
           "gridDiv": 4,
+          "itemsList": "Cmaj9|Am9|Fmaj9|Dm7|G6/9|Em7|C6|Fmaj9",
           "shadowBlur": 0.0,
           "snapGrid": true,
           "tabGroupIndex": 0,
           "tabLabels": "REVERB|DELAY|TONE",
           "tabOrder": 11,
           "tabPageIndex": 0,
-          "textColor": 4279179050
+          "textColor": 4279179050,
+          "widgetStyle": ""
         },
         "tooltip": ""
       },
@@ -1866,13 +1908,15 @@
           "cornerRadius": 8.0,
           "fontSize": 13.0,
           "gridDiv": 4,
+          "itemsList": "Cmaj9|Am9|Fmaj9|Dm7|G6/9|Em7|C6|Fmaj9",
           "shadowBlur": 0.0,
           "snapGrid": true,
           "tabGroupIndex": 0,
           "tabLabels": "REVERB|DELAY|TONE",
           "tabOrder": 0,
           "tabPageIndex": 0,
-          "textColor": 4279179050
+          "textColor": 4279179050,
+          "widgetStyle": ""
         },
         "tooltip": ""
       },
@@ -1942,13 +1986,15 @@
           "cornerRadius": 11.0,
           "fontSize": 13.0,
           "gridDiv": 4,
+          "itemsList": "Cmaj9|Am9|Fmaj9|Dm7|G6/9|Em7|C6|Fmaj9",
           "shadowBlur": 0.0,
           "snapGrid": true,
           "tabGroupIndex": 0,
           "tabLabels": "REVERB|DELAY|TONE",
           "tabOrder": 0,
           "tabPageIndex": 0,
-          "textColor": 4279179050
+          "textColor": 4279179050,
+          "widgetStyle": ""
         },
         "tooltip": ""
       },
@@ -2018,13 +2064,15 @@
           "cornerRadius": 8.0,
           "fontSize": 11.0,
           "gridDiv": 4,
+          "itemsList": "Cmaj9|Am9|Fmaj9|Dm7|G6/9|Em7|C6|Fmaj9",
           "shadowBlur": 0.0,
           "snapGrid": true,
           "tabGroupIndex": 0,
           "tabLabels": "REVERB|DELAY|TONE",
           "tabOrder": 0,
           "tabPageIndex": 0,
-          "textColor": 4279179050
+          "textColor": 4279179050,
+          "widgetStyle": ""
         },
         "tooltip": ""
       },
@@ -2094,13 +2142,15 @@
           "cornerRadius": 8.0,
           "fontSize": 13.0,
           "gridDiv": 4,
+          "itemsList": "Cmaj9|Am9|Fmaj9|Dm7|G6/9|Em7|C6|Fmaj9",
           "shadowBlur": 0.0,
           "snapGrid": true,
           "tabGroupIndex": 0,
           "tabLabels": "REVERB|DELAY|TONE",
           "tabOrder": 15,
           "tabPageIndex": 0,
-          "textColor": 4279179050
+          "textColor": 4279179050,
+          "widgetStyle": ""
         },
         "tooltip": ""
       },
@@ -2170,13 +2220,15 @@
           "cornerRadius": 8.0,
           "fontSize": 13.0,
           "gridDiv": 4,
+          "itemsList": "Cmaj9|Am9|Fmaj9|Dm7|G6/9|Em7|C6|Fmaj9",
           "shadowBlur": 0.0,
           "snapGrid": true,
           "tabGroupIndex": 0,
           "tabLabels": "REVERB|DELAY|TONE",
           "tabOrder": 16,
           "tabPageIndex": 0,
-          "textColor": 4279179050
+          "textColor": 4279179050,
+          "widgetStyle": ""
         },
         "tooltip": ""
       },
@@ -2246,13 +2298,15 @@
           "cornerRadius": 8.0,
           "fontSize": 13.0,
           "gridDiv": 4,
+          "itemsList": "Cmaj9|Am9|Fmaj9|Dm7|G6/9|Em7|C6|Fmaj9",
           "shadowBlur": 0.0,
           "snapGrid": true,
           "tabGroupIndex": 0,
           "tabLabels": "REVERB|DELAY|TONE",
           "tabOrder": 17,
           "tabPageIndex": 0,
-          "textColor": 4279179050
+          "textColor": 4279179050,
+          "widgetStyle": ""
         },
         "tooltip": ""
       },
@@ -2322,13 +2376,15 @@
           "cornerRadius": 8.0,
           "fontSize": 13.0,
           "gridDiv": 4,
+          "itemsList": "Cmaj9|Am9|Fmaj9|Dm7|G6/9|Em7|C6|Fmaj9",
           "shadowBlur": 0.0,
           "snapGrid": true,
           "tabGroupIndex": 0,
           "tabLabels": "REVERB|DELAY|TONE",
           "tabOrder": 18,
           "tabPageIndex": 0,
-          "textColor": 4279179050
+          "textColor": 4279179050,
+          "widgetStyle": ""
         },
         "tooltip": ""
       },
@@ -2398,13 +2454,15 @@
           "cornerRadius": 8.0,
           "fontSize": 13.0,
           "gridDiv": 4,
+          "itemsList": "Cmaj9|Am9|Fmaj9|Dm7|G6/9|Em7|C6|Fmaj9",
           "shadowBlur": 0.0,
           "snapGrid": true,
           "tabGroupIndex": 0,
           "tabLabels": "REVERB|DELAY|TONE",
           "tabOrder": 0,
           "tabPageIndex": 0,
-          "textColor": 4279179050
+          "textColor": 4279179050,
+          "widgetStyle": ""
         },
         "tooltip": ""
       },
@@ -2474,13 +2532,15 @@
           "cornerRadius": 11.0,
           "fontSize": 13.0,
           "gridDiv": 4,
+          "itemsList": "Cmaj9|Am9|Fmaj9|Dm7|G6/9|Em7|C6|Fmaj9",
           "shadowBlur": 0.0,
           "snapGrid": true,
           "tabGroupIndex": 0,
           "tabLabels": "REVERB|DELAY|TONE",
           "tabOrder": 0,
           "tabPageIndex": 1,
-          "textColor": 4279179050
+          "textColor": 4279179050,
+          "widgetStyle": ""
         },
         "tooltip": ""
       },
@@ -2550,13 +2610,15 @@
           "cornerRadius": 8.0,
           "fontSize": 11.0,
           "gridDiv": 4,
+          "itemsList": "Cmaj9|Am9|Fmaj9|Dm7|G6/9|Em7|C6|Fmaj9",
           "shadowBlur": 0.0,
           "snapGrid": true,
           "tabGroupIndex": 0,
           "tabLabels": "REVERB|DELAY|TONE",
           "tabOrder": 0,
           "tabPageIndex": 1,
-          "textColor": 4279179050
+          "textColor": 4279179050,
+          "widgetStyle": ""
         },
         "tooltip": ""
       },
@@ -2626,13 +2688,15 @@
           "cornerRadius": 8.0,
           "fontSize": 13.0,
           "gridDiv": 4,
+          "itemsList": "Cmaj9|Am9|Fmaj9|Dm7|G6/9|Em7|C6|Fmaj9",
           "shadowBlur": 0.0,
           "snapGrid": true,
           "tabGroupIndex": 0,
           "tabLabels": "REVERB|DELAY|TONE",
           "tabOrder": 0,
           "tabPageIndex": 1,
-          "textColor": 4279179050
+          "textColor": 4279179050,
+          "widgetStyle": ""
         },
         "tooltip": ""
       },
@@ -2702,13 +2766,15 @@
           "cornerRadius": 11.0,
           "fontSize": 13.0,
           "gridDiv": 4,
+          "itemsList": "Cmaj9|Am9|Fmaj9|Dm7|G6/9|Em7|C6|Fmaj9",
           "shadowBlur": 0.0,
           "snapGrid": true,
           "tabGroupIndex": 0,
           "tabLabels": "REVERB|DELAY|TONE",
           "tabOrder": 0,
           "tabPageIndex": 1,
-          "textColor": 4279179050
+          "textColor": 4279179050,
+          "widgetStyle": ""
         },
         "tooltip": ""
       },
@@ -2778,13 +2844,15 @@
           "cornerRadius": 8.0,
           "fontSize": 11.0,
           "gridDiv": 4,
+          "itemsList": "Cmaj9|Am9|Fmaj9|Dm7|G6/9|Em7|C6|Fmaj9",
           "shadowBlur": 0.0,
           "snapGrid": true,
           "tabGroupIndex": 0,
           "tabLabels": "REVERB|DELAY|TONE",
           "tabOrder": 0,
           "tabPageIndex": 1,
-          "textColor": 4279179050
+          "textColor": 4279179050,
+          "widgetStyle": ""
         },
         "tooltip": ""
       },
@@ -2854,13 +2922,15 @@
           "cornerRadius": 8.0,
           "fontSize": 13.0,
           "gridDiv": 4,
+          "itemsList": "Cmaj9|Am9|Fmaj9|Dm7|G6/9|Em7|C6|Fmaj9",
           "shadowBlur": 0.0,
           "snapGrid": true,
           "tabGroupIndex": 0,
           "tabLabels": "REVERB|DELAY|TONE",
           "tabOrder": 0,
           "tabPageIndex": 1,
-          "textColor": 4279179050
+          "textColor": 4279179050,
+          "widgetStyle": ""
         },
         "tooltip": ""
       },
@@ -2930,13 +3000,15 @@
           "cornerRadius": 11.0,
           "fontSize": 13.0,
           "gridDiv": 4,
+          "itemsList": "Cmaj9|Am9|Fmaj9|Dm7|G6/9|Em7|C6|Fmaj9",
           "shadowBlur": 0.0,
           "snapGrid": true,
           "tabGroupIndex": 0,
           "tabLabels": "REVERB|DELAY|TONE",
           "tabOrder": 0,
           "tabPageIndex": 2,
-          "textColor": 4279179050
+          "textColor": 4279179050,
+          "widgetStyle": ""
         },
         "tooltip": ""
       },
@@ -3006,13 +3078,15 @@
           "cornerRadius": 8.0,
           "fontSize": 11.0,
           "gridDiv": 4,
+          "itemsList": "Cmaj9|Am9|Fmaj9|Dm7|G6/9|Em7|C6|Fmaj9",
           "shadowBlur": 0.0,
           "snapGrid": true,
           "tabGroupIndex": 0,
           "tabLabels": "REVERB|DELAY|TONE",
           "tabOrder": 0,
           "tabPageIndex": 2,
-          "textColor": 4279179050
+          "textColor": 4279179050,
+          "widgetStyle": ""
         },
         "tooltip": ""
       },
@@ -3082,13 +3156,15 @@
           "cornerRadius": 8.0,
           "fontSize": 13.0,
           "gridDiv": 4,
+          "itemsList": "Cmaj9|Am9|Fmaj9|Dm7|G6/9|Em7|C6|Fmaj9",
           "shadowBlur": 0.0,
           "snapGrid": true,
           "tabGroupIndex": 0,
           "tabLabels": "REVERB|DELAY|TONE",
           "tabOrder": 28,
           "tabPageIndex": 2,
-          "textColor": 4279179050
+          "textColor": 4279179050,
+          "widgetStyle": ""
         },
         "tooltip": ""
       },
@@ -3158,13 +3234,15 @@
           "cornerRadius": 8.0,
           "fontSize": 13.0,
           "gridDiv": 4,
+          "itemsList": "Cmaj9|Am9|Fmaj9|Dm7|G6/9|Em7|C6|Fmaj9",
           "shadowBlur": 0.0,
           "snapGrid": true,
           "tabGroupIndex": 0,
           "tabLabels": "REVERB|DELAY|TONE",
           "tabOrder": 29,
           "tabPageIndex": 2,
-          "textColor": 4279179050
+          "textColor": 4279179050,
+          "widgetStyle": ""
         },
         "tooltip": ""
       },
@@ -3234,13 +3312,15 @@
           "cornerRadius": 8.0,
           "fontSize": 13.0,
           "gridDiv": 4,
+          "itemsList": "Cmaj9|Am9|Fmaj9|Dm7|G6/9|Em7|C6|Fmaj9",
           "shadowBlur": 0.0,
           "snapGrid": true,
           "tabGroupIndex": 0,
           "tabLabels": "REVERB|DELAY|TONE",
           "tabOrder": 30,
           "tabPageIndex": 2,
-          "textColor": 4279179050
+          "textColor": 4279179050,
+          "widgetStyle": ""
         },
         "tooltip": ""
       },
@@ -3310,13 +3390,15 @@
           "cornerRadius": 8.0,
           "fontSize": 13.0,
           "gridDiv": 4,
+          "itemsList": "Cmaj9|Am9|Fmaj9|Dm7|G6/9|Em7|C6|Fmaj9",
           "shadowBlur": 0.0,
           "snapGrid": true,
           "tabGroupIndex": 0,
           "tabLabels": "REVERB|DELAY|TONE",
           "tabOrder": 31,
           "tabPageIndex": 2,
-          "textColor": 4279179050
+          "textColor": 4279179050,
+          "widgetStyle": ""
         },
         "tooltip": ""
       },
@@ -3386,13 +3468,15 @@
           "cornerRadius": 8.0,
           "fontSize": 13.0,
           "gridDiv": 4,
+          "itemsList": "Cmaj9|Am9|Fmaj9|Dm7|G6/9|Em7|C6|Fmaj9",
           "shadowBlur": 0.0,
           "snapGrid": true,
           "tabGroupIndex": 0,
           "tabLabels": "REVERB|DELAY|TONE",
           "tabOrder": 32,
           "tabPageIndex": 2,
-          "textColor": 4279179050
+          "textColor": 4279179050,
+          "widgetStyle": ""
         },
         "tooltip": ""
       },
@@ -3462,13 +3546,15 @@
           "cornerRadius": 8.0,
           "fontSize": 13.0,
           "gridDiv": 4,
+          "itemsList": "Cmaj9|Am9|Fmaj9|Dm7|G6/9|Em7|C6|Fmaj9",
           "shadowBlur": 0.0,
           "snapGrid": true,
           "tabGroupIndex": 0,
           "tabLabels": "REVERB|DELAY|TONE",
           "tabOrder": 33,
           "tabPageIndex": 2,
-          "textColor": 4279179050
+          "textColor": 4279179050,
+          "widgetStyle": ""
         },
         "tooltip": ""
       },
@@ -3538,13 +3624,15 @@
           "cornerRadius": 8.0,
           "fontSize": 13.0,
           "gridDiv": 4,
+          "itemsList": "Cmaj9|Am9|Fmaj9|Dm7|G6/9|Em7|C6|Fmaj9",
           "shadowBlur": 0.0,
           "snapGrid": true,
           "tabGroupIndex": 0,
           "tabLabels": "REVERB|DELAY|TONE",
           "tabOrder": 34,
           "tabPageIndex": 2,
-          "textColor": 4279179050
+          "textColor": 4279179050,
+          "widgetStyle": ""
         },
         "tooltip": ""
       },
@@ -3628,13 +3716,15 @@
           "cornerRadius": 8.0,
           "fontSize": 13.0,
           "gridDiv": 4,
+          "itemsList": "Cmaj9|Am9|Fmaj9|Dm7|G6/9|Em7|C6|Fmaj9",
           "shadowBlur": 0.0,
           "snapGrid": true,
           "tabGroupIndex": 0,
           "tabLabels": "REVERB|DELAY|TONE",
           "tabOrder": 0,
           "tabPageIndex": 2,
-          "textColor": 4279179050
+          "textColor": 4279179050,
+          "widgetStyle": ""
         },
         "tooltip": ""
       },
@@ -3704,13 +3794,15 @@
           "cornerRadius": 11.0,
           "fontSize": 13.0,
           "gridDiv": 4,
+          "itemsList": "Cmaj9|Am9|Fmaj9|Dm7|G6/9|Em7|C6|Fmaj9",
           "shadowBlur": 0.0,
           "snapGrid": true,
           "tabGroupIndex": -1,
           "tabLabels": "REVERB|DELAY|TONE",
           "tabOrder": 0,
           "tabPageIndex": 0,
-          "textColor": 4279179050
+          "textColor": 4279179050,
+          "widgetStyle": ""
         },
         "tooltip": ""
       },
@@ -3780,13 +3872,15 @@
           "cornerRadius": 8.0,
           "fontSize": 11.0,
           "gridDiv": 4,
+          "itemsList": "Cmaj9|Am9|Fmaj9|Dm7|G6/9|Em7|C6|Fmaj9",
           "shadowBlur": 0.0,
           "snapGrid": true,
           "tabGroupIndex": -1,
           "tabLabels": "REVERB|DELAY|TONE",
           "tabOrder": 0,
           "tabPageIndex": 0,
-          "textColor": 4279179050
+          "textColor": 4279179050,
+          "widgetStyle": ""
         },
         "tooltip": ""
       },
@@ -3856,13 +3950,15 @@
           "cornerRadius": 8.0,
           "fontSize": 13.0,
           "gridDiv": 4,
+          "itemsList": "Cmaj9|Am9|Fmaj9|Dm7|G6/9|Em7|C6|Fmaj9",
           "shadowBlur": 0.0,
           "snapGrid": true,
           "tabGroupIndex": -1,
           "tabLabels": "REVERB|DELAY|TONE",
           "tabOrder": 0,
           "tabPageIndex": 0,
-          "textColor": 4279179050
+          "textColor": 4279179050,
+          "widgetStyle": ""
         },
         "tooltip": ""
       },
@@ -3932,13 +4028,15 @@
           "cornerRadius": 8.0,
           "fontSize": 13.0,
           "gridDiv": 4,
+          "itemsList": "Cmaj9|Am9|Fmaj9|Dm7|G6/9|Em7|C6|Fmaj9",
           "shadowBlur": 0.0,
           "snapGrid": true,
           "tabGroupIndex": -1,
           "tabLabels": "REVERB|DELAY|TONE",
           "tabOrder": 0,
           "tabPageIndex": 0,
-          "textColor": 4279179050
+          "textColor": 4279179050,
+          "widgetStyle": ""
         },
         "tooltip": ""
       },
@@ -4008,13 +4106,15 @@
           "cornerRadius": 8.0,
           "fontSize": 13.0,
           "gridDiv": 4,
+          "itemsList": "Cmaj9|Am9|Fmaj9|Dm7|G6/9|Em7|C6|Fmaj9",
           "shadowBlur": 0.0,
           "snapGrid": true,
           "tabGroupIndex": -1,
           "tabLabels": "REVERB|DELAY|TONE",
           "tabOrder": 0,
           "tabPageIndex": 0,
-          "textColor": 4279179050
+          "textColor": 4279179050,
+          "widgetStyle": ""
         },
         "tooltip": ""
       }

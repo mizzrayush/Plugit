@@ -224,6 +224,88 @@ void NodeCanvasComponent::snapCameraImmediate()
     zoom_ = targetZoom_;
     panOffset_ = targetPanOffset_;
     cameraAnimating_ = false;
+    syncInlineNodeComponents();
+}
+
+void NodeCanvasComponent::syncInlineNodeComponents()
+{
+    struct TargetSlot {
+        uint64_t nodeId = 0;
+        juce::Rectangle<int> screenBounds;
+    };
+    std::vector<TargetSlot> desired;
+    const bool zoomAllows = (zoom_ >= 0.45f) && isVisible();
+    {
+        std::lock_guard<std::mutex> lock(processor_.modelMutex());
+        const auto& doc = activeDocument();
+        for (const auto& node : doc.nodes()) {
+            if (node.typeId != "datit.vm" || node.viewMode == model::NodeViewMode::Compact)
+                continue;
+            const bool expanded = node.state.is_object() && node.state.value("datitLiveExpanded", false);
+            if (!expanded)
+                continue;
+            const auto layout = computeVisualNodeLayout(node, &doc, false);
+            const auto wb = layout.inlineEditorBounds;
+            if (wb.getWidth() < 80.0f || wb.getHeight() < 80.0f)
+                continue;
+            const int sx = static_cast<int>(std::lround(wb.getX() * zoom_ + panOffset_.x));
+            const int sy = static_cast<int>(std::lround(wb.getY() * zoom_ + panOffset_.y));
+            const int sw = std::max(1, static_cast<int>(std::lround(wb.getWidth() * zoom_)));
+            const int sh = std::max(1, static_cast<int>(std::lround(wb.getHeight() * zoom_)));
+            desired.push_back({node.id, juce::Rectangle<int>(sx, sy, sw, sh)});
+        }
+    }
+
+    std::unordered_set<uint64_t> keep;
+    keep.reserve(desired.size());
+    for (const auto& t : desired) keep.insert(t.nodeId);
+
+    for (auto it = inlineDatitViews_.begin(); it != inlineDatitViews_.end();) {
+        if (!keep.contains(it->first)) {
+            removeChildComponent(it->second.get());
+            it = inlineDatitViews_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+
+    for (const auto& t : desired) {
+        auto& ptr = inlineDatitViews_[t.nodeId];
+        if (!ptr) {
+            ptr = std::make_unique<InlineDatitNodeView>(processor_, t.nodeId);
+            const uint64_t nid = t.nodeId;
+            ptr->onPopOutToIde = [this](uint64_t id) {
+                if (onOpenDatitIdeForNode) onOpenDatitIdeForNode(id);
+            };
+            ptr->onCollapseRequested = [this, nid](uint64_t) {
+                {
+                    std::lock_guard<std::mutex> lock(processor_.modelMutex());
+                    if (auto* nm = activeDocument().findNodeRecursive(nid)) {
+                        if (!nm->state.is_object()) nm->state = nlohmann::json::object();
+                        nm->state["datitLiveExpanded"] = false;
+                    }
+                }
+                syncInlineNodeComponents();
+                repaint();
+            };
+            ptr->onGraphOrSourceChanged = [this]() {
+                if (onGraphChanged) onGraphChanged();
+                repaint();
+            };
+            addChildComponent(*ptr);
+        } else {
+            ptr->syncFromModelIfNeeded();
+        }
+        if (ptr->getBounds() != t.screenBounds)
+            ptr->setBounds(t.screenBounds);
+        const bool vis = zoomAllows && !t.screenBounds.isEmpty();
+        if (ptr->isVisible() != vis)
+            ptr->setVisible(vis);
+    }
+
+    if (statsHud_) statsHud_->toFront(false);
+    if (minimap_) minimap_->toFront(false);
+    if (bottomDock_) bottomDock_->toFront(false);
 }
 
 bool NodeCanvasComponent::tickAnimations(float dtSec)
@@ -300,6 +382,8 @@ bool NodeCanvasComponent::tickAnimations(float dtSec)
 
     if (zoomUpdated && bottomDock_)
         bottomDock_->syncFromCanvas(dockFrontPanel_, dockInspector_);
+    if (anyChanged || zoomUpdated)
+        syncInlineNodeComponents();
     return anyChanged;
 }
 
@@ -321,6 +405,7 @@ void NodeCanvasComponent::setZoomCentered(float newZoom)
     targetZoom_ = zoom_;
     targetPanOffset_ = panOffset_;
     cameraAnimating_ = false;
+    syncInlineNodeComponents();
     repaint();
 }
 
@@ -600,6 +685,7 @@ void NodeCanvasComponent::resized()
         const int dw = bottomDock_->isCollapsed() ? 92 : 596;
         bottomDock_->setBounds(std::max(12, (getWidth() - dw) / 2), getHeight() - 42, std::min(dw, getWidth() - 24), 32);
     }
+    syncInlineNodeComponents();
 }
 
 void NodeCanvasComponent::paintCablesAndTies(juce::Graphics& g, const model::PatchDocument& doc) const
@@ -732,13 +818,13 @@ void NodeCanvasComponent::paint(juce::Graphics& g)
         auto borderCol = isSelected
             ? theme::live(ThemeToken::MainAccent)
             : (node.bypassed ? theme::live(ThemeToken::WireAudio)
-                             : (customCol != 0 ? juce::Colour(customCol).withAlpha(0.8f)
-                                               : (isSceneNode ? theme::live(ThemeToken::SceneNodes).withAlpha(0.8f)
-                                                              : theme::live(ThemeToken::Borders))));
+                             : (customCol != 0 ? juce::Colour(customCol).withAlpha(0.75f)
+                                               : (isSceneNode ? theme::live(ThemeToken::SceneNodes).withAlpha(0.75f)
+                                                              : juce::Colour(0x28ffffff))));
         if (!isSelected && hoverAmt > 0.01f)
             borderCol = borderCol.interpolatedWith(theme::live(ThemeToken::MainAccent), hoverAmt * 0.45f);
         g.setColour(borderCol);
-        g.drawRoundedRectangle(layout.bounds, 7.0f, isSelected ? 2.0f : 1.2f);
+        g.drawRoundedRectangle(layout.bounds, 8.0f, isSelected ? 1.8f : 1.0f);
 
         const auto headerRect = layout.bounds.withHeight(kNodeHeaderHeight);
         auto headerBg = isSelected

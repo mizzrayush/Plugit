@@ -31,6 +31,7 @@ public:
     void updateShaderConfig(const std::string& presetId, const std::string& customGlsl,
                             uint32_t accentArgb, float xyX, float xyY,
                             model::SceneSkinPreset skin = model::SceneSkinPreset::ObsidianCyan);
+    void updateParamUniforms(const std::array<float, 8>& paramValues) noexcept;
     void updateTelemetry(const core::VisualTelemetryFrame& frame);
     [[nodiscard]] static const char* defaultShaderIdForSkin(model::SceneSkinPreset skin) noexcept;
 
@@ -71,6 +72,7 @@ private:
     std::unique_ptr<juce::OpenGLShaderProgram> program_;
     std::unique_ptr<juce::OpenGLShaderProgram::Attribute> posAttr_;
     std::unique_ptr<juce::OpenGLShaderProgram::Uniform> uRes_, uTime_, uRms_, uPeak_, uAccent_, uXy_, uSpec_;
+    std::array<std::unique_ptr<juce::OpenGLShaderProgram::Uniform>, 8> uParams_;
     unsigned int quadVao_ = 0;
     unsigned int vbo_ = 0;
 
@@ -95,6 +97,7 @@ private:
     std::atomic<float> xyX_{0.5f}, xyY_{0.5f};
     std::atomic<float> rms_{0.0f}, peak_{0.0f}, timeSec_{0.0f};
     std::array<std::atomic<float>, 32> spec_{};
+    std::array<std::atomic<float>, 8> paramUniforms_{};
     std::atomic<bool> useMultipass_{false};
     core::VisualTelemetryFrame latestTelemetry_{};
     OpenGl3DPbrEngine gl3dEngine_;

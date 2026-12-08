@@ -1089,28 +1089,49 @@ bool PatchDocument::morphStatesXY(float normX, float normY, bool snapDiscrete)
 nlohmann::json PatchDocument::exportLookBundleJson() const
 {
     return {
-        {"pluglookVersion", 1},
+        {"format", "plugit.pluglook.v2"},
+        {"pluglookVersion", 2},
         {"backgroundColor", scene_.backgroundColor},
         {"accentColor", scene_.accentColor},
         {"skin", skinPresetToStr(scene_.skin)},
         {"shaderPresetId", scene_.shaderPresetId},
+        {"customFragmentShader", scene_.customFragmentShader},
         {"gpuShaderEnabled", scene_.gpuShaderEnabled},
         {"cableAlpha", scene_.cableAlpha},
         {"fontName", scene_.fontName},
+        {"customFontName", scene_.customFontName},
+        {"customFontDataBase64", scene_.customFontDataBase64},
         {"lookMode", scene_.lookMode},
+        {"layoutStyle", scene_.layoutStyle},
+        {"showSectionPlates", scene_.showSectionPlates},
+        {"borderRadiusPx", scene_.borderRadiusPx},
+        {"headerStyle", scene_.headerStyle},
+        {"borderOpacity", scene_.borderOpacity},
+        {"letterTracking", scene_.letterTracking},
         {"knobStyle", scene_.knobStyle},
+        {"sliderStyle", scene_.sliderStyle},
+        {"toggleStyle", scene_.toggleStyle},
+        {"keyboardStyle", scene_.keyboardStyle},
         {"meterStyle", scene_.meterStyle},
+        {"dockPosition", scene_.dockPosition},
+        {"dockSizePx", scene_.dockSizePx},
+        {"dockColor", scene_.dockColor},
+        {"plateColor", scene_.plateColor},
+        {"textColor", scene_.textColor},
         {"knobsColor", scene_.knobsColor},
         {"hasWoodCheeks", scene_.hasWoodCheeks},
         {"noSectionBadges", scene_.noSectionBadges},
         {"singleAccentOnly", scene_.singleAccentOnly},
         {"uppercaseLabels", scene_.uppercaseLabels},
+        {"backgroundImagePath", scene_.backgroundImagePath},
+        {"backgroundImageMode", scene_.backgroundImageMode},
+        {"backgroundImageDataBase64", scene_.backgroundImageDataBase64},
     };
 }
 
 bool PatchDocument::applyLookBundleJson(const nlohmann::json& look, bool recordUndo)
 {
-    if (!look.is_object() || !look.contains("skin"))
+    if (!look.is_object() || (!look.contains("skin") && !look.contains("layoutStyle")))
         return false;
     if (recordUndo)
         pushUndoSnapshot("Apply .pluglook Theme");
@@ -1118,19 +1139,54 @@ bool PatchDocument::applyLookBundleJson(const nlohmann::json& look, bool recordU
     scene_.accentColor = look.value("accentColor", scene_.accentColor);
     scene_.skin = strToSkinPreset(look.value("skin", skinPresetToStr(scene_.skin)));
     scene_.shaderPresetId = look.value("shaderPresetId", scene_.shaderPresetId);
+    if (look.contains("customFragmentShader"))
+        scene_.customFragmentShader = look.value("customFragmentShader", scene_.customFragmentShader);
     scene_.gpuShaderEnabled = look.value("gpuShaderEnabled", scene_.gpuShaderEnabled);
     scene_.cableAlpha = look.value("cableAlpha", scene_.cableAlpha);
     scene_.fontName = look.value("fontName", scene_.fontName);
+    if (look.contains("customFontName"))
+        scene_.customFontName = look.value("customFontName", "");
+    if (look.contains("customFontDataBase64"))
+        scene_.customFontDataBase64 = look.value("customFontDataBase64", "");
     scene_.lookMode = look.value("lookMode", scene_.lookMode);
+    scene_.layoutStyle = look.value("layoutStyle", scene_.layoutStyle);
+    scene_.showSectionPlates = look.value("showSectionPlates", scene_.showSectionPlates);
+    scene_.borderRadiusPx = look.value("borderRadiusPx", scene_.borderRadiusPx);
+    scene_.headerStyle = look.value("headerStyle", scene_.headerStyle);
+    scene_.borderOpacity = look.value("borderOpacity", scene_.borderOpacity);
+    scene_.letterTracking = look.value("letterTracking", scene_.letterTracking);
     scene_.knobStyle = look.value("knobStyle", scene_.knobStyle);
+    scene_.sliderStyle = look.value("sliderStyle", scene_.sliderStyle);
+    scene_.toggleStyle = look.value("toggleStyle", scene_.toggleStyle);
+    scene_.keyboardStyle = look.value("keyboardStyle", scene_.keyboardStyle);
     scene_.meterStyle = look.value("meterStyle", scene_.meterStyle);
+    scene_.dockPosition = look.value("dockPosition", scene_.dockPosition);
+    scene_.dockSizePx = look.value("dockSizePx", scene_.dockSizePx);
+    scene_.dockColor = look.value("dockColor", scene_.dockColor);
+    scene_.plateColor = look.value("plateColor", scene_.plateColor);
+    scene_.textColor = look.value("textColor", scene_.textColor);
     scene_.knobsColor = look.value("knobsColor", scene_.knobsColor);
     scene_.hasWoodCheeks = look.value("hasWoodCheeks", scene_.hasWoodCheeks);
     scene_.noSectionBadges = look.value("noSectionBadges", scene_.noSectionBadges);
     scene_.singleAccentOnly = look.value("singleAccentOnly", scene_.singleAccentOnly);
     scene_.uppercaseLabels = look.value("uppercaseLabels", scene_.uppercaseLabels);
-    for (auto& w : scene_.widgets)
+    if (look.contains("backgroundImagePath"))
+        scene_.backgroundImagePath = look.value("backgroundImagePath", "");
+    if (look.contains("backgroundImageMode"))
+        scene_.backgroundImageMode = look.value("backgroundImageMode", 0);
+    if (look.contains("backgroundImageDataBase64"))
+        scene_.backgroundImageDataBase64 = look.value("backgroundImageDataBase64", "");
+
+    const int ver = look.value("pluglookVersion", 1);
+    for (auto& w : scene_.widgets) {
         w.accentColor = scene_.accentColor;
+        if (ver >= 2) {
+            w.textColor = scene_.textColor;
+            w.cornerRadius = scene_.borderRadiusPx;
+            if (w.kind != SceneWidgetKind::Shape)
+                w.bgColor = scene_.plateColor;
+        }
+    }
     return true;
 }
 

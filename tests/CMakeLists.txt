@@ -132,6 +132,7 @@ add_executable(plugit_runtime_tests
     test_commercial_wave2_editor.cpp
     test_commercial_wave3_scene_3d_game_rack.cpp
     test_commercial_wave4_ux_showcases_docs.cpp
+    test_boutique_ui_look_and_canvas.cpp
 )
 
 target_include_directories(plugit_runtime_tests
@@ -145,6 +146,7 @@ target_compile_definitions(plugit_runtime_tests
         JUCE_WEB_BROWSER=0
         JUCE_USE_CURL=0
         JUCE_DISPLAY_SPLASH_SCREEN=0
+        PLUGIT_FONTS_DIR="${CMAKE_SOURCE_DIR}/assets/fonts"
 )
 
 target_link_libraries(plugit_runtime_tests

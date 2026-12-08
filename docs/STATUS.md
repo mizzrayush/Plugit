@@ -1,25 +1,25 @@
 # Plugit — Live Project Status
 
-> **Last Updated:** 2026-12-08 (Phase 6E + Commercial Polish Waves 1–4 + **85-Preset Stability & Key-Triggered Sequencer Closure** — **`286/286` CTest `100%` (`21.72s`)**, `[stability85]` `768/768` + `[seqkeys]` `78/78` assertions, `54/54` Flagship Showcases, `599` Help Patches, `plugit-mcp --self-test` `MCP_EXIT=0`, & portable ZIP `26,560,776` bytes)
-> **Active Phase:** **All Phases (`0` through `6E`) + Commercial Polish Waves 1–4 + Key-Triggered Generative/Sequencer Closure Complete**
-> **Current Milestone:** **Key-Triggered Sequencer Wake, In-Panel `▶ PLAY SEQ` Pill & 85-Preset Stability Verified (`286/286` CTest `100%`, `54/54` Showcases, `599` Help Patches, `plugit-mcp --self-test` `EXIT=0`, & `PlugitStudio-6.5.0-win64-portable.zip`).**
+> **Last Updated:** 2026-12-08 (Boutique UI Engine, Look & Shader Studio, `.pluglook v2`, Embedded Fonts, Inline `datit.vm` Canvas, `host.vst3` Thumbnails & Showcases — **`294/294` CTest `100%` (`25.63s`)**, `56/56` Flagship Showcases, `87` Factory Presets, `35` GLSL Shaders, `AuroraPrismKeys.vst3` & `PixelRaid8Bit.vst3` **`pluginval` L10 `SUCCESS`**, `plugit-mcp --self-test` `MCP_EXIT=0`, & portable ZIP `27,145,396` bytes)
+> **Active Phase:** **All Phases (`0` through `6E`) + Commercial Polish Waves 1–4 + Boutique UI Engine & Look Studio Complete (`ADR-012`)**
+> **Current Milestone:** **Boutique Commercial UI Parity Verified (`294/294` CTest `100%`, `56/56` Showcases, `87` Factory Presets, `35` GLSL Shaders, `599` Help Patches, `pluginval` L10 `SUCCESS` on `AuroraPrismKeys.vst3` & `PixelRaid8Bit.vst3`, `plugit-mcp --self-test` `EXIT=0`, & `PlugitStudio-6.5.0-win64-portable.zip` `27,145,396` bytes).**
 
 ---
 
 ## 1. Current State Summary
 
-- **Codebase Size (Exact C++20/Header Audit across `src/`, `tests/`, & `tools/`, excl. `third_party/`, `build/`, & generated `plugit_docs_bundle.h`):** **`148,893` non-blank (`nb`) LOC** (**`164,238` raw LOC**) across **`578` files**:
+- **Codebase Size (Exact C++20/Header Audit across `src/`, `tests/`, & `tools/`, excl. `third_party/`, `build/`, & generated `plugit_docs_bundle.h`):** **`170,488` non-blank (`nb`) LOC** (**`186,639` raw LOC**) across **`597` files**:
   - `src/app`: `2` files | `25` nb | `30` raw
-  - `src/cli`: `2` files | `680` nb | `740` raw
-  - `src/core`: `108` files | `27,217` nb | `30,002` raw
-  - `src/editor`: `147` files | `35,119` nb | `38,865` raw
+  - `src/cli`: `2` files | `723` nb | `784` raw
+  - `src/core`: `108` files | `27,634` nb | `30,434` raw
+  - `src/editor`: `152` files | `37,917` nb | `41,908` raw
   - `src/export`: `9` files | `1,230` nb | `1,366` raw
-  - `src/host_worker`: `8` files | `1,253` nb | `1,427` raw
-  - `src/model`: `85` files | `22,719` nb | `24,899` raw
-  - `src/nodes`: `81` files | `25,870` nb | `28,070` raw
-  - `src/runtime`: `59` files | `18,360` nb | `20,161` raw
-  - `tests`: `71` files | `15,372` nb | `17,521` raw
-  - `tools/plugit_mcp`: `6` files | `1,048` nb | `1,157` raw
+  - `src/host_worker`: `8` files | `1,386` nb | `1,563` raw
+  - `src/model`: `88` files | `24,176` nb | `26,455` raw
+  - `src/nodes`: `81` files | `26,661` nb | `28,878` raw
+  - `src/runtime`: `64` files | `32,051` nb | `34,004` raw
+  - `tests`: `77` files | `17,630` nb | `20,053` raw
+  - `tools/plugit_mcp`: `6` files | `1,055` nb | `1,164` raw
 - **Governance Standard (`AGENTS.md` §7):** **In-Phase Commercial Depth Standard** enforced across every sub-phase (`5A`–`5D`, `6A`–`6E`) — full interactions, persistence, telemetry, zero audio-thread heap allocations (`ScopedNoAllocs`), and dedicated Catch2 + `pluginval` Level 10 verification required before closing any phase.
 - **Pinned Dependencies (`CMakeLists.txt`):**
   - `JUCE`: `8.0.17-security`, `clap-juce-extensions`: `3837f4a` (`CLAP 1.2.10`), `nlohmann_json`: `v3.12.0`, `JoltPhysics`: `v5.3.0` (`SOURCE_SUBDIR Build`, `USE_STATIC_MSVC_RUNTIME_LIBRARY OFF`), `quickjs-ng`: `v0.9.0`, `Catch2`: `v3.16.1`.
@@ -161,9 +161,15 @@
     - Added full `mod.mse` (`p1, p2, p3, rateHz`) visualization and interactive dragging to `WidgetRenderer.h` & `ScenePerformComponent.cpp` (`Harmonic Partials Lab` `TIMBRE MSE`), plus exact nearest-handle selection and cursor-glued inverse-curve drag tracking across all `MseEditor` presets.
     - Verified new `[audio][ux]` regression test, **`288/288` CTest (`100%`, `16.26s`)**, `plugit-mcp --self-test` (`MCP_EXIT=0`), `54/54` showcases exported, and `PlugitStudio-6.5.0-win64-portable.zip` (`26,958,122` bytes).
   - **Final Wave 4 Verification Gate:** Full MSVC build (`0` errors, `583` C++ files), **`281/281` CTest (`100%`, `12.34s`)**, `plugit-mcp.exe --self-test` (`MCP_EXIT=0`, `3,870,524`-byte `plugit-docs.mcpb`), **`54/54` showcases regenerated**, Direct-Exported `Rhythm808.vst3` **`pluginval` Strictness Level 10 `SUCCESS` (`PLUGINVAL_EXIT=0`)**, & `PlugitStudio-6.5.0-win64-portable.zip` (`26,770,759` bytes). *(Non-local remaining items: `iscc.exe` Inno Setup installer EXE build requires Inno Setup 6 installed; macOS Universal `.pkg`/AU signing runs on remote macOS GitHub Actions runner.)*
+  - **Boutique Commercial UI Parity, Look & Shader Studio, `.pluglook v2`, Bundled Fonts, Inline `datit.vm` & `host.vst3` Thumbnails (`2026-12-08`, `ADR-012`, `[boutique]`):**
+    - **`.pluglook v2` Schema, Design Tokens & `LookLibraryStore` (`src/model/`):** Added `layoutStyle`, `showSectionPlates`, `borderRadiusPx`, `headerStyle`, `borderOpacity`, `letterTracking`, `customFontName`/`customFontDataBase64`, `sliderStyle`/`toggleStyle`/`keyboardStyle`, `dockPosition`/`dockSizePx`/`dockColor`/`plateColor`/`textColor`, `backgroundImageDataBase64`, `ShaderUniformBinding` (`u_param0..u_param7`), per-widget `widgetStyle`/`itemsList`, and interactive `ChordStrip` (37) / `StepLaneGrid` (38) in `SceneModel.h`, `PatchSerialization.cpp`, `PatchDocumentTools2.cpp`; built `LookLibraryStore` with 8 factory packs (`aurora_silk`, `pixel_raid_8bit`, `stillwater_caustics`, `radio_cockpit`, `solstice_warm`, `solstice_light`, `rhythm_808`, `obsidian_cyan`) and user `.pluglook` disk persistence.
+    - **Bundled Embedded Typography, 35 GLSL Shaders & Bespoke Widgets (`assets/fonts/`, `src/runtime/`):** Embedded Apache-2.0 `Roboto-Regular.ttf` (`PlugitSans`/`PlugitDisplay`) and original `PlugitPixel.ttf` via `PlugitEmbeddedFontsData.cpp` + `PlugitFontManager` (with Base64 `.ttf/.otf` custom decoding); added `aurora_ribbons`, `stillwater_caustics`, and `pixel_starfield` `#version 330 core` GLSL shaders (`35` total) plus `u_param0..u_param7` live bindings in `ShaderPresetsPart3.cpp` & `SceneGpuRenderer`; built `BoutiqueWidgetStyles` (`ceramic_3d`, `segmented_bar`, `hairline`, `pill_switch`, `pixel_btn`, `frosted_scale`, `pixel_flat`, `mini_scale`, `ChordStrip`, `StepLaneGrid`), frameless chrome & split docks in `HardwareSkinRenderer.cpp`, `WidgetRenderer.h`, `WidgetRendererExtra.h`, and interactive `ChordStrip`/`StepLaneGrid` click handling in `ScenePerformComponent.cpp`.
+    - **Unified `Scene` Look & Shader Studio (`src/editor/`):** Added **`Layout | Look & Shader`** mode switch inside `SceneEditComponent` backed by `SceneLookStudioPanel` (`SceneLookStudioPanel.cpp`, `SceneLookStudioActions.cpp`) providing visual 2-col `.pluglook v2` cards, `+ Save Look Pack (.pluglook)`, zero-code token/widget/color controls, RFC-4648 Base64 `.ttf/.otf` and PNG/JPG importers, docked live GLSL `CodeEditorComponent` + `u_param0..u_param3` DSP parameter binders, plus `ChordStrip` & `StepLaneGrid` spawners and `widgetStyle`/`itemsList` inspector fields.
+    - **Embedded Live `datit.vm` Canvas Node & Out-of-Process `host.vst3` Thumbnails (`src/core/host/`, `src/host_worker/`, `src/nodes/`, `src/runtime/`, `src/editor/`):** Added `ControlCommandKind::CaptureEditorThumbnail` (`17`) snapshot IPC in `WorkerControlServer`, `Vst3WorkerSupervisor`, `Vst3HostNode` + cached `Vst3PluginCard` previews & inline `Select Plugin`/`Open Editor` buttons (`NodeCanvasComponent`, `InlineNodeEditors`); implemented `InlineDatitNodeView` (20Hz live scope, toolbar, `CodeEditorComponent`, and live `DatitVisualGraphView`) camera-synced inside expanded `datit.vm` nodes (`>= 45%` zoom LOD).
+    - **Boutique Flagship Showcases (`DefaultPatches6E_Boutique.cpp`, `HeroPart1.cpp`, `HeroPart2.cpp`) & Verification:** Upgraded `radio_ambient` and `pluja_storm` and added `aurora_prism_keys` and `pixel_raid_8bit` (**`56/56` showcases**, **`87` factory presets**); added `tests/test_boutique_ui_look_and_canvas.cpp` (`PlugitFontManager`, `.pluglook v2`, all 4 boutique showcases `ScopedNoAllocs`, `InlineDatitNodeView` LOD, `SceneLookStudioPanel`, & `PlugitCrashDummy.vst3` thumbnail IPC); verified **`294/294` CTest (`100%`, `25.63s`)**, `plugit-mcp --self-test` (`MCP_EXIT=0`), `56/56` exported showcases + HTML portal (`docs/site/`, `599` nodes, `56` showcases), Direct-Export `AuroraPrismKeys.vst3` & `PixelRaid8Bit.vst3` **`pluginval` Strictness Level 10 `SUCCESS`**, and `PlugitStudio-6.5.0-win64-portable.zip` (`27,145,396` bytes).
 
 ---
 
 ## 4. Release Ledger & Next Milestone
 
-- **Release Status:** **All Phases (`0` through `6E`) + Commercial Polish Waves 1–4 + 85-Preset Stability, Key-Triggered Sequencers, Karplus Retrigger, Eurorack Bay, Audio Engine Start/Stop & UI Graph Closure Complete & Verified (`288/288` CTest `100%`, `599` built-in nodes, `54` flagship showcases, `85` factory presets verified, `32` GLSL shaders, `plugit-mcp` `15` tools, `PlugitStudio-6.5.0-win64-portable.zip` `26,958,122` bytes).** Ready for beta testing, optional local Inno Setup EXE build, and remote macOS CI signing.
+- **Release Status:** **All Phases (`0` through `6E`) + Commercial Polish Waves 1–4 + Boutique Commercial UI Engine & Look Studio (`ADR-012`) Complete & Verified (`294/294` CTest `100%`, `599` built-in nodes, `56` flagship showcases, `87` factory presets verified, `35` GLSL shaders, `AuroraPrismKeys.vst3` & `PixelRaid8Bit.vst3` `pluginval` L10 `SUCCESS`, `plugit-mcp` `15` tools, `PlugitStudio-6.5.0-win64-portable.zip` `27,145,396` bytes).** Ready for beta testing, optional local Inno Setup EXE build, and remote macOS CI signing.

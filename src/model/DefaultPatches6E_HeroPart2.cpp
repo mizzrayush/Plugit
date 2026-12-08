@@ -1,8 +1,10 @@
 #include "plugit/model/ShowcasePanelBuilder.h"
+#include "plugit/model/LookLibraryStore.h"
 
 namespace plugit::model::detail {
 
 bool loadHeroShowcasePart1(PatchDocument& doc, const std::string& id, const nodes::NodeRegistry& reg);
+bool loadBoutiqueShowcasePreset(PatchDocument& doc, const std::string& id, const nodes::NodeRegistry& reg);
 bool loadWorkstationShowcasePreset(PatchDocument& doc, const std::string& id, const nodes::NodeRegistry& reg);
 bool loadCreativeShowcasePreset(PatchDocument& doc, const std::string& id, const nodes::NodeRegistry& reg);
 bool loadSynthShowcasePreset(PatchDocument& doc, const std::string& id, const nodes::NodeRegistry& reg);
@@ -167,13 +169,15 @@ void appendPhase6EShowcasePresets(std::vector<FactoryPresetEntry>& out)
     auto add = [&](const char* id, const char* name, const char* cat, const char* desc) {
         out.push_back(FactoryPresetEntry{id, name, cat, desc});
     };
-    // 1-9: Hero Flagships
+    // 1-11: Hero & Boutique Flagships
     add("rhythm_808", "Rhythm 808", "Flagship Showcases", "Analog 808 drum machine with tape bus saturation & groove clock");
     add("nacre_reverb", "Nacre Reverb", "Flagship Showcases", "Pearlescent FDN + EMT plate shimmer reverb with macro orb");
-    add("radio_ambient", "Radio Ambient", "Flagship Showcases", "Deep navy shortwave drift synth with tape damage & echo");
+    add("radio_ambient", "Radio Ambient", "Flagship Showcases", "Split-cockpit shortwave drift workstation with ChordStrip & step lanes");
     add("orbits_planetary", "Orbits Planetary", "Flagship Showcases", "Gravitational FM + SEM + Lorenz chaos planetary synth");
     add("pendulum_bells", "Pendulum Bells", "Flagship Showcases", "Physical modal & Karplus harmonic bell garden");
-    add("pluja_storm", "Pluja Storm", "Flagship Showcases", "Granular rainstorm processor with spectral blur");
+    add("pluja_storm", "Pluja Storm", "Flagship Showcases", "Frameless water caustics granular rainstorm processor");
+    add("aurora_prism_keys", "Aurora Prism Keys", "Flagship Showcases", "Frameless pastel GLSL ribbon shimmer synth with 3D ceramic knobs");
+    add("pixel_raid_8bit", "PIXEL RAID 8-Bit", "Flagship Showcases", "Retro pixel-art 8-bit chiptune console with segmented LED bars");
     add("solstice_dark", "Solstice Dual Synth (Dark)", "Flagship Showcases", "Dual-layer Supersaw + Wavetable flagship (Dark Studio look)");
     add("solstice_warm", "Solstice Dual Synth (Warm)", "Flagship Showcases", "Dual-layer Supersaw + Wavetable flagship (Warm Hardware look)");
     add("solstice_light", "Solstice Dual Synth (Light)", "Flagship Showcases", "Dual-layer Supersaw + Wavetable flagship (Light & Flat look)");
@@ -260,7 +264,13 @@ bool loadPhase6EShowcasePreset(PatchDocument& doc, const std::string& id, const 
         b.configureDocument(
             "plugit_6e_pluja", "Pluja Storm", "Granular FX", "Granular Rain & Spectral Cloud",
             "PlujaStorm", "PLJA", false, false, false, false,
-            SceneSkinPreset::RadioDeepNavy, "pluja_rain_streaks", 0xff0c1524u, 0xff60a5fau, 980.0f, 560.0f);
+            SceneSkinPreset::NacrePearl, "stillwater_caustics", 0xff09171bu, 0xff7ae3d3u, 980.0f, 560.0f);
+        {
+            LookPackEntry e;
+            e.id = "stillwater_caustics";
+            e.lookJson = LookLibraryStore::makeFactoryLookJson("stillwater_caustics");
+            LookLibraryStore::applyLookEntryToDocument(doc, e, false);
+        }
 
         const uint64_t in = b.addNode("core.audio_in", 40.0f, 150.0f);
         const uint64_t clouds = b.addNode("fx.granular_clouds", 240.0f, 150.0f);
@@ -284,34 +294,39 @@ bool loadPhase6EShowcasePreset(PatchDocument& doc, const std::string& id, const 
         b.wireSignal(core::SignalType::Audio, wid, tap, true);
         b.wireSignal(core::SignalType::Audio, tap, out, true);
 
-        b.addPresetManager(18.0f, 10.0f, 250.0f, 32.0f);
-        b.addDiceButton(276.0f, 10.0f, 76.0f, 32.0f);
-        b.addStatesAndMorpher(360.0f, 10.0f, 340.0f, 32.0f, true);
-        b.addLabel(712.0f, 12.0f, 248.0f, 28.0f, "PLUJA  //  GRANULAR STORM", 13.0f);
+        doc.scene().shaderUniformBindings = {
+            {0u, clouds, "density", 0.0f, 1.0f, 1.0f},
+            {1u, clouds, "spread", 0.0f, 1.0f, 1.0f},
+            {2u, blur, "mix", 0.0f, 1.0f, 1.0f},
+        };
 
-        b.addSectionPlate(18.0f, 52.0f, 350.0f, 268.0f, "STORM DENSITY FIELD");
-        b.addShaderOrb(34.0f, 84.0f, 318.0f, 222.0f, "DENSITY x PITCH", clouds, "density", clouds, "pitch");
+        b.addPresetManager(18.0f, 12.0f, 240.0f, 32.0f);
+        b.addDiceButton(266.0f, 12.0f, 76.0f, 32.0f);
+        b.addStatesAndMorpher(350.0f, 12.0f, 340.0f, 32.0f, true);
+        b.addLabel(704.0f, 14.0f, 258.0f, 28.0f, "P L U J A  //  S T I L L W A T E R", 12.5f);
 
-        b.addSectionPlate(382.0f, 52.0f, 580.0f, 268.0f, "DROPLETS, BLUR & PAUL STRETCH");
-        const uint64_t k1 = b.addKnob(398.0f, 86.0f, 86.0f, 94.0f, "GRAIN SIZE", clouds, "sizeSec", 0.02f, 0.8f, 0.18f, 1.0f, "s");
-        const uint64_t k2 = b.addKnob(498.0f, 86.0f, 86.0f, 94.0f, "POSITION", clouds, "position", 0.0f, 1.0f, 0.5f);
-        const uint64_t k3 = b.addKnob(598.0f, 86.0f, 86.0f, 94.0f, "SPREAD", clouds, "spread", 0.0f, 1.0f, 0.72f);
-        const uint64_t k4 = b.addKnob(698.0f, 86.0f, 86.0f, 94.0f, "CLOUD MIX", clouds, "mix", 0.0f, 1.0f, 0.64f);
-        const uint64_t k5 = b.addKnob(798.0f, 86.0f, 86.0f, 94.0f, "BLUR MIX", blur, "mix", 0.0f, 1.0f, 0.35f);
-        const uint64_t k6 = b.addKnob(398.0f, 198.0f, 86.0f, 94.0f, "STRETCH", stretch, "stretch", 1.0f, 8.0f, 2.5f);
-        const uint64_t k7 = b.addKnob(498.0f, 198.0f, 86.0f, 94.0f, "STRETCH MIX", stretch, "mix", 0.0f, 1.0f, 0.25f);
-        const uint64_t k8 = b.addKnob(598.0f, 198.0f, 86.0f, 94.0f, "WIDTH", wid, "width", 0.0f, 2.0f, 1.38f);
-        b.addToggle(700.0f, 206.0f, 120.0f, 34.0f, "FREEZE CLOUD", clouds, "freeze");
-        b.addToggle(700.0f, 250.0f, 120.0f, 34.0f, "FREEZE BLUR", blur, "freeze");
-        b.addLevelMeter(832.0f, 198.0f, 114.0f, 94.0f, "OUT");
+        b.addShaderOrb(26.0f, 64.0f, 336.0f, 252.0f, "RAIN DENSITY x PITCH", clouds, "density", clouds, "pitch");
 
-        b.addSectionPlate(18.0f, 334.0f, 944.0f, 214.0f, "GRANULAR TEXTURE & SPECTRUM");
-        b.addSpectrum(34.0f, 364.0f, 540.0f, 168.0f, "CLOUD SPECTRUM");
-        b.addScope(588.0f, 364.0f, 358.0f, 168.0f, tap, "RAIN ENVELOPE");
+        const uint64_t k1 = b.addKnob(390.0f, 70.0f, 92.0f, 98.0f, "GRAIN SIZE", clouds, "sizeSec", 0.02f, 0.8f, 0.18f, 1.0f, "s");
+        const uint64_t k2 = b.addKnob(496.0f, 70.0f, 92.0f, 98.0f, "POSITION", clouds, "position", 0.0f, 1.0f, 0.5f);
+        const uint64_t k3 = b.addKnob(602.0f, 70.0f, 92.0f, 98.0f, "SPREAD", clouds, "spread", 0.0f, 1.0f, 0.72f);
+        const uint64_t k4 = b.addKnob(708.0f, 70.0f, 92.0f, 98.0f, "CLOUD MIX", clouds, "mix", 0.0f, 1.0f, 0.64f);
+        const uint64_t k5 = b.addKnob(814.0f, 70.0f, 92.0f, 98.0f, "BLUR MIX", blur, "mix", 0.0f, 1.0f, 0.35f);
+        const uint64_t k6 = b.addKnob(390.0f, 192.0f, 92.0f, 98.0f, "STRETCH", stretch, "stretch", 1.0f, 8.0f, 2.5f);
+        const uint64_t k7 = b.addKnob(496.0f, 192.0f, 92.0f, 98.0f, "STRETCH MIX", stretch, "mix", 0.0f, 1.0f, 0.25f);
+        const uint64_t k8 = b.addKnob(602.0f, 192.0f, 92.0f, 98.0f, "WIDTH", wid, "width", 0.0f, 2.0f, 1.38f);
+        b.addToggle(708.0f, 198.0f, 126.0f, 36.0f, "FREEZE CLOUD", clouds, "freeze");
+        b.addToggle(708.0f, 246.0f, 126.0f, 36.0f, "FREEZE BLUR", blur, "freeze");
+        b.addLevelMeter(848.0f, 192.0f, 110.0f, 98.0f, "OUT");
+
+        b.addSpectrum(26.0f, 464.0f, 548.0f, 84.0f, "CLOUD SPECTRUM");
+        b.addScope(590.0f, 464.0f, 368.0f, 84.0f, tap, "CAUSTIC ENVELOPE");
 
         b.generateFourBalancedStates({k1, k2, k3, k4, k5, k6, k7, k8});
         return true;
     }
+
+    if (loadBoutiqueShowcasePreset(doc, id, reg)) return true;
 
     if (id == "solstice_dark")
         return buildSolsticeDualVariant(doc, id, reg, 0, "Solstice Dark", "SolsticeDark", "SLDK");

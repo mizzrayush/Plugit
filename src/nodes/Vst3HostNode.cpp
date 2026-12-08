@@ -503,6 +503,8 @@ std::string Vst3HostNode::serializeNodeCustomDataJson() const
         oss << pairedRoIndicesVec_[i];
     }
     oss << "],\"stateChunkBase64\":\"" << escapeJson(stateChunkBase64_) << "\"";
+    if (!editorThumbnailBase64_.empty())
+        oss << ",\"editorThumbnailBase64\":\"" << escapeJson(editorThumbnailBase64_) << "\"";
     oss << "}";
     return oss.str();
 }
@@ -519,6 +521,8 @@ bool Vst3HostNode::applyNodeCustomDataJson(const std::string& jsonStr)
     if (!uid.empty()) pluginUid_ = uid;
     if (!name.empty()) pluginDisplayName_ = name;
     stateChunkBase64_ = b64;
+    const std::string thumbB64 = extractJsonStringField(jsonStr, "editorThumbnailBase64");
+    if (!thumbB64.empty()) editorThumbnailBase64_ = thumbB64;
     currentProgramIndex_ = extractJsonIntField(jsonStr, "programIndex", 0);
     setBypassTailMode(static_cast<BypassTailMode>(
         std::clamp(extractJsonIntField(jsonStr, "bypassTailMode", 1), 0, 1)));

@@ -62,14 +62,14 @@ bool rectsOverlapStrict(const SceneWidgetModel& a, const SceneWidgetModel& b)
 
 } // namespace
 
-TEST_CASE("Phase 6E: All 54 flagship showcases load, pass PatchValidator, non-overlapping layouts & real-time audio", "[phase6e][showcases]")
+TEST_CASE("Phase 6E: All 56 flagship showcases load, pass PatchValidator, non-overlapping layouts & real-time audio", "[phase6e][showcases]")
 {
     NodeRegistry reg;
     registerAllBuiltinNodes(reg);
 
     std::vector<FactoryPresetEntry> showcases;
     detail::appendPhase6EShowcasePresets(showcases);
-    REQUIRE(showcases.size() == 54);
+    REQUIRE(showcases.size() == 56);
 
     std::set<std::string> uniqueIds;
     std::array<float, kSubBlockSize> inL{}, inR{}, outL{}, outR{};
@@ -159,10 +159,10 @@ TEST_CASE("Phase 6E: All 54 flagship showcases load, pass PatchValidator, non-ov
     }
 }
 
-TEST_CASE("Phase 6E: 32 Audio-Reactive GLSL Shaders + Solstice 3-look theme parity", "[phase6e][shaders][themes]")
+TEST_CASE("Phase 6E: 35 Audio-Reactive GLSL Shaders + Solstice 3-look theme parity", "[phase6e][shaders][themes]")
 {
     const auto& cat = ShaderPresets::catalog();
-    REQUIRE(cat.size() == 32);
+    REQUIRE(cat.size() == 35);
 
     std::set<std::string> ids;
     for (const auto& sp : cat) {

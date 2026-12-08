@@ -532,13 +532,13 @@ TEST_CASE("Diagnostic sweep across all 85+ factory presets", "[.][diag85]")
     std::fflush(stdout);
 }
 
-TEST_CASE("All 85 factory presets load safely, stay silent at idle, remain bounded, and render clean UI", "[wave4][stability85]")
+TEST_CASE("All 87 factory presets load safely, stay silent at idle, remain bounded, and render clean UI", "[wave4][stability87]")
 {
     std::unique_ptr<juce::ScopedJuceInitialiser_GUI> guiInit;
     if (juce::MessageManager::getInstanceWithoutCreating() == nullptr)
         guiInit = std::make_unique<juce::ScopedJuceInitialiser_GUI>();
     auto presets = model::PatchDocument::factoryPresets();
-    REQUIRE(presets.size() == 85);
+    REQUIRE(presets.size() == 87);
 
     std::unordered_set<std::string> seenIds;
     runtime::PlugitAudioProcessor proc;

@@ -59,7 +59,8 @@ enum class ControlCommandKind : uint32_t {
     Heartbeat        = 13,
     Shutdown         = 14,
     AttachPoolSlot   = 15,
-    DetachPoolSlot   = 16
+    DetachPoolSlot   = 16,
+    CaptureEditorThumbnail = 17
 };
 
 enum class ControlResponseStatus : uint32_t {

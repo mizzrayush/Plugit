@@ -330,6 +330,124 @@ void main() {
     fragColor = vec4(col, 1.0);
 }
 )GLSL"
+        },
+        {
+            "aurora_ribbons",
+            "Aurora Silk Ribbons",
+            "Boutique Glass",
+            "Layered silky chromatic prism ribbons floating over pastel morning mist with u_param modulation",
+            R"GLSL(
+#version 330 core
+in vec2 v_uv;
+out vec4 fragColor;
+uniform vec2 u_resolution;
+uniform float u_time;
+uniform float u_rms;
+uniform float u_peak;
+uniform vec3 u_accent;
+uniform vec2 u_xy;
+uniform float u_spectrum[32];
+uniform float u_param0;
+uniform float u_param1;
+
+void main() {
+    vec3 baseL = vec3(0.89, 0.85, 0.94);
+    vec3 baseR = vec3(0.96, 0.87, 0.83);
+    vec3 bg = mix(baseL, baseR, smoothstep(0.05, 0.95, v_uv.x));
+    float env = smoothstep(0.10, 0.35, v_uv.x) * (1.0 - smoothstep(0.65, 0.92, v_uv.x));
+    vec3 accum = vec3(0.0);
+    float morph = u_param0 * 2.4 + (u_xy.x - 0.5) * 1.5;
+    float spread = 0.08 + u_param1 * 0.14 + u_rms * 0.08;
+    for (int i = 0; i < 9; ++i) {
+        float fi = float(i) / 8.0;
+        float sp = u_spectrum[min(31, i * 3)];
+        float yWave = 0.51 + sin(v_uv.x * 5.2 + fi * 0.55 + u_time * 0.65 + morph) * spread * env
+                           + cos(v_uv.x * 8.4 - fi * 0.7 + sp * 2.2) * 0.03 * env;
+        float dist = abs(v_uv.y - yWave);
+        float glow = exp(-dist * (36.0 + fi * 18.0)) * (0.16 + u_peak * 0.22);
+        vec3 ribCol = mix(u_accent, vec3(0.45, 0.78, 0.95), fi);
+        accum += ribCol * glow * env;
+    }
+    vec3 outCol = mix(bg, vec3(1.0), clamp(length(accum) * 0.25, 0.0, 0.4)) + accum * 0.55 - (1.0 - env) * 0.01;
+    fragColor = vec4(clamp(outCol, 0.0, 1.0), 1.0);
+}
+)GLSL"
+        },
+        {
+            "stillwater_caustics",
+            "Stillwater Caustic Ripple",
+            "Wavefield",
+            "Abyssal teal organic fluid surface with overlapping raindrop rings and u_param shimmer",
+            R"GLSL(
+#version 330 core
+in vec2 v_uv;
+out vec4 fragColor;
+uniform vec2 u_resolution;
+uniform float u_time;
+uniform float u_rms;
+uniform float u_peak;
+uniform vec3 u_accent;
+uniform vec2 u_xy;
+uniform float u_spectrum[32];
+uniform float u_param0;
+uniform float u_param1;
+
+float hash21(vec2 p) {
+    p = fract(p * vec2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+}
+
+void main() {
+    float ar = u_resolution.x / max(1.0, u_resolution.y);
+    vec2 uv = vec2(v_uv.x * ar, v_uv.y);
+    float waves = 0.0;
+    for (int i = 0; i < 4; ++i) {
+        float fi = float(i);
+        float age = fract(u_time * 0.22 + fi * 0.25);
+        vec2 drop = vec2((0.28 + 0.45 * fract(fi * 0.37)) * ar, 0.32 + 0.35 * fract(fi * 0.61));
+        vec2 dVec = uv - drop;
+        dVec.y *= 1.9;
+        float dist = length(dVec);
+        float front = age * 0.65;
+        float ring = sin((dist - front) * 95.0) * exp(-abs(dist - front) * 28.0) * (1.0 - age);
+        waves += ring;
+    }
+    float caust = sin(uv.x * 11.0 + sin(uv.y * 8.0 + u_time * 0.6)) * cos(uv.y * 13.0 - u_time * 0.45);
+    vec3 deepCol = vec3(0.032, 0.088, 0.105);
+    vec3 surfCol = deepCol + vec3(0.04, 0.11, 0.13) * smoothstep(-0.5, 1.0, caust + u_param0 * 0.4)
+                 + u_accent * (clamp(waves, -0.5, 1.0) * (0.28 + u_rms * 0.5 + u_param1 * 0.35));
+    float vig = 1.0 - smoothstep(0.35, 0.85, length(v_uv - 0.5));
+    fragColor = vec4(clamp(surfCol * (0.65 + 0.35 * vig), 0.0, 1.0), 1.0);
+}
+)GLSL"
+        },
+        {
+            "pixel_starfield",
+            "Pixel Retro Starfield",
+            "Hardware",
+            "Sharp grid-snapped cosmic pixel dustfield for 8-bit retro console layouts",
+            R"GLSL(
+#version 330 core
+in vec2 v_uv;
+out vec4 fragColor;
+uniform vec2 u_resolution;
+uniform float u_time;
+uniform float u_rms;
+uniform float u_peak;
+uniform vec3 u_accent;
+uniform vec2 u_xy;
+uniform float u_spectrum[32];
+
+void main() {
+    vec2 cell = floor(v_uv * vec2(180.0, 110.0));
+    float h = fract(sin(dot(cell, vec2(127.1, 311.7))) * 43758.5453);
+    float star = step(0.992, h) * (0.4 + 0.6 * abs(sin(u_time * (1.5 + h * 4.0) + h * 20.0)));
+    vec3 base = mix(vec3(0.055, 0.05, 0.14), vec3(0.035, 0.075, 0.16), v_uv.y);
+    vec3 col = base + mix(u_accent, vec3(1.0, 0.45, 0.72), fract(h * 19.0)) * star * (0.6 + u_rms * 0.8);
+    fragColor = vec4(col, 1.0);
+}
+)GLSL"
         }
     };
     for (const auto& s : kPart3)

@@ -96,6 +96,7 @@ public:
     bool openNativeEditor(uint64_t nodeId, uint64_t parentHwnd);
     bool closeNativeEditor(uint64_t nodeId);
     bool resizeNativeEditor(uint64_t nodeId, uint32_t width, uint32_t height);
+    std::string captureEditorThumbnailBase64(uint64_t nodeId, nodes::Vst3HostNode* node = nullptr);
 
     [[nodiscard]] HostedSessionInfo getSessionInfo(uint64_t nodeId) const;
     [[nodiscard]] std::vector<HostedSessionInfo> getAllSessionInfos() const;

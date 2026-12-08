@@ -1,4 +1,5 @@
 #include "plugit/model/ShowcasePanelBuilder.h"
+#include "plugit/model/LookLibraryStore.h"
 
 namespace plugit::model::detail {
 
@@ -225,7 +226,14 @@ bool loadHeroShowcasePart1(PatchDocument& doc, const std::string& id, const node
         b.configureDocument(
             "plugit_6e_radio_ambient", "Radio Ambient", "Ambient Instruments", "Shortwave Drift & Lo-Fi Engine",
             "RadioAmbient", "RDIO", true, true, false, false,
-            SceneSkinPreset::RadioDeepNavy, "radio_horizon_scan", 0xff0d1829u, 0xff38bdf8u, 980.0f, 560.0f);
+            SceneSkinPreset::RadioDeepNavy, "radio_cosmos", 0xff0a1220u, 0xff38bdf8u, 980.0f, 560.0f);
+        {
+            LookPackEntry e;
+            e.id = "radio_cockpit";
+            e.lookJson = LookLibraryStore::makeFactoryLookJson("radio_cockpit");
+            LookLibraryStore::applyLookEntryToDocument(doc, e, false);
+            doc.scene().dockColor = 0xffe2ebf3u;
+        }
 
         const uint64_t midiIn = b.addNode("core.midi_in", 40.0f, 140.0f);
         const uint64_t noteCv = b.addNode("midi.note_to_cv", 130.0f, 240.0f);
@@ -269,31 +277,73 @@ bool loadHeroShowcasePart1(PatchDocument& doc, const std::string& id, const node
         b.wireSignal(core::SignalType::Audio, fdn, tap, true);
         b.wireSignal(core::SignalType::Audio, tap, out, true);
 
-        b.addPresetManager(18.0f, 10.0f, 250.0f, 32.0f);
-        b.addDiceButton(276.0f, 10.0f, 76.0f, 32.0f);
-        b.addStatesAndMorpher(360.0f, 10.0f, 340.0f, 32.0f, true);
-        b.addLabel(712.0f, 12.0f, 248.0f, 28.0f, "RADIO  //  104.7 MHz DRIFT", 13.0f);
+        // Left Cockpit Dock Controls (contrasting light console sidebar)
+        const uint64_t lblDock = b.addLabel(16.0f, 12.0f, 182.0f, 26.0f, "RADIO // 104.7 MHz", 12.5f);
+        if (auto* w = doc.scene().findWidget(lblDock)) w->textColor = 0xff0f172au;
+        const uint64_t t1 = b.addToggle(16.0f, 48.0f, 182.0f, 34.0f, "CARRIER HOLD", noise, "color");
+        const uint64_t k3 = b.addKnob(16.0f, 94.0f, 86.0f, 94.0f, "STATIC", noise, "level", 0.0f, 0.4f, 0.08f);
+        const uint64_t k4 = b.addKnob(110.0f, 94.0f, 86.0f, 94.0f, "WOW DRIFT", dmg, "wow", 0.0f, 1.0f, 0.36f);
+        const uint64_t sl1 = b.addSlider(16.0f, 200.0f, 180.0f, 62.0f, false, "NOISE FLOOR", dmg, "hiss", 0.0f, 1.0f, 0.22f);
+        const uint64_t sl2 = b.addSlider(16.0f, 272.0f, 180.0f, 62.0f, false, "RECEPTION", dmg, "damage", 0.0f, 1.0f, 0.28f);
+        const uint64_t mse = b.addMseEditor(16.0f, 346.0f, 180.0f, 102.0f, pEnv, "AMP ENVELOPE");
+        const uint64_t mtr = b.addLevelMeter(16.0f, 458.0f, 180.0f, 88.0f, "OUT");
+        for (uint64_t dwId : {t1, k3, k4, sl1, sl2, mse, mtr}) {
+            if (auto* dw = doc.scene().findWidget(dwId)) {
+                dw->textColor = 0xff0f172au;
+                dw->bgColor = 0xffcbd8e6u;
+            }
+        }
 
-        b.addSectionPlate(18.0f, 52.0f, 456.0f, 248.0f, "TUNING DIAL & CARRIER");
-        const uint64_t k1 = b.addKnob(34.0f, 84.0f, 92.0f, 98.0f, "WAVE MORPH", pOsc, "morph", 0.0f, 1.0f, 0.35f);
-        const uint64_t k2 = b.addKnob(142.0f, 84.0f, 92.0f, 98.0f, "IF CUTOFF", pFlt, "cutoffHz", 120.0f, 12000.0f, 1600.0f, 0.4f, "Hz");
-        const uint64_t k3 = b.addKnob(250.0f, 84.0f, 92.0f, 98.0f, "STATIC", noise, "level", 0.0f, 0.4f, 0.08f);
-        const uint64_t k4 = b.addKnob(358.0f, 84.0f, 92.0f, 98.0f, "WOW DRIFT", dmg, "wow", 0.0f, 1.0f, 0.36f);
-        b.addSlider(34.0f, 198.0f, 200.0f, 84.0f, false, "NOISE FLOOR", dmg, "hiss", 0.0f, 1.0f, 0.22f);
-        b.addSlider(250.0f, 198.0f, 200.0f, 84.0f, false, "RECEPTION", dmg, "damage", 0.0f, 1.0f, 0.28f);
+        // Right Main Broadcast Deck
+        b.addPresetManager(228.0f, 10.0f, 240.0f, 30.0f);
+        b.addDiceButton(476.0f, 10.0f, 68.0f, 30.0f);
+        b.addStatesAndMorpher(552.0f, 10.0f, 310.0f, 30.0f, true);
+        b.addLabel(870.0f, 10.0f, 94.0f, 30.0f, "ON AIR", 12.0f);
 
-        b.addSectionPlate(488.0f, 52.0f, 474.0f, 248.0f, "TAPE ECHO, HORIZON SPACE & ANALYZER");
-        const uint64_t k5 = b.addKnob(504.0f, 84.0f, 86.0f, 96.0f, "ECHO TIME", echo, "timeMs", 40.0f, 1000.0f, 380.0f, 0.7f, "ms");
-        const uint64_t k6 = b.addKnob(604.0f, 84.0f, 86.0f, 96.0f, "FEEDBACK", echo, "feedback", 0.0f, 0.95f, 0.46f);
-        const uint64_t k7 = b.addKnob(704.0f, 84.0f, 86.0f, 96.0f, "SPACE MIX", fdn, "mix", 0.0f, 1.0f, 0.44f);
-        const uint64_t k8 = b.addKnob(804.0f, 84.0f, 86.0f, 96.0f, "MASTER", out, "gain", 0.0f, 1.5f, 0.90f);
-        b.addSpectrum(504.0f, 192.0f, 316.0f, 92.0f, "SHORTWAVE SPECTRUM");
-        b.addLevelMeter(832.0f, 192.0f, 114.0f, 92.0f, "OUT");
+        {
+            SceneWidgetModel cs;
+            cs.id = doc.allocateId();
+            cs.kind = SceneWidgetKind::ChordStrip;
+            cs.label = "HARMONY";
+            cs.itemsList = "Cmaj9|Am9|Fmaj9|Dm7|G6/9|Em7|C6|Fmaj9";
+            cs.x = 228.0f; cs.y = 50.0f; cs.w = 736.0f; cs.h = 52.0f;
+            cs.accentColor = 0xff38bdf8u;
+            cs.bgColor = 0xff0d1828u;
+            doc.addSceneWidget(std::move(cs), false);
+        }
+        {
+            SceneWidgetModel sg1;
+            sg1.id = doc.allocateId();
+            sg1.kind = SceneWidgetKind::StepLaneGrid;
+            sg1.label = "SOFT KEYS LANE";
+            sg1.itemsList = "10110101101011011100101010110100";
+            sg1.x = 228.0f; sg1.y = 110.0f; sg1.w = 736.0f; sg1.h = 36.0f;
+            sg1.accentColor = 0xff38bdf8u;
+            sg1.bgColor = 0xff0d1828u;
+            doc.addSceneWidget(std::move(sg1), false);
+        }
+        {
+            SceneWidgetModel sg2;
+            sg2.id = doc.allocateId();
+            sg2.kind = SceneWidgetKind::StepLaneGrid;
+            sg2.label = "BELLS LANE";
+            sg2.itemsList = "01001010010100101010010101001011";
+            sg2.x = 228.0f; sg2.y = 152.0f; sg2.w = 736.0f; sg2.h = 36.0f;
+            sg2.accentColor = 0xff38bdf8u;
+            sg2.bgColor = 0xff0d1828u;
+            doc.addSceneWidget(std::move(sg2), false);
+        }
 
-        b.addSectionPlate(18.0f, 314.0f, 944.0f, 234.0f, "BROADCAST ENVELOPE & PERFORMANCE KEYBOARD");
-        b.addMseEditor(34.0f, 344.0f, 360.0f, 102.0f, pEnv, "AMP ENVELOPE");
-        b.addScope(408.0f, 344.0f, 538.0f, 102.0f, tap, "MODULATED CARRIER WAVEFORM");
-        b.addKeyboard(34.0f, 454.0f, 912.0f, 82.0f);
+        const uint64_t k1 = b.addKnob(228.0f, 198.0f, 112.0f, 94.0f, "WAVE MORPH", pOsc, "morph", 0.0f, 1.0f, 0.35f);
+        const uint64_t k2 = b.addKnob(352.0f, 198.0f, 112.0f, 94.0f, "IF CUTOFF", pFlt, "cutoffHz", 120.0f, 12000.0f, 1600.0f, 0.4f, "Hz");
+        const uint64_t k5 = b.addKnob(476.0f, 198.0f, 112.0f, 94.0f, "ECHO TIME", echo, "timeMs", 40.0f, 1000.0f, 380.0f, 0.7f, "ms");
+        const uint64_t k6 = b.addKnob(600.0f, 198.0f, 112.0f, 94.0f, "FEEDBACK", echo, "feedback", 0.0f, 0.95f, 0.46f);
+        const uint64_t k7 = b.addKnob(724.0f, 198.0f, 112.0f, 94.0f, "SPACE MIX", fdn, "mix", 0.0f, 1.0f, 0.44f);
+        const uint64_t k8 = b.addKnob(848.0f, 198.0f, 116.0f, 94.0f, "MASTER", out, "gain", 0.0f, 1.5f, 0.90f);
+
+        b.addSpectrum(228.0f, 304.0f, 360.0f, 140.0f, "SHORTWAVE SPECTRUM");
+        b.addScope(600.0f, 304.0f, 364.0f, 140.0f, tap, "MODULATED CARRIER WAVEFORM");
+        b.addKeyboard(228.0f, 454.0f, 736.0f, 92.0f);
 
         b.generateFourBalancedStates({k1, k2, k3, k4, k5, k6, k7, k8});
         return true;

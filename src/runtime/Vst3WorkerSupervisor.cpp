@@ -417,6 +417,11 @@ bool Vst3WorkerSupervisor::loadIntoExistingSession(WorkerSession& s, double samp
 
     s.status = HostedSessionStatus::Online;
     s.lastError.clear();
+    if (s.nodePtr && s.mem->control.hasNativeEditor.load(std::memory_order_acquire) != 0u) {
+        std::string thumbB64;
+        if (sendControlCommand(s, ControlCommandKind::CaptureEditorThumbnail, "", thumbB64, 2500) && !thumbB64.empty())
+            s.nodePtr->setEditorThumbnailBase64(thumbB64);
+    }
     return true;
 }
 
@@ -765,6 +770,11 @@ bool Vst3WorkerSupervisor::openNativeEditor(uint64_t nodeId, uint64_t parentHwnd
     if (ok) {
         s.editorWidth = s.mem->control.editorWidth.load(std::memory_order_acquire);
         s.editorHeight = s.mem->control.editorHeight.load(std::memory_order_acquire);
+        if (s.nodePtr) {
+            std::string thumbB64;
+            if (sendControlCommand(s, ControlCommandKind::CaptureEditorThumbnail, "", thumbB64, 1500) && !thumbB64.empty())
+                s.nodePtr->setEditorThumbnailBase64(thumbB64);
+        }
     }
     return ok;
 }
@@ -774,10 +784,31 @@ bool Vst3WorkerSupervisor::closeNativeEditor(uint64_t nodeId)
     std::lock_guard<std::mutex> lock(mutex_);
     auto it = sessions_.find(nodeId);
     if (it == sessions_.end() || !it->second || it->second->mem == nullptr) return false;
+    if (it->second->nodePtr && it->second->editorOpen) {
+        std::string thumbB64;
+        if (sendControlCommand(*it->second, ControlCommandKind::CaptureEditorThumbnail, "", thumbB64, 1500) && !thumbB64.empty())
+            it->second->nodePtr->setEditorThumbnailBase64(thumbB64);
+    }
     std::string resp;
     const bool ok = sendControlCommand(*it->second, ControlCommandKind::CloseEditorWindow, "", resp, 2000);
     it->second->editorOpen = false;
     return ok;
+}
+
+std::string Vst3WorkerSupervisor::captureEditorThumbnailBase64(uint64_t nodeId, nodes::Vst3HostNode* node)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto it = sessions_.find(nodeId);
+    if (it == sessions_.end() || !it->second || it->second->mem == nullptr)
+        return node ? node->editorThumbnailBase64() : std::string{};
+    auto& s = *it->second;
+    nodes::Vst3HostNode* target = node ? node : s.nodePtr;
+    std::string b64;
+    if (sendControlCommand(s, ControlCommandKind::CaptureEditorThumbnail, "", b64, 2500) && !b64.empty()) {
+        if (target) target->setEditorThumbnailBase64(b64);
+        return b64;
+    }
+    return target ? target->editorThumbnailBase64() : std::string{};
 }
 
 bool Vst3WorkerSupervisor::resizeNativeEditor(uint64_t nodeId, uint32_t width, uint32_t height)

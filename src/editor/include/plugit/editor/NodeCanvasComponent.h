@@ -2,6 +2,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "plugit/editor/CanvasGeometry.h"
 #include "plugit/editor/CanvasHudComponents.h"
+#include "plugit/editor/InlineDatitNodeView.h"
 #include "plugit/runtime/PlugitAudioProcessor.h"
 #include <functional>
 #include <memory>
@@ -121,6 +122,7 @@ public:
     [[nodiscard]] juce::Point<float> viewportCenterWorld() const noexcept;
     bool tickAnimations(float dtSec);
     void snapCameraImmediate();
+    void syncInlineNodeComponents();
     [[nodiscard]] std::optional<juce::Point<float>> visualNodePosition(uint64_t nodeId) const;
 
     std::function<void(juce::Point<float> worldPos, juce::Point<int> screenPos)> onRequestPalette;
@@ -140,6 +142,8 @@ public:
     std::function<void(uint64_t nodeId)> onSaveNodePresetRequested;
     std::function<void(uint64_t nodeId)> onSetNodeDefaultPresetRequested;
     std::function<void(uint64_t nodeId)> onOpenVst3Editor;
+    std::function<void(uint64_t nodeId)> onSelectVst3Plugin;
+    std::function<void(uint64_t nodeId)> onOpenDatitIdeForNode;
     std::function<void(uint64_t nodeId)> onReloadVst3Worker;
     std::function<void(const juce::File& file)> onExternalPatchFileDropped;
 
@@ -281,6 +285,7 @@ private:
     std::unique_ptr<GraphStatsHudComponent> statsHud_;
     std::unique_ptr<CanvasMinimapComponent> minimap_;
     std::unique_ptr<CanvasBottomDockComponent> bottomDock_;
+    std::unordered_map<uint64_t, std::unique_ptr<InlineDatitNodeView>> inlineDatitViews_;
 };
 
 } // namespace plugit::editor

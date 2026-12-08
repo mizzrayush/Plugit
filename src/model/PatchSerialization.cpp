@@ -194,6 +194,8 @@ nlohmann::json PatchDocument::toJson() const
                 {"tabPageIndex", w.tabPageIndex},
                 {"tabLabels", w.tabLabels},
                 {"tabOrder", w.tabOrder},
+                {"widgetStyle", w.widgetStyle},
+                {"itemsList", w.itemsList},
             }},
             {"scopeNodeId", w.scopeNodeId},
             {"appearanceNodeId", w.appearanceNodeId},
@@ -320,14 +322,45 @@ nlohmann::json PatchDocument::toJson() const
             {"activeDevicePresetName", scene_.activeDevicePresetName},
             {"activeDevicePresetCategory", scene_.activeDevicePresetCategory},
             {"fontName", scene_.fontName},
+            {"customFontName", scene_.customFontName},
+            {"customFontDataBase64", scene_.customFontDataBase64},
             {"lookMode", scene_.lookMode},
+            {"layoutStyle", scene_.layoutStyle},
+            {"showSectionPlates", scene_.showSectionPlates},
+            {"borderRadiusPx", scene_.borderRadiusPx},
+            {"headerStyle", scene_.headerStyle},
+            {"borderOpacity", scene_.borderOpacity},
+            {"letterTracking", scene_.letterTracking},
             {"knobStyle", scene_.knobStyle},
+            {"sliderStyle", scene_.sliderStyle},
+            {"toggleStyle", scene_.toggleStyle},
+            {"keyboardStyle", scene_.keyboardStyle},
             {"meterStyle", scene_.meterStyle},
+            {"dockPosition", scene_.dockPosition},
+            {"dockSizePx", scene_.dockSizePx},
+            {"dockColor", scene_.dockColor},
+            {"plateColor", scene_.plateColor},
+            {"textColor", scene_.textColor},
             {"knobsColor", scene_.knobsColor},
             {"hasWoodCheeks", scene_.hasWoodCheeks},
             {"noSectionBadges", scene_.noSectionBadges},
             {"singleAccentOnly", scene_.singleAccentOnly},
             {"uppercaseLabels", scene_.uppercaseLabels},
+            {"backgroundImageDataBase64", scene_.backgroundImageDataBase64},
+            {"shaderUniformBindings", [&]() {
+                nlohmann::json ja = nlohmann::json::array();
+                for (const auto& u : scene_.shaderUniformBindings) {
+                    ja.push_back({
+                        {"uniformIndex", u.uniformIndex},
+                        {"targetNodeId", u.targetNodeId},
+                        {"targetParamName", u.targetParamName},
+                        {"minValue", u.minValue},
+                        {"maxValue", u.maxValue},
+                        {"skew", u.skew},
+                    });
+                }
+                return ja;
+            }()},
             {"widgets", jWidgets},
             {"layerGroups", jLayers},
             {"panelWires", jPanelWires},
@@ -609,14 +642,44 @@ bool PatchDocument::fromJson(const nlohmann::json& j, const nodes::NodeRegistry&
         scene_.activeDevicePresetName = js.value("activeDevicePresetName", "Init");
         scene_.activeDevicePresetCategory = js.value("activeDevicePresetCategory", "Default");
         scene_.fontName = js.value("fontName", "Inter");
+        scene_.customFontName = js.value("customFontName", "");
+        scene_.customFontDataBase64 = js.value("customFontDataBase64", "");
         scene_.lookMode = js.value("lookMode", "Night");
+        scene_.layoutStyle = js.value("layoutStyle", "boxed_rack");
+        scene_.showSectionPlates = js.value("showSectionPlates", true);
+        scene_.borderRadiusPx = js.value("borderRadiusPx", 8.0f);
+        scene_.headerStyle = js.value("headerStyle", "studio_full");
+        scene_.borderOpacity = js.value("borderOpacity", 0.16f);
+        scene_.letterTracking = js.value("letterTracking", 0.0f);
         scene_.knobStyle = js.value("knobStyle", "standard");
+        scene_.sliderStyle = js.value("sliderStyle", "standard");
+        scene_.toggleStyle = js.value("toggleStyle", "standard");
+        scene_.keyboardStyle = js.value("keyboardStyle", "standard");
         scene_.meterStyle = js.value("meterStyle", "bar");
+        scene_.dockPosition = js.value("dockPosition", "none");
+        scene_.dockSizePx = js.value("dockSizePx", 110.0f);
+        scene_.dockColor = js.value("dockColor", uint32_t{0xd80b1016u});
+        scene_.plateColor = js.value("plateColor", uint32_t{0xa8121926u});
+        scene_.textColor = js.value("textColor", uint32_t{0xfff0f6fcu});
         scene_.knobsColor = js.value("knobsColor", uint32_t{0xff38bdf8u});
         scene_.hasWoodCheeks = js.value("hasWoodCheeks", false);
         scene_.noSectionBadges = js.value("noSectionBadges", false);
         scene_.singleAccentOnly = js.value("singleAccentOnly", false);
         scene_.uppercaseLabels = js.value("uppercaseLabels", false);
+        scene_.backgroundImageDataBase64 = js.value("backgroundImageDataBase64", "");
+        scene_.shaderUniformBindings.clear();
+        if (js.contains("shaderUniformBindings") && js["shaderUniformBindings"].is_array()) {
+            for (const auto& ju : js["shaderUniformBindings"]) {
+                ShaderUniformBinding u;
+                u.uniformIndex = ju.value("uniformIndex", uint32_t{0});
+                u.targetNodeId = ju.value("targetNodeId", uint64_t{0});
+                u.targetParamName = ju.value("targetParamName", "");
+                u.minValue = ju.value("minValue", 0.0f);
+                u.maxValue = ju.value("maxValue", 1.0f);
+                u.skew = ju.value("skew", 1.0f);
+                scene_.shaderUniformBindings.push_back(std::move(u));
+            }
+        }
 
         if (js.contains("widgets") && js["widgets"].is_array()) {
             for (const auto& jw : js["widgets"]) {
@@ -668,6 +731,8 @@ bool PatchDocument::fromJson(const nlohmann::json& j, const nodes::NodeRegistry&
                         w.tabPageIndex = jw["style"].value("tabPageIndex", 0);
                         w.tabLabels = jw["style"].value("tabLabels", "REVERB|DELAY|TONE");
                         w.tabOrder = jw["style"].value("tabOrder", 0);
+                        w.widgetStyle = jw["style"].value("widgetStyle", "");
+                        w.itemsList = jw["style"].value("itemsList", "Cmaj9|Am9|Fmaj9|Dm7|G6/9|Em7|C6|Fmaj9");
                     }
                     if (jw.contains("binding") && jw["binding"].is_object())
                         w.binding = bindingFromJson(jw["binding"], w.id, w.label);
