@@ -140,10 +140,16 @@ bool loadShowcasePart2(PatchDocument& doc, const std::string& id, const nodes::N
         doc.addCable(core::SignalType::Audio, dithId, 0, outId, 0, false);
         doc.addCable(core::SignalType::Audio, dithId, 1, outId, 1, false);
 
+        doc.setNodeParam(limId, "gainDb", 2.0f, false);
+        doc.setNodeParam(limId, "ceilingDb", -0.3f, false);
+        doc.setNodeParam(limId, "releaseMs", 65.0f, false);
+
         constexpr uint32_t kAcc = 0xff34d399u;
         doc.addSceneWidget(makeKnob6B2(doc.allocateId(), "Low Shelf", 36, 68, kAcc, eqId, "g1", "lowDb", 0, -15.0f, 15.0f, 0.0f, 1.0f, "dB"), false);
         doc.addSceneWidget(makeKnob6B2(doc.allocateId(), "High Shelf", 148, 68, kAcc, eqId, "g4", "hiDb", 1, -15.0f, 15.0f, 0.0f, 1.0f, "dB"), false);
-        doc.addSceneWidget(makeKnob6B2(doc.allocateId(), "Limiter", 260, 68, kAcc, limId, "drive", "limDrive", 2, 1.0f, 12.0f, 1.5f, 1.0f, ""), false);
+        doc.addSceneWidget(makeKnob6B2(doc.allocateId(), "Lim Drive", 260, 68, kAcc, limId, "gainDb", "limDrive", 2, 0.0f, 18.0f, 2.0f, 1.0f, "dB"), false);
+        doc.addSceneWidget(makeKnob6B2(doc.allocateId(), "Lim Ceil", 372, 68, kAcc, limId, "ceilingDb", "limCeil", 3, -6.0f, 0.0f, -0.3f, 1.0f, "dB"), false);
+        doc.addSceneWidget(makeKnob6B2(doc.allocateId(), "Lim Rel", 36, 198, kAcc, limId, "releaseMs", "limRel", 4, 5.0f, 400.0f, 65.0f, 0.6f, "ms"), false);
         addPanelChrome6B2(doc, "MASTERING LR4 CONSOLE — 4-Band EQ + Multiband + LUFS + TPDF", kAcc, false);
         return true;
     }

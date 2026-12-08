@@ -245,13 +245,15 @@ public:
         }
 
         const float sh = (shimmerAmt > 0.01f)
-            ? shimmer_.processSample(0.5f * (h[0] + h[3]), 2.0f) * shimmerAmt * 0.42f
+            ? shimmer_.processSample(0.5f * (h[0] - h[3]), 2.0f) * shimmerAmt * 0.20f
             : 0.0f;
 
-        const float fb = std::clamp(decay, 0.05f, 0.96f);
+        const float fb = std::clamp(decay, 0.05f, 0.96f) * (shimmerAmt > 0.01f ? 0.86f : 0.94f);
         for (size_t k = 0; k < 8; ++k) {
             const float chIn = (k & 1u) ? inR : inL;
-            const float feed = x * 0.22f + chIn * 0.16f + h[k] * fb * 0.95f + sh;
+            // Distribute shimmer in an alternating Walsh basis so it never pumps coherent DC/mode-0 blowup
+            const float shSpread = (k & 1u) ? -sh : sh;
+            const float feed = x * 0.22f + chIn * 0.16f + h[k] * fb + shSpread;
             lines_[k].push(sanitizeSample(feed));
         }
 

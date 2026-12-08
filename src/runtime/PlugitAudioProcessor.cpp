@@ -422,6 +422,36 @@ void PlugitAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
 
     syncDawParameters(*tape);
 
+    if (pendingDspReset_.exchange(false, std::memory_order_acquire)) {
+        for (const auto& step : tape->steps) {
+            if (step.kind == core::ExecutionStepKind::ProcessNode && step.processor != nullptr)
+                step.processor->reset();
+        }
+        std::fill(tape->delayAudioBuffers.begin(), tape->delayAudioBuffers.end(), 0.0f);
+        std::fill(tape->pdcAudioBuffers.begin(), tape->pdcAudioBuffers.end(), 0.0f);
+        heldMidiNotesAudio_.fill(0);
+        heldMidiNoteCountAudio_ = 0;
+    }
+
+    if (!audioProcessingEnabled_.load(std::memory_order_acquire)) {
+        buffer.clear();
+        midiMessages.clear();
+        subBlockMidiScratch_.clear();
+        editorMidiFifo_.drain(subBlockMidiScratch_, core::kMaxEventsPerSubBlock);
+        subBlockMidiScratch_.clear();
+        masterPeakL_.store(0.0f, std::memory_order_relaxed);
+        masterPeakR_.store(0.0f, std::memory_order_relaxed);
+        livePlaying_.store(false, std::memory_order_relaxed);
+        audioCpuPercent_.store(0.0f, std::memory_order_relaxed);
+        subBlockAudioOutL_.fill(0.0f);
+        const size_t tail = std::min<size_t>(static_cast<size_t>(numSamples), core::kSubBlockSize);
+        visualTelemetry_.pushAudioSubBlock(
+            std::span<const float>(subBlockAudioOutL_.data(), tail),
+            std::span<const float>(subBlockAudioOutL_.data(), tail),
+            cvTelemetryScratch_);
+        return;
+    }
+
     double bpm = 120.0;
     bool isPlaying = false;
     bool hasHostPpq = false;

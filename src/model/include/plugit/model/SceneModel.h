@@ -263,8 +263,12 @@ struct SceneModel {
     {
         if (!w.visible)
             return false;
-        if (w.tabGroupIndex >= 0 && w.tabGroupIndex < 4 && activeTabByGroup[w.tabGroupIndex] != w.tabPageIndex)
+        if (w.kind != SceneWidgetKind::TabRack
+            && w.tabGroupIndex >= 0 && w.tabGroupIndex < 4
+            && activeTabByGroup[w.tabGroupIndex] != w.tabPageIndex)
+        {
             return false;
+        }
         uint64_t pid = w.parentGroupId;
         int guard = 0;
         while (pid != 0 && guard++ < 16) {

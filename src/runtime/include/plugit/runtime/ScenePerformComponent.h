@@ -29,8 +29,14 @@ public:
             devicePresetOverlay_->setLibraryRoot(libraryRoot_);
     }
     [[nodiscard]] DevicePresetBrowserOverlay* devicePresetOverlay() noexcept { return devicePresetOverlay_.get(); }
-    [[nodiscard]] bool hasOverlayModal() const noexcept { return devicePresetOverlay_ && devicePresetOverlay_->isVisible(); }
+    [[nodiscard]] bool hasOverlayModal() const noexcept
+    {
+        return (devicePresetOverlay_ && devicePresetOverlay_->isVisible())
+            || (rackBrowserOverlay_ && rackBrowserOverlay_->isVisible());
+    }
     void closeDevicePresetOverlay();
+    void openRackBrowserModal(uint64_t widgetId);
+    void closeRackBrowserOverlay();
     void refreshUiNow();
     void notifyPatchReloaded();
 
@@ -133,6 +139,7 @@ private:
     std::string rackKnobParamKey_;
     float rackKnobStartVal_ = 0.0f;
     std::unique_ptr<DevicePresetBrowserOverlay> devicePresetOverlay_;
+    std::unique_ptr<juce::Component> rackBrowserOverlay_;
 };
 
 } // namespace plugit::runtime

@@ -872,3 +872,171 @@ TEST_CASE("Multi-note retrigger regression: Karplus Harp, DX4, Modal Marimba, Or
     }
     REQUIRE(rackPeak > 0.01f);
 }
+
+TEST_CASE("Audio Engine Start/Stop, Mastering Limiter, Eurorack +Module Modal, Hilbert Decay, Solstice Tabs & MSE Graphs", "[wave4][regression][audio][ux]")
+{
+    std::unique_ptr<juce::ScopedJuceInitialiser_GUI> guiInit;
+    if (juce::MessageManager::getInstanceWithoutCreating() == nullptr)
+        guiInit = std::make_unique<juce::ScopedJuceInitialiser_GUI>();
+
+    runtime::PlugitAudioProcessor proc;
+    nodes::registerAllBuiltinNodes(proc.registry());
+    proc.prepareToPlay(48000.0, 512);
+
+    juce::AudioBuffer<float> buf(2, 512);
+    juce::MidiBuffer midi;
+
+    // 1. Audio Engine Start/Stop (Feedback Kill Switch)
+    REQUIRE(proc.patchDocument().loadFactoryPreset("init_poly_sub", proc.registry()));
+    proc.recompileGraph();
+    REQUIRE(proc.audioProcessingEnabled());
+    proc.setAudioProcessingEnabled(false);
+    REQUIRE_FALSE(proc.audioProcessingEnabled());
+    float mutedPeak = 0.0f;
+    for (int b = 0; b < 4; ++b) {
+        buf.clear();
+        midi.clear();
+        if (b == 0) midi.addEvent(juce::MidiMessage::noteOn(1, 60, static_cast<uint8_t>(115)), 0);
+        proc.processBlock(buf, midi);
+        mutedPeak = std::max(mutedPeak, std::max(buf.getMagnitude(0, 0, 512), buf.getMagnitude(1, 0, 512)));
+    }
+    REQUIRE(mutedPeak == 0.0f);
+
+    proc.setAudioProcessingEnabled(true);
+    float resumedPeak = 0.0f;
+    for (int b = 0; b < 4; ++b) {
+        buf.clear();
+        midi.clear();
+        if (b == 0) midi.addEvent(juce::MidiMessage::noteOn(1, 60, static_cast<uint8_t>(115)), 0);
+        if (b == 3) midi.addEvent(juce::MidiMessage::noteOff(1, 60), 0);
+        proc.processBlock(buf, midi);
+        resumedPeak = std::max(resumedPeak, std::max(buf.getMagnitude(0, 0, 512), buf.getMagnitude(1, 0, 512)));
+    }
+    REQUIRE(resumedPeak > 0.05f);
+
+    // 2. Mastering LR4 Console Limiter controls bind to valid fx.brickwall_limiter params & enforce ceiling
+    REQUIRE(proc.patchDocument().loadFactoryPreset("mastering_lr4_console", proc.registry()));
+    proc.recompileGraph();
+    const model::ParameterBindingModel* driveBind = nullptr;
+    const model::ParameterBindingModel* ceilBind = nullptr;
+    const model::ParameterBindingModel* relBind = nullptr;
+    for (const auto& w : proc.patchDocument().scene().widgets) {
+        if (w.binding.targetParamName == "gainDb") driveBind = &w.binding;
+        if (w.binding.targetParamName == "ceilingDb") ceilBind = &w.binding;
+        if (w.binding.targetParamName == "releaseMs") relBind = &w.binding;
+    }
+    REQUIRE(driveBind != nullptr);
+    REQUIRE(ceilBind != nullptr);
+    REQUIRE(relBind != nullptr);
+    proc.applyWidgetParamChange(*driveBind, 14.0f);
+    proc.applyWidgetParamChange(*ceilBind, -4.0f);
+    proc.applyWidgetParamChange(*relBind, 45.0f);
+    float limPeak = 0.0f;
+    for (int b = 0; b < 4; ++b) {
+        for (int i = 0; i < 512; ++i) {
+            const float s = 0.9f * std::sin(0.08f * static_cast<float>(i + b * 512));
+            buf.setSample(0, i, s);
+            buf.setSample(1, i, s);
+        }
+        midi.clear();
+        proc.processBlock(buf, midi);
+        limPeak = std::max(limPeak, std::max(buf.getMagnitude(0, 0, 512), buf.getMagnitude(1, 0, 512)));
+    }
+    // Ceiling -4 dB ~= 0.631 amplitude
+    REQUIRE(limPeak > 0.25f);
+    REQUIRE(limPeak <= 0.68f);
+
+    // 3. Hilbert Barberpole FX: stable decay to near-silence after tiny mic-floor impulse (no shimmer blowup!)
+    REQUIRE(proc.patchDocument().loadFactoryPreset("hilbert_barberpole_fx", proc.registry()));
+    proc.recompileGraph();
+    for (int b = 0; b < 120; ++b) {
+        buf.clear();
+        if (b < 2) {
+            for (int i = 0; i < 512; ++i) {
+                const float n = 0.002f * std::sin(0.13f * static_cast<float>(i));
+                buf.setSample(0, i, n);
+                buf.setSample(1, i, -n);
+            }
+        }
+        midi.clear();
+        proc.processBlock(buf, midi);
+    }
+    const float hilbertTail = std::max(buf.getMagnitude(0, 0, 512), buf.getMagnitude(1, 0, 512));
+    REQUIRE(hilbertTail < 0.008f);
+
+    // 4. Eurorack +Module browser opens cleanly inside ScenePerformComponent without crashing & closes via Esc
+    REQUIRE(proc.patchDocument().loadFactoryPreset("eurorack_19param_studio", proc.registry()));
+    proc.recompileGraph();
+    runtime::ScenePerformComponent perform(proc);
+    perform.setSize(960, 528);
+    perform.notifyPatchReloaded();
+
+    const model::SceneWidgetModel* rackW = nullptr;
+    for (const auto& w : proc.patchDocument().scene().widgets) {
+        if (w.kind == model::SceneWidgetKind::RackCanvas) { rackW = &w; break; }
+    }
+    REQUIRE(rackW != nullptr);
+    const juce::Point<float> addModPt(rackW->x + 30.0f, rackW->y + 10.0f);
+    juce::MouseEvent mdRack(juce::Desktop::getInstance().getMainMouseSource(), addModPt,
+                            juce::ModifierKeys::leftButtonModifier, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                            &perform, &perform, juce::Time::getCurrentTime(), addModPt, juce::Time::getCurrentTime(), 1, false);
+    perform.mouseDown(mdRack);
+    perform.mouseUp(mdRack);
+    REQUIRE(perform.hasOverlayModal());
+    REQUIRE(perform.keyPressed(juce::KeyPress(juce::KeyPress::escapeKey)));
+    REQUIRE_FALSE(perform.hasOverlayModal());
+
+    // 5. Solstice Dark TabRack remains visible & clickable across all 3 pages (0 -> 1 -> 2 -> 0)
+    REQUIRE(proc.patchDocument().loadFactoryPreset("solstice_dark", proc.registry()));
+    proc.recompileGraph();
+    perform.setSize(980, 580);
+    perform.notifyPatchReloaded();
+    const model::SceneWidgetModel* tabW = nullptr;
+    for (const auto& w : proc.patchDocument().scene().widgets) {
+        if (w.kind == model::SceneWidgetKind::TabRack) { tabW = &w; break; }
+    }
+    REQUIRE(tabW != nullptr);
+    auto clickScene = [&](float sx, float sy) {
+        const juce::Point<float> pt(sx, sy);
+        juce::MouseEvent ev(juce::Desktop::getInstance().getMainMouseSource(), pt,
+                            juce::ModifierKeys::leftButtonModifier, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                            &perform, &perform, juce::Time::getCurrentTime(), pt, juce::Time::getCurrentTime(), 1, false);
+        perform.mouseDown(ev);
+        perform.mouseUp(ev);
+    };
+    clickScene(tabW->x + tabW->w * 0.50f, tabW->y + tabW->h * 0.5f); // Page 1: MOD & ENVELOPES
+    REQUIRE(proc.patchDocument().scene().activeTabByGroup[0] == 1);
+    REQUIRE(proc.patchDocument().scene().isWidgetEffectivelyVisible(*tabW));
+    clickScene(tabW->x + tabW->w * 0.85f, tabW->y + tabW->h * 0.5f); // Page 2: FX RACK
+    REQUIRE(proc.patchDocument().scene().activeTabByGroup[0] == 2);
+    REQUIRE(proc.patchDocument().scene().isWidgetEffectivelyVisible(*tabW));
+    clickScene(tabW->x + tabW->w * 0.15f, tabW->y + tabW->h * 0.5f); // Back to Page 0: SYNTH ENGINES
+    REQUIRE(proc.patchDocument().scene().activeTabByGroup[0] == 0);
+    REQUIRE(proc.patchDocument().scene().isWidgetEffectivelyVisible(*tabW));
+
+    // 6. Harmonic Partials Lab TIMBRE MSE interactive graph directly edits mod.mse parameters
+    REQUIRE(proc.patchDocument().loadFactoryPreset("harmonic_partialslab", proc.registry()));
+    proc.recompileGraph();
+    perform.setSize(980, 560);
+    perform.notifyPatchReloaded();
+    const model::SceneWidgetModel* mseW = nullptr;
+    for (const auto& w : proc.patchDocument().scene().widgets) {
+        if (w.kind == model::SceneWidgetKind::MseEditor) { mseW = &w; break; }
+    }
+    REQUIRE(mseW != nullptr);
+    const uint64_t envId = mseW->scopeNodeId;
+    REQUIRE(envId != 0);
+    const float initialP1 = proc.patchDocument().findNodeRecursive(envId)->params.at("p1");
+    // Drag dot P1 down cleanly
+    const auto grid = juce::Rectangle<float>(mseW->x, mseW->y, mseW->w, mseW->h).withTrimmedTop(24.0f).withTrimmedBottom(24.0f).reduced(8.0f, 4.0f);
+    const juce::Point<float> p1Start(grid.getX() + 0.22f * grid.getWidth(), grid.getBottom() - initialP1 * (grid.getHeight() - 4.0f));
+    const juce::Point<float> p1End(p1Start.x, grid.getBottom() - 2.0f);
+    juce::MouseEvent evDown(juce::Desktop::getInstance().getMainMouseSource(), p1Start, juce::ModifierKeys::leftButtonModifier, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, &perform, &perform, juce::Time::getCurrentTime(), p1Start, juce::Time::getCurrentTime(), 1, false);
+    juce::MouseEvent evDrag(juce::Desktop::getInstance().getMainMouseSource(), p1End, juce::ModifierKeys::leftButtonModifier, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, &perform, &perform, juce::Time::getCurrentTime(), p1Start, juce::Time::getCurrentTime(), 1, false);
+    perform.mouseDown(evDown);
+    perform.mouseDrag(evDrag);
+    perform.mouseUp(evDrag);
+    const float movedP1 = proc.patchDocument().findNodeRecursive(envId)->params.at("p1");
+    REQUIRE(movedP1 < 0.25f);
+    REQUIRE(movedP1 < initialP1 - 0.5f);
+}

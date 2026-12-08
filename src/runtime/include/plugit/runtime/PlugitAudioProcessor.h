@@ -236,6 +236,13 @@ public:
     [[nodiscard]] bool livePlaying() const noexcept { return livePlaying_.load(std::memory_order_relaxed); }
     void setStandalonePlaying(bool p) noexcept { standalonePlaying_.store(p, std::memory_order_relaxed); }
     [[nodiscard]] bool standalonePlaying() const noexcept { return standalonePlaying_.load(std::memory_order_relaxed); }
+    void setAudioProcessingEnabled(bool enabled) noexcept
+    {
+        const bool prev = audioProcessingEnabled_.exchange(enabled, std::memory_order_release);
+        if (!enabled || !prev)
+            pendingDspReset_.store(true, std::memory_order_release);
+    }
+    [[nodiscard]] bool audioProcessingEnabled() const noexcept { return audioProcessingEnabled_.load(std::memory_order_acquire); }
     [[nodiscard]] uint32_t reportedLatencySamples() const noexcept { return reportedLatencySamples_.load(std::memory_order_relaxed); }
     [[nodiscard]] bool findNodeLatency(uint64_t nodeId, core::CompiledExecutionTape::NodeLatencyInfo& out) const;
 
@@ -318,6 +325,8 @@ private:
     std::atomic<double> liveBeat_{0.0};
     std::atomic<bool> livePlaying_{false};
     std::atomic<bool> standalonePlaying_{false};
+    std::atomic<bool> audioProcessingEnabled_{true};
+    std::atomic<bool> pendingDspReset_{false};
     std::array<uint8_t, 128> heldMidiNotesAudio_{};
     int heldMidiNoteCountAudio_ = 0;
     std::atomic<bool> pendingMidiReset_{false};

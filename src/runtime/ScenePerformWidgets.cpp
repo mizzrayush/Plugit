@@ -171,52 +171,8 @@ bool ScenePerformComponent::handleRackMouseDown(
     const auto hit = RackCanvasRuntime::hitTest(rb, w.rackState, sp, true);
 
     if (hit.kind == RackHitResult::Kind::ToolbarAddMod && w.rackState.allowPerformAdd) {
-        const auto screenAnchor = localAreaToGlobal(rb.withHeight(28.0f).toNearestInt());
-        juce::Component::SafePointer<ScenePerformComponent> safeThis(this);
-        const uint64_t wid = w.id;
-        RackCanvasRuntime::launchModuleBrowser(this, screenAnchor, w.rackState,
-            [safeThis, wid](const std::string& typeId) {
-                if (!safeThis) return;
-                {
-                    std::lock_guard<std::mutex> lock(safeThis->processor_.modelMutex());
-                    auto& doc = safeThis->processor_.patchDocument();
-                    if (auto* rw = doc.scene().findWidget(wid)) {
-                        safeThis->rackUndo_.push(rw->rackState);
-                        const auto* tmpl = RackCanvasRuntime::findTemplate(typeId);
-                        const int addW = tmpl ? tmpl->widthHp : 10;
-                        int spawnRow = 0;
-                        int spawnCol = 0;
-                        bool foundSlot = false;
-                        for (int r = 0; r < rw->rackState.rows && !foundSlot; ++r) {
-                            for (int c = 0; c + addW <= rw->rackState.hpPerRow; ++c) {
-                                bool blocked = false;
-                                for (const auto& existing : rw->rackState.modules) {
-                                    if (existing.row == r && c < existing.colHp + existing.widthHp && c + addW > existing.colHp) {
-                                        blocked = true;
-                                        break;
-                                    }
-                                }
-                                if (!blocked) {
-                                    spawnRow = r;
-                                    spawnCol = c;
-                                    foundSlot = true;
-                                    break;
-                                }
-                            }
-                        }
-                        if (!foundSlot) {
-                            spawnRow = std::max(0, rw->rackState.rows - 1);
-                            spawnCol = 0;
-                        }
-                        const uint64_t mid = RackCanvasRuntime::instantiateModule(typeId, spawnRow, spawnCol, rw->rackState);
-                        safeThis->rackOverlay_.selectedModuleIds.clear();
-                        safeThis->rackOverlay_.selectedModuleIds.insert(mid);
-                        RackCanvasRuntime::syncRackToPatchGraph(rw->rackState, doc, safeThis->processor_.registry());
-                    }
-                }
-                safeThis->processor_.recompileGraph();
-                safeThis->refreshUiNow();
-            });
+        activeWidgetId_ = 0;
+        openRackBrowserModal(w.id);
         return true;
     }
 

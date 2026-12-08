@@ -464,45 +464,81 @@ inline void paintSceneWidget(juce::Graphics& g, const model::SceneWidgetModel& w
         }
 
         const uint64_t nid = (w.binding.targetNodeId != 0) ? w.binding.targetNodeId : w.scopeNodeId;
+        bool isMseCycle = false;
         float a = 0.02f, d = 0.18f, brk = 0.8f, s = 0.55f, rel = 0.35f, crv = 0.0f;
+        float mseRate = 1.5f, mseP1 = 1.0f, mseP2 = 0.4f, mseP3 = 0.8f;
         core::NodeVisualTelemetry tele{};
         bool hasTele = false;
         if (const auto* nm = ctx.doc.findNodeRecursive(nid)) {
+            isMseCycle = (nm->typeId == "mod.mse");
             auto getP = [&](const char* k, float fb) {
                 const auto it = nm->params.find(k);
                 return (it != nm->params.end()) ? it->second : fb;
             };
-            a = std::clamp(getP("attack", a), 0.002f, 4.0f);
-            d = std::clamp(getP("decay", d), 0.005f, 4.0f);
-            brk = std::clamp(getP("breakLvl", brk), 0.0f, 1.0f);
-            s = std::clamp(getP("sustain", s), 0.0f, 1.0f);
-            rel = std::clamp(getP("release", rel), 0.005f, 6.0f);
-            crv = std::clamp(getP("curve", crv), -1.0f, 1.0f);
+            if (isMseCycle) {
+                mseRate = std::clamp(getP("rateHz", 1.5f), 0.1f, 20.0f);
+                mseP1 = std::clamp(getP("p1", 1.0f), 0.0f, 1.0f);
+                mseP2 = std::clamp(getP("p2", 0.4f), 0.0f, 1.0f);
+                mseP3 = std::clamp(getP("p3", 0.8f), 0.0f, 1.0f);
+            } else {
+                a = std::clamp(getP("attack", a), 0.002f, 4.0f);
+                d = std::clamp(getP("decay", d), 0.005f, 4.0f);
+                s = std::clamp(getP("sustain", s), 0.0f, 1.0f);
+                brk = nm->params.contains("breakLvl") ? std::clamp(getP("breakLvl", brk), 0.0f, 1.0f) : (0.5f + 0.5f * s);
+                rel = std::clamp(getP("release", rel), 0.005f, 6.0f);
+                crv = std::clamp(getP("curve", crv), -1.0f, 1.0f);
+            }
             if (nm->processor) hasTele = nm->processor->readVisualTelemetry(tele);
         }
 
         const float x0 = grid.getX();
         const float y0 = grid.getBottom();
-        const float aW = std::clamp(std::sqrt(a) * 0.14f, 0.06f, 0.28f) * grid.getWidth();
-        const float dW = std::clamp(std::sqrt(d) * 0.18f, 0.08f, 0.32f) * grid.getWidth();
-        const float rW = std::clamp(std::sqrt(rel) * 0.16f, 0.08f, 0.30f) * grid.getWidth();
-        const float xA = x0 + aW;
-        const float yPeak = grid.getY() + 3.0f;
-        const float xB = xA + dW * 0.45f;
-        const float yB = grid.getBottom() - brk * (grid.getHeight() - 4.0f);
-        const float xD = xA + dW;
-        const float yS = grid.getBottom() - s * (grid.getHeight() - 4.0f);
-        const float xS = std::max(xD + 8.0f, grid.getRight() - rW);
         const float xR = grid.getRight();
+        const float gw = std::max(16.0f, grid.getWidth());
+        const float gh = std::max(12.0f, grid.getHeight() - 4.0f);
+        float xA = x0, yA = grid.getY() + 3.0f;
+        float xB = x0, yB = y0;
+        float xD = x0, yS = y0;
+        float xS = xR, yRdot = y0;
+        const char* dotLbl[4] = {"A", "B", "S", "R"};
 
         juce::Path env;
-        env.startNewSubPath(x0, y0);
-        const float bend = crv * 18.0f;
-        env.quadraticTo((x0 + xA) * 0.5f, (y0 + yPeak) * 0.5f - bend, xA, yPeak);
-        env.lineTo(xB, yB);
-        env.quadraticTo((xB + xD) * 0.5f, (yB + yS) * 0.5f + bend * 0.5f, xD, yS);
-        env.lineTo(xS, yS);
-        env.quadraticTo((xS + xR) * 0.5f, (yS + y0) * 0.5f + bend, xR, y0);
+        if (isMseCycle) {
+            const float rNorm = std::clamp(std::log2(mseRate / 0.1f) / std::log2(200.0f), 0.0f, 1.0f);
+            xA = x0 + 0.22f * gw; yA = y0 - mseP1 * gh;
+            xB = x0 + 0.48f * gw; yB = y0 - mseP2 * gh;
+            xD = x0 + 0.74f * gw; yS = y0 - mseP3 * gh;
+            xS = x0 + (0.96f - rNorm * 0.14f) * gw; yRdot = y0 - 0.5f * mseP3 * gh;
+            env.startNewSubPath(x0, y0);
+            env.lineTo(xA, yA);
+            env.lineTo(xB, yB);
+            env.lineTo(xD, yS);
+            env.lineTo(xR, y0);
+            dotLbl[0] = "P1"; dotLbl[1] = "P2"; dotLbl[2] = "P3"; dotLbl[3] = "Hz";
+            g.setColour(accent.withAlpha(0.85f));
+            g.setFont(9.5f);
+            g.drawText(juce::String(mseRate, 1) + " Hz", header, juce::Justification::centredRight);
+        } else {
+            const float aW = std::clamp(std::sqrt(a) * 0.14f, 0.06f, 0.28f) * gw;
+            const float dW = std::clamp(std::sqrt(d) * 0.18f, 0.08f, 0.32f) * gw;
+            const float rW = std::clamp(std::sqrt(rel) * 0.16f, 0.08f, 0.30f) * gw;
+            xA = x0 + aW;
+            yA = grid.getY() + 3.0f;
+            xB = xA + dW * 0.45f;
+            yB = y0 - brk * gh;
+            xD = xA + dW;
+            yS = y0 - s * gh;
+            xS = std::max(xD + 8.0f, xR - rW);
+            yRdot = yS;
+
+            env.startNewSubPath(x0, y0);
+            const float bend = crv * 18.0f;
+            env.quadraticTo((x0 + xA) * 0.5f, (y0 + yA) * 0.5f - bend, xA, yA);
+            env.lineTo(xB, yB);
+            env.quadraticTo((xB + xD) * 0.5f, (yB + yS) * 0.5f + bend * 0.5f, xD, yS);
+            env.lineTo(xS, yS);
+            env.quadraticTo((xS + xR) * 0.5f, (yS + y0) * 0.5f + bend, xR, y0);
+        }
 
         juce::Path fill(env);
         fill.closeSubPath();
@@ -518,12 +554,12 @@ inline void paintSceneWidget(juce::Graphics& g, const model::SceneWidgetModel& w
             g.fillEllipse(px - 3.2f, py - 3.2f, 6.4f, 6.4f);
             g.setColour(juce::Colour(0xff94a3b8));
             g.setFont(9.0f);
-            g.drawText(lbl, static_cast<int>(px) - 8, static_cast<int>(py) - 15, 16, 11, juce::Justification::centred);
+            g.drawText(lbl, static_cast<int>(px) - 10, static_cast<int>(py) - 15, 20, 11, juce::Justification::centred);
         };
-        dot(xA, yPeak, "A");
-        dot(xB, yB, "B");
-        dot(xD, yS, "S");
-        dot(xS, yS, "R");
+        dot(xA, yA, dotLbl[0]);
+        dot(xB, yB, dotLbl[1]);
+        dot(xD, yS, dotLbl[2]);
+        dot(xS, yRdot, dotLbl[3]);
 
         if (hasTele && tele.stage > 0) {
             float liveX = x0;

@@ -20,6 +20,8 @@ ScenePerformComponent::~ScenePerformComponent()
 {
     stopTimer();
     endActiveGestures();
+    rackBrowserOverlay_.reset();
+    devicePresetOverlay_.reset();
     gpuRenderer_.detach();
 }
 
@@ -37,6 +39,10 @@ void ScenePerformComponent::resized()
     if (devicePresetOverlay_ && devicePresetOverlay_->isVisible()) {
         devicePresetOverlay_->setBounds(getLocalBounds());
         devicePresetOverlay_->toFront(false);
+    }
+    if (rackBrowserOverlay_ && rackBrowserOverlay_->isVisible()) {
+        rackBrowserOverlay_->setBounds(getLocalBounds());
+        rackBrowserOverlay_->toFront(false);
     }
     refreshUiNow();
 }
@@ -385,6 +391,8 @@ void ScenePerformComponent::notifyPatchReloaded()
     cachedBgImagePath_.clear();
     cachedBgImage_ = {};
     if (hasOverlayModal()) {
+        if (rackBrowserOverlay_)
+            rackBrowserOverlay_.reset();
         closeDevicePresetOverlay();
         return;
     }
@@ -485,6 +493,12 @@ void ScenePerformComponent::mouseMove(const juce::MouseEvent& e)
                     const int idx = std::clamp(static_cast<int>(((sp.x - (it->x + 4.0f)) / pillsW) * static_cast<float>(count)), 0, count - 1);
                     if (static_cast<size_t>(idx) < scene.states.size())
                         tip = "S" + juce::String(idx + 1) + ": " + juce::String(scene.states[static_cast<size_t>(idx)].name) + " (Right-click for menu)";
+                } else if (it->kind == model::SceneWidgetKind::MseEditor && tip.isEmpty()) {
+                    tip = "Drag curve handles (A/B/S/R or P1/P2/P3/Hz) or click Init / Pluck / Pad / Gate";
+                } else if (it->kind == model::SceneWidgetKind::SpectrumAnalyzer && tip.isEmpty()) {
+                    tip = "Live Audio FFT Spectrum Display — Play notes or pass audio to visualize";
+                } else if (it->kind == model::SceneWidgetKind::ScopeDisplay && tip.isEmpty()) {
+                    tip = "Live Time-Domain Oscilloscope — Play notes or pass audio to visualize";
                 }
                 hovId = it->id;
                 break;
@@ -797,34 +811,88 @@ void ScenePerformComponent::mouseDown(const juce::MouseEvent& e)
         const auto presetRow = juce::Rectangle<float>(hitWidget.x, hitWidget.y, hitWidget.w, hitWidget.h)
             .withTop(hitWidget.y + hitWidget.h - 22.0f).reduced(8.0f, 3.0f);
         const uint64_t nid = (hitWidget.binding.targetNodeId != 0) ? hitWidget.binding.targetNodeId : hitWidget.scopeNodeId;
-        if (presetRow.contains(sp) && nid != 0) {
-            const int pIdx = std::clamp(static_cast<int>(((sp.x - presetRow.getX()) / std::max(1.0f, presetRow.getWidth())) * 4.0f), 0, 3);
+        if (nid != 0) {
             std::lock_guard<std::mutex> lock(processor_.modelMutex());
             auto& doc = processor_.patchDocument();
-            doc.commitHistoryCheckpoint();
-            if (pIdx == 0) {
-                doc.setNodeParam(nid, "attack", 0.02f); doc.setNodeParam(nid, "decay", 0.18f);
-                doc.setNodeParam(nid, "breakLvl", 0.8f); doc.setNodeParam(nid, "sustain", 0.55f);
-                doc.setNodeParam(nid, "release", 0.35f);
-            } else if (pIdx == 1) {
-                doc.setNodeParam(nid, "attack", 0.002f); doc.setNodeParam(nid, "decay", 0.22f);
-                doc.setNodeParam(nid, "breakLvl", 0.35f); doc.setNodeParam(nid, "sustain", 0.0f);
-                doc.setNodeParam(nid, "release", 0.12f);
-            } else if (pIdx == 2) {
-                doc.setNodeParam(nid, "attack", 0.65f); doc.setNodeParam(nid, "decay", 0.90f);
-                doc.setNodeParam(nid, "breakLvl", 0.88f); doc.setNodeParam(nid, "sustain", 0.78f);
-                doc.setNodeParam(nid, "release", 1.40f);
+            const auto* nm = doc.findNodeRecursive(nid);
+            const bool isMseCycle = (nm != nullptr && nm->typeId == "mod.mse");
+            if (presetRow.contains(sp)) {
+                const int pIdx = std::clamp(static_cast<int>(((sp.x - presetRow.getX()) / std::max(1.0f, presetRow.getWidth())) * 4.0f), 0, 3);
+                doc.commitHistoryCheckpoint();
+                if (isMseCycle) {
+                    if (pIdx == 0) { doc.setNodeParam(nid, "rateHz", 1.5f); doc.setNodeParam(nid, "p1", 1.0f); doc.setNodeParam(nid, "p2", 0.4f); doc.setNodeParam(nid, "p3", 0.8f); }
+                    else if (pIdx == 1) { doc.setNodeParam(nid, "rateHz", 4.5f); doc.setNodeParam(nid, "p1", 1.0f); doc.setNodeParam(nid, "p2", 0.2f); doc.setNodeParam(nid, "p3", 0.05f); }
+                    else if (pIdx == 2) { doc.setNodeParam(nid, "rateHz", 0.45f); doc.setNodeParam(nid, "p1", 0.65f); doc.setNodeParam(nid, "p2", 0.88f); doc.setNodeParam(nid, "p3", 0.72f); }
+                    else { doc.setNodeParam(nid, "rateHz", 3.0f); doc.setNodeParam(nid, "p1", 1.0f); doc.setNodeParam(nid, "p2", 1.0f); doc.setNodeParam(nid, "p3", 1.0f); }
+                } else {
+                    if (pIdx == 0) {
+                        doc.setNodeParam(nid, "attack", 0.02f); doc.setNodeParam(nid, "decay", 0.18f);
+                        doc.setNodeParam(nid, "breakLvl", 0.8f); doc.setNodeParam(nid, "sustain", 0.55f);
+                        doc.setNodeParam(nid, "release", 0.35f);
+                    } else if (pIdx == 1) {
+                        doc.setNodeParam(nid, "attack", 0.002f); doc.setNodeParam(nid, "decay", 0.22f);
+                        doc.setNodeParam(nid, "breakLvl", 0.35f); doc.setNodeParam(nid, "sustain", 0.0f);
+                        doc.setNodeParam(nid, "release", 0.12f);
+                    } else if (pIdx == 2) {
+                        doc.setNodeParam(nid, "attack", 0.65f); doc.setNodeParam(nid, "decay", 0.90f);
+                        doc.setNodeParam(nid, "breakLvl", 0.88f); doc.setNodeParam(nid, "sustain", 0.78f);
+                        doc.setNodeParam(nid, "release", 1.40f);
+                    } else {
+                        doc.setNodeParam(nid, "attack", 0.004f); doc.setNodeParam(nid, "decay", 0.05f);
+                        doc.setNodeParam(nid, "breakLvl", 1.0f); doc.setNodeParam(nid, "sustain", 1.0f);
+                        doc.setNodeParam(nid, "release", 0.03f);
+                    }
+                }
             } else {
-                doc.setNodeParam(nid, "attack", 0.004f); doc.setNodeParam(nid, "decay", 0.05f);
-                doc.setNodeParam(nid, "breakLvl", 1.0f); doc.setNodeParam(nid, "sustain", 1.0f);
-                doc.setNodeParam(nid, "release", 0.03f);
+                const auto grid = juce::Rectangle<float>(hitWidget.x, hitWidget.y, hitWidget.w, hitWidget.h)
+                    .withTrimmedTop(24.0f).withTrimmedBottom(24.0f).reduced(8.0f, 4.0f);
+                const float x0 = grid.getX();
+                const float y0 = grid.getBottom();
+                const float gw = std::max(16.0f, grid.getWidth());
+                const float gh = std::max(12.0f, grid.getHeight() - 4.0f);
+                auto getP = [&](const char* k, float fb) {
+                    if (!nm) return fb;
+                    const auto it = nm->params.find(k);
+                    return (it != nm->params.end()) ? it->second : fb;
+                };
+                std::array<juce::Point<float>, 4> pts{};
+                if (isMseCycle) {
+                    const float p1 = std::clamp(getP("p1", 1.0f), 0.0f, 1.0f);
+                    const float p2 = std::clamp(getP("p2", 0.4f), 0.0f, 1.0f);
+                    const float p3 = std::clamp(getP("p3", 0.8f), 0.0f, 1.0f);
+                    const float rateHz = std::clamp(getP("rateHz", 1.5f), 0.1f, 20.0f);
+                    const float rNorm = std::clamp(std::log2(rateHz / 0.1f) / std::log2(200.0f), 0.0f, 1.0f);
+                    pts[0] = {x0 + 0.22f * gw, y0 - p1 * gh};
+                    pts[1] = {x0 + 0.48f * gw, y0 - p2 * gh};
+                    pts[2] = {x0 + 0.74f * gw, y0 - p3 * gh};
+                    pts[3] = {x0 + (0.96f - rNorm * 0.14f) * gw, y0 - 0.5f * p3 * gh};
+                } else {
+                    const float a = std::clamp(getP("attack", 0.02f), 0.002f, 4.0f);
+                    const float d = std::clamp(getP("decay", 0.18f), 0.005f, 4.0f);
+                    const float s = std::clamp(getP("sustain", 0.55f), 0.0f, 1.0f);
+                    const float brk = (nm && nm->params.contains("breakLvl")) ? std::clamp(getP("breakLvl", 0.8f), 0.0f, 1.0f) : (0.5f + 0.5f * s);
+                    const float rel = std::clamp(getP("release", 0.35f), 0.005f, 6.0f);
+                    const float aW = std::clamp(std::sqrt(a) * 0.14f, 0.06f, 0.28f) * gw;
+                    const float dW = std::clamp(std::sqrt(d) * 0.18f, 0.08f, 0.32f) * gw;
+                    const float rW = std::clamp(std::sqrt(rel) * 0.16f, 0.08f, 0.30f) * gw;
+                    const float xA = x0 + aW;
+                    const float xD = xA + dW;
+                    pts[0] = {xA, grid.getY() + 3.0f};
+                    pts[1] = {xA + dW * 0.45f, y0 - brk * gh};
+                    pts[2] = {xD, y0 - s * gh};
+                    pts[3] = {std::max(xD + 8.0f, grid.getRight() - rW), y0 - s * gh};
+                }
+                int bestIdx = 0;
+                float bestDist = 1.0e9f;
+                for (int hi = 0; hi < 4; ++hi) {
+                    const float dist = pts[static_cast<size_t>(hi)].getDistanceFrom(sp);
+                    if (dist < bestDist) {
+                        bestDist = dist;
+                        bestIdx = hi;
+                    }
+                }
+                mseHandleIndex_ = bestIdx;
             }
-        } else {
-            const float relX = std::clamp((sp.x - hitWidget.x) / std::max(10.0f, hitWidget.w), 0.0f, 1.0f);
-            if (relX < 0.25f) mseHandleIndex_ = 0;      // Attack
-            else if (relX < 0.48f) mseHandleIndex_ = 1; // Break
-            else if (relX < 0.75f) mseHandleIndex_ = 2; // Decay / Sustain
-            else mseHandleIndex_ = 3;                   // Release
         }
     }
     refreshUiNow();
@@ -948,14 +1016,45 @@ void ScenePerformComponent::mouseDrag(const juce::MouseEvent& e)
         const uint64_t nid = (w.binding.targetNodeId != 0) ? w.binding.targetNodeId : w.scopeNodeId;
         if (nid != 0) {
             const auto grid = juce::Rectangle<float>(w.x, w.y, w.w, w.h).withTrimmedTop(24.0f).withTrimmedBottom(24.0f).reduced(8.0f, 4.0f);
-            const float tx = std::clamp((sp.x - grid.getX()) / std::max(1.0f, grid.getWidth()), 0.0f, 1.0f);
-            const float ty = std::clamp((grid.getBottom() - sp.y) / std::max(1.0f, grid.getHeight()), 0.0f, 1.0f);
+            const float gw = std::max(16.0f, grid.getWidth());
+            const float tx = std::clamp((sp.x - grid.getX()) / gw, 0.0f, 1.0f);
+            const float ty = std::clamp((grid.getBottom() - sp.y) / std::max(12.0f, grid.getHeight() - 4.0f), 0.0f, 1.0f);
             std::lock_guard<std::mutex> lock(processor_.modelMutex());
             auto& doc = processor_.patchDocument();
-            if (mseHandleIndex_ == 0) doc.setNodeParam(nid, "attack", std::max(0.002f, tx * 4.0f));
-            else if (mseHandleIndex_ == 1) doc.setNodeParam(nid, "breakLvl", ty);
-            else if (mseHandleIndex_ == 2) { doc.setNodeParam(nid, "decay", std::max(0.005f, tx * 3.0f)); doc.setNodeParam(nid, "sustain", ty); }
-            else doc.setNodeParam(nid, "release", std::max(0.005f, (1.0f - tx) * 6.0f));
+            const auto* nm = doc.findNodeRecursive(nid);
+            const bool isMseCycle = (nm != nullptr && nm->typeId == "mod.mse");
+            if (isMseCycle) {
+                if (mseHandleIndex_ == 0) doc.setNodeParam(nid, "p1", ty);
+                else if (mseHandleIndex_ == 1) doc.setNodeParam(nid, "p2", ty);
+                else if (mseHandleIndex_ == 2) doc.setNodeParam(nid, "p3", ty);
+                else {
+                    const float rNorm = std::clamp((0.96f - tx) / 0.14f, 0.0f, 1.0f);
+                    const float rateHz = 0.1f * std::pow(200.0f, rNorm);
+                    doc.setNodeParam(nid, "rateHz", std::clamp(rateHz, 0.1f, 20.0f));
+                }
+            } else {
+                const float curA = (nm && nm->params.contains("attack")) ? std::clamp(nm->params.at("attack"), 0.002f, 4.0f) : 0.02f;
+                const float curD = (nm && nm->params.contains("decay")) ? std::clamp(nm->params.at("decay"), 0.005f, 4.0f) : 0.18f;
+                const float xA = grid.getX() + std::clamp(std::sqrt(curA) * 0.14f, 0.06f, 0.28f) * gw;
+                if (mseHandleIndex_ == 0) {
+                    const float u = std::clamp(tx / 0.28f, 0.0f, 1.0f);
+                    doc.setNodeParam(nid, "attack", std::clamp(u * u * 4.0f, 0.002f, 4.0f));
+                } else if (mseHandleIndex_ == 1) {
+                    if (!doc.setNodeParam(nid, "breakLvl", ty, false)) {
+                        doc.setNodeParam(nid, "sustain", ty, false);
+                        const float bRel = std::clamp((sp.x - xA) / std::max(1.0f, 0.45f * 0.32f * gw), 0.0f, 1.0f);
+                        doc.setNodeParam(nid, "decay", std::clamp(bRel * bRel * 3.09f, 0.005f, 4.0f), false);
+                    }
+                    (void)curD;
+                } else if (mseHandleIndex_ == 2) {
+                    const float dRel = std::clamp((sp.x - xA) / std::max(1.0f, 0.32f * gw), 0.0f, 1.0f);
+                    doc.setNodeParam(nid, "decay", std::clamp(dRel * dRel * 3.09f, 0.005f, 4.0f));
+                    doc.setNodeParam(nid, "sustain", ty);
+                } else {
+                    const float rRel = std::clamp((grid.getRight() - sp.x) / std::max(1.0f, 0.30f * gw), 0.0f, 1.0f);
+                    doc.setNodeParam(nid, "release", std::clamp(rRel * rRel * 3.9f, 0.005f, 6.0f));
+                }
+            }
         }
     }
     refreshUiNow();
@@ -1273,8 +1372,122 @@ void ScenePerformComponent::openPerformTextInput(uint64_t widgetId)
     }));
 }
 
+void ScenePerformComponent::closeRackBrowserOverlay()
+{
+    if (rackBrowserOverlay_) {
+        rackBrowserOverlay_->setVisible(false);
+        removeChildComponent(rackBrowserOverlay_.get());
+        rackBrowserOverlay_.reset();
+    }
+
+    bool wantGpu = false;
+    {
+        std::lock_guard<std::mutex> lock(processor_.modelMutex());
+        wantGpu = processor_.patchDocument().scene().gpuShaderEnabled;
+    }
+    if (!processor_.liveSceneRuntime().getActiveShaderCode().empty())
+        wantGpu = true;
+    if (wantGpu && isShowing() && getPeer() != nullptr && !hasOverlayModal()) {
+        const float scale = resolveEffectiveScaleFactor();
+        gpuRenderer_.updateViewportSize(getWidth(), getHeight(), scale);
+        gpuRenderer_.attachIfReady(*this);
+    }
+    refreshUiNow();
+}
+
+void ScenePerformComponent::openRackBrowserModal(uint64_t widgetId)
+{
+    // Detach OpenGL surface before displaying child browser overlay so UI stays crisp and crash-free.
+    gpuRenderer_.detach();
+
+    model::RackCanvasState stateSnapshot;
+    {
+        std::lock_guard<std::mutex> lock(processor_.modelMutex());
+        if (const auto* rw = processor_.patchDocument().scene().findWidget(widgetId))
+            stateSnapshot = rw->rackState;
+        else
+            return;
+    }
+
+    if (rackBrowserOverlay_) {
+        removeChildComponent(rackBrowserOverlay_.get());
+        rackBrowserOverlay_.reset();
+    }
+
+    juce::Component::SafePointer<ScenePerformComponent> safeThis(this);
+    rackBrowserOverlay_ = RackCanvasRuntime::createModuleBrowserComponent(
+        stateSnapshot,
+        [safeThis, widgetId](const std::string& typeId) {
+            if (!safeThis) return;
+            safeThis->closeRackBrowserOverlay();
+            {
+                std::lock_guard<std::mutex> lock(safeThis->processor_.modelMutex());
+                auto& doc = safeThis->processor_.patchDocument();
+                if (auto* rw = doc.scene().findWidget(widgetId)) {
+                    safeThis->rackUndo_.push(rw->rackState);
+                    const auto* tmpl = RackCanvasRuntime::findTemplate(typeId);
+                    const int addW = tmpl ? tmpl->widthHp : 10;
+                    int spawnRow = 0;
+                    int spawnCol = 0;
+                    bool foundSlot = false;
+                    for (int r = 0; r < rw->rackState.rows && !foundSlot; ++r) {
+                        for (int c = 0; c + addW <= rw->rackState.hpPerRow; ++c) {
+                            bool blocked = false;
+                            for (const auto& existing : rw->rackState.modules) {
+                                if (existing.row == r && c < existing.colHp + existing.widthHp && c + addW > existing.colHp) {
+                                    blocked = true;
+                                    break;
+                                }
+                            }
+                            if (!blocked) {
+                                spawnRow = r;
+                                spawnCol = c;
+                                foundSlot = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (!foundSlot) {
+                        spawnRow = std::max(0, rw->rackState.rows - 1);
+                        spawnCol = 0;
+                    }
+                    const uint64_t mid = RackCanvasRuntime::instantiateModule(typeId, spawnRow, spawnCol, rw->rackState);
+                    safeThis->rackOverlay_.selectedModuleIds.clear();
+                    safeThis->rackOverlay_.selectedModuleIds.insert(mid);
+                    RackCanvasRuntime::syncRackToPatchGraph(rw->rackState, doc, safeThis->processor_.registry());
+                }
+            }
+            safeThis->processor_.recompileGraph();
+            safeThis->refreshUiNow();
+            safeThis->grabKeyboardFocus();
+        },
+        [safeThis]() {
+            if (!safeThis) return;
+            safeThis->closeRackBrowserOverlay();
+            safeThis->grabKeyboardFocus();
+        });
+
+    addAndMakeVisible(*rackBrowserOverlay_);
+    if (getWidth() > 0 && getHeight() > 0)
+        rackBrowserOverlay_->setBounds(getLocalBounds());
+    else
+        rackBrowserOverlay_->setBounds(0, 0, 720, 480);
+    rackBrowserOverlay_->setVisible(true);
+    rackBrowserOverlay_->toFront(true);
+    rackBrowserOverlay_->grabKeyboardFocus();
+    repaint();
+}
+
 bool ScenePerformComponent::keyPressed(const juce::KeyPress& key)
 {
+    if (rackBrowserOverlay_ && rackBrowserOverlay_->isVisible()) {
+        if (key == juce::KeyPress::escapeKey) {
+            closeRackBrowserOverlay();
+            return true;
+        }
+        if (rackBrowserOverlay_->keyPressed(key))
+            return true;
+    }
     if (devicePresetOverlay_ && devicePresetOverlay_->isVisible()) {
         if (key == juce::KeyPress::escapeKey) {
             closeDevicePresetOverlay();

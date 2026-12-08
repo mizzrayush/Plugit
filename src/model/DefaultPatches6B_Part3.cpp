@@ -168,11 +168,12 @@ bool loadShowcasePart3(PatchDocument& doc, const std::string& id, const nodes::N
         const uint64_t outId = doc.addNode(reg, "core.audio_out", 950.0f, 160.0f, false);
 
         doc.setNodeParam(shfId, "shiftHz", 14.5f, false);
-        doc.setNodeParam(shfId, "feedback", 0.35f, false);
-        doc.setNodeParam(shfId, "mix", 0.75f, false);
+        doc.setNodeParam(shfId, "feedback", 0.20f, false);
+        doc.setNodeParam(shfId, "mix", 0.65f, false);
         doc.setNodeParam(phsId, "rateHz", 0.42f, false);
-        doc.setNodeParam(phsId, "feedback", 0.58f, false);
-        doc.setNodeParam(shId, "mix", 0.32f, false);
+        doc.setNodeParam(phsId, "feedback", 0.38f, false);
+        doc.setNodeParam(shId, "decay", 0.64f, false);
+        doc.setNodeParam(shId, "mix", 0.26f, false);
 
         doc.addCable(core::SignalType::Audio, inId, 0, shfId, 0, false);
         doc.addCable(core::SignalType::Audio, inId, 1, shfId, 1, false);
@@ -185,10 +186,10 @@ bool loadShowcasePart3(PatchDocument& doc, const std::string& id, const nodes::N
 
         constexpr uint32_t kAcc = 0xff2dd4bfu;
         doc.addSceneWidget(makeKnob6B3(doc.allocateId(), "Shift Hz", 36, 70, kAcc, shfId, "shiftHz", "shiftHz", 0, -1200.0f, 1200.0f, 14.5f, 1.0f, "Hz"), false);
-        doc.addSceneWidget(makeKnob6B3(doc.allocateId(), "Barberpole FB", 148, 70, kAcc, shfId, "feedback", "fb", 1, -0.85f, 0.85f, 0.35f, 1.0f, ""), false);
+        doc.addSceneWidget(makeKnob6B3(doc.allocateId(), "Barberpole FB", 148, 70, kAcc, shfId, "feedback", "fb", 1, -0.85f, 0.85f, 0.20f, 1.0f, ""), false);
         doc.addSceneWidget(makeKnob6B3(doc.allocateId(), "Phaser Rate", 260, 70, kAcc, phsId, "rateHz", "phsRate", 2, 0.05f, 8.0f, 0.42f, 0.5f, "Hz"), false);
-        doc.addSceneWidget(makeKnob6B3(doc.allocateId(), "Phaser FB", 372, 70, kAcc, phsId, "feedback", "phsFb", 3, -0.85f, 0.85f, 0.58f, 1.0f, ""), false);
-        doc.addSceneWidget(makeKnob6B3(doc.allocateId(), "Shimmer Mix", 484, 70, kAcc, shId, "mix", "shimMix", 4, 0.0f, 1.0f, 0.32f, 1.0f, ""), false);
+        doc.addSceneWidget(makeKnob6B3(doc.allocateId(), "Phaser FB", 372, 70, kAcc, phsId, "feedback", "phsFb", 3, -0.85f, 0.85f, 0.38f, 1.0f, ""), false);
+        doc.addSceneWidget(makeKnob6B3(doc.allocateId(), "Shimmer Mix", 484, 70, kAcc, shId, "mix", "shimMix", 4, 0.0f, 1.0f, 0.26f, 1.0f, ""), false);
         addPanelChrome6B3(doc, "HILBERT BARBERPOLE FX — SSB Analytic Shift + 8-Stage Phaser + Shimmer", kAcc, false);
         return true;
     }

@@ -798,6 +798,18 @@ StudioEditor::StudioEditor(runtime::PlugitAudioProcessor& processor)
             nextPlay ? juce::Colour(0xff0284c7) : theme::live(ThemeToken::NodeBody));
     };
 
+    audioEngineBtn_.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff0f5132));
+    audioEngineBtn_.setColour(juce::TextButton::textColourOffId, juce::Colours::white);
+    audioEngineBtn_.setTooltip("Start / Pause Live Audio DSP Engine (mutes mic/line input & stops FX feedback loops)");
+    audioEngineBtn_.onClick = [this]() {
+        const bool nextEnabled = !processor_.audioProcessingEnabled();
+        processor_.setAudioProcessingEnabled(nextEnabled);
+        audioEngineBtn_.setButtonText(nextEnabled ? "Audio On" : "Audio Off");
+        audioEngineBtn_.setColour(juce::TextButton::buttonColourId,
+            nextEnabled ? juce::Colour(0xff0f5132) : juce::Colour(0xff991b1b));
+    };
+    addAndMakeVisible(audioEngineBtn_);
+
     fileMenuBtn_.onClick = [this]() { showFileMenu(); };
     editMenuBtn_.onClick = [this]() { showEditMenu(); };
     viewMenuBtn_.onClick = [this]() { showViewMenu(); };
@@ -1124,6 +1136,13 @@ void StudioEditor::timerCallback()
             transportBtn_.setColour(juce::TextButton::buttonColourId,
                 stPlay ? juce::Colour(0xff059669)
                        : (lvPlay ? juce::Colour(0xff0284c7) : theme::live(ThemeToken::NodeBody)));
+        }
+        const bool audOn = processor_.audioProcessingEnabled();
+        const juce::String wantAudTxt = audOn ? "Audio On" : "Audio Off";
+        if (audioEngineBtn_.getButtonText() != wantAudTxt) {
+            audioEngineBtn_.setButtonText(wantAudTxt);
+            audioEngineBtn_.setColour(juce::TextButton::buttonColourId,
+                audOn ? juce::Colour(0xff0f5132) : juce::Colour(0xff991b1b));
         }
     }
     if (mode_ == WorkspaceMode::Patch) {
@@ -2194,6 +2213,9 @@ void StudioEditor::resized()
     topBar.removeFromRight(6);
     transportBtn_.setVisible(true);
     transportBtn_.setBounds(topBar.removeFromRight(46));
+    topBar.removeFromRight(4);
+    audioEngineBtn_.setVisible(true);
+    audioEngineBtn_.setBounds(topBar.removeFromRight(68));
     topBar.removeFromRight(6);
 
     const bool compactHeader = (getWidth() < 1100);

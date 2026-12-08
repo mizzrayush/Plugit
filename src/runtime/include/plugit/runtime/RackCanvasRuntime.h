@@ -103,6 +103,11 @@ public:
         const model::RackCanvasState& state,
         const RackInteractionOverlay& overlay = {});
 
+    static std::unique_ptr<juce::Component> createModuleBrowserComponent(
+        const model::RackCanvasState& state,
+        std::function<void(const std::string& typeId)> onModuleChosen,
+        std::function<void()> onCancel = {});
+
     static void launchModuleBrowser(
         juce::Component* target,
         const juce::Rectangle<int>& anchorScreenBounds,

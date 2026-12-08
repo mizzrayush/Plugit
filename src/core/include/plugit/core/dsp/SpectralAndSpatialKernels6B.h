@@ -28,6 +28,8 @@ public:
         prevIn_ = 0.0f;
         phase_ = 0.0f;
         lastFb_ = 0.0f;
+        dcLp_ = 0.0f;
+        envSq_ = 0.0f;
     }
 
     inline void processSample(float x, float shiftHz, float feedback, float& outUp, float& outDown) noexcept
@@ -36,7 +38,11 @@ public:
         static constexpr std::array<float, 4> kCoeffA = {0.6923878f, 0.9360654322959f, 0.9882295226860f, 0.9987488452737f};
         static constexpr std::array<float, 4> kCoeffB = {0.4021921162426f, 0.8561710882420f, 0.9722909545651f, 0.9952884791278f};
 
-        const float sig = sanitizeSample(x + lastFb_ * std::clamp(feedback, -0.72f, 0.72f));
+        const float cleanX = sanitizeSample(x);
+        envSq_ = envSq_ * 0.998f + cleanX * cleanX * 0.002f;
+        // Soft -62 dB ambient floor gate prevents laptop mic/line noise from building feedback rings when idle
+        const float activeGate = std::clamp((envSq_ - 6.0e-7f) * 2.0e5f, 0.0f, 1.0f);
+        const float sig = sanitizeSample(cleanX * activeGate + lastFb_ * std::clamp(feedback, -0.72f, 0.72f) * (0.25f + 0.75f * activeGate));
         float iPath = sig;
         for (size_t s = 0; s < 4; ++s) {
             const float a = kCoeffA[s] * kCoeffA[s];
@@ -66,17 +72,18 @@ public:
 
         const float c = std::cos(phase_);
         const float s = std::sin(phase_);
-        // Attenuate by 1/sqrt(2) across quadrature sum and softly limit feedback to prevent self-oscillation blowup
+        // Attenuate by 1/sqrt(2) across quadrature sum and softly limit + DC-block feedback
         constexpr float kQuadGain = 0.70710678f;
         outUp = sanitizeAudio(std::tanh((iPath * c - qPath * s) * kQuadGain));
         outDown = sanitizeAudio(std::tanh((iPath * c + qPath * s) * kQuadGain));
-        lastFb_ = outUp * 0.85f;
+        dcLp_ = dcLp_ * 0.997f + outUp * 0.003f;
+        lastFb_ = sanitizeSample((outUp - dcLp_) * 0.78f);
     }
 
 private:
     double sr_ = 48000.0;
     std::array<float, 4> apA1_{}, apA2_{}, apB1_{}, apB2_{};
-    float prevIn_ = 0.0f, phase_ = 0.0f, lastFb_ = 0.0f;
+    float prevIn_ = 0.0f, phase_ = 0.0f, lastFb_ = 0.0f, dcLp_ = 0.0f, envSq_ = 0.0f;
 };
 
 // 2. Zero-Alloc STFT Random-Phase Spectral PaulStretch Engine (1x..64x Time-Frozen Shimmer Cloud)
