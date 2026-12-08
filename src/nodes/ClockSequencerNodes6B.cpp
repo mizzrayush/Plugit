@@ -59,6 +59,7 @@ public:
         prevClk_ = 0.0f;
         prevRst_ = 0.0f;
         lastNote_ = -1;
+        prevPlaying_ = false;
         chordActive_.fill(-1);
         smoothPitchCv_ = 0.0f;
         drumActive_.fill(-1);
@@ -115,6 +116,26 @@ public:
         const float gl = gateLen_.load(std::memory_order_relaxed);
         const float ps = probOrSlide_.load(std::memory_order_relaxed);
         const float srF = static_cast<float>(sr_);
+
+        if (ctx.isPlaying && !prevPlaying_) {
+            ph_ = 1.0f; // Trigger step 0 immediately on play/key wake
+        } else if (!ctx.isPlaying && prevPlaying_) {
+            if (lastNote_ >= 0 && outputs[0].midiCount && *outputs[0].midiCount < outputs[0].midiEvents.size()) {
+                outputs[0].midiEvents[(*outputs[0].midiCount)++] = MidiEvent{0x80, static_cast<uint8_t>(lastNote_), 0, 0};
+            }
+            lastNote_ = -1;
+            for (int& h : chordActive_) {
+                if (h >= 0 && outputs[0].midiCount && *outputs[0].midiCount < outputs[0].midiEvents.size())
+                    outputs[0].midiEvents[(*outputs[0].midiCount)++] = MidiEvent{0x80, static_cast<uint8_t>(h), 0, 0};
+                h = -1;
+            }
+            for (int& h : drumActive_) {
+                if (h >= 0 && outputs[0].midiCount && *outputs[0].midiCount < outputs[0].midiEvents.size())
+                    outputs[0].midiEvents[(*outputs[0].midiCount)++] = MidiEvent{0x80, static_cast<uint8_t>(h), 0, 0};
+                h = -1;
+            }
+        }
+        prevPlaying_ = ctx.isPlaying;
 
         for (size_t i = 0; i < n; ++i) {
             const float rst = inputs[1].audioOrCv[i];
@@ -249,6 +270,7 @@ private:
     PatternSequencerEngine engine_;
     float ph_ = 0.0f, prevClk_ = 0.0f, prevRst_ = 0.0f, smoothPitchCv_ = 0.0f;
     int curStep_ = 0, lastNote_ = -1;
+    bool prevPlaying_ = false;
     std::array<int, 8> drumActive_{-1, -1, -1, -1, -1, -1, -1, -1};
     std::array<int, 4> chordActive_{-1, -1, -1, -1};
     std::array<std::array<int, 4>, 16> pianoSteps_{};

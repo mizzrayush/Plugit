@@ -272,6 +272,7 @@ void PlugitAudioProcessor::recompileGraph()
             reclaimer_.publish(std::move(res.tape),
                                patchDoc_.takePendingRetiredNodes(),
                                patchDoc_.takePendingRetiredResources());
+            pendingMidiReset_.store(true, std::memory_order_release);
             paramSyncGen_.fetch_add(1, std::memory_order_release);
         }
         syncRegisteredParametersFromPatch();
@@ -438,6 +439,10 @@ void PlugitAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
     }
     if (!isPlaying)
         isPlaying = standalonePlaying_.load(std::memory_order_relaxed);
+    if (pendingMidiReset_.exchange(false, std::memory_order_acquire)) {
+        heldMidiNotesAudio_.fill(0);
+        heldMidiNoteCountAudio_ = 0;
+    }
     if (hasHostPpq) {
         fallbackBeatAccum_ = hostPpq;
     } else if (numSamples > 0) {
@@ -445,7 +450,6 @@ void PlugitAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
     }
     liveBpm_.store(bpm, std::memory_order_relaxed);
     liveBeat_.store(fallbackBeatAccum_, std::memory_order_relaxed);
-    livePlaying_.store(isPlaying, std::memory_order_relaxed);
 
     const auto mainIn = getBusBuffer(buffer, true, 0);
     auto mainOut = getBusBuffer(buffer, false, 0);
@@ -512,6 +516,27 @@ void PlugitAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
             extraCh.fill(0.0f);
         subBlockMidiOutCount_ = 0;
 
+        for (const auto& ev : subBlockMidiScratch_) {
+            const uint8_t kind = ev.status & 0xF0u;
+            const uint8_t note = ev.data1 & 0x7Fu;
+            if (kind == 0x90u && ev.data2 > 0) {
+                if (heldMidiNotesAudio_[note] == 0) {
+                    heldMidiNotesAudio_[note] = 1;
+                    ++heldMidiNoteCountAudio_;
+                }
+            } else if (kind == 0x80u || (kind == 0x90u && ev.data2 == 0)) {
+                if (heldMidiNotesAudio_[note] != 0) {
+                    heldMidiNotesAudio_[note] = 0;
+                    heldMidiNoteCountAudio_ = std::max(0, heldMidiNoteCountAudio_ - 1);
+                }
+            } else if (kind == 0xB0u && (ev.data1 == 120 || ev.data1 == 123)) {
+                heldMidiNotesAudio_.fill(0);
+                heldMidiNoteCountAudio_ = 0;
+            }
+        }
+        const bool subPlaying = isPlaying || (heldMidiNoteCountAudio_ > 0);
+        livePlaying_.store(subPlaying, std::memory_order_relaxed);
+
         if (globalBusBank_)
             globalBusBank_->beginSubBlock();
 
@@ -519,7 +544,7 @@ void PlugitAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
         ctx.sampleRate = currentSampleRate_;
         ctx.numSamples = sliceLen;
         ctx.samplePosition = totalSamplesProcessed_;
-        ctx.isPlaying = isPlaying;
+        ctx.isPlaying = subPlaying;
         ctx.bpm = bpm;
         ctx.globalBusBank = globalBusBank_.get();
         ctx.hostAudioInLeft = hostInL ? (hostInL + offset) : nullptr;

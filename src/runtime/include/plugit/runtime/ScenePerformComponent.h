@@ -108,6 +108,7 @@ private:
     uint64_t hoveredWidgetId_ = 0;
     juce::Point<float> jackDragCursorScene_;
     bool hoverPerformHeader_ = false;
+    bool patchHasTransportCached_ = false;
     bool midiDragStarted_ = false;
     uint64_t focusedTabWidgetId_ = 0;
     int focusedTabAxis_ = 0; // 0 = Primary / X, 1 = Secondary / Y (2D controls)

@@ -214,7 +214,11 @@ bool PatchDocument::loadFactoryPreset(const std::string& presetId, const nodes::
         meta_ = {"factory_acid", "Euclidean Acid Seq", "Plugit Factory", "Sequence", "instrument"};
         exportConfig_.pluginName = "EuclideanAcid";
         exportConfig_.pluginCode = "EuAc";
+        exportConfig_.isSynth = true;
+        exportConfig_.needsMidiInput = true;
 
+        const uint64_t midiId = addNode(registry, "core.midi_in", 40.0f, 40.0f, false);
+        const uint64_t noteCv = addNode(registry, "midi.note_to_cv", 260.0f, 40.0f, false);
         const uint64_t metId = addNode(registry, "seq.transport_sync", 40.0f, 160.0f, false);
         const uint64_t eucId = addNode(registry, "data.euclidean", 260.0f, 160.0f, false);
         const uint64_t seqId = addNode(registry, "mod.step_seq", 480.0f, 100.0f, false);
@@ -238,6 +242,8 @@ bool PatchDocument::loadFactoryPreset(const std::string& presetId, const nodes::
         setNodeParam(vcaId, "gain", 0.0f, false);
         setNodeParam(outId, "gain", 0.55f, false);
 
+        addCable(core::SignalType::Midi, midiId, 0, noteCv, 0, false);
+        addCable(core::SignalType::CV, noteCv, 0, qntId, 0, false);
         addCable(core::SignalType::Data, metId, 2, eucId, 0, false);
         addCable(core::SignalType::Data, eucId, 0, seqId, 0, false);
         addCable(core::SignalType::Data, eucId, 0, impId, 0, false);

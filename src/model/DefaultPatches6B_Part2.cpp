@@ -32,7 +32,10 @@ bool loadShowcasePart2(PatchDocument& doc, const std::string& id, const nodes::N
         doc.meta() = {"fac6b_groove_drums", "Groove Circle Analog Kit", "Plugit 6B Pro", "Drums", "instrument"};
         doc.exportConfig().pluginName = "GrooveCircleKit";
         doc.exportConfig().isSynth = true;
+        doc.exportConfig().needsMidiInput = true;
 
+        const uint64_t midiId = doc.addNode(reg, "core.midi_in", 60.0f, 40.0f, false);
+        const uint64_t noteCv = doc.addNode(reg, "midi.note_to_cv", 240.0f, 40.0f, false);
         const uint64_t clkId = doc.addNode(reg, "seq.swing_clock", 60.0f, 160.0f, false);
         const uint64_t grvId = doc.addNode(reg, "comp.groove_circle", 240.0f, 120.0f, false);
         const uint64_t snrDiv = doc.addNode(reg, "seq.clock_divider_pro", 240.0f, 240.0f, false);
@@ -51,6 +54,8 @@ bool loadShowcasePart2(PatchDocument& doc, const std::string& id, const nodes::N
         doc.setNodeParam(mixId, "ch3", 0.30f, false);
         doc.setNodeParam(outId, "gain", 0.65f, false);
 
+        doc.addCable(core::SignalType::Midi, midiId, 0, noteCv, 0, false);
+        doc.addCable(core::SignalType::CV, noteCv, 2, kckId, 0, false);
         doc.addCable(core::SignalType::CV, clkId, 0, grvId, 0, false);
         doc.addCable(core::SignalType::CV, clkId, 0, snrDiv, 0, false);
         doc.addCable(core::SignalType::CV, clkId, 0, hatDiv, 0, false);
@@ -68,7 +73,7 @@ bool loadShowcasePart2(PatchDocument& doc, const std::string& id, const nodes::N
         constexpr uint32_t kAcc = 0xfff59e0bu;
         doc.addSceneWidget(makeKnob6B2(doc.allocateId(), "Pulses", 36, 68, kAcc, grvId, "pulses", "pulses", 0, 1.0f, 16.0f, 5.0f, 1.0f, ""), false);
         doc.addSceneWidget(makeKnob6B2(doc.allocateId(), "Attack", 148, 68, kAcc, shpId, "attack", "atk", 1, -1.0f, 1.0f, 0.35f, 1.0f, ""), false);
-        addPanelChrome6B2(doc, "GROOVE CIRCLE ANALOG KIT — Euclidean Circle + 909 Drums", kAcc, false);
+        addPanelChrome6B2(doc, "GROOVE CIRCLE ANALOG KIT — Euclidean Circle + 909 Drums", kAcc, true);
         return true;
     }
 
@@ -76,7 +81,9 @@ bool loadShowcasePart2(PatchDocument& doc, const std::string& id, const nodes::N
         doc.meta() = {"fac6b_buchla", "Buchla West-Coast LPG", "Plugit 6B Pro", "Pluck", "instrument"};
         doc.exportConfig().pluginName = "BuchlaWestCoastLPG";
         doc.exportConfig().isSynth = true;
+        doc.exportConfig().needsMidiInput = true;
 
+        const uint64_t midiId = doc.addNode(reg, "core.midi_in", 60.0f, 40.0f, false);
         const uint64_t turId = doc.addNode(reg, "midi.turing_machine", 60.0f, 160.0f, false);
         const uint64_t cvId = doc.addNode(reg, "midi.note_to_cv", 240.0f, 160.0f, false);
         const uint64_t oscId = doc.addNode(reg, "osc.basic", 420.0f, 160.0f, false);
@@ -85,6 +92,7 @@ bool loadShowcasePart2(PatchDocument& doc, const std::string& id, const nodes::N
         const uint64_t bbdId = doc.addNode(reg, "fx.bbd_delay", 980.0f, 160.0f, false);
         const uint64_t outId = doc.addNode(reg, "core.audio_out", 1180.0f, 160.0f, false);
 
+        doc.addCable(core::SignalType::Midi, midiId, 0, turId, 0, false);
         doc.addCable(core::SignalType::Midi, turId, 0, cvId, 0, false);
         doc.addCable(core::SignalType::CV, cvId, 0, oscId, 0, false);
         doc.addCable(core::SignalType::Audio, oscId, 0, fldId, 0, false);
@@ -144,13 +152,18 @@ bool loadShowcasePart2(PatchDocument& doc, const std::string& id, const nodes::N
         doc.meta() = {"fac6b_clip_rig", "Clip Track 64-Slot Live Rig", "Plugit 6B Pro", "Live", "instrument"};
         doc.exportConfig().pluginName = "ClipTrackLiveRig";
         doc.exportConfig().isSynth = true;
+        doc.exportConfig().needsMidiInput = true;
 
+        const uint64_t midiId = doc.addNode(reg, "core.midi_in", 40.0f, 40.0f, false);
+        const uint64_t noteCv = doc.addNode(reg, "midi.note_to_cv", 220.0f, 40.0f, false);
         const uint64_t clpId = doc.addNode(reg, "sampler.clip_track", 80.0f, 140.0f, false);
         const uint64_t slcId = doc.addNode(reg, "sampler.slicer", 80.0f, 320.0f, false);
         const uint64_t xfId = doc.addNode(reg, "route.crossfader_eq", 340.0f, 180.0f, false);
         const uint64_t tdId = doc.addNode(reg, "fx.tape_damage", 560.0f, 180.0f, false);
         const uint64_t outId = doc.addNode(reg, "core.audio_out", 780.0f, 180.0f, false);
 
+        doc.addCable(core::SignalType::Midi, midiId, 0, noteCv, 0, false);
+        doc.addCable(core::SignalType::CV, noteCv, 2, slcId, 2, false);
         doc.addCable(core::SignalType::Audio, clpId, 0, xfId, 0, false);
         doc.addCable(core::SignalType::Audio, clpId, 1, xfId, 1, false);
         doc.addCable(core::SignalType::Audio, slcId, 0, xfId, 2, false);

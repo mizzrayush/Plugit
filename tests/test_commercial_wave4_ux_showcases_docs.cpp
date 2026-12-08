@@ -672,3 +672,87 @@ TEST_CASE("All 85 factory presets load safely, stay silent at idle, remain bound
     INFO("Remaining silent presets count: " << transportSilentCount);
     REQUIRE(transportSilentCount <= 1);
 }
+
+TEST_CASE("Generative and sequencer presets play immediately on keypress and expose in-panel Play pill + Spacebar", "[wave4][seqkeys]")
+{
+    std::unique_ptr<juce::ScopedJuceInitialiser_GUI> guiInit;
+    if (juce::MessageManager::getInstanceWithoutCreating() == nullptr)
+        guiInit = std::make_unique<juce::ScopedJuceInitialiser_GUI>();
+
+    runtime::PlugitAudioProcessor proc;
+    nodes::registerAllBuiltinNodes(proc.registry());
+    REQUIRE(proc.patchDocument().loadFactoryPreset("euclidean_acid", proc.registry()));
+    proc.prepareToPlay(48000.0, 512);
+
+    runtime::ScenePerformComponent perform(proc);
+    perform.setSize(960, 540);
+
+    const std::vector<std::string> seqIds = {
+        "euclidean_acid",
+        "buchla_westcoast_lpg",
+        "groove_circle_drums",
+        "turing_poly_markov",
+        "clip_track_live_rig",
+        "rhythm_808",
+        "euclidean_polyrhythm",
+        "markov_melody_arp",
+        "turing_machine_acid",
+        "chord_lattice_composer",
+        "groove_circle_seq",
+    };
+
+    juce::AudioBuffer<float> buf(2, 512);
+    juce::MidiBuffer midi;
+
+    for (const auto& id : seqIds) {
+        INFO("Seq preset: " << id);
+        REQUIRE(proc.patchDocument().loadFactoryPreset(id, proc.registry()));
+        proc.setStandalonePlaying(false);
+        proc.recompileGraph();
+        perform.notifyPatchReloaded();
+
+        // 1. Silent before pressing key or clicking Play
+        float idlePk = 0.0f;
+        for (int b = 0; b < 4; ++b) {
+            buf.clear();
+            midi.clear();
+            proc.processBlock(buf, midi);
+            idlePk = std::max(idlePk, buf.getMagnitude(0, 512));
+        }
+        REQUIRE(idlePk < 0.005f);
+
+        // 2. Pressing & holding a piano key wakes transport + plays within 4 blocks (zero Play toggle needed!)
+        float keyPk = 0.0f;
+        for (int b = 0; b < 4; ++b) {
+            buf.clear();
+            midi.clear();
+            if (b == 0) midi.addEvent(juce::MidiMessage::noteOn(1, 60, static_cast<uint8_t>(112)), 0);
+            proc.processBlock(buf, midi);
+            keyPk = std::max(keyPk, std::max(buf.getMagnitude(0, 0, 512), buf.getMagnitude(1, 0, 512)));
+        }
+        REQUIRE(keyPk > 0.01f);
+
+        // 3. Releasing key cleans held state
+        buf.clear();
+        midi.clear();
+        midi.addEvent(juce::MidiMessage::noteOff(1, 60), 0);
+        proc.processBlock(buf, midi);
+
+        // 4. Paint + click in-panel PLAY SEQ pill & Spacebar toggle standalonePlaying()
+        {
+            juce::Image img(juce::Image::ARGB, 960, 540, true);
+            juce::Graphics g(img);
+            perform.paint(g);
+        }
+        REQUIRE_FALSE(proc.standalonePlaying());
+        const juce::Point<float> pillPt(900.0f, 20.0f);
+        juce::MouseEvent ev(juce::Desktop::getInstance().getMainMouseSource(), pillPt,
+                            juce::ModifierKeys::leftButtonModifier, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                            &perform, &perform, juce::Time::getCurrentTime(), pillPt, juce::Time::getCurrentTime(), 1, false);
+        perform.mouseDown(ev);
+        perform.mouseUp(ev);
+        REQUIRE(proc.standalonePlaying());
+        REQUIRE(perform.keyPressed(juce::KeyPress(juce::KeyPress::spaceKey)));
+        REQUIRE_FALSE(proc.standalonePlaying());
+    }
+}

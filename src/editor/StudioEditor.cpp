@@ -1115,6 +1115,17 @@ void StudioEditor::timerCallback()
 
     ++animationTickCounter_;
     if (meterBar_) meterBar_->repaint();
+    {
+        const bool stPlay = processor_.standalonePlaying();
+        const bool lvPlay = processor_.livePlaying();
+        const juce::String wantTxt = stPlay ? "Stop" : (lvPlay ? "Key..." : "Play");
+        if (transportBtn_.getButtonText() != wantTxt) {
+            transportBtn_.setButtonText(wantTxt);
+            transportBtn_.setColour(juce::TextButton::buttonColourId,
+                stPlay ? juce::Colour(0xff059669)
+                       : (lvPlay ? juce::Colour(0xff0284c7) : theme::live(ThemeToken::NodeBody)));
+        }
+    }
     if (mode_ == WorkspaceMode::Patch) {
         const bool animDirty = canvas_.tickAnimations(1.0f / 60.0f);
         const bool slowTick = (animationTickCounter_ % 2) == 0;
@@ -2111,6 +2122,14 @@ bool StudioEditor::keyPressed(const juce::KeyPress& key)
     const int upperKey = (key.getKeyCode() >= 'a' && key.getKeyCode() <= 'z')
         ? (key.getKeyCode() - ('a' - 'A'))
         : key.getKeyCode();
+    if (key == juce::KeyPress::spaceKey && mode_ != WorkspaceMode::DatitIde && !drawerOrInspectorFocused
+        && dynamic_cast<juce::TextEditor*>(juce::Component::getCurrentlyFocusedComponent()) == nullptr)
+    {
+        if (mode_ == WorkspaceMode::Perform && scenePerform_.keyPressed(key))
+            return true;
+        transportBtn_.triggerClick();
+        return true;
+    }
     if (mods.isCommandDown() && upperKey == 'D' && mods.isShiftDown()) {
         openGraphDoctor();
         return true;

@@ -200,6 +200,7 @@ bool loadShowcasePart3(PatchDocument& doc, const std::string& id, const nodes::N
         doc.exportConfig().isSynth = true;
         doc.exportConfig().needsMidiInput = true;
 
+        const uint64_t midiId = doc.addNode(reg, "core.midi_in", 40.0f, 40.0f, false);
         const uint64_t clkId = doc.addNode(reg, "seq.swing_clock", 40.0f, 160.0f, false);
         const uint64_t mkvId = doc.addNode(reg, "midi.markov_melody", 220.0f, 160.0f, false);
         const uint64_t polyId = doc.addNode(reg, "mod.poly_module", 430.0f, 140.0f, false);
@@ -212,6 +213,8 @@ bool loadShowcasePart3(PatchDocument& doc, const std::string& id, const nodes::N
         doc.setNodeParam(polyId, "voices", 12.0f, false);
         doc.setNodeParam(polyId, "oversample", 1.0f, false);
 
+        doc.addCable(core::SignalType::Midi, midiId, 0, mkvId, 0, false);
+        doc.addCable(core::SignalType::Midi, midiId, 0, polyId, 0, false);
         doc.addCable(core::SignalType::CV, clkId, 0, mkvId, 1, false);
         doc.addCable(core::SignalType::Midi, mkvId, 0, polyId, 0, false);
         doc.addCable(core::SignalType::Audio, polyId, 0, dlyId, 0, false);

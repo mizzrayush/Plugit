@@ -112,7 +112,7 @@ public:
     }
 
     void prepare(double sr, size_t) override { sr_ = std::max(8000.0, sr); reset(); }
-    void reset() noexcept override { lattice_.reset(); ph_ = 0.0f; step_ = 0; prevClk_ = 0.0f; held_.fill(-1); }
+    void reset() noexcept override { lattice_.reset(); ph_ = 0.0f; step_ = 0; prevClk_ = 0.0f; prevPlaying_ = false; held_.fill(-1); }
 
     void setParameter(uint32_t idx, float v) noexcept override
     {
@@ -130,6 +130,18 @@ public:
         const int pA = pA_.load(std::memory_order_relaxed);
         const int pB = pB_.load(std::memory_order_relaxed);
         const int pC = pC_.load(std::memory_order_relaxed);
+
+        if (ctx.isPlaying && !prevPlaying_) {
+            ph_ = 1.0f; // Trigger beat 0 immediately when transport starts or key wakes sequence
+        } else if (!ctx.isPlaying && prevPlaying_) {
+            for (int& h : held_) {
+                if (h >= 0 && outputs[0].midiCount && *outputs[0].midiCount < outputs[0].midiEvents.size()) {
+                    outputs[0].midiEvents[(*outputs[0].midiCount)++] = MidiEvent{0x80, static_cast<uint8_t>(h), 0, 0};
+                }
+                h = -1;
+            }
+        }
+        prevPlaying_ = ctx.isPlaying;
 
         for (size_t i = 0; i < n; ++i) {
             bool tick = false;
@@ -202,6 +214,7 @@ private:
     double sr_ = 48000.0;
     std::atomic<int> pA_{0}, pB_{16}, pC_{5};
     int step_ = 0;
+    bool prevPlaying_ = false;
     float ph_ = 0.0f, prevClk_ = 0.0f;
     TonnetzChordLattice lattice_;
     std::array<int, 4> held_{-1, -1, -1, -1};

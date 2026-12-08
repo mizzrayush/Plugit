@@ -65,6 +65,10 @@ public:
         caState_ = 0x18u;
         prevOutNote_ = -1;
         gateSamplesLeft_ = 0;
+        lastPlayedRoot_ = -1;
+        heldMidiCount_ = 0;
+        heldMidiNotes_.fill(0);
+        prevFreeRun_ = false;
         arpHeldCount_ = 0;
         arpHeld_.fill(60);
         markov_.reset();
@@ -74,7 +78,10 @@ public:
     {
         if (idx == 0) rate_.store(std::clamp(v, 1.0f, 32.0f), std::memory_order_relaxed);
         else if (idx == 1) prob_.store(std::clamp(v, 0.0f, 1.0f), std::memory_order_relaxed);
-        else if (idx == 2) root_.store(static_cast<int>(std::clamp(std::round(v), 24.0f, 84.0f)), std::memory_order_relaxed);
+        else if (idx == 2) {
+            root_.store(static_cast<int>(std::clamp(std::round(v), 24.0f, 84.0f)), std::memory_order_relaxed);
+            lastPlayedRoot_ = -1;
+        }
         else if (idx == 3) pulses_.store(static_cast<int>(std::clamp(std::round(v), 1.0f, 16.0f)), std::memory_order_relaxed);
         else if (idx == 4) scale_.store(static_cast<int>(std::clamp(std::round(v), 0.0f, 11.0f)), std::memory_order_relaxed);
     }
@@ -87,36 +94,65 @@ public:
 
         const float rate = rate_.load(std::memory_order_relaxed);
         const float prob = prob_.load(std::memory_order_relaxed);
-        const int root = root_.load(std::memory_order_relaxed);
+        const int baseRoot = root_.load(std::memory_order_relaxed);
         const int pulses = pulses_.load(std::memory_order_relaxed);
         const int scale = scale_.load(std::memory_order_relaxed);
 
-        // Track incoming held notes for Arpeggiator Pro
-        if (kind_ == Kind::ArpPro && inputs[0].midiCount) {
+        // Track incoming held MIDI notes across all generative modes (root pitch follow + wake while keys held)
+        bool newNoteTriggered = false;
+        if (inputs[0].midiCount) {
             for (size_t i = 0; i < *inputs[0].midiCount; ++i) {
                 const auto& ev = inputs[0].midiEvents[i];
                 const uint8_t st = ev.status & 0xF0u;
+                const uint8_t d1 = ev.data1 & 0x7Fu;
                 if (st == 0x90u && ev.data2 > 0) {
-                    if (arpHeldCount_ < arpHeld_.size()) {
+                    if (heldMidiNotes_[d1] == 0) {
+                        heldMidiNotes_[d1] = 1;
+                        ++heldMidiCount_;
+                    }
+                    lastPlayedRoot_ = static_cast<int>(d1);
+                    newNoteTriggered = true;
+                    if (kind_ == Kind::ArpPro && arpHeldCount_ < arpHeld_.size()) {
                         arpHeld_[arpHeldCount_++] = ev.data1;
                         std::sort(arpHeld_.begin(), arpHeld_.begin() + arpHeldCount_);
                     }
                 } else if (st == 0x80u || (st == 0x90u && ev.data2 == 0)) {
-                    for (size_t k = 0; k < arpHeldCount_; ++k) {
-                        if (arpHeld_[k] == ev.data1) {
-                            for (size_t j = k + 1; j < arpHeldCount_; ++j) arpHeld_[j - 1] = arpHeld_[j];
-                            --arpHeldCount_;
-                            break;
+                    if (heldMidiNotes_[d1] != 0) {
+                        heldMidiNotes_[d1] = 0;
+                        heldMidiCount_ = std::max(0, heldMidiCount_ - 1);
+                    }
+                    if (kind_ == Kind::ArpPro) {
+                        for (size_t k = 0; k < arpHeldCount_; ++k) {
+                            if (arpHeld_[k] == ev.data1) {
+                                for (size_t j = k + 1; j < arpHeldCount_; ++j) arpHeld_[j - 1] = arpHeld_[j];
+                                --arpHeldCount_;
+                                break;
+                            }
                         }
                     }
+                } else if (st == 0xB0u && (ev.data1 == 120 || ev.data1 == 123)) {
+                    heldMidiNotes_.fill(0);
+                    heldMidiCount_ = 0;
+                    arpHeldCount_ = 0;
                 }
             }
         }
+        const int root = (lastPlayedRoot_ >= 0) ? lastPlayedRoot_ : baseRoot;
 
         const float srF = static_cast<float>(sr_);
         const float hz = std::max(0.5f, rate * (static_cast<float>(ctx.bpm) / 120.0f));
 
-        const bool freeRun = ctx.isPlaying || (kind_ == Kind::ArpPro && arpHeldCount_ > 0);
+        const bool freeRun = ctx.isPlaying || (heldMidiCount_ > 0) || (kind_ == Kind::ArpPro && arpHeldCount_ > 0);
+        if (freeRun && (!prevFreeRun_ || newNoteTriggered)) {
+            stepPh_ = 1.0f; // Trigger step 0 immediately when transport starts or a key is struck
+        } else if (prevFreeRun_ && !freeRun) {
+            if (prevOutNote_ >= 0 && outputs[0].midiCount && *outputs[0].midiCount < outputs[0].midiEvents.size()) {
+                outputs[0].midiEvents[(*outputs[0].midiCount)++] = MidiEvent{0x80, static_cast<uint8_t>(prevOutNote_), 0, 0};
+            }
+            prevOutNote_ = -1;
+            gateSamplesLeft_ = 0;
+        }
+        prevFreeRun_ = freeRun;
         for (size_t i = 0; i < n; ++i) {
             bool stepTick = false;
             const float clk = inputs[1].audioOrCv[i];
@@ -233,6 +269,9 @@ private:
     std::atomic<int> root_{60}, pulses_{5}, scale_{0};
     float stepPh_ = 0.0f, prevClk_ = 0.0f;
     int stepIdx_ = 0, prevOutNote_ = -1, gateSamplesLeft_ = 0;
+    int lastPlayedRoot_ = -1, heldMidiCount_ = 0;
+    bool prevFreeRun_ = false;
+    std::array<uint8_t, 128> heldMidiNotes_{};
     uint16_t turingReg_ = 0x5Au;
     uint8_t caState_ = 0x18u;
     uint32_t rng_ = 654321u;

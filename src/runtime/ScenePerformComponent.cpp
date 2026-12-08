@@ -189,6 +189,29 @@ void ScenePerformComponent::paintOverlayLocked(
     const model::SceneModel& scene,
     bool gpuBackdropActive)
 {
+    auto nodeTreeHasTransport = [](const auto& self, const model::PatchDocument& d) -> bool {
+        for (const auto& n : d.nodes()) {
+            if (n.typeId.rfind("seq.", 0) == 0
+                || n.typeId == "comp.groove_circle"
+                || n.typeId == "comp.chord_lattice"
+                || n.typeId == "comp.chord_palette64"
+                || n.typeId == "comp.adaptive_music"
+                || n.typeId == "midi.euclidean_midi"
+                || n.typeId == "midi.markov_melody"
+                || n.typeId == "midi.turing_machine"
+                || n.typeId == "midi.cellular_1d"
+                || n.typeId == "midi.l_system_notes"
+                || n.typeId == "midi.arp_pro"
+                || n.typeId == "sampler.clip_track")
+            {
+                return true;
+            }
+            if (n.subgraph && self(self, *n.subgraph))
+                return true;
+        }
+        return false;
+    };
+    patchHasTransportCached_ = nodeTreeHasTransport(nodeTreeHasTransport, doc);
     loadCachedBgImage(scene.backgroundImagePath);
     if (gpuBackdropActive && processor_.liveSceneRuntime().hasLiveSceneContent()
         && processor_.liveSceneRuntime().has2DOverlay())
@@ -273,8 +296,44 @@ void ScenePerformComponent::paintOverlayLocked(
         g.drawText(hoveredTooltip_, tipRect.reduced(8.0f, 0.0f), juce::Justification::centredLeft, true);
     }
 
+    if (patchHasTransportCached_ && getWidth() >= 300) {
+        const bool stPlay = processor_.standalonePlaying();
+        const bool livePlay = processor_.livePlaying();
+        const juce::Rectangle<float> playPill(static_cast<float>(getWidth()) - 122.0f, 8.0f, 110.0f, 26.0f);
+        if (stPlay) {
+            g.setColour(juce::Colour(0xeb065f46));
+            g.fillRoundedRectangle(playPill, 6.0f);
+            g.setColour(juce::Colour(0xff34d399));
+            g.drawRoundedRectangle(playPill, 6.0f, 1.5f);
+            g.setColour(juce::Colours::white);
+            g.setFont(juce::FontOptions(11.0f, juce::Font::bold));
+            g.drawText("■ PLAYING", playPill, juce::Justification::centred);
+        } else if (livePlay) {
+            g.setColour(juce::Colour(0xeb0e7490));
+            g.fillRoundedRectangle(playPill, 6.0f);
+            g.setColour(juce::Colour(0xff22d3ee));
+            g.drawRoundedRectangle(playPill, 6.0f, 1.5f);
+            g.setColour(juce::Colours::white);
+            g.setFont(juce::FontOptions(11.0f, juce::Font::bold));
+            g.drawText("♪ KEY RUN", playPill, juce::Justification::centred);
+        } else {
+            const float pulse = 0.65f + 0.35f * (0.5f + 0.5f * std::sin(animPhaseSec_ * 3.8f));
+            const auto acc = juce::Colour(scene.accentColor != 0 ? scene.accentColor : 0xfff59e0bu);
+            g.setColour(juce::Colour(0xe8141c28));
+            g.fillRoundedRectangle(playPill, 6.0f);
+            g.setColour(acc.withAlpha(pulse));
+            g.drawRoundedRectangle(playPill, 6.0f, 1.5f);
+            g.setColour(juce::Colours::white);
+            g.setFont(juce::FontOptions(11.0f, juce::Font::bold));
+            g.drawText("▶ PLAY SEQ", playPill, juce::Justification::centred);
+        }
+    }
+
     if (onRequestExitPerform && hoverPerformHeader_) {
-        const juce::Rectangle<float> hdrPill(static_cast<float>(getWidth()) - 154.0f, 8.0f, 142.0f, 24.0f);
+        const float editX = patchHasTransportCached_
+            ? (static_cast<float>(getWidth()) - 270.0f)
+            : (static_cast<float>(getWidth()) - 154.0f);
+        const juce::Rectangle<float> hdrPill(editX, 8.0f, 142.0f, 24.0f);
         g.setColour(juce::Colour(0xeb0e1822));
         g.fillRoundedRectangle(hdrPill, 6.0f);
         g.setColour(juce::Colour(0xff22d3ee));
@@ -372,6 +431,11 @@ void ScenePerformComponent::mouseMove(const juce::MouseEvent& e)
     const bool nextHdr = (onRequestExitPerform != nullptr && e.position.y <= 36.0f);
     const auto sp = toSceneCoords(e.position);
     juce::String tip;
+    if (patchHasTransportCached_ && getWidth() >= 300
+        && juce::Rectangle<float>(static_cast<float>(getWidth()) - 122.0f, 8.0f, 110.0f, 26.0f).contains(e.position))
+    {
+        tip = "Play / Stop Sequencer (Click, press Space, or hold any Piano Key)";
+    }
     uint64_t hovId = 0;
     {
         std::lock_guard<std::mutex> lock(processor_.modelMutex());
@@ -441,8 +505,19 @@ void ScenePerformComponent::mouseDown(const juce::MouseEvent& e)
 {
     endActiveGestures();
 
+    if (patchHasTransportCached_ && getWidth() >= 300
+        && juce::Rectangle<float>(static_cast<float>(getWidth()) - 122.0f, 8.0f, 110.0f, 26.0f).contains(e.position))
+    {
+        processor_.setStandalonePlaying(!processor_.standalonePlaying());
+        refreshUiNow();
+        return;
+    }
+
+    const float editX = patchHasTransportCached_
+        ? (static_cast<float>(getWidth()) - 270.0f)
+        : (static_cast<float>(getWidth()) - 154.0f);
     if (onRequestExitPerform && hoverPerformHeader_
-        && juce::Rectangle<float>(static_cast<float>(getWidth()) - 154.0f, 8.0f, 142.0f, 24.0f).contains(e.position))
+        && juce::Rectangle<float>(editX, 8.0f, 142.0f, 24.0f).contains(e.position))
     {
         onRequestExitPerform();
         return;
@@ -1195,6 +1270,11 @@ bool ScenePerformComponent::keyPressed(const juce::KeyPress& key)
         else if (code >= 'a' && code <= 'z') code = code - 'a' + 'A';
         if (code >= 0 && code < 256 && processor_.liveSceneRuntime().handleKeyEvent(processor_, code, true))
             return true;
+    }
+    if (key == juce::KeyPress::spaceKey) {
+        processor_.setStandalonePlaying(!processor_.standalonePlaying());
+        refreshUiNow();
+        return true;
     }
     return false;
 }

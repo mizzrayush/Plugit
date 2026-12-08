@@ -318,6 +318,9 @@ private:
     std::atomic<double> liveBeat_{0.0};
     std::atomic<bool> livePlaying_{false};
     std::atomic<bool> standalonePlaying_{false};
+    std::array<uint8_t, 128> heldMidiNotesAudio_{};
+    int heldMidiNoteCountAudio_ = 0;
+    std::atomic<bool> pendingMidiReset_{false};
     std::atomic<float> masterPeakL_{0.0f};
     std::atomic<float> masterPeakR_{0.0f};
     std::atomic<float> audioCpuPercent_{0.0f};
