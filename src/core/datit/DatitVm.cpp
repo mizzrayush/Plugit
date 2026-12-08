@@ -447,8 +447,10 @@ DatitVmInstance::ExecResult DatitVmInstance::executeRange(
     const uint32_t regBaseI = frameIdx * regStrideI_;
     const uint32_t locBase = frameIdx * localStride_;
 
-    auto rF = [&](uint32_t idx) noexcept -> double& { return regF_[regBaseF + idx]; };
-    auto rI = [&](uint32_t idx) noexcept -> int64_t& { return regI_[regBaseI + idx]; };
+    double* const rf = regF_.data() + regBaseF;
+    int64_t* const ri = regI_.data() + regBaseI;
+    auto rF = [&](uint32_t idx) noexcept -> double& { return rf[idx]; };
+    auto rI = [&](uint32_t idx) noexcept -> int64_t& { return ri[idx]; };
     const auto& code = program_->code;
     const auto& cF = program_->constFloatPool;
     const auto& cI = program_->constIntPool;
@@ -459,14 +461,16 @@ DatitVmInstance::ExecResult DatitVmInstance::executeRange(
     if (profileOn)
         lineStart = std::chrono::steady_clock::now();
 
+    uint64_t executedHere = 0;
     uint32_t pc = startPc;
     while (pc < endPc && pc < code.size()) {
         if (budget == 0) {
+            telemetry_.totalInstructionsExecuted += executedHere;
             telemetry_.trapFlags |= static_cast<uint32_t>(VmTrapFlags::InstructionBudgetExceeded);
             return res;
         }
         --budget;
-        ++telemetry_.totalInstructionsExecuted;
+        ++executedHere;
 
         const uint32_t curPc = pc++;
         if (profileOn && curPc < program_->pcToSpan.size()) {
@@ -624,9 +628,9 @@ DatitVmInstance::ExecResult DatitVmInstance::executeRange(
             else                rF(ins.dst) = calleeRes.retF;
             break;
         }
-        case OpCode::RetVal:  res.retF = rF(ins.a); return res;
-        case OpCode::RetValI: res.retI = rI(ins.a); return res;
-        case OpCode::RetVoid: return res;
+        case OpCode::RetVal:  telemetry_.totalInstructionsExecuted += executedHere; res.retF = rF(ins.a); return res;
+        case OpCode::RetValI: telemetry_.totalInstructionsExecuted += executedHere; res.retI = rI(ins.a); return res;
+        case OpCode::RetVoid: telemetry_.totalInstructionsExecuted += executedHere; return res;
 
         case OpCode::Sin:   rF(ins.dst) = std::sin(rF(ins.a)); break;
         case OpCode::Cos:   rF(ins.dst) = std::cos(rF(ins.a)); break;
@@ -643,7 +647,12 @@ DatitVmInstance::ExecResult DatitVmInstance::executeRange(
         case OpCode::Log:   rF(ins.dst) = std::log(std::max(1.0e-12, rF(ins.a))); break;
         case OpCode::Log2:  rF(ins.dst) = std::log2(std::max(1.0e-12, rF(ins.a))); break;
         case OpCode::Log10: rF(ins.dst) = std::log10(std::max(1.0e-12, rF(ins.a))); break;
-        case OpCode::Pow:   rF(ins.dst) = std::pow(std::max(0.0, rF(ins.a)), rF(ins.b)); break;
+        case OpCode::Pow: {
+            const double b = rF(ins.a);
+            rF(ins.dst) = (b == 2.0) ? std::exp2(std::clamp(rF(ins.b), -40.0, 40.0))
+                                     : std::pow(std::max(0.0, b), rF(ins.b));
+            break;
+        }
         case OpCode::Hypot: rF(ins.dst) = std::hypot(rF(ins.a), rF(ins.b)); break;
         case OpCode::Sqrt:  rF(ins.dst) = std::sqrt(std::max(0.0, rF(ins.a))); break;
         case OpCode::Abs:   rF(ins.dst) = std::abs(rF(ins.a)); break;
@@ -737,6 +746,7 @@ DatitVmInstance::ExecResult DatitVmInstance::executeRange(
             break;
         }
     }
+    telemetry_.totalInstructionsExecuted += executedHere;
     return res;
 }
 

@@ -151,10 +151,13 @@ public:
                 const float env = std::max(std::abs(bL[i]), std::abs(bR[i]));
                 sagEnv_ = env * 0.01f + sagEnv_ * 0.99f;
                 const float g = gain / (1.0f + sag * sagEnv_ * 2.5f);
-                auto triode = [&](float x) noexcept {
-                    const float s = x * g + bias;
+                auto shapeTriode = [](float s) noexcept {
                     const float y1 = (s >= -0.3f) ? std::tanh(s * 0.9f) : (-0.3f + std::tanh((s + 0.3f) * 1.4f));
-                    return std::tanh(y1 * 1.4f - bias * 0.5f);
+                    return std::tanh(y1 * 1.4f);
+                };
+                const float zeroOffset = shapeTriode(bias);
+                auto triode = [&](float x) noexcept {
+                    return shapeTriode(x * g + bias) - zeroOffset;
                 };
                 bL[i] = toneL_.process(triode(bL[i]));
                 bR[i] = toneR_.process(triode(bR[i]));

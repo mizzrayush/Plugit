@@ -159,8 +159,8 @@ public:
                 engine_->requestSlot(s, qLaunch);
             }
         }
-        const bool isPlay = playing_.load(std::memory_order_relaxed);
         const bool isRec = rec_.load(std::memory_order_relaxed);
+        const bool isPlay = playing_.load(std::memory_order_relaxed) && (ctx.isPlaying || isRec);
         const float g = gain_.load(std::memory_order_relaxed);
         const float odb = overdub_.load(std::memory_order_relaxed);
         for (size_t i = 0; i < n; ++i) {

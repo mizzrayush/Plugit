@@ -200,6 +200,7 @@ private:
     juce::TextButton redoBtn_{"Redo"};
     juce::TextButton exportBtn_{"Export"};
     juce::TextButton learnBtn_{"Learn"};
+    juce::TextButton transportBtn_{"Play"};
     juce::TextButton headerOverflowBtn_{"..."};
     juce::TextButton subUpBtn_{"< Up"};
     juce::Label breadcrumbLabel_;

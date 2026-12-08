@@ -338,6 +338,7 @@ private:
     ExportConfig exportConfig_{};
     SceneModel scene_{};
     uint64_t nextId_ = 1;
+    uint64_t minNextId_ = 1;
     uint64_t masterOutNodeId_ = 0;
 
     std::vector<NodeModel> nodes_;

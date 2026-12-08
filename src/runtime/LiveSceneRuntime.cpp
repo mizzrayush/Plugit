@@ -1013,8 +1013,19 @@ void LiveSceneRuntime::tickAndRender(
         const bool has3DPkt = !packet.objects.empty() || !packet.particles.empty() || has3DGame
             || (doc.findNode(rootId) && (doc.findNode(rootId)->typeId == "scene3d.view" || doc.findNode(rootId)->typeId == "scene3d.world"));
         if (has3DPkt) {
-            if (!(skipSoftware3DRaster && isPrimary))
-                pbrRenderer_.renderPacketInto(packet, img);
+            if (!(skipSoftware3DRaster && isPrimary)) {
+                const int swW = std::min(rw, 220);
+                const int swH = std::max(64, (swW * rh) / std::max(1, rw));
+                if (!sw3dScratch_.isValid() || sw3dScratch_.getWidth() != swW || sw3dScratch_.getHeight() != swH)
+                    sw3dScratch_ = juce::Image(juce::Image::ARGB, swW, swH, true);
+                packet.width = swW;
+                packet.height = swH;
+                pbrRenderer_.renderPacketInto(packet, sw3dScratch_);
+                packet.width = rw;
+                packet.height = rh;
+                juce::Graphics gScale(img);
+                gScale.drawImage(sw3dScratch_, 0, 0, rw, rh, 0, 0, swW, swH);
+            }
             if (isPrimary) {
                 publish3DSnapshot(packet);
                 lastPacket_ = std::move(packet);

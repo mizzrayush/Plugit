@@ -255,7 +255,11 @@ bool loadSceneAndGameShowcasePreset(PatchDocument& doc, const std::string& prese
         const uint64_t viewId   = doc.addNode(registry, "scene3d.view", 700.0f, 120.0f, false);
         const uint64_t rootId   = doc.addNode(registry, "scene.root", 920.0f, 120.0f, false);
 
+        const uint64_t midiId = doc.addNode(registry, "core.midi_in", 40.0f, 340.0f, false);
+        const uint64_t noteCv = doc.addNode(registry, "midi.note_to_cv", 150.0f, 340.0f, false);
         const uint64_t noiId = doc.addNode(registry, "osc.noise", 260.0f, 340.0f, false);
+        const uint64_t envId = doc.addNode(registry, "mod.adsr", 260.0f, 430.0f, false);
+        const uint64_t vcaId = doc.addNode(registry, "util.gain", 370.0f, 410.0f, false);
         const uint64_t svfId = doc.addNode(registry, "flt.svf", 480.0f, 340.0f, false);
         const uint64_t rzId  = doc.addNode(registry, "scene3d.reverb_zone", 700.0f, 340.0f, false);
         const uint64_t sndId = doc.addNode(registry, "scene3d.sound", 920.0f, 340.0f, false);
@@ -269,6 +273,7 @@ bool loadSceneAndGameShowcasePreset(PatchDocument& doc, const std::string& prese
         doc.setNodeParam(mirrorId, "y", -0.6f, false);
         doc.setNodeParam(mirrorId, "scale", 4.0f, false);
         doc.setNodeParam(noiId, "level", 0.28f, false);
+        doc.setNodeParam(vcaId, "gain", 0.0f, false);
         doc.setNodeParam(svfId, "cutoffHz", 1800.0f, false);
         doc.setNodeParam(revId, "mix", 0.45f, false);
         if (auto* sn = doc.findNode(hudJsId); sn && sn->processor)
@@ -281,7 +286,11 @@ bool loadSceneAndGameShowcasePreset(PatchDocument& doc, const std::string& prese
         doc.addCable(core::SignalType::SceneObject, viewId, 0, rootId, 4, false);
         doc.addCable(core::SignalType::SceneObject, hudJsId, 0, rootId, 4, false);
 
-        doc.addCable(core::SignalType::Audio, noiId, 0, svfId, 0, false);
+        doc.addCable(core::SignalType::Midi, midiId, 0, noteCv, 0, false);
+        doc.addCable(core::SignalType::CV, noteCv, 2, envId, 0, false);
+        doc.addCable(core::SignalType::Audio, noiId, 0, vcaId, 0, false);
+        doc.addCable(core::SignalType::CV, envId, 0, vcaId, 1, false);
+        doc.addCable(core::SignalType::Audio, vcaId, 0, svfId, 0, false);
         doc.addCable(core::SignalType::Audio, svfId, 0, rzId, 0, false);
         doc.addCable(core::SignalType::Audio, rzId, 1, sndId, 0, false);
         doc.addCable(core::SignalType::Audio, sndId, 0, revId, 0, false);
@@ -311,20 +320,27 @@ bool loadSceneAndGameShowcasePreset(PatchDocument& doc, const std::string& prese
         const uint64_t wId    = doc.addNode(registry, "scene2d.world", 460.0f, 160.0f, false);
         const uint64_t rootId = doc.addNode(registry, "scene.root", 700.0f, 160.0f, false);
 
+        const uint64_t midiId = doc.addNode(registry, "core.midi_in", 40.0f, 440.0f, false);
+        const uint64_t noteCv = doc.addNode(registry, "midi.note_to_cv", 130.0f, 440.0f, false);
         const uint64_t oscId  = doc.addNode(registry, "osc.basic", 240.0f, 440.0f, false);
+        const uint64_t envId  = doc.addNode(registry, "mod.adsr", 240.0f, 520.0f, false);
         const uint64_t vcaId  = doc.addNode(registry, "util.gain", 460.0f, 440.0f, false);
         const uint64_t tapId  = doc.addNode(registry, "util.scope_tap", 680.0f, 440.0f, false);
         const uint64_t outId  = doc.addNode(registry, "core.audio_out", 900.0f, 440.0f, false);
 
         doc.setNodeParam(oscId, "waveform", 1.0f, false); // Square chiptune
-        doc.setNodeParam(vcaId, "gain", 0.22f, false);
+        doc.setNodeParam(vcaId, "gain", 0.0f, false);
 
         doc.addCable(core::SignalType::SceneObject, bgId, 0, wId, 0, false);
         doc.addCable(core::SignalType::SceneObject, sprId, 0, wId, 0, false);
         doc.addCable(core::SignalType::SceneObject, chId, 0, wId, 0, false);
         doc.addCable(core::SignalType::SceneObject, enId, 0, wId, 0, false);
         doc.addCable(core::SignalType::SceneObject, wId, 0, rootId, 4, false);
+        doc.addCable(core::SignalType::Midi, midiId, 0, noteCv, 0, false);
+        doc.addCable(core::SignalType::CV, noteCv, 0, oscId, 0, false);
+        doc.addCable(core::SignalType::CV, noteCv, 2, envId, 0, false);
         doc.addCable(core::SignalType::Audio, oscId, 0, vcaId, 0, false);
+        doc.addCable(core::SignalType::CV, envId, 0, vcaId, 1, false);
         doc.addCable(core::SignalType::Audio, vcaId, 0, tapId, 0, false);
         doc.addCable(core::SignalType::Audio, tapId, 0, outId, 0, false);
         doc.addCable(core::SignalType::Audio, tapId, 0, outId, 1, false);
@@ -348,13 +364,16 @@ bool loadSceneAndGameShowcasePreset(PatchDocument& doc, const std::string& prese
         const uint64_t viewId = doc.addNode(registry, "scene3d.view", 480.0f, 160.0f, false);
         const uint64_t rootId = doc.addNode(registry, "scene.root", 700.0f, 160.0f, false);
 
+        const uint64_t midiId = doc.addNode(registry, "core.midi_in", 40.0f, 480.0f, false);
+        const uint64_t noteCv = doc.addNode(registry, "midi.note_to_cv", 130.0f, 480.0f, false);
         const uint64_t oscId  = doc.addNode(registry, "osc.basic", 240.0f, 480.0f, false);
+        const uint64_t envId  = doc.addNode(registry, "mod.adsr", 240.0f, 560.0f, false);
         const uint64_t vcaId  = doc.addNode(registry, "util.gain", 460.0f, 480.0f, false);
         const uint64_t revId  = doc.addNode(registry, "fx.reverb", 680.0f, 480.0f, false);
         const uint64_t tapId  = doc.addNode(registry, "util.scope_tap", 900.0f, 480.0f, false);
         const uint64_t outId  = doc.addNode(registry, "core.audio_out", 1120.0f, 480.0f, false);
 
-        doc.setNodeParam(vcaId, "gain", 0.25f, false);
+        doc.setNodeParam(vcaId, "gain", 0.0f, false);
         doc.setNodeParam(revId, "mix", 0.35f, false);
 
         doc.addCable(core::SignalType::SceneObject, w3Id, 0, viewId, 0, false);
@@ -363,7 +382,11 @@ bool loadSceneAndGameShowcasePreset(PatchDocument& doc, const std::string& prese
         doc.addCable(core::SignalType::SceneObject, skyId, 0, viewId, 2, false);
         doc.addCable(core::SignalType::SceneObject, viewId, 0, rootId, 4, false);
 
+        doc.addCable(core::SignalType::Midi, midiId, 0, noteCv, 0, false);
+        doc.addCable(core::SignalType::CV, noteCv, 0, oscId, 0, false);
+        doc.addCable(core::SignalType::CV, noteCv, 2, envId, 0, false);
         doc.addCable(core::SignalType::Audio, oscId, 0, vcaId, 0, false);
+        doc.addCable(core::SignalType::CV, envId, 0, vcaId, 1, false);
         doc.addCable(core::SignalType::Audio, vcaId, 0, revId, 0, false);
         doc.addCable(core::SignalType::Audio, vcaId, 0, revId, 1, false);
         doc.addCable(core::SignalType::Audio, revId, 0, tapId, 0, false);

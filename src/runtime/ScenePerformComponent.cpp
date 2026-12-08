@@ -1,6 +1,7 @@
 #include "plugit/runtime/ScenePerformComponent.h"
 #include "plugit/runtime/LiveSceneRuntime.h"
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <random>
 
@@ -77,6 +78,7 @@ void ScenePerformComponent::timerCallback()
     processor_.readVisualTelemetry(latestTelemetry_);
     applyLiveAppearanceChangers();
 
+    const auto frameT0 = std::chrono::steady_clock::now();
     auto& liveScene = processor_.liveSceneRuntime();
     if (isShowing() && getWidth() > 0 && getHeight() > 0) {
         liveScene.setPausedWhenHidden(false);
@@ -88,12 +90,7 @@ void ScenePerformComponent::timerCallback()
             timerDtSec_,
             gpuRenderer_.isGl3DPbrActive());
     }
-    const int desiredHz = liveScene.wants60Fps() ? 60 : 30;
-    if (desiredHz != activeTimerHz_) {
-        activeTimerHz_ = desiredHz;
-        timerDtSec_ = 1.0f / static_cast<float>(desiredHz);
-        startTimerHz(desiredHz);
-    }
+    int desiredHz = liveScene.wants60Fps() ? 60 : 30;
 
     bool wantGpu = false;
     std::string presetId, customGlsl;
@@ -142,6 +139,18 @@ void ScenePerformComponent::timerCallback()
         if (gpuRenderer_.isContextActive())
             gpuRenderer_.detach();
         repaint();
+    }
+
+    const double frameElapsedMs = std::chrono::duration<double, std::milli>(
+        std::chrono::steady_clock::now() - frameT0).count();
+    if (frameElapsedMs > 45.0)
+        desiredHz = std::min(desiredHz, 10);
+    else if (frameElapsedMs > 20.0)
+        desiredHz = std::min(desiredHz, 15);
+    if (desiredHz != activeTimerHz_) {
+        activeTimerHz_ = desiredHz;
+        timerDtSec_ = 1.0f / static_cast<float>(desiredHz);
+        startTimerHz(desiredHz);
     }
 }
 

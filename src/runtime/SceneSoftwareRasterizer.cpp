@@ -165,7 +165,9 @@ struct ClipVert {
         const Vec3 H = (V + L).normalized();
         const float ndh = std::max(0.0f, Vec3::dot(N, H));
         const float hdv = std::clamp(Vec3::dot(H, V), 0.0f, 1.0f);
-        const float fresT = std::pow(1.0f - hdv, 5.0f);
+        const float oneMinusH = 1.0f - hdv;
+        const float oneMinusH2 = oneMinusH * oneMinusH;
+        const float fresT = oneMinusH2 * oneMinusH2 * oneMinusH;
         const Vec3 F = F0 + (Vec3{1.0f, 1.0f, 1.0f} - F0) * fresT;
 
         const float D = ggxD(ndh, roughness);
@@ -200,7 +202,9 @@ struct ClipVert {
         envDiff = evaluateSkyColor(N, packet.sky) * (0.35f * envScale);
     }
 
-    const float envFres = std::pow(1.0f - ndv, 4.0f);
+    const float oneMinusNdv = 1.0f - ndv;
+    const float oneMinusNdv2 = oneMinusNdv * oneMinusNdv;
+    const float envFres = oneMinusNdv2 * oneMinusNdv2;
     const Vec3 kS = F0 + (Vec3{std::max(0.04f, 1.0f - roughness) - F0.x,
                                std::max(0.04f, 1.0f - roughness) - F0.y,
                                std::max(0.04f, 1.0f - roughness) - F0.z}) * envFres;
@@ -568,20 +572,39 @@ void SceneSoftwareRasterizer::renderFrame(const Scene3DRenderPacket& packet, juc
         }
     }
 
-    // 6. Color Grading (Saturation, Contrast, Warmth, Vignette), ACES-ish tone map & ARGB write
+    // 6. Color Grading (Saturation, Contrast, Warmth, Vignette), ACES-ish tone map & fast LUT ARGB write
+    static const auto kSrgbLut = []() {
+        std::array<uint8_t, 1025> tbl{};
+        for (size_t i = 0; i <= 1024; ++i) {
+            const float x = static_cast<float>(i) / 1024.0f;
+            const float g = std::pow(x, 1.0f / 2.2f);
+            tbl[i] = static_cast<uint8_t>(std::clamp(g * 255.0f + 0.5f, 0.0f, 255.0f));
+        }
+        return tbl;
+    }();
+    auto toByte = [&](float x) noexcept -> uint8_t {
+        const size_t idx = static_cast<size_t>(std::clamp(x, 0.0f, 1.0f) * 1024.0f + 0.5f);
+        return kSrgbLut[std::min<size_t>(idx, 1024u)];
+    };
+
     juce::Image::BitmapData bmp(targetImage, juce::Image::BitmapData::writeOnly);
     const float sat = std::clamp(packet.postProcess.saturation, 0.0f, 2.5f);
     const float con = std::clamp(packet.postProcess.contrast, 0.2f, 2.5f);
     const float warm = std::clamp(packet.postProcess.warmth, -1.0f, 1.0f);
     const float vig = std::clamp(packet.postProcess.vignette, 0.0f, 1.0f);
+    const float invW = 2.0f / static_cast<float>(std::max(1, w));
+    const float invH = 2.0f / static_cast<float>(std::max(1, h));
+    const bool directArgb = (bmp.pixelFormat == juce::Image::ARGB && bmp.pixelStride == static_cast<int>(sizeof(juce::PixelARGB)));
 
     for (int py = 0; py < h; ++py) {
-        const float vNorm = (static_cast<float>(py) / static_cast<float>(h)) * 2.0f - 1.0f;
+        const float vNorm = static_cast<float>(py) * invH - 1.0f;
+        const size_t rowBase = static_cast<size_t>(py) * static_cast<size_t>(w);
+        auto* argbRow = directArgb ? reinterpret_cast<juce::PixelARGB*>(bmp.getLinePointer(py)) : nullptr;
         for (int px = 0; px < w; ++px) {
-            const float uNorm = (static_cast<float>(px) / static_cast<float>(w)) * 2.0f - 1.0f;
-            Vec3 c = colorBuf[static_cast<size_t>(py) * static_cast<size_t>(w) + static_cast<size_t>(px)];
+            const float uNorm = static_cast<float>(px) * invW - 1.0f;
+            Vec3 c = colorBuf[rowBase + static_cast<size_t>(px)];
 
-            // Reinhard + sRGB curve
+            // Reinhard + fast sRGB LUT curve
             c.x = c.x / (1.0f + c.x);
             c.y = c.y / (1.0f + c.y);
             c.z = c.z / (1.0f + c.z);
@@ -599,11 +622,13 @@ void SceneSoftwareRasterizer::renderFrame(const Scene3DRenderPacket& packet, juc
             const float vFactor = std::clamp(1.0f - vig * dist2 * 0.45f, 0.15f, 1.0f);
             c = c * vFactor;
 
-            auto toByte = [](float x) noexcept -> uint8_t {
-                const float g = std::pow(std::clamp(x, 0.0f, 1.0f), 1.0f / 2.2f);
-                return static_cast<uint8_t>(std::clamp(g * 255.0f + 0.5f, 0.0f, 255.0f));
-            };
-            bmp.setPixelColour(px, py, juce::Colour::fromRGBA(toByte(c.x), toByte(c.y), toByte(c.z), 255));
+            const uint8_t rb = toByte(c.x);
+            const uint8_t gb = toByte(c.y);
+            const uint8_t bb = toByte(c.z);
+            if (argbRow != nullptr)
+                argbRow[px].setARGB(255, rb, gb, bb);
+            else
+                bmp.setPixelColour(px, py, juce::Colour::fromRGBA(rb, gb, bb, 255));
         }
     }
 }

@@ -125,8 +125,12 @@ public:
             const float clk = inputs[0].audioOrCv[i];
             if (clk > 0.5f && prevClk_ <= 0.5f) advance = true;
             prevClk_ = clk;
-            ph_ += hz / srF;
-            if (ph_ >= 1.0f) { ph_ -= 1.0f; advance = true; }
+            if (ctx.isPlaying) {
+                ph_ += hz / srF;
+                if (ph_ >= 1.0f) { ph_ -= 1.0f; advance = true; }
+            } else {
+                ph_ = 0.0f;
+            }
 
             if (advance) {
                 curStep_ = (curStep_ + 1) % std::max(1, len);

@@ -25,22 +25,25 @@ public:
         float amp = 1.0f;
     };
 
-    void prepare(double sampleRate, double maxBufferSeconds = 2.5)
+    void prepare(double sampleRate, double maxBufferSeconds = 2.5, bool preseedDemoPad = false)
     {
         sampleRate_ = std::max(8000.0, sampleRate);
         const size_t cap = std::clamp<size_t>(static_cast<size_t>(sampleRate_ * maxBufferSeconds), 8192, 262144);
         bufL_.assign(cap, 0.0f);
         bufR_.assign(cap, 0.0f);
-        // Pre-seed soft harmonic pad waveform so synth mode sounds immediately rich before audio capture
-        constexpr double kTwoPi = 6.28318530717958647692;
-        for (size_t i = 0; i < cap; ++i) {
-            const double t = static_cast<double>(i) / sampleRate_;
-            const float v = static_cast<float>(
-                0.45 * std::sin(kTwoPi * 220.0 * t)
-                + 0.25 * std::sin(kTwoPi * 330.0 * t)
-                + 0.15 * std::sin(kTwoPi * 440.0 * t));
-            bufL_[i] = v;
-            bufR_[i] = v * 0.9f;
+        preseeded_ = preseedDemoPad;
+        if (preseedDemoPad) {
+            // Pre-seed soft harmonic pad waveform so standalone synth mode sounds immediately rich before capture
+            constexpr double kTwoPi = 6.28318530717958647692;
+            for (size_t i = 0; i < cap; ++i) {
+                const double t = static_cast<double>(i) / sampleRate_;
+                const float v = static_cast<float>(
+                    0.45 * std::sin(kTwoPi * 220.0 * t)
+                    + 0.25 * std::sin(kTwoPi * 330.0 * t)
+                    + 0.15 * std::sin(kTwoPi * 440.0 * t));
+                bufL_[i] = v;
+                bufR_[i] = v * 0.9f;
+            }
         }
         reset();
     }
@@ -48,6 +51,7 @@ public:
     void reset() noexcept
     {
         writePos_ = 0;
+        filledCount_ = preseeded_ ? bufL_.size() : 0;
         spawnAccum_ = 1.0;
         rng_ = 0x1234567u;
         for (auto& g : grains_) g = Grain{};
@@ -65,6 +69,8 @@ public:
             bufL_[writePos_] = std::isfinite(inL) ? inL : 0.0f;
             bufR_[writePos_] = std::isfinite(inR) ? inR : 0.0f;
             writePos_ = (writePos_ + 1) % cap;
+            if (filledCount_ < cap)
+                ++filledCount_;
         }
 
         const double dens = std::clamp<double>(densityHz, 1.0, 90.0);
@@ -111,12 +117,16 @@ private:
     void spawnGrain(float posNorm, float sizeSec, float pitchSt, float spread) noexcept
     {
         const size_t cap = bufL_.size();
+        if (filledCount_ < 8)
+            return;
         for (auto& g : grains_) {
             if (g.active) continue;
             const double durSamples = std::clamp(static_cast<double>(sizeSec) * sampleRate_, 128.0, static_cast<double>(cap) * 0.45);
-            const double jitter = (static_cast<double>(nextRand01()) - 0.5) * static_cast<double>(spread) * static_cast<double>(cap) * 0.25;
-            double startOffset = static_cast<double>(std::clamp(posNorm, 0.02f, 0.98f)) * static_cast<double>(cap) * 0.75 + jitter;
-            startOffset = std::clamp(startOffset, 4.0, static_cast<double>(cap) - 4.0);
+            const double avail = static_cast<double>(filledCount_);
+            const double spanMax = std::min(static_cast<double>(cap) * 0.75, std::max(8.0, avail * 0.85));
+            const double jitter = (static_cast<double>(nextRand01()) - 0.5) * static_cast<double>(spread) * spanMax * 0.35;
+            double startOffset = static_cast<double>(std::clamp(posNorm, 0.02f, 0.98f)) * spanMax + jitter;
+            startOffset = std::clamp(startOffset, 4.0, std::max(4.0, avail - 2.0));
 
             double pos = static_cast<double>(writePos_) - startOffset;
             while (pos < 0.0) pos += static_cast<double>(cap);
@@ -156,6 +166,8 @@ private:
     std::vector<float> bufL_;
     std::vector<float> bufR_;
     size_t writePos_ = 0;
+    size_t filledCount_ = 0;
+    bool preseeded_ = false;
     double spawnAccum_ = 1.0;
     uint32_t rng_ = 0x1234567u;
     std::array<Grain, kMaxGrains> grains_{};

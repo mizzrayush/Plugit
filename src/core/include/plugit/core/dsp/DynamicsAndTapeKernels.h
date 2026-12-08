@@ -270,8 +270,10 @@ public:
         const float safeSr = static_cast<float>(std::max(8000.0, sr));
         flutterPhase_ += (2.3f * kTwoPi) / safeSr;
         if (flutterPhase_ > kTwoPi) flutterPhase_ -= kTwoPi;
-        const float biased = x * std::clamp(drive, 0.25f, 12.0f) + bias * 0.25f * std::sin(flutterPhase_);
-        const float saturated = std::tanh(biased + 0.18f * mag_);
+        const float clampedDrive = std::clamp(drive, 0.25f, 12.0f);
+        const float modBias = std::clamp(bias, 0.0f, 1.0f) * 0.14f * (0.85f + 0.15f * std::sin(flutterPhase_));
+        const float biased = x * clampedDrive + modBias;
+        const float saturated = std::tanh(biased + 0.18f * mag_) - std::tanh(modBias + 0.18f * mag_);
         mag_ = saturated * 0.65f + mag_ * 0.35f;
         const float coeff = std::clamp(hfRolloff, 0.0f, 0.92f);
         lpfState_ = saturated * (1.0f - coeff) + lpfState_ * coeff;

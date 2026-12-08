@@ -341,7 +341,7 @@ public:
         };
         return kParams;
     }
-    void prepare(double sr, size_t) override { engine_.prepare(sr, 2.0); }
+    void prepare(double sr, size_t) override { engine_.prepare(sr, 2.0, false); }
     void reset() noexcept override { engine_.reset(); }
     void setParameter(uint32_t idx, float v) noexcept override
     {
@@ -401,7 +401,7 @@ public:
         };
         return kParams;
     }
-    void prepare(double sr, size_t) override { engine_.prepare(sr, 2.0); }
+    void prepare(double sr, size_t) override { engine_.prepare(sr, 2.0, true); }
     void reset() noexcept override { engine_.reset(); }
     void setParameter(uint32_t idx, float v) noexcept override
     {

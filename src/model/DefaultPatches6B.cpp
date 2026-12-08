@@ -109,17 +109,28 @@ bool loadShowcasePart1(PatchDocument& doc, const std::string& id, const nodes::N
         doc.exportConfig().pluginName = "ParallelShimmerPad";
         doc.exportConfig().isSynth = true;
 
+        doc.exportConfig().needsMidiInput = true;
+        const uint64_t midiId = doc.addNode(reg, "core.midi_in", 40.0f, 80.0f, false);
+        const uint64_t cvId = doc.addNode(reg, "midi.note_to_cv", 160.0f, 80.0f, false);
         const uint64_t oscId = doc.addNode(reg, "osc.supersaw", 80.0f, 160.0f, false);
-        const uint64_t parId = doc.addNode(reg, "mod.parallel_module", 290.0f, 140.0f, false);
-        const uint64_t fmtId = doc.addNode(reg, "flt.formant_vowel", 500.0f, 140.0f, false);
-        const uint64_t shimId = doc.addNode(reg, "fx.shimmer_fdn", 710.0f, 140.0f, false);
-        const uint64_t outId = doc.addNode(reg, "core.audio_out", 940.0f, 140.0f, false);
+        const uint64_t envId = doc.addNode(reg, "mod.adsr", 200.0f, 260.0f, false);
+        const uint64_t vcaId = doc.addNode(reg, "util.gain", 300.0f, 220.0f, false);
+        const uint64_t parId = doc.addNode(reg, "mod.parallel_module", 400.0f, 140.0f, false);
+        const uint64_t fmtId = doc.addNode(reg, "flt.formant_vowel", 600.0f, 140.0f, false);
+        const uint64_t shimId = doc.addNode(reg, "fx.shimmer_fdn", 810.0f, 140.0f, false);
+        const uint64_t outId = doc.addNode(reg, "core.audio_out", 1040.0f, 140.0f, false);
+        doc.setNodeParam(vcaId, "gain", 0.0f, false);
         doc.setNodeParam(parId, "copies", 8.0f, false);
         doc.setNodeParam(parId, "spread", 0.42f, false);
-        doc.addNode(reg, "poly.voice_stack", 290.0f, 340.0f, false);
+        doc.addNode(reg, "poly.voice_stack", 400.0f, 340.0f, false);
 
-        doc.addCable(core::SignalType::Audio, oscId, 0, parId, 1, false);
-        doc.addCable(core::SignalType::Audio, oscId, 1, parId, 2, false);
+        doc.addCable(core::SignalType::Midi, midiId, 0, cvId, 0, false);
+        doc.addCable(core::SignalType::CV, cvId, 0, oscId, 0, false);
+        doc.addCable(core::SignalType::CV, cvId, 2, envId, 0, false);
+        doc.addCable(core::SignalType::Audio, oscId, 0, vcaId, 0, false);
+        doc.addCable(core::SignalType::CV, envId, 0, vcaId, 1, false);
+        doc.addCable(core::SignalType::Audio, vcaId, 0, parId, 1, false);
+        doc.addCable(core::SignalType::Audio, vcaId, 0, parId, 2, false);
         doc.addCable(core::SignalType::Audio, parId, 0, fmtId, 0, false);
         doc.addCable(core::SignalType::Audio, fmtId, 0, shimId, 0, false);
         doc.addCable(core::SignalType::Audio, parId, 1, shimId, 1, false);
@@ -204,7 +215,10 @@ bool loadShowcasePart1(PatchDocument& doc, const std::string& id, const nodes::N
         doc.exportConfig().pluginName = "Microtonal19Harp";
         doc.exportConfig().isSynth = true;
 
-        const uint64_t keysId = doc.addNode(reg, "ui.scala_keyboard", 80.0f, 160.0f, false);
+        doc.exportConfig().needsMidiInput = true;
+        const uint64_t midiId = doc.addNode(reg, "core.midi_in", 40.0f, 80.0f, false);
+        const uint64_t noteCv = doc.addNode(reg, "midi.note_to_cv", 160.0f, 80.0f, false);
+        const uint64_t keysId = doc.addNode(reg, "ui.scala_keyboard", 80.0f, 220.0f, false);
         const uint64_t qId = doc.addNode(reg, "mod.quantizer_edo", 280.0f, 160.0f, false);
         const uint64_t harpId = doc.addNode(reg, "inst.karplus_pro", 480.0f, 160.0f, false);
         const uint64_t pltId = doc.addNode(reg, "fx.plate_reverb", 700.0f, 160.0f, false);
@@ -212,9 +226,11 @@ bool loadShowcasePart1(PatchDocument& doc, const std::string& id, const nodes::N
         doc.setNodeParam(keysId, "edo", 19.0f, false);
         doc.setNodeParam(qId, "edo", 19.0f, false);
 
-        doc.addCable(core::SignalType::CV, keysId, 0, qId, 0, false);
-        doc.addCable(core::SignalType::CV, qId, 0, harpId, 0, false);
-        doc.addCable(core::SignalType::CV, keysId, 1, harpId, 1, false);
+        doc.addCable(core::SignalType::Midi, midiId, 0, noteCv, 0, false);
+        doc.addCable(core::SignalType::CV, noteCv, 0, qId, 0, false);
+        doc.addCable(core::SignalType::CV, noteCv, 2, harpId, 1, false);
+        doc.addCable(core::SignalType::CV, keysId, 1, qId, 0, false);
+        doc.addCable(core::SignalType::CV, keysId, 2, harpId, 1, false);
         doc.addCable(core::SignalType::Audio, harpId, 0, pltId, 0, false);
         doc.addCable(core::SignalType::Audio, harpId, 0, pltId, 1, false);
         doc.addCable(core::SignalType::Audio, pltId, 0, outId, 0, false);
@@ -232,12 +248,15 @@ bool loadShowcasePart1(PatchDocument& doc, const std::string& id, const nodes::N
         doc.exportConfig().pluginName = "TonnetzAdaptiveScore";
         doc.exportConfig().isSynth = true;
 
-        const uint64_t latId = doc.addNode(reg, "comp.chord_lattice", 80.0f, 140.0f, false);
+        const uint64_t midiId = doc.addNode(reg, "core.midi_in", 40.0f, 60.0f, false);
+        const uint64_t latId = doc.addNode(reg, "comp.chord_lattice", 80.0f, 160.0f, false);
         const uint64_t adpId = doc.addNode(reg, "comp.adaptive_music", 80.0f, 320.0f, false);
         const uint64_t polyId = doc.addNode(reg, "mod.poly_module", 320.0f, 140.0f, false);
         const uint64_t fdnId = doc.addNode(reg, "fx.fdn_reverb", 560.0f, 140.0f, false);
         const uint64_t outId = doc.addNode(reg, "core.audio_out", 800.0f, 140.0f, false);
 
+        doc.exportConfig().needsMidiInput = true;
+        doc.addCable(core::SignalType::Midi, midiId, 0, polyId, 0, false);
         doc.addCable(core::SignalType::Midi, latId, 0, polyId, 0, false);
         doc.addCable(core::SignalType::Audio, polyId, 0, fdnId, 0, false);
         doc.addCable(core::SignalType::Audio, polyId, 1, fdnId, 1, false);

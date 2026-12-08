@@ -237,9 +237,11 @@ bool loadShowcasePart3(PatchDocument& doc, const std::string& id, const nodes::N
         const uint64_t midiId = doc.addNode(reg, "core.midi_in", 40.0f, 160.0f, false);
         const uint64_t cvId = doc.addNode(reg, "midi.note_to_cv", 220.0f, 160.0f, false);
         const uint64_t oscId = doc.addNode(reg, "osc.basic", 410.0f, 160.0f, false);
+        const uint64_t envId = doc.addNode(reg, "mod.adsr", 410.0f, 280.0f, false);
         const uint64_t msId = doc.addNode(reg, "flt.korg35_ms20", 600.0f, 160.0f, false);
         const uint64_t dioId = doc.addNode(reg, "flt.diode_ladder", 800.0f, 160.0f, false);
-        const uint64_t outId = doc.addNode(reg, "core.audio_out", 1010.0f, 160.0f, false);
+        const uint64_t vcaId = doc.addNode(reg, "util.gain", 930.0f, 160.0f, false);
+        const uint64_t outId = doc.addNode(reg, "core.audio_out", 1080.0f, 160.0f, false);
 
         doc.setNodeParam(oscId, "waveform", 2.0f, false);
         doc.setNodeParam(msId, "cutoffHz", 980.0f, false);
@@ -247,13 +249,17 @@ bool loadShowcasePart3(PatchDocument& doc, const std::string& id, const nodes::N
         doc.setNodeParam(msId, "drive", 3.4f, false);
         doc.setNodeParam(dioId, "cutoffHz", 1650.0f, false);
         doc.setNodeParam(dioId, "resonance", 0.65f, false);
+        doc.setNodeParam(vcaId, "gain", 0.0f, false);
 
         doc.addCable(core::SignalType::Midi, midiId, 0, cvId, 0, false);
         doc.addCable(core::SignalType::CV, cvId, 0, oscId, 0, false);
+        doc.addCable(core::SignalType::CV, cvId, 2, envId, 0, false);
         doc.addCable(core::SignalType::Audio, oscId, 0, msId, 0, false);
         doc.addCable(core::SignalType::Audio, msId, 0, dioId, 0, false);
-        doc.addCable(core::SignalType::Audio, dioId, 0, outId, 0, false);
-        doc.addCable(core::SignalType::Audio, dioId, 0, outId, 1, false);
+        doc.addCable(core::SignalType::Audio, dioId, 0, vcaId, 0, false);
+        doc.addCable(core::SignalType::CV, envId, 0, vcaId, 1, false);
+        doc.addCable(core::SignalType::Audio, vcaId, 0, outId, 0, false);
+        doc.addCable(core::SignalType::Audio, vcaId, 0, outId, 1, false);
 
         constexpr uint32_t kAcc = 0xfffb7185u;
         doc.addSceneWidget(makeKnob6B3(doc.allocateId(), "MS-20 Cutoff", 36, 70, kAcc, msId, "cutoffHz", "msCut", 0, 20.0f, 18000.0f, 980.0f, 0.35f, "Hz"), false);

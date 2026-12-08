@@ -8,7 +8,9 @@
 #include "plugit/runtime/PlugitAudioProcessor.h"
 #include "plugit/runtime/ScenePerformComponent.h"
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <filesystem>
 #include <unordered_set>
 
@@ -357,11 +359,16 @@ TEST_CASE("Wave4 Perform PresetManager < / > / Center modal & passive Shape/Labe
     runtime::ScenePerformComponent perform(proc);
     perform.setSize(960, 528);
 
-    const model::SceneWidgetModel* pm = nullptr;
-    for (const auto& w : proc.patchDocument().scene().widgets) {
-        if (w.kind == model::SceneWidgetKind::PresetManager) { pm = &w; break; }
-    }
-    REQUIRE(pm != nullptr);
+    auto findPmCopy = [&]() {
+        model::SceneWidgetModel found{};
+        bool ok = false;
+        for (const auto& w : proc.patchDocument().scene().widgets) {
+            if (w.kind == model::SceneWidgetKind::PresetManager) { found = w; ok = true; break; }
+        }
+        REQUIRE(ok);
+        return found;
+    };
+    const auto pm = findPmCopy();
 
     auto clickScenePt = [&](float sxScene, float syScene) {
         const float sx = static_cast<float>(perform.getWidth()) / std::max(1.0f, proc.patchDocument().scene().width);
@@ -383,27 +390,285 @@ TEST_CASE("Wave4 Perform PresetManager < / > / Center modal & passive Shape/Labe
         overlayLbl.id = proc.patchDocument().allocateId();
         overlayLbl.kind = model::SceneWidgetKind::Label;
         overlayLbl.label = "";
-        overlayLbl.x = pm->x; overlayLbl.y = pm->y; overlayLbl.w = pm->w; overlayLbl.h = pm->h;
+        overlayLbl.x = pm.x; overlayLbl.y = pm.y; overlayLbl.w = pm.w; overlayLbl.h = pm.h;
         proc.patchDocument().addSceneWidget(std::move(overlayLbl), false);
     }
 
     const std::string startId = proc.patchDocument().meta().patchId;
-    const float cy = pm->y + pm->h * 0.5f;
-    // '>' Next button lies in [overStart - 40 - min(22,h), overStart - 40] = [pm->w - 86, pm->w - 64]
-    clickScenePt(pm->x + pm->w - 75.0f, cy);
+    const float cy = pm.y + pm.h * 0.5f;
+    // '>' Next button lies in [overStart - 40 - min(22,h), overStart - 40] = [pm.w - 86, pm.w - 64]
+    clickScenePt(pm.x + pm.w - 75.0f, cy);
     const std::string nextId = proc.patchDocument().meta().patchId;
     CHECK(nextId != startId);
 
-    // '<' Prev button lies in [0, min(24,h)]
-    clickScenePt(pm->x + 12.0f, cy);
+    // '<' Prev button lies in [0, min(24,h)] on the newly loaded patch's PresetManager
+    const auto pm2 = findPmCopy();
+    clickScenePt(pm2.x + 12.0f, pm2.y + pm2.h * 0.5f);
     CHECK(proc.patchDocument().meta().patchId == startId);
 
     // Center title opens DevicePresetBrowserOverlay cleanly & notifyPatchReloaded closes it
-    clickScenePt(pm->x + pm->w * 0.40f, cy);
+    const auto pm3 = findPmCopy();
+    clickScenePt(pm3.x + pm3.w * 0.40f, pm3.y + pm3.h * 0.5f);
     REQUIRE(perform.hasOverlayModal());
     REQUIRE(perform.devicePresetOverlay() != nullptr);
     CHECK(perform.devicePresetOverlay()->isVisible());
 
     perform.notifyPatchReloaded();
     CHECK_FALSE(perform.hasOverlayModal());
+}
+
+TEST_CASE("Diagnostic sweep across all 85+ factory presets", "[.][diag85]")
+{
+    runtime::PlugitAudioProcessor proc;
+    nodes::registerAllBuiltinNodes(proc.registry());
+    proc.prepareToPlay(48000.0, 256);
+
+    runtime::ScenePerformComponent perform(proc);
+    perform.setSize(960, 528);
+
+    const auto presets = model::PatchDocument::factoryPresets();
+    std::printf("Sweeping %zu factory presets...\n", presets.size());
+    std::fflush(stdout);
+
+    int badCount = 0;
+    for (size_t idx = 0; idx < presets.size(); ++idx) {
+        const auto& entry = presets[idx];
+        std::printf("[%zu/%zu] %s ... ", idx + 1, presets.size(), entry.id.c_str());
+        std::fflush(stdout);
+
+        const auto t0 = std::chrono::steady_clock::now();
+        {
+            std::lock_guard<std::mutex> lk(proc.modelMutex());
+            REQUIRE(proc.patchDocument().loadFactoryPreset(entry.id, proc.registry()));
+        }
+        proc.recompileGraph();
+        perform.notifyPatchReloaded();
+        const double loadMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+
+        // 16 idle blocks (zero audio in, zero MIDI)
+        juce::AudioBuffer<float> buf(2, 256);
+        juce::MidiBuffer midi;
+        float idlePeak = 0.0f;
+        double idleSq = 0.0;
+        double idleDc = 0.0;
+        bool idleFinite = true;
+        const auto ta0 = std::chrono::steady_clock::now();
+        for (int b = 0; b < 24; ++b) {
+            buf.clear();
+            midi.clear();
+            proc.processBlock(buf, midi);
+            for (int c = 0; c < 2; ++c) {
+                const float* p = buf.getReadPointer(c);
+                for (int s = 0; s < 256; ++s) {
+                    if (!std::isfinite(p[s])) idleFinite = false;
+                    idlePeak = std::max(idlePeak, std::abs(p[s]));
+                    idleSq += static_cast<double>(p[s]) * p[s];
+                    idleDc += p[s];
+                }
+            }
+        }
+        const float idleRms = static_cast<float>(std::sqrt(idleSq / (24.0 * 512.0)));
+        const double idleMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - ta0).count();
+
+        // 24 active blocks (Note C3 + quiet impulse/sine input for FX)
+        float actPeak = 0.0f;
+        double actSq = 0.0;
+        double actDc = 0.0;
+        bool actFinite = true;
+        const auto ta1 = std::chrono::steady_clock::now();
+        for (int b = 0; b < 24; ++b) {
+            for (int c = 0; c < 2; ++c) {
+                float* wp = buf.getWritePointer(c);
+                for (int s = 0; s < 256; ++s)
+                    wp[s] = 0.25f * std::sin(0.05f * static_cast<float>(b * 256 + s));
+            }
+            midi.clear();
+            if (b == 0)
+                midi.addEvent(juce::MidiMessage::noteOn(1, 48, static_cast<juce::uint8>(100)), 0);
+            proc.processBlock(buf, midi);
+            for (int c = 0; c < 2; ++c) {
+                const float* p = buf.getReadPointer(c);
+                for (int s = 0; s < 256; ++s) {
+                    if (!std::isfinite(p[s])) actFinite = false;
+                    actPeak = std::max(actPeak, std::abs(p[s]));
+                    actSq += static_cast<double>(p[s]) * p[s];
+                    actDc += p[s];
+                }
+            }
+        }
+        const float actRms = static_cast<float>(std::sqrt(actSq / (24.0 * 512.0)));
+        const double actMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - ta1).count();
+
+        // Scene tick + paint
+        const auto ts0 = std::chrono::steady_clock::now();
+        core::VisualTelemetryFrame tele{};
+        proc.readVisualTelemetry(tele);
+        proc.liveSceneRuntime().tickAndRender(proc, tele, 960, 528, 1.0f / 30.0f, false);
+        juce::Image testImg(juce::Image::ARGB, 960, 528, true);
+        juce::Graphics g(testImg);
+        perform.paint(g);
+        const double uiMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - ts0).count();
+
+        // Check default "Knob" labels on non-knob widgets
+        int knobLabelJunk = 0;
+        {
+            std::lock_guard<std::mutex> lk(proc.modelMutex());
+            for (const auto& w : proc.patchDocument().scene().widgets) {
+                if (w.kind != model::SceneWidgetKind::RotaryKnob && w.label == "Knob")
+                    ++knobLabelJunk;
+            }
+        }
+
+        const bool warn = !idleFinite || !actFinite || idlePeak > 0.99f || actPeak > 1.05f
+            || loadMs > 60.0 || idleMs > 40.0 || actMs > 40.0 || uiMs > 60.0 || knobLabelJunk > 0;
+        if (warn) ++badCount;
+        std::printf("load=%.1fms idle=(pk=%.3f rms=%.3f %.1fms) act=(pk=%.3f rms=%.3f %.1fms) ui=%.1fms junk=%d%s\n",
+                    loadMs, idlePeak, idleRms, idleMs, actPeak, actRms, actMs, uiMs, knobLabelJunk,
+                    warn ? " [FLAG]" : "");
+        std::fflush(stdout);
+    }
+    std::printf("Sweep done. Flagged=%d / %zu\n", badCount, presets.size());
+    std::fflush(stdout);
+}
+
+TEST_CASE("All 85 factory presets load safely, stay silent at idle, remain bounded, and render clean UI", "[wave4][stability85]")
+{
+    std::unique_ptr<juce::ScopedJuceInitialiser_GUI> guiInit;
+    if (juce::MessageManager::getInstanceWithoutCreating() == nullptr)
+        guiInit = std::make_unique<juce::ScopedJuceInitialiser_GUI>();
+    auto presets = model::PatchDocument::factoryPresets();
+    REQUIRE(presets.size() == 85);
+
+    std::unordered_set<std::string> seenIds;
+    runtime::PlugitAudioProcessor proc;
+    nodes::registerAllBuiltinNodes(proc.registry());
+    REQUIRE(proc.patchDocument().loadFactoryPreset(presets.front().id, proc.registry()));
+    proc.prepareToPlay(48000.0, 512);
+    runtime::ScenePerformComponent perform(proc);
+    perform.setSize(960, 540);
+    // Warm up JUCE software renderer / DirectWrite font caches once outside per-preset timing checks.
+    {
+        juce::Image warmImg(juce::Image::ARGB, 960, 540, true);
+        juce::Graphics g(warmImg);
+        perform.paint(g);
+    }
+
+    int transportSilentCount = 0;
+    for (const auto& entry : presets) {
+        INFO("Preset: " << entry.id);
+        REQUIRE(seenIds.insert(entry.id).second);
+        REQUIRE(proc.patchDocument().loadFactoryPreset(entry.id, proc.registry()));
+        proc.setStandalonePlaying(false);
+        proc.recompileGraph();
+        perform.notifyPatchReloaded();
+
+        // 1. Check UI chrome cleanliness + reasonable paint time
+        int knobLabelJunk = 0;
+        {
+            std::lock_guard<std::mutex> lk(proc.modelMutex());
+            for (const auto& w : proc.patchDocument().scene().widgets) {
+                if (w.kind != model::SceneWidgetKind::RotaryKnob && w.label == "Knob")
+                    ++knobLabelJunk;
+            }
+        }
+        REQUIRE(knobLabelJunk == 0);
+
+        // 2. Idle pass (transport OFF, no MIDI/audio): MUST stay strictly silent & finite
+        juce::AudioBuffer<float> buf(2, 512);
+        juce::MidiBuffer midi;
+        float idlePeak = 0.0f;
+        bool idleFinite = true;
+        for (int b = 0; b < 4; ++b) {
+            buf.clear();
+            midi.clear();
+            proc.processBlock(buf, midi);
+            for (int ch = 0; ch < 2; ++ch) {
+                const float* rp = buf.getReadPointer(ch);
+                for (int i = 0; i < 512; ++i) {
+                    if (!std::isfinite(rp[i])) idleFinite = false;
+                    idlePeak = std::max(idlePeak, std::abs(rp[i]));
+                }
+            }
+        }
+        REQUIRE(idleFinite);
+        REQUIRE(idlePeak < 0.005f);
+
+        // 3. Active pass (MIDI NoteOn + 0.25 sin input, then also transport ON): must remain bounded <= 1.0 and finite
+        float actPeak = 0.0f;
+        bool actFinite = true;
+        for (int b = 0; b < 12; ++b) {
+            buf.clear();
+            midi.clear();
+            if (b == 0) midi.addEvent(juce::MidiMessage::noteOn(1, 60, static_cast<uint8_t>(110)), 0);
+            for (int ch = 0; ch < 2; ++ch) {
+                float* wp = buf.getWritePointer(ch);
+                for (int i = 0; i < 512; ++i)
+                    wp[i] = 0.25f * std::sin(2.0f * 3.14159265f * 220.0f * static_cast<float>(b * 512 + i) / 48000.0f);
+            }
+            proc.processBlock(buf, midi);
+            for (int ch = 0; ch < 2; ++ch) {
+                const float* rp = buf.getReadPointer(ch);
+                for (int i = 0; i < 512; ++i) {
+                    if (!std::isfinite(rp[i])) actFinite = false;
+                    actPeak = std::max(actPeak, std::abs(rp[i]));
+                }
+            }
+        }
+        proc.setStandalonePlaying(true);
+        for (int b = 0; b < 16; ++b) {
+            buf.clear();
+            midi.clear();
+            for (int ch = 0; ch < 2; ++ch) {
+                float* wp = buf.getWritePointer(ch);
+                for (int i = 0; i < 512; ++i)
+                    wp[i] = 0.25f * std::sin(2.0f * 3.14159265f * 220.0f * static_cast<float>(b * 512 + i) / 48000.0f);
+            }
+            proc.processBlock(buf, midi);
+            for (int ch = 0; ch < 2; ++ch) {
+                const float* rp = buf.getReadPointer(ch);
+                for (int i = 0; i < 512; ++i) {
+                    if (!std::isfinite(rp[i])) actFinite = false;
+                    actPeak = std::max(actPeak, std::abs(rp[i]));
+                }
+            }
+        }
+        proc.setStandalonePlaying(false);
+        REQUIRE(actFinite);
+        REQUIRE(actPeak <= 1.0f);
+        if (actPeak < 0.001f) {
+            ++transportSilentCount;
+            std::printf("[stability85 silent] %s (actPeak=%.5f)\n", entry.id.c_str(), static_cast<double>(actPeak));
+            std::fflush(stdout);
+        }
+
+        // 4. UI frame paint timing check after warmup (warm frame <= 500ms, steady-state <= 150ms)
+        double uiWarmMs = 0.0;
+        double uiSteadyMs = 0.0;
+        {
+            juce::Image img(juce::Image::ARGB, 960, 540, true);
+            {
+                const auto t0 = std::chrono::steady_clock::now();
+                juce::Graphics g(img);
+                perform.paint(g);
+                uiWarmMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+            }
+            img.clear(img.getBounds());
+            {
+                const auto t1 = std::chrono::steady_clock::now();
+                juce::Graphics g(img);
+                perform.paint(g);
+                uiSteadyMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t1).count();
+            }
+        }
+        if (uiSteadyMs > 80.0) {
+            std::printf("[stability85 slow-ui] %s (warm=%.1fms steady=%.1fms)\n",
+                        entry.id.c_str(), uiWarmMs, uiSteadyMs);
+            std::fflush(stdout);
+        }
+        REQUIRE(uiWarmMs < 500.0);
+        REQUIRE(uiSteadyMs < 150.0);
+    }
+    // Only pure MIDI FX (`midi_humanize_chord_fx`) should emit zero audio even when played + transport ON
+    INFO("Remaining silent presets count: " << transportSilentCount);
+    REQUIRE(transportSilentCount <= 1);
 }

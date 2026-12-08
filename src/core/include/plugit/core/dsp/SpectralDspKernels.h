@@ -32,11 +32,14 @@ public:
         inRingB_.fill(0.0f);
         outAccum_.fill(0.0f);
         frozenMag_.fill(0.0f);
+        frozenFreq_.fill(0.0f);
         blurMag_.fill(0.0f);
         prevPhase_.fill(0.0f);
         synthPhase_.fill(0.0f);
         ringWrite_ = 0;
         hopCounter_ = 0;
+        std::fill(synthPhase_.begin(), synthPhase_.end(), 0.0f);
+        silentSamples_ = kN * 2;
         frozenCaptured_ = false;
         initWindow();
     }
@@ -61,9 +64,17 @@ public:
         outAccum_[ringWrite_] = 0.0f;
         ringWrite_ = (ringWrite_ + 1) % kN;
 
+        const bool activeFreeze = triggerFreeze && frozenCaptured_;
+        if (std::abs(x) <= 1.0e-7f && std::abs(out) <= 1.0e-7f && !activeFreeze) {
+            if (silentSamples_ < kN * 4) ++silentSamples_;
+        } else {
+            silentSamples_ = 0;
+        }
+
         if (++hopCounter_ >= kHop) {
             hopCounter_ = 0;
-            runHopFrame(mode, paramA, paramB, triggerFreeze);
+            if (silentSamples_ < kN * 2 || activeFreeze)
+                runHopFrame(mode, paramA, paramB, triggerFreeze);
         }
         return sanitizeAudio(out);
     }
@@ -108,9 +119,12 @@ private:
     {
         std::array<float, kN> real{};
         std::array<float, kN> imag{};
+        float peakIn = 0.0f;
         for (size_t i = 0; i < kN; ++i) {
             const size_t idx = (ringWrite_ + i) % kN;
-            real[i] = inRing_[idx] * window_[i];
+            const float v = inRing_[idx] * window_[i];
+            real[i] = v;
+            peakIn = std::max(peakIn, std::abs(v));
         }
         FixedRadix2Fft<kN>::transform(real, imag, kN, false);
 
@@ -118,6 +132,7 @@ private:
         std::array<float, kN> outImag{};
 
         const float expectPhaseStep = kTwoPi * static_cast<float>(kHop) / static_cast<float>(kN);
+        const bool canCapture = (peakIn > 5.0e-4f);
 
         for (size_t k = 0; k < kBins; ++k) {
             const float re = real[k];
@@ -130,18 +145,26 @@ private:
             dPhase -= std::round(dPhase / kTwoPi) * kTwoPi;
             const float trueFreq = static_cast<float>(k) * expectPhaseStep + dPhase;
 
-            if (triggerFreeze && !frozenCaptured_)
+            if (triggerFreeze && !frozenCaptured_ && canCapture) {
                 frozenMag_[k] = mag;
+                frozenFreq_[k] = trueFreq;
+            }
 
             const float blurCoeff = std::clamp(paramA, 0.0f, 0.99f);
             blurMag_[k] = mag * (1.0f - blurCoeff) + blurMag_[k] * blurCoeff;
 
             if (mode == Mode::Freeze) {
-                const float fm = triggerFreeze ? frozenMag_[k] : mag;
-                synthPhase_[k] += static_cast<float>(k) * expectPhaseStep;
-                const float g = fm * std::clamp(paramB, 0.0f, 2.0f);
-                outReal[k] = g * std::cos(synthPhase_[k]);
-                outImag[k] = g * std::sin(synthPhase_[k]);
+                const bool useFrozen = triggerFreeze && (frozenCaptured_ || canCapture);
+                if (useFrozen) {
+                    const float fg = frozenMag_[k] * std::clamp(0.35f + paramB * 0.85f, 0.25f, 1.5f);
+                    synthPhase_[k] += frozenFreq_[k];
+                    outReal[k] = fg * std::cos(synthPhase_[k]);
+                    outImag[k] = fg * std::sin(synthPhase_[k]);
+                } else {
+                    synthPhase_[k] = ph;
+                    outReal[k] = re;
+                    outImag[k] = im;
+                }
             } else if (mode == Mode::Blur) {
                 synthPhase_[k] += trueFreq * (1.0f - paramB * 0.5f);
                 outReal[k] = blurMag_[k] * std::cos(synthPhase_[k]);
@@ -174,10 +197,11 @@ private:
                 outImag[k] = im;
             }
         }
-        if (triggerFreeze)
-            frozenCaptured_ = true;
-        else
+        if (triggerFreeze) {
+            if (canCapture) frozenCaptured_ = true;
+        } else {
             frozenCaptured_ = false;
+        }
 
         // Conjugate symmetry for real IFFT
         for (size_t k = 1; k < kN / 2; ++k) {
@@ -295,11 +319,13 @@ private:
     std::array<float, kN> outAccum_{};
     std::array<float, kN> window_{};
     std::array<float, kBins> frozenMag_{};
+    std::array<float, kBins> frozenFreq_{};
     std::array<float, kBins> blurMag_{};
     std::array<float, kBins> prevPhase_{};
     std::array<float, kBins> synthPhase_{};
     size_t ringWrite_ = 0;
     size_t hopCounter_ = 0;
+    size_t silentSamples_ = kN * 2;
     bool windowReady_ = false;
     bool frozenCaptured_ = false;
 };

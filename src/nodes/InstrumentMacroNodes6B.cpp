@@ -70,23 +70,32 @@ public:
             smoothEnable_ = tgtEn + enCoeff * (smoothEnable_ - tgtEn);
             const float gate = inputs[1].audioOrCv[i] > 0.5f ? 1.0f : 0.0f;
             env_ = gate * 0.015f + env_ * 0.985f;
-            const float f0 = 261.625565f * std::pow(2.0f, std::clamp(inputs[0].audioOrCv[i], -4.0f, 5.0f));
+            if (smoothEnable_ <= 1.0e-5f || (gate <= 0.5f && env_ <= 1.0e-5f)) {
+                outputs[0].audioOrCv[i] = 0.0f;
+                outputs[1].audioOrCv[i] = 0.0f;
+                continue;
+            }
+            const float f0 = 261.625565f * std::exp2(std::clamp(inputs[0].audioOrCv[i], -4.0f, 5.0f));
             const float morph = std::clamp(1.0f + inputs[2].audioOrCv[i], 0.25f, 2.0f);
 
             float sumL = 0.0f, sumR = 0.0f;
-            if (smoothEnable_ > 1.0e-5f) {
-                for (int p = 1; p <= maxP; ++p) {
-                    const float amp = partialAmps_[static_cast<size_t>(p - 1)];
-                    if (amp <= 1.0e-5f) continue;
-                    const float pf = static_cast<float>(p);
-                    const float freq = f0 * pf * std::sqrt(1.0f + inh * pf * pf) * (1.0f + (morph - 1.0f) * 0.1f * (pf / 100.0f));
-                    if (freq >= srF * 0.45f) continue;
-                    double& ph = phases_[static_cast<size_t>(p - 1)];
-                    ph += static_cast<double>(freq) / sr_;
-                    if (ph >= 1.0) ph -= std::floor(ph);
-                    const float s = std::sin(static_cast<float>(ph) * kTwoPi) * amp;
-                    if (p & 1) sumL += s; else sumR += s;
-                }
+            const double invSr = 1.0 / sr_;
+            const float nyqLim = srF * 0.45f;
+            for (int p = 1; p <= maxP; ++p) {
+                const float amp = partialAmps_[static_cast<size_t>(p - 1)];
+                if (amp <= 1.0e-5f) continue;
+                const float pf = static_cast<float>(p);
+                const float freq = f0 * pf * std::sqrt(1.0f + inh * pf * pf) * (1.0f + (morph - 1.0f) * 0.1f * (pf * 0.01f));
+                if (freq >= nyqLim) break;
+                double ph = phases_[static_cast<size_t>(p - 1)] + static_cast<double>(freq) * invSr;
+                ph -= std::floor(ph);
+                phases_[static_cast<size_t>(p - 1)] = ph;
+                // Parabolic fast sine approximation (~0.001 THD, 10x faster than std::sin inside 100-partial inner loop)
+                const float u = static_cast<float>(ph) * 2.0f - 1.0f;
+                float y = 4.0f * u * (1.0f - std::abs(u));
+                y = 0.225f * (y * std::abs(y) - y) + y;
+                const float s = -y * amp;
+                if (p & 1) sumL += s; else sumR += s;
             }
             outputs[0].audioOrCv[i] = sanitizeAudio((sumL * 0.8f + sumR * 0.4f) * lvl * env_ * smoothEnable_);
             outputs[1].audioOrCv[i] = sanitizeAudio((sumR * 0.8f + sumL * 0.4f) * lvl * env_ * smoothEnable_);

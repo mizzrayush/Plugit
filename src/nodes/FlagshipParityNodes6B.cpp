@@ -441,7 +441,7 @@ public:
     }
 
     void prepare(double sr, size_t) override { sr_ = std::max(8000.0, sr); reset(); }
-    void reset() noexcept override { comb_.reset(); z1_ = 0.0f; z2_ = 0.0f; vactrolEnv_ = 0.25f; }
+    void reset() noexcept override { comb_.reset(); z1_ = 0.0f; z2_ = 0.0f; vactrolEnv_ = 0.0f; }
 
     void setParameter(uint32_t idx, float v) noexcept override
     {
@@ -471,7 +471,7 @@ public:
                 comb_.push(y);
                 outputs[0].audioOrCv[i] = y;
             } else if (kind_ == Kind::LpgVactrol) {
-                const float targetEnv = std::clamp(0.2f + std::max(0.0f, cv) * 1.4f, 0.05f, 1.0f);
+                const float targetEnv = std::clamp(std::max(0.0f, cv) * 1.4f, 0.0f, 1.0f);
                 vactrolEnv_ = (targetEnv > vactrolEnv_) ? (vactrolEnv_ + (targetEnv - vactrolEnv_) * 0.03f) : (vactrolEnv_ * vacRel);
                 const float fc = std::clamp(60.0f + freq * vactrolEnv_ * 1.2f, 40.0f, srF * 0.42f);
                 const float c = 1.0f - std::exp(-kTwoPi * fc / srF);
@@ -482,7 +482,7 @@ public:
                 const float fc = std::clamp(freq * std::pow(2.0f, cv * 2.0f), 30.0f, srF * 0.42f);
                 const float g = std::tan(kPi * fc / srF);
                 const float G = g / (1.0f + g);
-                const float driven = std::tanh(x * drive + 0.12f);
+                const float driven = std::tanh(x * drive + 0.12f) - std::tanh(0.12f);
                 const float v1 = (driven - (2.0f - res * 1.9f) * z1_ - z2_) * G;
                 const float lp1 = v1 + z1_;
                 z1_ = sanitizeAudio(lp1 + v1);

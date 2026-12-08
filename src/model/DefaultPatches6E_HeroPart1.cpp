@@ -228,8 +228,11 @@ bool loadHeroShowcasePart1(PatchDocument& doc, const std::string& id, const node
             SceneSkinPreset::RadioDeepNavy, "radio_horizon_scan", 0xff0d1829u, 0xff38bdf8u, 980.0f, 560.0f);
 
         const uint64_t midiIn = b.addNode("core.midi_in", 40.0f, 140.0f);
+        const uint64_t noteCv = b.addNode("midi.note_to_cv", 130.0f, 240.0f);
         const uint64_t polyId = b.addNode("core.poly_container", 220.0f, 140.0f);
         const uint64_t noise = b.addNode("osc.noise", 220.0f, 310.0f);
+        const uint64_t noiseEnv = b.addNode("mod.adsr", 220.0f, 390.0f);
+        const uint64_t noiseVca = b.addNode("util.gain", 330.0f, 310.0f);
         const uint64_t mix = b.addNode("util.mixer4", 440.0f, 160.0f);
         const uint64_t dmg = b.addNode("fx.tape_damage", 630.0f, 160.0f);
         const uint64_t echo = b.addNode("fx.tape_echo", 820.0f, 160.0f);
@@ -241,6 +244,7 @@ bool loadHeroShowcasePart1(PatchDocument& doc, const std::string& id, const node
         wireSimplePolySub(doc, reg, polyId, "osc.wavetable", "flt.sallen_key", 1600.0f, 0.25f, 0.45f, 0.8f, 0.72f, 1.4f, pOsc, pFlt, pEnv);
         b.setParam(noise, "color", 1.0f);
         b.setParam(noise, "level", 0.08f);
+        b.setParam(noiseVca, "gain", 0.0f);
         b.setParam(mix, "ch1", 1.0f);
         b.setParam(mix, "ch2", 0.22f);
         b.setParam(dmg, "wow", 0.36f);
@@ -253,8 +257,12 @@ bool loadHeroShowcasePart1(PatchDocument& doc, const std::string& id, const node
         b.setParam(fdn, "mix", 0.44f);
 
         b.wireSignal(core::SignalType::Midi, midiIn, polyId, false);
+        b.wireSignal(core::SignalType::Midi, midiIn, noteCv, false);
+        b.wirePort(core::SignalType::CV, noteCv, 2, noiseEnv, 0);
+        b.wirePort(core::SignalType::Audio, noise, 0, noiseVca, 0);
+        b.wirePort(core::SignalType::CV, noiseEnv, 0, noiseVca, 1);
         b.wirePort(core::SignalType::Audio, polyId, 0, mix, 0);
-        b.wirePort(core::SignalType::Audio, noise, 0, mix, 1);
+        b.wirePort(core::SignalType::Audio, noiseVca, 0, mix, 1);
         b.wireSignal(core::SignalType::Audio, mix, dmg, true);
         b.wireSignal(core::SignalType::Audio, dmg, echo, true);
         b.wireSignal(core::SignalType::Audio, echo, fdn, true);

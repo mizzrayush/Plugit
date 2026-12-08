@@ -411,12 +411,13 @@ inline void paintSceneWidget(juce::Graphics& g, const model::SceneWidgetModel& w
         g.fillRoundedRectangle(r, st.cornerRadius);
         g.setColour(accent.withAlpha(0.35f));
         g.drawRoundedRectangle(r, st.cornerRadius, 1.2f);
-        if (!w.label.empty()) {
+        const bool showScopeLabel = !w.label.empty() && w.label != "Knob";
+        if (showScopeLabel) {
             g.setColour(juce::Colour(0xff94a3b8));
             g.setFont(10.0f);
             g.drawText(w.label, r.withHeight(18.0f).reduced(8.0f, 2.0f), juce::Justification::centredLeft, true);
         }
-        const auto waveRect = r.reduced(8.0f, 8.0f).withTrimmedTop(w.label.empty() ? 2.0f : 14.0f);
+        const auto waveRect = r.reduced(8.0f, 8.0f).withTrimmedTop(showScopeLabel ? 14.0f : 2.0f);
         g.setColour(juce::Colour(0xff16212e));
         g.drawHorizontalLine(static_cast<int>(waveRect.getCentreY()), waveRect.getX(), waveRect.getRight());
         g.drawVerticalLine(static_cast<int>(waveRect.getCentreX()), waveRect.getY(), waveRect.getBottom());

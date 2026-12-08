@@ -53,6 +53,7 @@ bool loadModularUtilShowcasePreset(PatchDocument& doc, const std::string& id, co
         b.wirePort(core::SignalType::Audio, mid, 0, vca, 0);
         b.wirePort(core::SignalType::CV, env, 0, vca, 1);
         b.wireSignal(core::SignalType::Audio, vca, post, true);
+        if (west) b.wirePort(core::SignalType::CV, env, 0, post, 1);
         b.wireSignal(core::SignalType::Audio, post, tap, true);
         b.wireSignal(core::SignalType::Audio, tap, out, true);
 
@@ -98,26 +99,34 @@ bool loadModularUtilShowcasePreset(PatchDocument& doc, const std::string& id, co
             isSaw ? "Compiled Datit DSP Kernel" : "Datit Phase-Modulated Bell",
             isSaw ? "DatitSupersaw" : "DatitPmBell",
             isSaw ? "DTSW" : "DTPB",
-            false, false, false, false,
+            true, true, false, false,
             SceneSkinPreset::ObsidianCyan,
             "digital_rain_matrix",
             0xff0c111au,
             isSaw ? 0xff22d3eeu : 0xffa78bfau,
-            980.0f, 540.0f);
+            980.0f, 560.0f);
 
-        const uint64_t in = b.addNode("core.audio_in", 40.0f, 140.0f);
+        const uint64_t midiIn = b.addNode("core.midi_in", 40.0f, 140.0f);
+        const uint64_t noteCv = b.addNode("midi.note_to_cv", 130.0f, 140.0f);
         const uint64_t core = b.addNode(isSaw ? "datit.supersaw_core" : "datit.pm_bell", 250.0f, 140.0f);
-        const uint64_t sat = b.addNode("datit.tape_saturation", 470.0f, 140.0f);
-        const uint64_t fdn = b.addNode("fx.fdn_reverb", 690.0f, 140.0f);
+        const uint64_t env = b.addNode("mod.adsr", 250.0f, 260.0f);
+        const uint64_t vca = b.addNode("util.gain", 380.0f, 140.0f);
+        const uint64_t sat = b.addNode("datit.tape_saturation", 500.0f, 140.0f);
+        const uint64_t fdn = b.addNode("fx.fdn_reverb", 700.0f, 140.0f);
         const uint64_t tap = b.addNode("util.scope_tap", 900.0f, 140.0f);
         const uint64_t out = b.addNode("core.audio_out", 1100.0f, 140.0f);
 
         b.setParam(core, "mix", 0.85f);
+        b.setParam(vca, "gain", 0.0f);
         b.setParam(sat, "mix", 0.45f);
         b.setParam(fdn, "mix", 0.34f);
 
-        b.wireSignal(core::SignalType::Audio, in, core, true);
-        b.wireSignal(core::SignalType::Audio, core, sat, true);
+        b.wireSignal(core::SignalType::Midi, midiIn, noteCv, false);
+        b.wirePort(core::SignalType::CV, noteCv, 0, core, 2);
+        b.wirePort(core::SignalType::CV, noteCv, 2, env, 0);
+        b.wirePort(core::SignalType::Audio, core, 0, vca, 0);
+        b.wirePort(core::SignalType::CV, env, 0, vca, 1);
+        b.wireSignal(core::SignalType::Audio, vca, sat, true);
         b.wireSignal(core::SignalType::Audio, sat, fdn, true);
         b.wireSignal(core::SignalType::Audio, fdn, tap, true);
         b.wireSignal(core::SignalType::Audio, tap, out, true);
@@ -142,8 +151,9 @@ bool loadModularUtilShowcasePreset(PatchDocument& doc, const std::string& id, co
         b.addSpectrum(644.0f, 84.0f, 244.0f, 200.0f, "KERNEL SPECTRUM");
         b.addLevelMeter(898.0f, 84.0f, 48.0f, 200.0f, "OUT");
 
-        b.addSectionPlate(18.0f, 314.0f, 944.0f, 212.0f, "DATIT TIME-DOMAIN SCOPE");
-        b.addScope(34.0f, 344.0f, 912.0f, 166.0f, tap, "SIMD / VM WAVEFORM");
+        b.addSectionPlate(18.0f, 314.0f, 944.0f, 232.0f, "DATIT TIME-DOMAIN SCOPE & KEYBOARD");
+        b.addScope(34.0f, 344.0f, 912.0f, 92.0f, tap, "SIMD / VM WAVEFORM");
+        b.addKeyboard(34.0f, 446.0f, 912.0f, 88.0f);
 
         b.generateFourBalancedStates({k1, k2, k3, k4, k5, k6});
         return true;

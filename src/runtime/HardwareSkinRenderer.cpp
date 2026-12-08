@@ -420,6 +420,9 @@ void HardwareSkinRenderer::paintNeedleVuMeter(
     const juce::String& label,
     const juce::String& fontName)
 {
+    g.saveState();
+    g.reduceClipRegion(r.toNearestInt());
+
     const juce::String fnt = fontName.isEmpty() ? "Inter" : fontName;
     // Bezel frame
     g.setColour(juce::Colour(0xff14181e));
@@ -434,40 +437,78 @@ void HardwareSkinRenderer::paintNeedleVuMeter(
     g.setGradientFill(glow);
     g.fillRoundedRectangle(window, 4.5f);
 
-    const float cx = window.getCentreX();
-    const float pivotY = window.getBottom() + window.getHeight() * 0.22f;
-    const float arcR = window.getHeight() * 0.86f;
-    constexpr float aMin = -0.72f;
-    constexpr float aZero = 0.28f;
-    constexpr float aMax = 0.72f;
+    const bool verticalStrip = (window.getWidth() < 72.0f) || (window.getHeight() > window.getWidth() * 1.35f);
+    const float pkL = std::clamp(peakLeft, 0.0f, 1.0f);
+    const float pkR = std::clamp(peakRight, 0.0f, 1.0f);
 
-    juce::Path safeArc, redArc;
-    safeArc.addCentredArc(cx, pivotY, arcR, arcR, 0.0f, aMin, aZero, true);
-    redArc.addCentredArc(cx, pivotY, arcR, arcR, 0.0f, aZero, aMax, true);
-    g.setColour(juce::Colour(0xff1e293b));
-    g.strokePath(safeArc, juce::PathStrokeType(1.6f));
-    g.setColour(juce::Colour(0xffdc2626));
-    g.strokePath(redArc, juce::PathStrokeType(2.4f));
+    if (verticalStrip) {
+        const auto barZone = window.reduced(4.0f, 6.0f).withBottom(window.getBottom() - 18.0f);
+        const float colW = std::max(3.0f, (barZone.getWidth() - 6.0f) * 0.5f);
+        const float barH = std::max(12.0f, barZone.getHeight());
+        const float redSplit = barZone.getY() + barH * 0.22f;
 
-    for (int t = 0; t <= 6; ++t) {
-        const float ft = static_cast<float>(t) / 6.0f;
-        const float ang = aMin + ft * (aMax - aMin);
-        g.setColour(ang > aZero ? juce::Colour(0xffb91c1c) : juce::Colour(0xff1e293b));
-        g.drawLine(cx + std::sin(ang) * (arcR - 4.0f), pivotY - std::cos(ang) * (arcR - 4.0f),
-                   cx + std::sin(ang) * (arcR + 3.0f), pivotY - std::cos(ang) * (arcR + 3.0f), 1.3f);
+        // Engraved dB scale ticks + overload zone
+        g.setColour(juce::Colour(0x33dc2626));
+        g.fillRoundedRectangle(barZone.withBottom(redSplit), 2.0f);
+        for (int s = 0; s <= 10; ++s) {
+            const float ty = barZone.getY() + (static_cast<float>(s) / 10.0f) * barH;
+            g.setColour(ty <= redSplit ? juce::Colour(0xffb91c1c) : juce::Colour(0x99334155));
+            g.drawHorizontalLine(static_cast<int>(ty), barZone.getX(), barZone.getRight());
+        }
+
+        auto drawChan = [&](float xPos, float level) {
+            const float hFill = std::sqrt(level) * barH;
+            const auto track = juce::Rectangle<float>(xPos, barZone.getY(), colW, barH);
+            g.setColour(juce::Colour(0x381e293b));
+            g.fillRoundedRectangle(track, 2.0f);
+            if (hFill > 1.0f) {
+                const float topY = barZone.getBottom() - hFill;
+                const auto fillR = juce::Rectangle<float>(xPos, topY, colW, hFill);
+                g.setColour(level > 0.85f ? juce::Colour(0xffdc2626) : juce::Colour(0xff1e293b));
+                g.fillRoundedRectangle(fillR, 2.0f);
+                g.setColour(accent);
+                g.fillRoundedRectangle(xPos, topY, colW, std::min(3.0f, hFill), 1.5f);
+            }
+        };
+        drawChan(barZone.getX() + 1.0f, pkL);
+        drawChan(barZone.getRight() - colW - 1.0f, pkR);
+    } else {
+        constexpr float aMin = -0.72f;
+        constexpr float aZero = 0.28f;
+        constexpr float aMax = 0.72f;
+        const float cx = window.getCentreX();
+        const float maxArcRx = (window.getWidth() * 0.44f) / std::sin(aMax);
+        const float arcR = std::max(10.0f, std::min(window.getHeight() * 0.86f, maxArcRx));
+        const float pivotY = std::max(window.getY() + arcR + 10.0f, window.getBottom() - 4.0f);
+
+        juce::Path safeArc, redArc;
+        safeArc.addCentredArc(cx, pivotY, arcR, arcR, 0.0f, aMin, aZero, true);
+        redArc.addCentredArc(cx, pivotY, arcR, arcR, 0.0f, aZero, aMax, true);
+        g.setColour(juce::Colour(0xff1e293b));
+        g.strokePath(safeArc, juce::PathStrokeType(1.6f));
+        g.setColour(juce::Colour(0xffdc2626));
+        g.strokePath(redArc, juce::PathStrokeType(2.4f));
+
+        for (int t = 0; t <= 6; ++t) {
+            const float ft = static_cast<float>(t) / 6.0f;
+            const float ang = aMin + ft * (aMax - aMin);
+            g.setColour(ang > aZero ? juce::Colour(0xffb91c1c) : juce::Colour(0xff1e293b));
+            g.drawLine(cx + std::sin(ang) * (arcR - 4.0f), pivotY - std::cos(ang) * (arcR - 4.0f),
+                       cx + std::sin(ang) * (arcR + 3.0f), pivotY - std::cos(ang) * (arcR + 3.0f), 1.3f);
+        }
+
+        // Dual-channel peak -> smooth analog VU needle deflection + brass jewel
+        const float peak = std::max(pkL, pkR);
+        const float nAng = aMin + std::sqrt(peak) * (aMax - aMin);
+        const float tipX = cx + std::sin(nAng) * (arcR + 2.0f);
+        const float tipY = pivotY - std::cos(nAng) * (arcR + 2.0f);
+        g.setColour(juce::Colour(0x45000000));
+        g.drawLine(cx + 1.5f, pivotY, tipX + 1.5f, tipY + 1.5f, 2.0f);
+        g.setColour(juce::Colour(0xff0f172a));
+        g.drawLine(cx, pivotY, tipX, tipY, 1.8f);
+        g.setColour(juce::Colour(0xffd4af37));
+        g.fillEllipse(cx - 5.0f, window.getBottom() - 5.0f, 10.0f, 8.0f);
     }
-
-    // Dual-channel peak -> smooth analog VU needle deflection + brass jewel + glass glare
-    const float peak = std::clamp(std::max(peakLeft, peakRight), 0.0f, 1.0f);
-    const float nAng = aMin + std::sqrt(peak) * (aMax - aMin);
-    const float tipX = cx + std::sin(nAng) * (arcR + 2.0f);
-    const float tipY = pivotY - std::cos(nAng) * (arcR + 2.0f);
-    g.setColour(juce::Colour(0x45000000));
-    g.drawLine(cx + 1.5f, pivotY, tipX + 1.5f, tipY + 1.5f, 2.0f);
-    g.setColour(juce::Colour(0xff0f172a));
-    g.drawLine(cx, pivotY, tipX, tipY, 1.8f);
-    g.setColour(juce::Colour(0xffd4af37));
-    g.fillEllipse(cx - 5.0f, window.getBottom() - 5.0f, 10.0f, 8.0f);
 
     juce::Path glare;
     glare.addTriangle(window.getX(), window.getY(), window.getRight() * 0.65f, window.getY(),
@@ -478,6 +519,8 @@ void HardwareSkinRenderer::paintNeedleVuMeter(
     g.setColour(juce::Colour(0xff334155));
     g.setFont(juce::FontOptions(fnt, 9.5f, juce::Font::bold));
     g.drawText(label.isEmpty() ? "VU" : label, window.reduced(4.0f).withTop(window.getBottom() - 16.0f), juce::Justification::centred);
+
+    g.restoreState();
 }
 
 } // namespace plugit::runtime

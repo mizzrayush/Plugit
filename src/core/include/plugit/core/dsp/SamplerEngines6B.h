@@ -407,7 +407,7 @@ public:
     static constexpr size_t kSlices = 16;
 
     void prepare(double sr) noexcept { sr_ = std::max(8000.0, sr); reset(); }
-    void reset() noexcept { bufL_.fill(0.0f); bufR_.fill(0.0f); writePos_ = 0; sliceRead_ = 0.0; activeSlice_ = 0; env_ = 1.0f; }
+    void reset() noexcept { bufL_.fill(0.0f); bufR_.fill(0.0f); writePos_ = 0; sliceRead_ = 0.0; activeSlice_ = 0; env_ = 1.0f; fallbackEnv_ = 0.0f; }
 
     void triggerSlice(int sliceIdx, float pitchRatio, bool rev) noexcept
     {
@@ -418,6 +418,7 @@ public:
         pitch_ = std::clamp(pitchRatio, 0.25f, 4.0f);
         reverse_ = rev;
         env_ = 1.0f;
+        fallbackEnv_ = 1.0f;
     }
 
     inline void processStereo(float inL, float inR, float& outL, float& outR, float decayRate, float mix) noexcept
@@ -433,11 +434,11 @@ public:
         float sL = hermiteSampleAt(bufL_.data(), kBuf, sliceRead_, true) * env_;
         float sR = hermiteSampleAt(bufR_.data(), kBuf, sliceRead_, true) * env_;
 
-        // Fallback rhythmic transient excitation if input ring is still silent
+        // Fallback rhythmic transient excitation ONLY when a slice was explicitly triggered while ring is silent
         const float energy = std::abs(sL) + std::abs(sR);
-        if (energy < 1.0e-5f) {
+        if (energy < 1.0e-5f && fallbackEnv_ > 1.0e-4f) {
             const float ph = static_cast<float>(sliceRead_ - start) / static_cast<float>(sliceSize);
-            const float pulse = std::sin(ph * kTwoPi * static_cast<float>(2 + (activeSlice_ % 5))) * std::exp(-ph * 6.0f) * 0.25f;
+            const float pulse = std::sin(ph * kTwoPi * static_cast<float>(2 + (activeSlice_ % 5))) * std::exp(-ph * 6.0f) * 0.25f * fallbackEnv_;
             sL = pulse;
             sR = pulse;
         }
@@ -447,6 +448,7 @@ public:
         if (sliceRead_ < start) sliceRead_ = end - 1.0;
 
         env_ *= std::clamp(1.0f - decayRate * 0.0015f, 0.985f, 1.0f);
+        fallbackEnv_ *= 0.9994f;
         outL = sanitizeSample(inL * (1.0f - mix) + sL * mix);
         outR = sanitizeSample(inR * (1.0f - mix) + sR * mix);
     }
@@ -457,7 +459,7 @@ private:
     size_t writePos_ = 0;
     double sliceRead_ = 0.0;
     int activeSlice_ = 0;
-    float pitch_ = 1.0f, env_ = 1.0f;
+    float pitch_ = 1.0f, env_ = 1.0f, fallbackEnv_ = 0.0f;
     bool reverse_ = false;
 };
 

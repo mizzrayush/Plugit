@@ -737,6 +737,7 @@ void ShowcasePanelBuilder::polishLegacyChrome(
         SceneWidgetModel sh;
         sh.id = doc.allocateId();
         sh.kind = SceneWidgetKind::Shape;
+        sh.label.clear();
         sh.x = x; sh.y = y; sh.w = w; sh.h = h;
         sh.shapeType = 0; sh.cornerRadius = 11.0f; sh.strokeWidth = 1.1f;
         sh.bgColor = bg;
@@ -811,7 +812,7 @@ void ShowcasePanelBuilder::polishLegacyChrome(
         SceneWidgetModel scW = existingScopes.empty() ? SceneWidgetModel{} : std::move(existingScopes.front());
         if (scW.id == 0) scW.id = doc.allocateId();
         scW.kind = SceneWidgetKind::ScopeDisplay;
-        if (scW.label.empty()) scW.label = "SCOPE";
+        if (scW.label.empty() || scW.label == "Knob") scW.label = "SCOPE";
         scW.x = 710.0f; scW.y = anaY; scW.w = 170.0f; scW.h = anaH;
         scW.accentColor = accent;
         if (scopeId != 0) scW.scopeNodeId = scopeId;
@@ -851,7 +852,7 @@ void ShowcasePanelBuilder::polishLegacyChrome(
         SceneWidgetModel scW = existingScopes.empty() ? SceneWidgetModel{} : std::move(existingScopes.front());
         if (scW.id == 0) scW.id = doc.allocateId();
         scW.kind = SceneWidgetKind::ScopeDisplay;
-        if (scW.label.empty()) scW.label = "WAVEFORM SCOPE";
+        if (scW.label.empty() || scW.label == "Knob") scW.label = "WAVEFORM SCOPE";
         scW.x = 532.0f; scW.y = scopeY; scW.w = 340.0f; scW.h = scopeH;
         scW.accentColor = accent;
         if (scopeId != 0) scW.scopeNodeId = scopeId;

@@ -788,6 +788,16 @@ StudioEditor::StudioEditor(runtime::PlugitAudioProcessor& processor)
     learnBtn_.setTooltip("Open 74 Interactive Plugit Curriculum Lessons");
     learnBtn_.onClick = [this]() { openLearnTutorials(); };
 
+    styleBtn(transportBtn_);
+    transportBtn_.setTooltip("Play / Stop Sequencers & Clocks in Standalone Studio");
+    transportBtn_.onClick = [this]() {
+        const bool nextPlay = !processor_.standalonePlaying();
+        processor_.setStandalonePlaying(nextPlay);
+        transportBtn_.setButtonText(nextPlay ? "Stop" : "Play");
+        transportBtn_.setColour(juce::TextButton::buttonColourId,
+            nextPlay ? juce::Colour(0xff0284c7) : theme::live(ThemeToken::NodeBody));
+    };
+
     fileMenuBtn_.onClick = [this]() { showFileMenu(); };
     editMenuBtn_.onClick = [this]() { showEditMenu(); };
     viewMenuBtn_.onClick = [this]() { showViewMenu(); };
@@ -2162,7 +2172,10 @@ void StudioEditor::resized()
     topBar.removeFromRight(6);
     masterVolSlider_.setBounds(topBar.removeFromRight(92));
     masterVolLbl_.setBounds(topBar.removeFromRight(28));
-    topBar.removeFromRight(8);
+    topBar.removeFromRight(6);
+    transportBtn_.setVisible(true);
+    transportBtn_.setBounds(topBar.removeFromRight(46));
+    topBar.removeFromRight(6);
 
     const bool compactHeader = (getWidth() < 1100);
     headerOverflowBtn_.setVisible(compactHeader);

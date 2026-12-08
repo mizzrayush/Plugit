@@ -43,7 +43,7 @@ constexpr SynthRecipe kSynths[] = {
      SceneSkinPreset::RadioDeepNavy, "pluja_rain_streaks", 0xff0c1626u, 0xff38bdf8u,
      "direct", "osc.granular", "flt.svf", "fx.granular_clouds", "fx.fdn_reverb",
      "density", 0.68f, "DENSITY", "position", 0.45f, "POSITION", "sizeSec", 0.16f, "GRAIN", "mix", 0.48f, "CLOUDS"},
-    {"karplus_acoustic_harp", "Sympathetic Karplus Harp", "Thiran-tuned waveguide string with tilt EQ & EMT plate reverb", "KarplusHarp", "KHRP",
+    {"sympathetic_karplus_harp", "Sympathetic Karplus Harp", "Thiran-tuned waveguide string with tilt EQ & EMT plate reverb", "KarplusHarp", "KHRP",
      SceneSkinPreset::GlassLight, "nacre_pearl_waves", 0xffe4ecf2u, 0xff0284c7u,
      "direct", "inst.karplus_pro", "flt.tilt_eq", "fx.chorus", "fx.plate_reverb",
      "decay", 0.86f, "DECAY", "damp", 0.32f, "DAMPING", "pickPos", 0.28f, "PLUCK POS", "mix", 0.38f, "PLATE"},

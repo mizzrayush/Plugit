@@ -1,15 +1,15 @@
 {
   "assistHistory": [],
   "exportConfig": {
-    "bundleId": "com.plugit.patch",
+    "bundleId": "com.plugit.KarplusHarp",
     "companyName": "Plugit",
     "isMidiEffect": false,
     "isSynth": true,
     "manufacturerCode": "Plgt",
     "needsMidiInput": true,
     "needsMidiOutput": false,
-    "pluginCode": "Khp6",
-    "pluginName": "KarplusAcousticHarp",
+    "pluginCode": "KHRP",
+    "pluginName": "KarplusHarp",
     "version": "1.0.0"
   },
   "graph": {
@@ -18,7 +18,7 @@
       {
         "dstNodeId": 2,
         "dstPort": 0,
-        "id": 7,
+        "id": 5,
         "joints": [],
         "signalType": "Midi",
         "srcNodeId": 1,
@@ -27,10 +27,28 @@
       {
         "dstNodeId": 3,
         "dstPort": 0,
-        "id": 8,
+        "id": 6,
         "joints": [],
         "signalType": "CV",
         "srcNodeId": 2,
+        "srcPort": 0
+      },
+      {
+        "dstNodeId": 4,
+        "dstPort": 0,
+        "id": 7,
+        "joints": [],
+        "signalType": "Audio",
+        "srcNodeId": 3,
+        "srcPort": 0
+      },
+      {
+        "dstNodeId": 4,
+        "dstPort": 1,
+        "id": 8,
+        "joints": [],
+        "signalType": "Audio",
+        "srcNodeId": 3,
         "srcPort": 0
       },
       {
@@ -40,65 +58,74 @@
         "joints": [],
         "signalType": "CV",
         "srcNodeId": 2,
-        "srcPort": 1
+        "srcPort": 2
       },
       {
-        "dstNodeId": 4,
-        "dstPort": 0,
-        "id": 10,
-        "joints": [],
-        "signalType": "Audio",
-        "srcNodeId": 3,
-        "srcPort": 0
-      },
-      {
-        "dstNodeId": 4,
-        "dstPort": 1,
-        "id": 11,
-        "joints": [],
-        "signalType": "Audio",
-        "srcNodeId": 3,
-        "srcPort": 0
-      },
-      {
-        "dstNodeId": 5,
-        "dstPort": 0,
-        "id": 12,
-        "joints": [],
-        "signalType": "Audio",
-        "srcNodeId": 4,
-        "srcPort": 0
-      },
-      {
-        "dstNodeId": 5,
-        "dstPort": 1,
-        "id": 13,
-        "joints": [],
-        "signalType": "Audio",
-        "srcNodeId": 4,
-        "srcPort": 1
-      },
-      {
-        "dstNodeId": 6,
+        "dstNodeId": 10,
         "dstPort": 0,
         "id": 14,
         "joints": [],
         "signalType": "Audio",
-        "srcNodeId": 5,
+        "srcNodeId": 4,
         "srcPort": 0
       },
       {
-        "dstNodeId": 6,
+        "dstNodeId": 10,
         "dstPort": 1,
         "id": 15,
         "joints": [],
         "signalType": "Audio",
-        "srcNodeId": 5,
+        "srcNodeId": 4,
         "srcPort": 1
+      },
+      {
+        "dstNodeId": 11,
+        "dstPort": 0,
+        "id": 16,
+        "joints": [],
+        "signalType": "Audio",
+        "srcNodeId": 10,
+        "srcPort": 0
+      },
+      {
+        "dstNodeId": 11,
+        "dstPort": 1,
+        "id": 17,
+        "joints": [],
+        "signalType": "Audio",
+        "srcNodeId": 10,
+        "srcPort": 1
+      },
+      {
+        "dstNodeId": 12,
+        "dstPort": 0,
+        "id": 18,
+        "joints": [],
+        "signalType": "Audio",
+        "srcNodeId": 11,
+        "srcPort": 0
+      },
+      {
+        "dstNodeId": 13,
+        "dstPort": 0,
+        "id": 19,
+        "joints": [],
+        "signalType": "Audio",
+        "srcNodeId": 12,
+        "srcPort": 0
+      },
+      {
+        "dstNodeId": 13,
+        "dstPort": 1,
+        "id": 20,
+        "joints": [],
+        "signalType": "Audio",
+        "srcNodeId": 12,
+        "srcPort": 0
       }
     ],
     "groupFrames": [],
-    "masterAudioOutNodeId": 6,
+    "masterAudioOutNodeId": 13,
     "nodes": [
       {
         "bypassed": false,
@@ -112,7 +139,7 @@
         "params": {},
         "pos": {
           "x": 40.0,
-          "y": 160.0
+          "y": 140.0
         },
         "state": {},
         "typeId": "core.midi_in",
@@ -129,8 +156,8 @@
         "lockedParams": [],
         "params": {},
         "pos": {
-          "x": 220.0,
-          "y": 160.0
+          "x": 130.0,
+          "y": 140.0
         },
         "state": {},
         "typeId": "midi.note_to_cv",
@@ -146,14 +173,14 @@
         "label": "Karplus-Strong Pro (Thiran)",
         "lockedParams": [],
         "params": {
-          "damp": 0.23999999463558197,
-          "decay": 0.9968000054359436,
-          "pickPos": 0.1899999976158142,
-          "sympathetic": 0.3400000035762787
+          "damp": 0.3199999928474426,
+          "decay": 0.8999999761581421,
+          "pickPos": 0.2800000011920929,
+          "sympathetic": 0.18000000715255737
         },
         "pos": {
-          "x": 430.0,
-          "y": 160.0
+          "x": 260.0,
+          "y": 140.0
         },
         "state": {},
         "typeId": "inst.karplus_pro",
@@ -166,24 +193,18 @@
         "explicitVisiblePins": [],
         "hiddenUnconnected": false,
         "id": 4,
-        "label": "4-Band Parametric EQ",
+        "label": "Baxandall Tilt EQ",
         "lockedParams": [],
         "params": {
-          "f1": 110.0,
-          "f2": 520.0,
-          "f3": 2400.0,
-          "f4": 8500.0,
-          "g1": 0.0,
-          "g2": 0.0,
-          "g3": 0.0,
-          "g4": 0.0
+          "pivotHz": 800.0,
+          "tiltDb": 0.0
         },
         "pos": {
-          "x": 650.0,
-          "y": 160.0
+          "x": 460.0,
+          "y": 140.0
         },
         "state": {},
-        "typeId": "flt.parametric_eq4",
+        "typeId": "flt.tilt_eq",
         "viewMode": 0
       },
       {
@@ -192,19 +213,41 @@
         "customHeight": 0.0,
         "explicitVisiblePins": [],
         "hiddenUnconnected": false,
-        "id": 5,
+        "id": 10,
+        "label": "Stereo Chorus",
+        "lockedParams": [],
+        "params": {
+          "depthMs": 4.0,
+          "mix": 0.5,
+          "rateHz": 0.800000011920929
+        },
+        "pos": {
+          "x": 680.0,
+          "y": 140.0
+        },
+        "state": {},
+        "typeId": "fx.chorus",
+        "viewMode": 0
+      },
+      {
+        "bypassed": false,
+        "customAccentColor": 0,
+        "customHeight": 0.0,
+        "explicitVisiblePins": [],
+        "hiddenUnconnected": false,
+        "id": 11,
         "label": "Studio Plate Reverb",
         "lockedParams": [],
         "params": {
           "damp": 0.3499999940395355,
-          "decay": 0.8399999737739563,
-          "mix": 0.2800000011920929,
+          "decay": 0.8199999928474426,
+          "mix": 0.3799999952316284,
           "modDepth": 0.2800000011920929,
-          "size": 0.7799999713897705
+          "size": 0.7200000286102295
         },
         "pos": {
-          "x": 870.0,
-          "y": 160.0
+          "x": 880.0,
+          "y": 140.0
         },
         "state": {},
         "typeId": "fx.plate_reverb",
@@ -216,15 +259,33 @@
         "customHeight": 0.0,
         "explicitVisiblePins": [],
         "hiddenUnconnected": false,
-        "id": 6,
+        "id": 12,
+        "label": "Scope Tap",
+        "lockedParams": [],
+        "params": {},
+        "pos": {
+          "x": 1070.0,
+          "y": 140.0
+        },
+        "state": {},
+        "typeId": "util.scope_tap",
+        "viewMode": 0
+      },
+      {
+        "bypassed": false,
+        "customAccentColor": 0,
+        "customHeight": 0.0,
+        "explicitVisiblePins": [],
+        "hiddenUnconnected": false,
+        "id": 13,
         "label": "Audio Out",
         "lockedParams": [],
         "params": {
           "gain": 0.8500000238418579
         },
         "pos": {
-          "x": 1090.0,
-          "y": 160.0
+          "x": 1270.0,
+          "y": 140.0
         },
         "state": {},
         "typeId": "core.audio_out",
@@ -233,47 +294,108 @@
     ]
   },
   "meta": {
-    "author": "Plugit 6B Pro",
-    "category": "Pluck",
-    "name": "Karplus Acoustic Harp",
-    "patchId": "fac6b_harp",
-    "pluginRole": "instrument"
+    "author": "Plugit 6E Flagship",
+    "category": "Synthesizers (6E)",
+    "name": "Sympathetic Karplus Harp",
+    "patchId": "sympathetic_karplus_harp",
+    "pluginRole": "Thiran-tuned waveguide string with tilt EQ & EMT plate reverb"
   },
   "scene": {
-    "accentColor": 4281908728,
+    "accentColor": 4278355143,
     "activeDevicePresetCategory": "Default",
     "activeDevicePresetName": "Init",
     "activeStateIndex": 0,
-    "backgroundColor": 4279375132,
+    "backgroundColor": 4293192946,
     "backgroundImageMode": 0,
     "backgroundImagePath": "",
     "cableAlpha": 0.7200000286102295,
     "customFragmentShader": "",
-    "deviceId": "",
+    "deviceId": "sympathetic_karplus_harp",
     "fontName": "Inter",
     "gpuShaderEnabled": true,
     "gridInFront": false,
     "gridSize": 16,
     "hasWoodCheeks": false,
-    "height": 528.0,
-    "knobStyle": "standard",
-    "knobsColor": 4281908728,
+    "height": 560.0,
+    "knobStyle": "minimal",
+    "knobsColor": 4278355143,
     "layerGroups": [],
     "legacyBindings": [],
-    "lookMode": "Night",
+    "lookMode": "Day",
     "meterStyle": "bar",
     "morphLockPositions": false,
     "morphPadX": 0.5,
     "morphPadY": 0.5,
     "noSectionBadges": false,
     "panelLocked": false,
-    "panelTitle": "KARPLUS ACOUSTIC HARP — Thiran Waveguide + Sympathetic Plate",
+    "panelTitle": "Sympathetic Karplus Harp",
     "panelWires": [],
-    "shaderPresetId": "obsidian_grid",
+    "shaderPresetId": "nacre_pearl_waves",
     "singleAccentOnly": false,
-    "skin": "ObsidianCyan",
+    "skin": "GlassLight",
     "snapToGrid": true,
-    "states": [],
+    "states": [
+      {
+        "layerVisibility": {},
+        "name": "Init",
+        "panelWires": [],
+        "statePosX": 0.15000000596046448,
+        "statePosY": 0.15000000596046448,
+        "widgetValues": {
+          "28": 0.8999999761581421,
+          "29": 0.3199999928474426,
+          "30": 0.2800000011920929,
+          "31": 0.3799999952316284,
+          "32": 0.8500000238418579,
+          "33": 0.8999999761581421
+        }
+      },
+      {
+        "layerVisibility": {},
+        "name": "Warm",
+        "panelWires": [],
+        "statePosX": 0.8500000238418579,
+        "statePosY": 0.20000000298023224,
+        "widgetValues": {
+          "28": 0.9179279804229736,
+          "29": 0.49964919686317444,
+          "30": 0.21700000762939453,
+          "31": 0.5600000023841858,
+          "32": 1.2100000381469727,
+          "33": 0.8999999761581421
+        }
+      },
+      {
+        "layerVisibility": {},
+        "name": "Wide",
+        "panelWires": [],
+        "statePosX": 0.20000000298023224,
+        "statePosY": 0.8500000238418579,
+        "widgetValues": {
+          "28": 0.9199199676513672,
+          "29": 0.1859186887741089,
+          "30": 0.3790000379085541,
+          "31": 0.23999999463558197,
+          "32": 1.25,
+          "33": 0.8999999761581421
+        }
+      },
+      {
+        "layerVisibility": {},
+        "name": "Drive",
+        "panelWires": [],
+        "statePosX": 0.8500000238418579,
+        "statePosY": 0.8500000238418579,
+        "widgetValues": {
+          "28": 0.9139440059661865,
+          "29": 0.6065618991851807,
+          "30": 0.1900000125169754,
+          "31": 0.19999998807907104,
+          "32": 1.1299999952316284,
+          "33": 0.8999999761581421
+        }
+      }
+    ],
     "tooltipBgColor": 3892973591,
     "tooltipTextColor": 4294967295,
     "uppercaseLabels": false,
@@ -296,7 +418,7 @@
         },
         "bounds": {
           "h": 32.0,
-          "w": 224.0,
+          "w": 250.0,
           "x": 18.0,
           "y": 10.0
         },
@@ -321,7 +443,7 @@
           "rangeWhileMoving": false,
           "relativeDepth": false
         },
-        "label": "KARPLUS ACOUSTIC HARP — Thiran Waveguide + Sympathetic Plate",
+        "label": "Sympathetic Karplus Harp",
         "layer": {
           "locked": false,
           "parentGroupId": 0,
@@ -339,7 +461,7 @@
           "strokeWidth": 1.5
         },
         "style": {
-          "accentColor": 4281908728,
+          "accentColor": 4278355143,
           "bgColor": 4280033838,
           "cornerRadius": 8.0,
           "fontSize": 13.0,
@@ -350,7 +472,7 @@
           "tabLabels": "REVERB|DELAY|TONE",
           "tabOrder": 0,
           "tabPageIndex": 0,
-          "textColor": 4293981948
+          "textColor": 4279179050
         },
         "tooltip": ""
       },
@@ -372,8 +494,8 @@
         },
         "bounds": {
           "h": 32.0,
-          "w": 48.0,
-          "x": 250.0,
+          "w": 76.0,
+          "x": 276.0,
           "y": 10.0
         },
         "filmstripFrames": 32,
@@ -415,7 +537,7 @@
           "strokeWidth": 1.5
         },
         "style": {
-          "accentColor": 4281908728,
+          "accentColor": 4278355143,
           "bgColor": 4280033838,
           "cornerRadius": 8.0,
           "fontSize": 13.0,
@@ -447,10 +569,10 @@
           "unit": ""
         },
         "bounds": {
-          "h": 28.0,
-          "w": 630.0,
-          "x": 312.0,
-          "y": 12.0
+          "h": 32.0,
+          "w": 206.0,
+          "x": 360.0,
+          "y": 10.0
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
@@ -466,14 +588,14 @@
           "stereoChannel": "",
           "stereoPairGroup": ""
         },
-        "kind": "Label",
+        "kind": "States",
         "knobMod": {
           "modAmount": 0.5,
           "modulationDisplay": false,
           "rangeWhileMoving": false,
           "relativeDepth": false
         },
-        "label": "KARPLUS ACOUSTIC HARP — Thiran Waveguide + Sympathetic Plate",
+        "label": "STATES",
         "layer": {
           "locked": false,
           "parentGroupId": 0,
@@ -491,85 +613,9 @@
           "strokeWidth": 1.5
         },
         "style": {
-          "accentColor": 4281908728,
+          "accentColor": 4278355143,
           "bgColor": 4280033838,
           "cornerRadius": 8.0,
-          "fontSize": 12.5,
-          "gridDiv": 4,
-          "shadowBlur": 0.0,
-          "snapGrid": true,
-          "tabGroupIndex": -1,
-          "tabLabels": "REVERB|DELAY|TONE",
-          "tabOrder": 0,
-          "tabPageIndex": 0,
-          "textColor": 4293981948
-        },
-        "tooltip": ""
-      },
-      {
-        "appearanceNodeId": 0,
-        "binding": {
-          "dawSlotIndex": -1,
-          "defaultValue": 0.5,
-          "exposedParamId": "",
-          "max": 1.0,
-          "min": 0.0,
-          "prefix": "",
-          "skew": 1.0,
-          "step": 0.0,
-          "suffix": "",
-          "targetNodeId": 0,
-          "targetParamName": "",
-          "unit": ""
-        },
-        "bounds": {
-          "h": 340.0,
-          "w": 484.0,
-          "x": 18.0,
-          "y": 52.0
-        },
-        "filmstripFrames": 32,
-        "filmstripHorizontal": false,
-        "id": 24,
-        "imagePath": "",
-        "jack": {
-          "cableAlpha": 1.0,
-          "connAlpha": 1.0,
-          "isOutput": false,
-          "multipleCables": false,
-          "normalledCv": true,
-          "signalType": 1,
-          "stereoChannel": "",
-          "stereoPairGroup": ""
-        },
-        "kind": "Shape",
-        "knobMod": {
-          "modAmount": 0.5,
-          "modulationDisplay": false,
-          "rangeWhileMoving": false,
-          "relativeDepth": false
-        },
-        "label": "Knob",
-        "layer": {
-          "locked": false,
-          "parentGroupId": 0,
-          "visible": true
-        },
-        "parentWidgetId": 0,
-        "scopeNodeId": 0,
-        "shape": {
-          "arcEndDeg": 135.0,
-          "arcStartDeg": -135.0,
-          "polygonSides": 6,
-          "shadowOffsetX": 4.0,
-          "shadowOffsetY": 6.0,
-          "shapeType": 0,
-          "strokeWidth": 1.100000023841858
-        },
-        "style": {
-          "accentColor": 1111014904,
-          "bgColor": 2819758374,
-          "cornerRadius": 11.0,
           "fontSize": 13.0,
           "gridDiv": 4,
           "shadowBlur": 0.0,
@@ -599,10 +645,86 @@
           "unit": ""
         },
         "bounds": {
-          "h": 18.0,
-          "w": 460.0,
-          "x": 30.0,
-          "y": 58.0
+          "h": 32.0,
+          "w": 128.0,
+          "x": 572.0,
+          "y": 10.0
+        },
+        "filmstripFrames": 32,
+        "filmstripHorizontal": false,
+        "id": 24,
+        "imagePath": "",
+        "jack": {
+          "cableAlpha": 1.0,
+          "connAlpha": 1.0,
+          "isOutput": false,
+          "multipleCables": false,
+          "normalledCv": true,
+          "signalType": 1,
+          "stereoChannel": "",
+          "stereoPairGroup": ""
+        },
+        "kind": "StateMorpher",
+        "knobMod": {
+          "modAmount": 0.5,
+          "modulationDisplay": false,
+          "rangeWhileMoving": false,
+          "relativeDepth": false
+        },
+        "label": "MORPH",
+        "layer": {
+          "locked": false,
+          "parentGroupId": 0,
+          "visible": true
+        },
+        "parentWidgetId": 0,
+        "scopeNodeId": 0,
+        "shape": {
+          "arcEndDeg": 135.0,
+          "arcStartDeg": -135.0,
+          "polygonSides": 6,
+          "shadowOffsetX": 4.0,
+          "shadowOffsetY": 6.0,
+          "shapeType": 0,
+          "strokeWidth": 1.5
+        },
+        "style": {
+          "accentColor": 4278355143,
+          "bgColor": 4280033838,
+          "cornerRadius": 8.0,
+          "fontSize": 13.0,
+          "gridDiv": 4,
+          "shadowBlur": 0.0,
+          "snapGrid": true,
+          "tabGroupIndex": -1,
+          "tabLabels": "REVERB|DELAY|TONE",
+          "tabOrder": 0,
+          "tabPageIndex": 0,
+          "textColor": 4293981948
+        },
+        "tooltip": ""
+      },
+      {
+        "appearanceNodeId": 0,
+        "binding": {
+          "dawSlotIndex": -1,
+          "defaultValue": 0.5,
+          "exposedParamId": "",
+          "max": 1.0,
+          "min": 0.0,
+          "prefix": "",
+          "skew": 1.0,
+          "step": 0.0,
+          "suffix": "",
+          "targetNodeId": 0,
+          "targetParamName": "",
+          "unit": ""
+        },
+        "bounds": {
+          "h": 28.0,
+          "w": 248.0,
+          "x": 712.0,
+          "y": 12.0
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
@@ -625,7 +747,7 @@
           "rangeWhileMoving": false,
           "relativeDepth": false
         },
-        "label": "SYNTHESIS & PROCESSING",
+        "label": "Sympathetic Karplus Harp",
         "layer": {
           "locked": false,
           "parentGroupId": 0,
@@ -643,83 +765,7 @@
           "strokeWidth": 1.5
         },
         "style": {
-          "accentColor": 4281908728,
-          "bgColor": 4280033838,
-          "cornerRadius": 8.0,
-          "fontSize": 11.0,
-          "gridDiv": 4,
-          "shadowBlur": 0.0,
-          "snapGrid": true,
-          "tabGroupIndex": -1,
-          "tabLabels": "REVERB|DELAY|TONE",
-          "tabOrder": 0,
-          "tabPageIndex": 0,
-          "textColor": 3909091327
-        },
-        "tooltip": ""
-      },
-      {
-        "appearanceNodeId": 0,
-        "binding": {
-          "dawSlotIndex": 0,
-          "defaultValue": 0.23999999463558197,
-          "exposedParamId": "damp",
-          "max": 0.9399999976158142,
-          "min": 0.05000000074505806,
-          "prefix": "",
-          "skew": 1.0,
-          "step": 0.0,
-          "suffix": "",
-          "targetNodeId": 3,
-          "targetParamName": "damp",
-          "unit": ""
-        },
-        "bounds": {
-          "h": 112.0,
-          "w": 96.0,
-          "x": 36.0,
-          "y": 88.0
-        },
-        "filmstripFrames": 32,
-        "filmstripHorizontal": false,
-        "id": 16,
-        "imagePath": "",
-        "jack": {
-          "cableAlpha": 1.0,
-          "connAlpha": 1.0,
-          "isOutput": false,
-          "multipleCables": false,
-          "normalledCv": true,
-          "signalType": 1,
-          "stereoChannel": "",
-          "stereoPairGroup": ""
-        },
-        "kind": "RotaryKnob",
-        "knobMod": {
-          "modAmount": 0.5,
-          "modulationDisplay": false,
-          "rangeWhileMoving": false,
-          "relativeDepth": false
-        },
-        "label": "Bridge Damp",
-        "layer": {
-          "locked": false,
-          "parentGroupId": 0,
-          "visible": true
-        },
-        "parentWidgetId": 0,
-        "scopeNodeId": 0,
-        "shape": {
-          "arcEndDeg": 135.0,
-          "arcStartDeg": -135.0,
-          "polygonSides": 6,
-          "shadowOffsetX": 4.0,
-          "shadowOffsetY": 6.0,
-          "shapeType": 0,
-          "strokeWidth": 1.5
-        },
-        "style": {
-          "accentColor": 4281908728,
+          "accentColor": 4278355143,
           "bgColor": 4280033838,
           "cornerRadius": 8.0,
           "fontSize": 13.0,
@@ -730,311 +776,7 @@
           "tabLabels": "REVERB|DELAY|TONE",
           "tabOrder": 0,
           "tabPageIndex": 0,
-          "textColor": 4293981948
-        },
-        "tooltip": ""
-      },
-      {
-        "appearanceNodeId": 0,
-        "binding": {
-          "dawSlotIndex": 1,
-          "defaultValue": 0.9968000054359436,
-          "exposedParamId": "decay",
-          "max": 0.9995999932289124,
-          "min": 0.8999999761581421,
-          "prefix": "",
-          "skew": 1.0,
-          "step": 0.0,
-          "suffix": "",
-          "targetNodeId": 3,
-          "targetParamName": "decay",
-          "unit": ""
-        },
-        "bounds": {
-          "h": 112.0,
-          "w": 96.0,
-          "x": 150.0,
-          "y": 88.0
-        },
-        "filmstripFrames": 32,
-        "filmstripHorizontal": false,
-        "id": 17,
-        "imagePath": "",
-        "jack": {
-          "cableAlpha": 1.0,
-          "connAlpha": 1.0,
-          "isOutput": false,
-          "multipleCables": false,
-          "normalledCv": true,
-          "signalType": 1,
-          "stereoChannel": "",
-          "stereoPairGroup": ""
-        },
-        "kind": "RotaryKnob",
-        "knobMod": {
-          "modAmount": 0.5,
-          "modulationDisplay": false,
-          "rangeWhileMoving": false,
-          "relativeDepth": false
-        },
-        "label": "String Decay",
-        "layer": {
-          "locked": false,
-          "parentGroupId": 0,
-          "visible": true
-        },
-        "parentWidgetId": 0,
-        "scopeNodeId": 0,
-        "shape": {
-          "arcEndDeg": 135.0,
-          "arcStartDeg": -135.0,
-          "polygonSides": 6,
-          "shadowOffsetX": 4.0,
-          "shadowOffsetY": 6.0,
-          "shapeType": 0,
-          "strokeWidth": 1.5
-        },
-        "style": {
-          "accentColor": 4281908728,
-          "bgColor": 4280033838,
-          "cornerRadius": 8.0,
-          "fontSize": 13.0,
-          "gridDiv": 4,
-          "shadowBlur": 0.0,
-          "snapGrid": true,
-          "tabGroupIndex": -1,
-          "tabLabels": "REVERB|DELAY|TONE",
-          "tabOrder": 0,
-          "tabPageIndex": 0,
-          "textColor": 4293981948
-        },
-        "tooltip": ""
-      },
-      {
-        "appearanceNodeId": 0,
-        "binding": {
-          "dawSlotIndex": 2,
-          "defaultValue": 0.1899999976158142,
-          "exposedParamId": "pick",
-          "max": 0.5,
-          "min": 0.05000000074505806,
-          "prefix": "",
-          "skew": 1.0,
-          "step": 0.0,
-          "suffix": "",
-          "targetNodeId": 3,
-          "targetParamName": "pickPos",
-          "unit": ""
-        },
-        "bounds": {
-          "h": 112.0,
-          "w": 96.0,
-          "x": 264.0,
-          "y": 88.0
-        },
-        "filmstripFrames": 32,
-        "filmstripHorizontal": false,
-        "id": 18,
-        "imagePath": "",
-        "jack": {
-          "cableAlpha": 1.0,
-          "connAlpha": 1.0,
-          "isOutput": false,
-          "multipleCables": false,
-          "normalledCv": true,
-          "signalType": 1,
-          "stereoChannel": "",
-          "stereoPairGroup": ""
-        },
-        "kind": "RotaryKnob",
-        "knobMod": {
-          "modAmount": 0.5,
-          "modulationDisplay": false,
-          "rangeWhileMoving": false,
-          "relativeDepth": false
-        },
-        "label": "Pick Position",
-        "layer": {
-          "locked": false,
-          "parentGroupId": 0,
-          "visible": true
-        },
-        "parentWidgetId": 0,
-        "scopeNodeId": 0,
-        "shape": {
-          "arcEndDeg": 135.0,
-          "arcStartDeg": -135.0,
-          "polygonSides": 6,
-          "shadowOffsetX": 4.0,
-          "shadowOffsetY": 6.0,
-          "shapeType": 0,
-          "strokeWidth": 1.5
-        },
-        "style": {
-          "accentColor": 4281908728,
-          "bgColor": 4280033838,
-          "cornerRadius": 8.0,
-          "fontSize": 13.0,
-          "gridDiv": 4,
-          "shadowBlur": 0.0,
-          "snapGrid": true,
-          "tabGroupIndex": -1,
-          "tabLabels": "REVERB|DELAY|TONE",
-          "tabOrder": 0,
-          "tabPageIndex": 0,
-          "textColor": 4293981948
-        },
-        "tooltip": ""
-      },
-      {
-        "appearanceNodeId": 0,
-        "binding": {
-          "dawSlotIndex": 3,
-          "defaultValue": 0.3400000035762787,
-          "exposedParamId": "symp",
-          "max": 0.6000000238418579,
-          "min": 0.0,
-          "prefix": "",
-          "skew": 1.0,
-          "step": 0.0,
-          "suffix": "",
-          "targetNodeId": 3,
-          "targetParamName": "sympathetic",
-          "unit": ""
-        },
-        "bounds": {
-          "h": 112.0,
-          "w": 96.0,
-          "x": 378.0,
-          "y": 88.0
-        },
-        "filmstripFrames": 32,
-        "filmstripHorizontal": false,
-        "id": 19,
-        "imagePath": "",
-        "jack": {
-          "cableAlpha": 1.0,
-          "connAlpha": 1.0,
-          "isOutput": false,
-          "multipleCables": false,
-          "normalledCv": true,
-          "signalType": 1,
-          "stereoChannel": "",
-          "stereoPairGroup": ""
-        },
-        "kind": "RotaryKnob",
-        "knobMod": {
-          "modAmount": 0.5,
-          "modulationDisplay": false,
-          "rangeWhileMoving": false,
-          "relativeDepth": false
-        },
-        "label": "Sympathetic",
-        "layer": {
-          "locked": false,
-          "parentGroupId": 0,
-          "visible": true
-        },
-        "parentWidgetId": 0,
-        "scopeNodeId": 0,
-        "shape": {
-          "arcEndDeg": 135.0,
-          "arcStartDeg": -135.0,
-          "polygonSides": 6,
-          "shadowOffsetX": 4.0,
-          "shadowOffsetY": 6.0,
-          "shapeType": 0,
-          "strokeWidth": 1.5
-        },
-        "style": {
-          "accentColor": 4281908728,
-          "bgColor": 4280033838,
-          "cornerRadius": 8.0,
-          "fontSize": 13.0,
-          "gridDiv": 4,
-          "shadowBlur": 0.0,
-          "snapGrid": true,
-          "tabGroupIndex": -1,
-          "tabLabels": "REVERB|DELAY|TONE",
-          "tabOrder": 0,
-          "tabPageIndex": 0,
-          "textColor": 4293981948
-        },
-        "tooltip": ""
-      },
-      {
-        "appearanceNodeId": 0,
-        "binding": {
-          "dawSlotIndex": 4,
-          "defaultValue": 0.2800000011920929,
-          "exposedParamId": "plateMix",
-          "max": 1.0,
-          "min": 0.0,
-          "prefix": "",
-          "skew": 1.0,
-          "step": 0.0,
-          "suffix": "",
-          "targetNodeId": 5,
-          "targetParamName": "mix",
-          "unit": ""
-        },
-        "bounds": {
-          "h": 112.0,
-          "w": 96.0,
-          "x": 36.0,
-          "y": 220.0
-        },
-        "filmstripFrames": 32,
-        "filmstripHorizontal": false,
-        "id": 20,
-        "imagePath": "",
-        "jack": {
-          "cableAlpha": 1.0,
-          "connAlpha": 1.0,
-          "isOutput": false,
-          "multipleCables": false,
-          "normalledCv": true,
-          "signalType": 1,
-          "stereoChannel": "",
-          "stereoPairGroup": ""
-        },
-        "kind": "RotaryKnob",
-        "knobMod": {
-          "modAmount": 0.5,
-          "modulationDisplay": false,
-          "rangeWhileMoving": false,
-          "relativeDepth": false
-        },
-        "label": "Plate Mix",
-        "layer": {
-          "locked": false,
-          "parentGroupId": 0,
-          "visible": true
-        },
-        "parentWidgetId": 0,
-        "scopeNodeId": 0,
-        "shape": {
-          "arcEndDeg": 135.0,
-          "arcStartDeg": -135.0,
-          "polygonSides": 6,
-          "shadowOffsetX": 4.0,
-          "shadowOffsetY": 6.0,
-          "shapeType": 0,
-          "strokeWidth": 1.5
-        },
-        "style": {
-          "accentColor": 4281908728,
-          "bgColor": 4280033838,
-          "cornerRadius": 8.0,
-          "fontSize": 13.0,
-          "gridDiv": 4,
-          "shadowBlur": 0.0,
-          "snapGrid": true,
-          "tabGroupIndex": -1,
-          "tabLabels": "REVERB|DELAY|TONE",
-          "tabOrder": 0,
-          "tabPageIndex": 0,
-          "textColor": 4293981948
+          "textColor": 4279179050
         },
         "tooltip": ""
       },
@@ -1055,9 +797,9 @@
           "unit": ""
         },
         "bounds": {
-          "h": 340.0,
-          "w": 426.0,
-          "x": 516.0,
+          "h": 260.0,
+          "w": 580.0,
+          "x": 18.0,
           "y": 52.0
         },
         "filmstripFrames": 32,
@@ -1081,7 +823,7 @@
           "rangeWhileMoving": false,
           "relativeDepth": false
         },
-        "label": "Knob",
+        "label": "",
         "layer": {
           "locked": false,
           "parentGroupId": 0,
@@ -1099,8 +841,8 @@
           "strokeWidth": 1.100000023841858
         },
         "style": {
-          "accentColor": 1111014904,
-          "bgColor": 2819758374,
+          "accentColor": 890181418,
+          "bgColor": 3372220415,
           "cornerRadius": 11.0,
           "fontSize": 13.0,
           "gridDiv": 4,
@@ -1132,8 +874,8 @@
         },
         "bounds": {
           "h": 18.0,
-          "w": 402.0,
-          "x": 528.0,
+          "w": 556.0,
+          "x": 30.0,
           "y": 58.0
         },
         "filmstripFrames": 32,
@@ -1157,7 +899,7 @@
           "rangeWhileMoving": false,
           "relativeDepth": false
         },
-        "label": "ANALYZER & OUTPUT",
+        "label": "SYNTH ENGINE & CHARACTER",
         "layer": {
           "locked": false,
           "parentGroupId": 0,
@@ -1186,7 +928,477 @@
           "tabLabels": "REVERB|DELAY|TONE",
           "tabOrder": 0,
           "tabPageIndex": 0,
-          "textColor": 3909091327
+          "textColor": 4279179050
+        },
+        "tooltip": ""
+      },
+      {
+        "appearanceNodeId": 0,
+        "binding": {
+          "dawSlotIndex": 0,
+          "defaultValue": 0.8999999761581421,
+          "exposedParamId": "decay",
+          "max": 0.9995999932289124,
+          "min": 0.8999999761581421,
+          "prefix": "",
+          "skew": 1.0,
+          "step": 0.0,
+          "suffix": "",
+          "targetNodeId": 3,
+          "targetParamName": "decay",
+          "unit": ""
+        },
+        "bounds": {
+          "h": 98.0,
+          "w": 92.0,
+          "x": 34.0,
+          "y": 84.0
+        },
+        "filmstripFrames": 32,
+        "filmstripHorizontal": false,
+        "id": 28,
+        "imagePath": "",
+        "jack": {
+          "cableAlpha": 1.0,
+          "connAlpha": 1.0,
+          "isOutput": false,
+          "multipleCables": false,
+          "normalledCv": true,
+          "signalType": 1,
+          "stereoChannel": "",
+          "stereoPairGroup": ""
+        },
+        "kind": "RotaryKnob",
+        "knobMod": {
+          "modAmount": 0.5,
+          "modulationDisplay": false,
+          "rangeWhileMoving": false,
+          "relativeDepth": false
+        },
+        "label": "DECAY",
+        "layer": {
+          "locked": false,
+          "parentGroupId": 0,
+          "visible": true
+        },
+        "parentWidgetId": 0,
+        "scopeNodeId": 0,
+        "shape": {
+          "arcEndDeg": 135.0,
+          "arcStartDeg": -135.0,
+          "polygonSides": 6,
+          "shadowOffsetX": 4.0,
+          "shadowOffsetY": 6.0,
+          "shapeType": 0,
+          "strokeWidth": 1.5
+        },
+        "style": {
+          "accentColor": 4278355143,
+          "bgColor": 3639735801,
+          "cornerRadius": 8.0,
+          "fontSize": 13.0,
+          "gridDiv": 4,
+          "shadowBlur": 0.0,
+          "snapGrid": true,
+          "tabGroupIndex": -1,
+          "tabLabels": "REVERB|DELAY|TONE",
+          "tabOrder": 7,
+          "tabPageIndex": 0,
+          "textColor": 4279179050
+        },
+        "tooltip": ""
+      },
+      {
+        "appearanceNodeId": 0,
+        "binding": {
+          "dawSlotIndex": 1,
+          "defaultValue": 0.3199999928474426,
+          "exposedParamId": "damping",
+          "max": 0.9399999976158142,
+          "min": 0.05000000074505806,
+          "prefix": "",
+          "skew": 0.5,
+          "step": 0.0,
+          "suffix": "",
+          "targetNodeId": 3,
+          "targetParamName": "damp",
+          "unit": ""
+        },
+        "bounds": {
+          "h": 98.0,
+          "w": 92.0,
+          "x": 142.0,
+          "y": 84.0
+        },
+        "filmstripFrames": 32,
+        "filmstripHorizontal": false,
+        "id": 29,
+        "imagePath": "",
+        "jack": {
+          "cableAlpha": 1.0,
+          "connAlpha": 1.0,
+          "isOutput": false,
+          "multipleCables": false,
+          "normalledCv": true,
+          "signalType": 1,
+          "stereoChannel": "",
+          "stereoPairGroup": ""
+        },
+        "kind": "RotaryKnob",
+        "knobMod": {
+          "modAmount": 0.5,
+          "modulationDisplay": false,
+          "rangeWhileMoving": false,
+          "relativeDepth": false
+        },
+        "label": "DAMPING",
+        "layer": {
+          "locked": false,
+          "parentGroupId": 0,
+          "visible": true
+        },
+        "parentWidgetId": 0,
+        "scopeNodeId": 0,
+        "shape": {
+          "arcEndDeg": 135.0,
+          "arcStartDeg": -135.0,
+          "polygonSides": 6,
+          "shadowOffsetX": 4.0,
+          "shadowOffsetY": 6.0,
+          "shapeType": 0,
+          "strokeWidth": 1.5
+        },
+        "style": {
+          "accentColor": 4278355143,
+          "bgColor": 3639735801,
+          "cornerRadius": 8.0,
+          "fontSize": 13.0,
+          "gridDiv": 4,
+          "shadowBlur": 0.0,
+          "snapGrid": true,
+          "tabGroupIndex": -1,
+          "tabLabels": "REVERB|DELAY|TONE",
+          "tabOrder": 8,
+          "tabPageIndex": 0,
+          "textColor": 4279179050
+        },
+        "tooltip": ""
+      },
+      {
+        "appearanceNodeId": 0,
+        "binding": {
+          "dawSlotIndex": 2,
+          "defaultValue": 0.2800000011920929,
+          "exposedParamId": "pluck_pos",
+          "max": 0.5,
+          "min": 0.05000000074505806,
+          "prefix": "",
+          "skew": 1.0,
+          "step": 0.0,
+          "suffix": "",
+          "targetNodeId": 3,
+          "targetParamName": "pickPos",
+          "unit": ""
+        },
+        "bounds": {
+          "h": 98.0,
+          "w": 92.0,
+          "x": 250.0,
+          "y": 84.0
+        },
+        "filmstripFrames": 32,
+        "filmstripHorizontal": false,
+        "id": 30,
+        "imagePath": "",
+        "jack": {
+          "cableAlpha": 1.0,
+          "connAlpha": 1.0,
+          "isOutput": false,
+          "multipleCables": false,
+          "normalledCv": true,
+          "signalType": 1,
+          "stereoChannel": "",
+          "stereoPairGroup": ""
+        },
+        "kind": "RotaryKnob",
+        "knobMod": {
+          "modAmount": 0.5,
+          "modulationDisplay": false,
+          "rangeWhileMoving": false,
+          "relativeDepth": false
+        },
+        "label": "PLUCK POS",
+        "layer": {
+          "locked": false,
+          "parentGroupId": 0,
+          "visible": true
+        },
+        "parentWidgetId": 0,
+        "scopeNodeId": 0,
+        "shape": {
+          "arcEndDeg": 135.0,
+          "arcStartDeg": -135.0,
+          "polygonSides": 6,
+          "shadowOffsetX": 4.0,
+          "shadowOffsetY": 6.0,
+          "shapeType": 0,
+          "strokeWidth": 1.5
+        },
+        "style": {
+          "accentColor": 4278355143,
+          "bgColor": 3639735801,
+          "cornerRadius": 8.0,
+          "fontSize": 13.0,
+          "gridDiv": 4,
+          "shadowBlur": 0.0,
+          "snapGrid": true,
+          "tabGroupIndex": -1,
+          "tabLabels": "REVERB|DELAY|TONE",
+          "tabOrder": 9,
+          "tabPageIndex": 0,
+          "textColor": 4279179050
+        },
+        "tooltip": ""
+      },
+      {
+        "appearanceNodeId": 0,
+        "binding": {
+          "dawSlotIndex": 3,
+          "defaultValue": 0.3799999952316284,
+          "exposedParamId": "plate",
+          "max": 1.0,
+          "min": 0.0,
+          "prefix": "",
+          "skew": 1.0,
+          "step": 0.0,
+          "suffix": "",
+          "targetNodeId": 11,
+          "targetParamName": "mix",
+          "unit": ""
+        },
+        "bounds": {
+          "h": 98.0,
+          "w": 92.0,
+          "x": 358.0,
+          "y": 84.0
+        },
+        "filmstripFrames": 32,
+        "filmstripHorizontal": false,
+        "id": 31,
+        "imagePath": "",
+        "jack": {
+          "cableAlpha": 1.0,
+          "connAlpha": 1.0,
+          "isOutput": false,
+          "multipleCables": false,
+          "normalledCv": true,
+          "signalType": 1,
+          "stereoChannel": "",
+          "stereoPairGroup": ""
+        },
+        "kind": "RotaryKnob",
+        "knobMod": {
+          "modAmount": 0.5,
+          "modulationDisplay": false,
+          "rangeWhileMoving": false,
+          "relativeDepth": false
+        },
+        "label": "PLATE",
+        "layer": {
+          "locked": false,
+          "parentGroupId": 0,
+          "visible": true
+        },
+        "parentWidgetId": 0,
+        "scopeNodeId": 0,
+        "shape": {
+          "arcEndDeg": 135.0,
+          "arcStartDeg": -135.0,
+          "polygonSides": 6,
+          "shadowOffsetX": 4.0,
+          "shadowOffsetY": 6.0,
+          "shapeType": 0,
+          "strokeWidth": 1.5
+        },
+        "style": {
+          "accentColor": 4278355143,
+          "bgColor": 3639735801,
+          "cornerRadius": 8.0,
+          "fontSize": 13.0,
+          "gridDiv": 4,
+          "shadowBlur": 0.0,
+          "snapGrid": true,
+          "tabGroupIndex": -1,
+          "tabLabels": "REVERB|DELAY|TONE",
+          "tabOrder": 10,
+          "tabPageIndex": 0,
+          "textColor": 4279179050
+        },
+        "tooltip": ""
+      },
+      {
+        "appearanceNodeId": 0,
+        "binding": {
+          "dawSlotIndex": 4,
+          "defaultValue": 0.8500000238418579,
+          "exposedParamId": "master",
+          "max": 2.0,
+          "min": 0.0,
+          "prefix": "",
+          "skew": 1.0,
+          "step": 0.0,
+          "suffix": "",
+          "targetNodeId": 13,
+          "targetParamName": "gain",
+          "unit": ""
+        },
+        "bounds": {
+          "h": 98.0,
+          "w": 92.0,
+          "x": 466.0,
+          "y": 84.0
+        },
+        "filmstripFrames": 32,
+        "filmstripHorizontal": false,
+        "id": 32,
+        "imagePath": "",
+        "jack": {
+          "cableAlpha": 1.0,
+          "connAlpha": 1.0,
+          "isOutput": false,
+          "multipleCables": false,
+          "normalledCv": true,
+          "signalType": 1,
+          "stereoChannel": "",
+          "stereoPairGroup": ""
+        },
+        "kind": "RotaryKnob",
+        "knobMod": {
+          "modAmount": 0.5,
+          "modulationDisplay": false,
+          "rangeWhileMoving": false,
+          "relativeDepth": false
+        },
+        "label": "MASTER",
+        "layer": {
+          "locked": false,
+          "parentGroupId": 0,
+          "visible": true
+        },
+        "parentWidgetId": 0,
+        "scopeNodeId": 0,
+        "shape": {
+          "arcEndDeg": 135.0,
+          "arcStartDeg": -135.0,
+          "polygonSides": 6,
+          "shadowOffsetX": 4.0,
+          "shadowOffsetY": 6.0,
+          "shapeType": 0,
+          "strokeWidth": 1.5
+        },
+        "style": {
+          "accentColor": 4278355143,
+          "bgColor": 3639735801,
+          "cornerRadius": 8.0,
+          "fontSize": 13.0,
+          "gridDiv": 4,
+          "shadowBlur": 0.0,
+          "snapGrid": true,
+          "tabGroupIndex": -1,
+          "tabLabels": "REVERB|DELAY|TONE",
+          "tabOrder": 11,
+          "tabPageIndex": 0,
+          "textColor": 4279179050
+        },
+        "tooltip": ""
+      },
+      {
+        "appearanceNodeId": 0,
+        "binding": {
+          "dawSlotIndex": 5,
+          "defaultValue": 0.8999999761581421,
+          "exposedParamId": "timbre_x_space_x",
+          "max": 0.9995999932289124,
+          "min": 0.8999999761581421,
+          "prefix": "",
+          "skew": 1.0,
+          "step": 0.0,
+          "suffix": "",
+          "targetNodeId": 3,
+          "targetParamName": "decay",
+          "unit": ""
+        },
+        "bindingY": {
+          "dawSlotIndex": 6,
+          "defaultValue": 0.3799999952316284,
+          "exposedParamId": "timbre_x_space_y",
+          "max": 1.0,
+          "min": 0.0,
+          "prefix": "",
+          "skew": 1.0,
+          "step": 0.0,
+          "suffix": "",
+          "targetNodeId": 11,
+          "targetParamName": "mix",
+          "unit": ""
+        },
+        "bounds": {
+          "h": 96.0,
+          "w": 320.0,
+          "x": 34.0,
+          "y": 198.0
+        },
+        "filmstripFrames": 32,
+        "filmstripHorizontal": false,
+        "id": 33,
+        "imagePath": "",
+        "jack": {
+          "cableAlpha": 1.0,
+          "connAlpha": 1.0,
+          "isOutput": false,
+          "multipleCables": false,
+          "normalledCv": true,
+          "signalType": 1,
+          "stereoChannel": "",
+          "stereoPairGroup": ""
+        },
+        "kind": "XYPad",
+        "knobMod": {
+          "modAmount": 0.5,
+          "modulationDisplay": false,
+          "rangeWhileMoving": false,
+          "relativeDepth": false
+        },
+        "label": "TIMBRE x SPACE",
+        "layer": {
+          "locked": false,
+          "parentGroupId": 0,
+          "visible": true
+        },
+        "parentWidgetId": 0,
+        "scopeNodeId": 0,
+        "shape": {
+          "arcEndDeg": 135.0,
+          "arcStartDeg": -135.0,
+          "polygonSides": 6,
+          "shadowOffsetX": 4.0,
+          "shadowOffsetY": 6.0,
+          "shapeType": 0,
+          "strokeWidth": 1.5
+        },
+        "style": {
+          "accentColor": 4278355143,
+          "bgColor": 3639735801,
+          "cornerRadius": 8.0,
+          "fontSize": 13.0,
+          "gridDiv": 4,
+          "shadowBlur": 0.0,
+          "snapGrid": true,
+          "tabGroupIndex": -1,
+          "tabLabels": "REVERB|DELAY|TONE",
+          "tabOrder": 0,
+          "tabPageIndex": 0,
+          "textColor": 4279179050
         },
         "tooltip": ""
       },
@@ -1207,14 +1419,14 @@
           "unit": ""
         },
         "bounds": {
-          "h": 135.36000061035156,
-          "w": 340.0,
-          "x": 532.0,
-          "y": 84.0
+          "h": 96.0,
+          "w": 212.0,
+          "x": 368.0,
+          "y": 198.0
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 28,
+        "id": 34,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -1226,7 +1438,159 @@
           "stereoChannel": "",
           "stereoPairGroup": ""
         },
-        "kind": "SpectrumAnalyzer",
+        "kind": "LevelMeter",
+        "knobMod": {
+          "modAmount": 0.5,
+          "modulationDisplay": false,
+          "rangeWhileMoving": false,
+          "relativeDepth": false
+        },
+        "label": "SYNTH OUT",
+        "layer": {
+          "locked": false,
+          "parentGroupId": 0,
+          "visible": true
+        },
+        "parentWidgetId": 0,
+        "scopeNodeId": 0,
+        "shape": {
+          "arcEndDeg": 135.0,
+          "arcStartDeg": -135.0,
+          "polygonSides": 6,
+          "shadowOffsetX": 4.0,
+          "shadowOffsetY": 6.0,
+          "shapeType": 0,
+          "strokeWidth": 1.5
+        },
+        "style": {
+          "accentColor": 4278355143,
+          "bgColor": 4280033838,
+          "cornerRadius": 8.0,
+          "fontSize": 13.0,
+          "gridDiv": 4,
+          "shadowBlur": 0.0,
+          "snapGrid": true,
+          "tabGroupIndex": -1,
+          "tabLabels": "REVERB|DELAY|TONE",
+          "tabOrder": 0,
+          "tabPageIndex": 0,
+          "textColor": 4293981948
+        },
+        "tooltip": ""
+      },
+      {
+        "appearanceNodeId": 0,
+        "binding": {
+          "dawSlotIndex": -1,
+          "defaultValue": 0.5,
+          "exposedParamId": "",
+          "max": 1.0,
+          "min": 0.0,
+          "prefix": "",
+          "skew": 1.0,
+          "step": 0.0,
+          "suffix": "",
+          "targetNodeId": 0,
+          "targetParamName": "",
+          "unit": ""
+        },
+        "bounds": {
+          "h": 260.0,
+          "w": 350.0,
+          "x": 612.0,
+          "y": 52.0
+        },
+        "filmstripFrames": 32,
+        "filmstripHorizontal": false,
+        "id": 35,
+        "imagePath": "",
+        "jack": {
+          "cableAlpha": 1.0,
+          "connAlpha": 1.0,
+          "isOutput": false,
+          "multipleCables": false,
+          "normalledCv": true,
+          "signalType": 1,
+          "stereoChannel": "",
+          "stereoPairGroup": ""
+        },
+        "kind": "Shape",
+        "knobMod": {
+          "modAmount": 0.5,
+          "modulationDisplay": false,
+          "rangeWhileMoving": false,
+          "relativeDepth": false
+        },
+        "label": "",
+        "layer": {
+          "locked": false,
+          "parentGroupId": 0,
+          "visible": true
+        },
+        "parentWidgetId": 0,
+        "scopeNodeId": 0,
+        "shape": {
+          "arcEndDeg": 135.0,
+          "arcStartDeg": -135.0,
+          "polygonSides": 6,
+          "shadowOffsetX": 4.0,
+          "shadowOffsetY": 6.0,
+          "shapeType": 0,
+          "strokeWidth": 1.100000023841858
+        },
+        "style": {
+          "accentColor": 890181418,
+          "bgColor": 3372220415,
+          "cornerRadius": 11.0,
+          "fontSize": 13.0,
+          "gridDiv": 4,
+          "shadowBlur": 0.0,
+          "snapGrid": true,
+          "tabGroupIndex": -1,
+          "tabLabels": "REVERB|DELAY|TONE",
+          "tabOrder": 0,
+          "tabPageIndex": 0,
+          "textColor": 4293981948
+        },
+        "tooltip": ""
+      },
+      {
+        "appearanceNodeId": 0,
+        "binding": {
+          "dawSlotIndex": -1,
+          "defaultValue": 0.5,
+          "exposedParamId": "",
+          "max": 1.0,
+          "min": 0.0,
+          "prefix": "",
+          "skew": 1.0,
+          "step": 0.0,
+          "suffix": "",
+          "targetNodeId": 0,
+          "targetParamName": "",
+          "unit": ""
+        },
+        "bounds": {
+          "h": 18.0,
+          "w": 326.0,
+          "x": 624.0,
+          "y": 58.0
+        },
+        "filmstripFrames": 32,
+        "filmstripHorizontal": false,
+        "id": 36,
+        "imagePath": "",
+        "jack": {
+          "cableAlpha": 1.0,
+          "connAlpha": 1.0,
+          "isOutput": false,
+          "multipleCables": false,
+          "normalledCv": true,
+          "signalType": 1,
+          "stereoChannel": "",
+          "stereoPairGroup": ""
+        },
+        "kind": "Label",
         "knobMod": {
           "modAmount": 0.5,
           "modulationDisplay": false,
@@ -1254,7 +1618,7 @@
           "accentColor": 4281908728,
           "bgColor": 4280033838,
           "cornerRadius": 8.0,
-          "fontSize": 13.0,
+          "fontSize": 11.0,
           "gridDiv": 4,
           "shadowBlur": 0.0,
           "snapGrid": true,
@@ -1262,7 +1626,7 @@
           "tabLabels": "REVERB|DELAY|TONE",
           "tabOrder": 0,
           "tabPageIndex": 0,
-          "textColor": 4293981948
+          "textColor": 4279179050
         },
         "tooltip": ""
       },
@@ -1283,90 +1647,14 @@
           "unit": ""
         },
         "bounds": {
-          "h": 146.63999938964844,
-          "w": 340.0,
-          "x": 532.0,
-          "y": 231.36000061035156
-        },
-        "filmstripFrames": 32,
-        "filmstripHorizontal": false,
-        "id": 29,
-        "imagePath": "",
-        "jack": {
-          "cableAlpha": 1.0,
-          "connAlpha": 1.0,
-          "isOutput": false,
-          "multipleCables": false,
-          "normalledCv": true,
-          "signalType": 1,
-          "stereoChannel": "",
-          "stereoPairGroup": ""
-        },
-        "kind": "ScopeDisplay",
-        "knobMod": {
-          "modAmount": 0.5,
-          "modulationDisplay": false,
-          "rangeWhileMoving": false,
-          "relativeDepth": false
-        },
-        "label": "Knob",
-        "layer": {
-          "locked": false,
-          "parentGroupId": 0,
-          "visible": true
-        },
-        "parentWidgetId": 0,
-        "scopeNodeId": 0,
-        "shape": {
-          "arcEndDeg": 135.0,
-          "arcStartDeg": -135.0,
-          "polygonSides": 6,
-          "shadowOffsetX": 4.0,
-          "shadowOffsetY": 6.0,
-          "shapeType": 0,
-          "strokeWidth": 1.5
-        },
-        "style": {
-          "accentColor": 4281908728,
-          "bgColor": 4280033838,
-          "cornerRadius": 8.0,
-          "fontSize": 13.0,
-          "gridDiv": 4,
-          "shadowBlur": 0.0,
-          "snapGrid": true,
-          "tabGroupIndex": -1,
-          "tabLabels": "REVERB|DELAY|TONE",
-          "tabOrder": 0,
-          "tabPageIndex": 0,
-          "textColor": 4293981948
-        },
-        "tooltip": ""
-      },
-      {
-        "appearanceNodeId": 0,
-        "binding": {
-          "dawSlotIndex": -1,
-          "defaultValue": 0.5,
-          "exposedParamId": "",
-          "max": 1.0,
-          "min": 0.0,
-          "prefix": "",
-          "skew": 1.0,
-          "step": 0.0,
-          "suffix": "",
-          "targetNodeId": 0,
-          "targetParamName": "",
-          "unit": ""
-        },
-        "bounds": {
-          "h": 294.0,
-          "w": 44.0,
-          "x": 884.0,
+          "h": 212.0,
+          "w": 318.0,
+          "x": 628.0,
           "y": 84.0
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 30,
+        "id": 37,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -1378,14 +1666,14 @@
           "stereoChannel": "",
           "stereoPairGroup": ""
         },
-        "kind": "LevelMeter",
+        "kind": "SpectrumAnalyzer",
         "knobMod": {
           "modAmount": 0.5,
           "modulationDisplay": false,
           "rangeWhileMoving": false,
           "relativeDepth": false
         },
-        "label": "OUT",
+        "label": "HARMONIC SPECTRUM",
         "layer": {
           "locked": false,
           "parentGroupId": 0,
@@ -1403,7 +1691,7 @@
           "strokeWidth": 1.5
         },
         "style": {
-          "accentColor": 4281908728,
+          "accentColor": 4278355143,
           "bgColor": 4280033838,
           "cornerRadius": 8.0,
           "fontSize": 13.0,
@@ -1435,14 +1723,14 @@
           "unit": ""
         },
         "bounds": {
-          "h": 112.0,
-          "w": 924.0,
+          "h": 222.0,
+          "w": 944.0,
           "x": 18.0,
-          "y": 404.0
+          "y": 326.0
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 31,
+        "id": 38,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -1461,7 +1749,7 @@
           "rangeWhileMoving": false,
           "relativeDepth": false
         },
-        "label": "Knob",
+        "label": "",
         "layer": {
           "locked": false,
           "parentGroupId": 0,
@@ -1479,8 +1767,8 @@
           "strokeWidth": 1.100000023841858
         },
         "style": {
-          "accentColor": 1111014904,
-          "bgColor": 2819758374,
+          "accentColor": 890181418,
+          "bgColor": 3372220415,
           "cornerRadius": 11.0,
           "fontSize": 13.0,
           "gridDiv": 4,
@@ -1512,13 +1800,13 @@
         },
         "bounds": {
           "h": 18.0,
-          "w": 900.0,
+          "w": 920.0,
           "x": 30.0,
-          "y": 410.0
+          "y": 332.0
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 32,
+        "id": 39,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -1537,7 +1825,7 @@
           "rangeWhileMoving": false,
           "relativeDepth": false
         },
-        "label": "PERFORMANCE KEYBOARD",
+        "label": "SCOPE & KEYBOARD",
         "layer": {
           "locked": false,
           "parentGroupId": 0,
@@ -1566,7 +1854,7 @@
           "tabLabels": "REVERB|DELAY|TONE",
           "tabOrder": 0,
           "tabPageIndex": 0,
-          "textColor": 3909091327
+          "textColor": 4279179050
         },
         "tooltip": ""
       },
@@ -1587,14 +1875,90 @@
           "unit": ""
         },
         "bounds": {
-          "h": 74.0,
-          "w": 896.0,
-          "x": 32.0,
-          "y": 432.0
+          "h": 84.0,
+          "w": 912.0,
+          "x": 34.0,
+          "y": 356.0
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 33,
+        "id": 40,
+        "imagePath": "",
+        "jack": {
+          "cableAlpha": 1.0,
+          "connAlpha": 1.0,
+          "isOutput": false,
+          "multipleCables": false,
+          "normalledCv": true,
+          "signalType": 1,
+          "stereoChannel": "",
+          "stereoPairGroup": ""
+        },
+        "kind": "ScopeDisplay",
+        "knobMod": {
+          "modAmount": 0.5,
+          "modulationDisplay": false,
+          "rangeWhileMoving": false,
+          "relativeDepth": false
+        },
+        "label": "OUTPUT OSCILLOSCOPE",
+        "layer": {
+          "locked": false,
+          "parentGroupId": 0,
+          "visible": true
+        },
+        "parentWidgetId": 0,
+        "scopeNodeId": 12,
+        "shape": {
+          "arcEndDeg": 135.0,
+          "arcStartDeg": -135.0,
+          "polygonSides": 6,
+          "shadowOffsetX": 4.0,
+          "shadowOffsetY": 6.0,
+          "shapeType": 0,
+          "strokeWidth": 1.5
+        },
+        "style": {
+          "accentColor": 4278355143,
+          "bgColor": 4280033838,
+          "cornerRadius": 8.0,
+          "fontSize": 13.0,
+          "gridDiv": 4,
+          "shadowBlur": 0.0,
+          "snapGrid": true,
+          "tabGroupIndex": -1,
+          "tabLabels": "REVERB|DELAY|TONE",
+          "tabOrder": 0,
+          "tabPageIndex": 0,
+          "textColor": 4293981948
+        },
+        "tooltip": ""
+      },
+      {
+        "appearanceNodeId": 0,
+        "binding": {
+          "dawSlotIndex": -1,
+          "defaultValue": 0.5,
+          "exposedParamId": "",
+          "max": 1.0,
+          "min": 0.0,
+          "prefix": "",
+          "skew": 1.0,
+          "step": 0.0,
+          "suffix": "",
+          "targetNodeId": 0,
+          "targetParamName": "",
+          "unit": ""
+        },
+        "bounds": {
+          "h": 86.0,
+          "w": 912.0,
+          "x": 34.0,
+          "y": 448.0
+        },
+        "filmstripFrames": 32,
+        "filmstripHorizontal": false,
+        "id": 41,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -1631,7 +1995,7 @@
           "strokeWidth": 1.5
         },
         "style": {
-          "accentColor": 4281908728,
+          "accentColor": 4278355143,
           "bgColor": 4280033838,
           "cornerRadius": 8.0,
           "fontSize": 13.0,
@@ -1647,7 +2011,7 @@
         "tooltip": ""
       }
     ],
-    "width": 960.0
+    "width": 980.0
   },
   "schemaVersion": 1,
   "uiState": {

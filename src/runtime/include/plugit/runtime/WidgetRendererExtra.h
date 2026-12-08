@@ -326,9 +326,11 @@ inline void paintExtraSceneWidget(
                 g.drawVerticalLine(static_cast<int>(endPx), inner.getY(), inner.getBottom());
             }
         }
-        g.setColour(txt.withAlpha(0.82f));
-        g.setFont(10.5f);
-        g.drawText(w.label, r.reduced(8.0f, 3.0f), juce::Justification::topLeft);
+        if (!w.label.empty() && w.label != "Knob") {
+            g.setColour(txt.withAlpha(0.82f));
+            g.setFont(10.5f);
+            g.drawText(w.label, r.reduced(8.0f, 3.0f), juce::Justification::topLeft);
+        }
         break;
     }
     case model::SceneWidgetKind::MidiDragExporter:
@@ -426,7 +428,7 @@ inline void paintExtraSceneWidget(
         drawGeo(r, true);
 
         // Render section plate header label cleanly inside upper trim (MNodes Fig. 10 & style.md parity)
-        if (w.shapeType == 0 && !w.label.empty() && r.getHeight() >= 48.0f && r.getWidth() >= 72.0f) {
+        if (w.shapeType == 0 && !w.label.empty() && w.label != "Knob" && r.getHeight() >= 48.0f && r.getWidth() >= 72.0f) {
             float tx = r.getX() + 12.0f;
             const auto& scene = ctx.doc.scene();
             if (!scene.noSectionBadges) {

@@ -181,7 +181,8 @@ uint64_t PatchDocument::addNode(const nodes::NodeRegistry& registry, const std::
         || typeId == "mod.poly_module" || typeId == "mod.parallel_module"
         || typeId == "mod.module" || typeId == "mod.subgraph") {
         nm.subgraph = std::make_unique<PatchDocument>();
-        nm.subgraph->nextId_ = 10000 + id * 1000;
+        nm.subgraph->minNextId_ = 10000 + id * 1000;
+        nm.subgraph->nextId_ = nm.subgraph->minNextId_;
         const uint64_t pMidi = nm.subgraph->addNode(registry, "poly.midi_in", 40.0f, 160.0f, false);
         const uint64_t pInfo = nm.subgraph->addNode(registry, "poly.voice_info", 40.0f, 300.0f, false);
         const uint64_t pOut  = nm.subgraph->addNode(registry, "poly.audio_out", 760.0f, 160.0f, false);
@@ -390,10 +391,13 @@ void PatchDocument::clear(bool recordUndo)
     cableTies_.clear();
     frames_.clear();
     bindings_.clear();
-    scene_.widgets.clear();
-    scene_.layerGroups.clear();
-    scene_.panelWires.clear();
-    scene_.states.clear();
+    prevCompiledBypass_.clear();
+    scene_ = SceneModel{};
+    exportConfig_ = ExportConfig{};
+    if (!recordUndo) {
+        meta_ = PatchMetadata{};
+        nextId_ = minNextId_;
+    }
     masterOutNodeId_ = 0;
     if (!recordUndo)
         markSaved();

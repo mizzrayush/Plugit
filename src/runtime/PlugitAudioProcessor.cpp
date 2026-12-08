@@ -436,6 +436,8 @@ void PlugitAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
             }
         }
     }
+    if (!isPlaying)
+        isPlaying = standalonePlaying_.load(std::memory_order_relaxed);
     if (hasHostPpq) {
         fallbackBeatAccum_ = hostPpq;
     } else if (numSamples > 0) {
@@ -576,16 +578,26 @@ void PlugitAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
             sliceLen,
             previewGain_.load(std::memory_order_relaxed));
 
+        auto softSafetyCeiling = [](float raw) noexcept -> float {
+            const float s = core::dsp::sanitizeSample(raw);
+            const float a = std::abs(s);
+            if (a <= 0.94f)
+                return s;
+            const float ex = a - 0.94f;
+            const float lim = 0.94f + 0.055f * (ex / (0.055f + ex));
+            return (s < 0.0f) ? -lim : lim;
+        };
+
         if (hostOutL != nullptr) {
             for (size_t s = 0; s < sliceLen; ++s) {
-                const float v = core::dsp::sanitizeSample(subBlockAudioOutL_[s]);
+                const float v = softSafetyCeiling(subBlockAudioOutL_[s]);
                 hostOutL[offset + static_cast<int>(s)] = v;
                 blockPeakL = std::max(blockPeakL, std::abs(v));
             }
         }
         if (hostOutR != nullptr) {
             for (size_t s = 0; s < sliceLen; ++s) {
-                const float v = core::dsp::sanitizeSample(subBlockAudioOutR_[s]);
+                const float v = softSafetyCeiling(subBlockAudioOutR_[s]);
                 hostOutR[offset + static_cast<int>(s)] = v;
                 blockPeakR = std::max(blockPeakR, std::abs(v));
             }

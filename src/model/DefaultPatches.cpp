@@ -215,7 +215,7 @@ bool PatchDocument::loadFactoryPreset(const std::string& presetId, const nodes::
         exportConfig_.pluginName = "EuclideanAcid";
         exportConfig_.pluginCode = "EuAc";
 
-        const uint64_t metId = addNode(registry, "data.metro", 40.0f, 160.0f, false);
+        const uint64_t metId = addNode(registry, "seq.transport_sync", 40.0f, 160.0f, false);
         const uint64_t eucId = addNode(registry, "data.euclidean", 260.0f, 160.0f, false);
         const uint64_t seqId = addNode(registry, "mod.step_seq", 480.0f, 100.0f, false);
         const uint64_t qntId = addNode(registry, "math.quantize_pitch", 700.0f, 100.0f, false);
@@ -223,19 +223,22 @@ bool PatchDocument::loadFactoryPreset(const std::string& presetId, const nodes::
         const uint64_t impId = addNode(registry, "gen.impulse", 480.0f, 320.0f, false);
         const uint64_t arId  = addNode(registry, "mod.ar", 700.0f, 320.0f, false);
         const uint64_t fltId = addNode(registry, "flt.ladder", 1140.0f, 140.0f, false);
+        const uint64_t vcaId = addNode(registry, "util.gain", 1260.0f, 220.0f, false);
         const uint64_t satId = addNode(registry, "fx.saturator", 1360.0f, 140.0f, false);
         const uint64_t tapId = addNode(registry, "util.scope_tap", 1580.0f, 140.0f, false);
         const uint64_t outId = addNode(registry, "core.audio_out", 1800.0f, 140.0f, false);
 
-        setNodeParam(metId, "rateHz", 7.0f, false);
+        setNodeParam(metId, "bpmOrRatio", 105.0f, false);
         setNodeParam(eucId, "steps", 16.0f, false);
         setNodeParam(eucId, "pulses", 7.0f, false);
         setNodeParam(qntId, "scaleMask", 2.0f, false); // Minor Pentatonic
         setNodeParam(oscId, "freqHz", 130.81f, false);
         setNodeParam(fltId, "cutoffHz", 420.0f, false);
         setNodeParam(fltId, "resonance", 0.72f, false);
+        setNodeParam(vcaId, "gain", 0.0f, false);
+        setNodeParam(outId, "gain", 0.55f, false);
 
-        addCable(core::SignalType::Data, metId, 0, eucId, 0, false);
+        addCable(core::SignalType::Data, metId, 2, eucId, 0, false);
         addCable(core::SignalType::Data, eucId, 0, seqId, 0, false);
         addCable(core::SignalType::Data, eucId, 0, impId, 0, false);
         addCable(core::SignalType::CV, seqId, 0, qntId, 0, false);
@@ -243,13 +246,15 @@ bool PatchDocument::loadFactoryPreset(const std::string& presetId, const nodes::
         addCable(core::SignalType::Audio, impId, 0, arId, 0, false);
         addCable(core::SignalType::Audio, oscId, 0, fltId, 0, false);
         addCable(core::SignalType::CV, arId, 0, fltId, 1, false);
-        addCable(core::SignalType::Audio, fltId, 0, satId, 0, false);
+        addCable(core::SignalType::Audio, fltId, 0, vcaId, 0, false);
+        addCable(core::SignalType::CV, arId, 0, vcaId, 1, false);
+        addCable(core::SignalType::Audio, vcaId, 0, satId, 0, false);
         addCable(core::SignalType::Audio, satId, 0, tapId, 0, false);
         addCable(core::SignalType::Audio, tapId, 0, outId, 0, false);
         addCable(core::SignalType::Audio, tapId, 0, outId, 1, false);
 
         constexpr uint32_t kAccent = 0xfff59e0bu;
-        addSceneWidget(makeKnob(allocateId(), "Tempo Hz", 36, 68, kAccent, metId, "rateHz", "rateHz", 0, 1.0f, 20.0f, 7.0f, 0.5f, "Hz"), false);
+        addSceneWidget(makeKnob(allocateId(), "Tempo BPM", 36, 68, kAccent, metId, "bpmOrRatio", "bpm", 0, 40.0f, 220.0f, 105.0f, 1.0f, "BPM"), false);
         addSceneWidget(makeKnob(allocateId(), "Pulses", 148, 68, kAccent, eucId, "pulses", "pulses", 1, 1.0f, 16.0f, 7.0f, 1.0f, ""), false);
         addSceneWidget(makeKnob(allocateId(), "Cutoff", 260, 68, kAccent, fltId, "cutoffHz", "cutoff", 2, 40.0f, 14000.0f, 420.0f, 0.35f, "Hz"), false);
         addSceneWidget(makeKnob(allocateId(), "Resonance", 372, 68, kAccent, fltId, "resonance", "res", 3, 0.0f, 0.96f, 0.72f, 1.0f, ""), false);
@@ -262,23 +267,35 @@ bool PatchDocument::loadFactoryPreset(const std::string& presetId, const nodes::
         meta_ = {"factory_chaos", "Chaos Formant Drone", "Plugit Factory", "Ambient", "instrument"};
         exportConfig_.pluginName = "ChaosDrone";
         exportConfig_.pluginCode = "ChDr";
+        exportConfig_.isSynth = true;
+        exportConfig_.needsMidiInput = true;
 
-        const uint64_t chId  = addNode(registry, "mod.chaos", 40.0f, 160.0f, false);
+        const uint64_t midiId = addNode(registry, "core.midi_in", 40.0f, 80.0f, false);
+        const uint64_t noteCv = addNode(registry, "midi.note_to_cv", 160.0f, 80.0f, false);
+        const uint64_t chId  = addNode(registry, "mod.chaos", 40.0f, 220.0f, false);
         const uint64_t oscId = addNode(registry, "osc.wavetable", 290.0f, 120.0f, false);
+        const uint64_t envId = addNode(registry, "mod.adsr", 290.0f, 280.0f, false);
         const uint64_t vowId = addNode(registry, "flt.vowel", 540.0f, 140.0f, false);
+        const uint64_t vcaId = addNode(registry, "util.gain", 660.0f, 140.0f, false);
         const uint64_t phId  = addNode(registry, "fx.phaser", 790.0f, 140.0f, false);
         const uint64_t revId = addNode(registry, "fx.reverb", 1040.0f, 140.0f, false);
         const uint64_t tapId = addNode(registry, "util.scope_tap", 1290.0f, 140.0f, false);
         const uint64_t outId = addNode(registry, "core.audio_out", 1520.0f, 140.0f, false);
 
         setNodeParam(oscId, "freqHz", 110.0f, false);
+        setNodeParam(vcaId, "gain", 0.0f, false);
         setNodeParam(revId, "size", 0.88f, false);
         setNodeParam(revId, "mix", 0.55f, false);
 
+        addCable(core::SignalType::Midi, midiId, 0, noteCv, 0, false);
+        addCable(core::SignalType::CV, noteCv, 0, oscId, 0, false);
+        addCable(core::SignalType::CV, noteCv, 2, envId, 0, false);
         addCable(core::SignalType::CV, chId, 0, oscId, 1, false);
         addCable(core::SignalType::CV, chId, 1, vowId, 1, false);
         addCable(core::SignalType::Audio, oscId, 0, vowId, 0, false);
-        addCable(core::SignalType::Audio, vowId, 0, phId, 0, false);
+        addCable(core::SignalType::Audio, vowId, 0, vcaId, 0, false);
+        addCable(core::SignalType::CV, envId, 0, vcaId, 1, false);
+        addCable(core::SignalType::Audio, vcaId, 0, phId, 0, false);
         addCable(core::SignalType::Audio, phId, 0, revId, 0, false);
         addCable(core::SignalType::Audio, phId, 0, revId, 1, false);
         addCable(core::SignalType::Audio, revId, 0, tapId, 0, false);

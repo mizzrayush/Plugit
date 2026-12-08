@@ -177,80 +177,80 @@
           "cableTies": [],
           "cables": [
             {
-              "dstNodeId": 12013,
+              "dstNodeId": 12001,
               "dstPort": 0,
-              "id": 12018,
+              "id": 12006,
               "joints": [],
               "signalType": "CV",
-              "srcNodeId": 12012,
+              "srcNodeId": 12000,
               "srcPort": 0
             },
             {
-              "dstNodeId": 12014,
+              "dstNodeId": 12002,
               "dstPort": 0,
-              "id": 12019,
+              "id": 12007,
               "joints": [],
               "signalType": "CV",
-              "srcNodeId": 12012,
+              "srcNodeId": 12000,
               "srcPort": 2
             },
             {
-              "dstNodeId": 12015,
+              "dstNodeId": 12003,
               "dstPort": 0,
-              "id": 12020,
+              "id": 12008,
               "joints": [],
               "signalType": "Audio",
-              "srcNodeId": 12013,
+              "srcNodeId": 12001,
               "srcPort": 0
             },
             {
-              "dstNodeId": 12015,
+              "dstNodeId": 12003,
               "dstPort": 1,
-              "id": 12021,
+              "id": 12009,
               "joints": [],
               "signalType": "CV",
-              "srcNodeId": 12014,
+              "srcNodeId": 12002,
               "srcPort": 0
             },
             {
-              "dstNodeId": 12016,
+              "dstNodeId": 12004,
               "dstPort": 0,
-              "id": 12022,
+              "id": 12010,
               "joints": [],
               "signalType": "Audio",
-              "srcNodeId": 12015,
+              "srcNodeId": 12003,
               "srcPort": 0
             },
             {
-              "dstNodeId": 12016,
+              "dstNodeId": 12004,
               "dstPort": 1,
-              "id": 12023,
+              "id": 12011,
               "joints": [],
               "signalType": "CV",
-              "srcNodeId": 12014,
+              "srcNodeId": 12002,
               "srcPort": 0
             },
             {
-              "dstNodeId": 12017,
+              "dstNodeId": 12005,
               "dstPort": 0,
-              "id": 12024,
+              "id": 12012,
               "joints": [],
               "signalType": "Audio",
-              "srcNodeId": 12016,
+              "srcNodeId": 12004,
               "srcPort": 0
             },
             {
-              "dstNodeId": 12017,
+              "dstNodeId": 12005,
               "dstPort": 1,
-              "id": 12025,
+              "id": 12013,
               "joints": [],
               "signalType": "Audio",
-              "srcNodeId": 12016,
+              "srcNodeId": 12004,
               "srcPort": 0
             }
           ],
           "groupFrames": [],
-          "masterAudioOutNodeId": 12017,
+          "masterAudioOutNodeId": 12005,
           "nodes": [
             {
               "bypassed": false,
@@ -258,7 +258,7 @@
               "customHeight": 0.0,
               "explicitVisiblePins": [],
               "hiddenUnconnected": false,
-              "id": 12012,
+              "id": 12000,
               "label": "Poly Voice Info",
               "lockedParams": [],
               "params": {},
@@ -276,7 +276,7 @@
               "customHeight": 0.0,
               "explicitVisiblePins": [],
               "hiddenUnconnected": false,
-              "id": 12013,
+              "id": 12001,
               "label": "Supersaw Osc",
               "lockedParams": [],
               "params": {
@@ -298,7 +298,7 @@
               "customHeight": 0.0,
               "explicitVisiblePins": [],
               "hiddenUnconnected": false,
-              "id": 12014,
+              "id": 12002,
               "label": "ADSR Envelope",
               "lockedParams": [],
               "params": {
@@ -321,7 +321,7 @@
               "customHeight": 0.0,
               "explicitVisiblePins": [],
               "hiddenUnconnected": false,
-              "id": 12015,
+              "id": 12003,
               "label": "Moog Ladder (NL)",
               "lockedParams": [],
               "params": {
@@ -344,7 +344,7 @@
               "customHeight": 0.0,
               "explicitVisiblePins": [],
               "hiddenUnconnected": false,
-              "id": 12016,
+              "id": 12004,
               "label": "Gain / VCA",
               "lockedParams": [],
               "params": {
@@ -364,7 +364,7 @@
               "customHeight": 0.0,
               "explicitVisiblePins": [],
               "hiddenUnconnected": false,
-              "id": 12017,
+              "id": 12005,
               "label": "Subgraph Audio Out",
               "lockedParams": [],
               "params": {},
@@ -404,80 +404,80 @@
           "cableTies": [],
           "cables": [
             {
-              "dstNodeId": 13013,
+              "dstNodeId": 13001,
               "dstPort": 0,
-              "id": 13018,
+              "id": 13006,
               "joints": [],
               "signalType": "CV",
-              "srcNodeId": 13012,
+              "srcNodeId": 13000,
               "srcPort": 0
             },
             {
-              "dstNodeId": 13014,
+              "dstNodeId": 13002,
               "dstPort": 0,
-              "id": 13019,
+              "id": 13007,
               "joints": [],
               "signalType": "CV",
-              "srcNodeId": 13012,
+              "srcNodeId": 13000,
               "srcPort": 2
             },
             {
-              "dstNodeId": 13015,
+              "dstNodeId": 13003,
               "dstPort": 0,
-              "id": 13020,
+              "id": 13008,
               "joints": [],
               "signalType": "Audio",
-              "srcNodeId": 13013,
+              "srcNodeId": 13001,
               "srcPort": 0
             },
             {
-              "dstNodeId": 13015,
+              "dstNodeId": 13003,
               "dstPort": 1,
-              "id": 13021,
+              "id": 13009,
               "joints": [],
               "signalType": "CV",
-              "srcNodeId": 13014,
+              "srcNodeId": 13002,
               "srcPort": 0
             },
             {
-              "dstNodeId": 13016,
+              "dstNodeId": 13004,
               "dstPort": 0,
-              "id": 13022,
+              "id": 13010,
               "joints": [],
               "signalType": "Audio",
-              "srcNodeId": 13015,
+              "srcNodeId": 13003,
               "srcPort": 0
             },
             {
-              "dstNodeId": 13016,
+              "dstNodeId": 13004,
               "dstPort": 1,
-              "id": 13023,
+              "id": 13011,
               "joints": [],
               "signalType": "CV",
-              "srcNodeId": 13014,
+              "srcNodeId": 13002,
               "srcPort": 0
             },
             {
-              "dstNodeId": 13017,
+              "dstNodeId": 13005,
               "dstPort": 0,
-              "id": 13024,
+              "id": 13012,
               "joints": [],
               "signalType": "Audio",
-              "srcNodeId": 13016,
+              "srcNodeId": 13004,
               "srcPort": 0
             },
             {
-              "dstNodeId": 13017,
+              "dstNodeId": 13005,
               "dstPort": 1,
-              "id": 13025,
+              "id": 13013,
               "joints": [],
               "signalType": "Audio",
-              "srcNodeId": 13016,
+              "srcNodeId": 13004,
               "srcPort": 0
             }
           ],
           "groupFrames": [],
-          "masterAudioOutNodeId": 13017,
+          "masterAudioOutNodeId": 13005,
           "nodes": [
             {
               "bypassed": false,
@@ -485,7 +485,7 @@
               "customHeight": 0.0,
               "explicitVisiblePins": [],
               "hiddenUnconnected": false,
-              "id": 13012,
+              "id": 13000,
               "label": "Poly Voice Info",
               "lockedParams": [],
               "params": {},
@@ -503,7 +503,7 @@
               "customHeight": 0.0,
               "explicitVisiblePins": [],
               "hiddenUnconnected": false,
-              "id": 13013,
+              "id": 13001,
               "label": "Wavetable Oscillator",
               "lockedParams": [],
               "params": {
@@ -525,7 +525,7 @@
               "customHeight": 0.0,
               "explicitVisiblePins": [],
               "hiddenUnconnected": false,
-              "id": 13014,
+              "id": 13002,
               "label": "ADSR Envelope",
               "lockedParams": [],
               "params": {
@@ -548,7 +548,7 @@
               "customHeight": 0.0,
               "explicitVisiblePins": [],
               "hiddenUnconnected": false,
-              "id": 13015,
+              "id": 13003,
               "label": "Oberheim SEM 12dB",
               "lockedParams": [],
               "params": {
@@ -571,7 +571,7 @@
               "customHeight": 0.0,
               "explicitVisiblePins": [],
               "hiddenUnconnected": false,
-              "id": 13016,
+              "id": 13004,
               "label": "Gain / VCA",
               "lockedParams": [],
               "params": {
@@ -591,7 +591,7 @@
               "customHeight": 0.0,
               "explicitVisiblePins": [],
               "hiddenUnconnected": false,
-              "id": 13017,
+              "id": 13005,
               "label": "Subgraph Audio Out",
               "lockedParams": [],
               "params": {},
@@ -1508,7 +1508,7 @@
           "skew": 1.0,
           "step": 0.0,
           "suffix": "",
-          "targetNodeId": 12013,
+          "targetNodeId": 12001,
           "targetParamName": "detune",
           "unit": ""
         },
@@ -1584,7 +1584,7 @@
           "skew": 1.0,
           "step": 0.0,
           "suffix": "",
-          "targetNodeId": 12013,
+          "targetNodeId": 12001,
           "targetParamName": "spread",
           "unit": ""
         },
@@ -1660,7 +1660,7 @@
           "skew": 0.4000000059604645,
           "step": 0.0,
           "suffix": "",
-          "targetNodeId": 12015,
+          "targetNodeId": 12003,
           "targetParamName": "cutoffHz",
           "unit": "Hz"
         },
@@ -1736,7 +1736,7 @@
           "skew": 1.0,
           "step": 0.0,
           "suffix": "",
-          "targetNodeId": 12015,
+          "targetNodeId": 12003,
           "targetParamName": "resonance",
           "unit": ""
         },
@@ -2040,7 +2040,7 @@
           "skew": 1.0,
           "step": 0.0,
           "suffix": "",
-          "targetNodeId": 13013,
+          "targetNodeId": 13001,
           "targetParamName": "morph",
           "unit": ""
         },
@@ -2116,7 +2116,7 @@
           "skew": 0.4000000059604645,
           "step": 0.0,
           "suffix": "",
-          "targetNodeId": 13015,
+          "targetNodeId": 13003,
           "targetParamName": "cutoffHz",
           "unit": "Hz"
         },
@@ -2192,7 +2192,7 @@
           "skew": 1.0,
           "step": 0.0,
           "suffix": "",
-          "targetNodeId": 13015,
+          "targetNodeId": 13003,
           "targetParamName": "morph",
           "unit": ""
         },
@@ -2572,7 +2572,7 @@
           "skew": 1.0,
           "step": 0.0,
           "suffix": "",
-          "targetNodeId": 12014,
+          "targetNodeId": 12002,
           "targetParamName": "",
           "unit": ""
         },
@@ -2610,7 +2610,7 @@
           "visible": true
         },
         "parentWidgetId": 0,
-        "scopeNodeId": 12014,
+        "scopeNodeId": 12002,
         "shape": {
           "arcEndDeg": 135.0,
           "arcStartDeg": -135.0,
@@ -2800,7 +2800,7 @@
           "skew": 1.0,
           "step": 0.0,
           "suffix": "",
-          "targetNodeId": 13014,
+          "targetNodeId": 13002,
           "targetParamName": "",
           "unit": ""
         },
@@ -2838,7 +2838,7 @@
           "visible": true
         },
         "parentWidgetId": 0,
-        "scopeNodeId": 13014,
+        "scopeNodeId": 13002,
         "shape": {
           "arcEndDeg": 135.0,
           "arcStartDeg": -135.0,

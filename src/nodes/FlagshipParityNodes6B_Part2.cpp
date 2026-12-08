@@ -136,8 +136,12 @@ public:
             const float c = inputs[0].audioOrCv[i];
             if (c > 0.5f && prevClk_ <= 0.5f) tick = true;
             prevClk_ = c;
-            ph_ += hz / srF;
-            if (ph_ >= 1.0f) { ph_ -= 1.0f; tick = true; }
+            if (ctx.isPlaying) {
+                ph_ += hz / srF;
+                if (ph_ >= 1.0f) { ph_ -= 1.0f; tick = true; }
+            } else {
+                ph_ = 0.0f;
+            }
 
             float gate = 0.0f;
             if (tick) {

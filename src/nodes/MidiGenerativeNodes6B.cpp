@@ -64,6 +64,7 @@ public:
         turingReg_ = 0x5Au;
         caState_ = 0x18u;
         prevOutNote_ = -1;
+        gateSamplesLeft_ = 0;
         arpHeldCount_ = 0;
         arpHeld_.fill(60);
         markov_.reset();
@@ -115,15 +116,19 @@ public:
         const float srF = static_cast<float>(sr_);
         const float hz = std::max(0.5f, rate * (static_cast<float>(ctx.bpm) / 120.0f));
 
+        const bool freeRun = ctx.isPlaying || (kind_ == Kind::ArpPro && arpHeldCount_ > 0);
         for (size_t i = 0; i < n; ++i) {
             bool stepTick = false;
             const float clk = inputs[1].audioOrCv[i];
             if (clk > 0.5f && prevClk_ <= 0.5f) stepTick = true;
             prevClk_ = clk;
-            stepPh_ += hz / srF;
-            if (stepPh_ >= 1.0f) { stepPh_ -= 1.0f; stepTick = true; }
+            if (freeRun) {
+                stepPh_ += hz / srF;
+                if (stepPh_ >= 1.0f) { stepPh_ -= 1.0f; stepTick = true; }
+            } else {
+                stepPh_ = 0.0f;
+            }
 
-            float gateOut = 0.0f;
             if (stepTick) {
                 ++stepIdx_;
                 bool fire = true;
@@ -185,10 +190,19 @@ public:
 
                 if (fire) {
                     emitGenMidi1(outputs[0], static_cast<uint8_t>(std::clamp(outNote, 12, 118)), outVel, static_cast<uint32_t>(i), prevOutNote_);
-                    gateOut = 1.0f;
+                    gateSamplesLeft_ = freeRun
+                        ? std::max(1, static_cast<int>(0.55f * srF / hz))
+                        : std::max(1, static_cast<int>(0.05f * srF));
+                } else {
+                    gateSamplesLeft_ = 0;
                 }
             }
-            outputs[1].audioOrCv[i] = gateOut;
+            if (gateSamplesLeft_ > 0) {
+                outputs[1].audioOrCv[i] = 1.0f;
+                --gateSamplesLeft_;
+            } else {
+                outputs[1].audioOrCv[i] = 0.0f;
+            }
         }
     }
 
@@ -218,7 +232,7 @@ private:
     std::atomic<float> rate_{8.0f}, prob_{0.72f};
     std::atomic<int> root_{60}, pulses_{5}, scale_{0};
     float stepPh_ = 0.0f, prevClk_ = 0.0f;
-    int stepIdx_ = 0, prevOutNote_ = -1;
+    int stepIdx_ = 0, prevOutNote_ = -1, gateSamplesLeft_ = 0;
     uint16_t turingReg_ = 0x5Au;
     uint8_t caState_ = 0x18u;
     uint32_t rng_ = 654321u;

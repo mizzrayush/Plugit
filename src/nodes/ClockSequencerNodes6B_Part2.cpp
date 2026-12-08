@@ -89,9 +89,14 @@ public:
                     if (divCount_ == 0) ph_ = 0.0f;
                     divCount_ = (divCount_ + 1) % divN;
                 }
-                ph_ += (baseHz / std::max(1.0f, pB)) / srF;
-                if (ph_ >= 1.0f) ph_ -= 1.0f;
-                trig = (ph_ < pw) ? 1.0f : 0.0f;
+                if (ctx.isPlaying || rising) {
+                    ph_ += (baseHz / std::max(1.0f, pB)) / srF;
+                    if (ph_ >= 1.0f) ph_ -= 1.0f;
+                    trig = (ph_ < pw) ? 1.0f : 0.0f;
+                } else {
+                    ph_ = 0.0f;
+                    trig = 0.0f;
+                }
                 phaseOut = ph_;
             } else if (kind_ == Kind::ClockMultiplier) {
                 if (rising && samplesSinceEdge_ > 16) {
@@ -99,10 +104,15 @@ public:
                     samplesSinceEdge_ = 0;
                     ph_ = 0.0f;
                 }
-                const float multRate = std::max(1.0f, pB) / static_cast<float>(std::max(32, lastPeriodSamples_));
-                ph_ += multRate;
-                if (ph_ >= 1.0f) { ph_ -= 1.0f; ++divCount_; }
-                trig = (ph_ < pw) ? 1.0f : 0.0f;
+                if (ctx.isPlaying || rising) {
+                    const float multRate = std::max(1.0f, pB) / static_cast<float>(std::max(32, lastPeriodSamples_));
+                    ph_ += multRate;
+                    if (ph_ >= 1.0f) { ph_ -= 1.0f; ++divCount_; }
+                    trig = (ph_ < pw) ? 1.0f : 0.0f;
+                } else {
+                    ph_ = 0.0f;
+                    trig = 0.0f;
+                }
                 phaseOut = ph_;
             } else if (kind_ == Kind::BurstGen) {
                 if (rising) {
@@ -120,22 +130,33 @@ public:
                 }
                 phaseOut = (burstRem_ > 0) ? 1.0f : 0.0f;
             } else if (kind_ == Kind::PolyrhythmClock) {
-                const float rateA = baseHz;
-                const float rateB = baseHz * (pB / std::max(1.0f, std::min(16.0f, pA * 0.1f)));
-                ph_ += rateA / srF;
-                phB_ += rateB / srF;
-                if (ph_ >= 1.0f) ph_ -= 1.0f;
-                if (phB_ >= 1.0f) phB_ -= 1.0f;
-                trig = (ph_ < pw || phB_ < pw * 0.5f) ? 1.0f : 0.0f;
+                if (ctx.isPlaying) {
+                    const float rateA = baseHz;
+                    const float rateB = baseHz * (pB / std::max(1.0f, std::min(16.0f, pA * 0.1f)));
+                    ph_ += rateA / srF;
+                    phB_ += rateB / srF;
+                    if (ph_ >= 1.0f) ph_ -= 1.0f;
+                    if (phB_ >= 1.0f) phB_ -= 1.0f;
+                    trig = (ph_ < pw || phB_ < pw * 0.5f) ? 1.0f : 0.0f;
+                } else {
+                    ph_ = 0.0f;
+                    phB_ = 0.0f;
+                    trig = 0.0f;
+                }
                 phaseOut = phB_;
             } else if (kind_ == Kind::SongArranger) {
-                ph_ += (effBpm / 60.0f) / srF; // Quarter-note pulse
-                if (ph_ >= 1.0f) {
-                    ph_ -= 1.0f;
-                    ++divCount_;
-                    if ((divCount_ % 16) == 0) ++barCount_;
+                if (ctx.isPlaying) {
+                    ph_ += (effBpm / 60.0f) / srF; // Quarter-note pulse
+                    if (ph_ >= 1.0f) {
+                        ph_ -= 1.0f;
+                        ++divCount_;
+                        if ((divCount_ % 16) == 0) ++barCount_;
+                    }
+                    trig = (ph_ < pw) ? 1.0f : 0.0f;
+                } else {
+                    ph_ = 0.0f;
+                    trig = 0.0f;
                 }
-                trig = (ph_ < pw) ? 1.0f : 0.0f;
                 phaseOut = static_cast<float>(barCount_ % 8) / 8.0f;
             } else if (kind_ == Kind::TransportSync) {
                 if (ctx.isPlaying) {
@@ -149,14 +170,19 @@ public:
                 phaseOut = ph_;
             } else {
                 // MasterClock & SwingClock
-                const float sw = (kind_ == Kind::SwingClock && (divCount_ & 1)) ? std::clamp((pB - 1.0f) / 32.0f, 0.0f, 0.45f) : 0.0f;
-                ph_ += baseHz / srF;
-                if (ph_ >= 1.0f + sw) {
-                    ph_ -= (1.0f + sw);
-                    ++divCount_;
-                    trig = 1.0f;
-                } else if (ph_ < pw) {
-                    trig = 1.0f;
+                if (ctx.isPlaying) {
+                    const float sw = (kind_ == Kind::SwingClock && (divCount_ & 1)) ? std::clamp((pB - 1.0f) / 32.0f, 0.0f, 0.45f) : 0.0f;
+                    ph_ += baseHz / srF;
+                    if (ph_ >= 1.0f + sw) {
+                        ph_ -= (1.0f + sw);
+                        ++divCount_;
+                        trig = 1.0f;
+                    } else if (ph_ < pw) {
+                        trig = 1.0f;
+                    }
+                } else {
+                    ph_ = 0.0f;
+                    trig = 0.0f;
                 }
                 phaseOut = std::clamp(ph_, 0.0f, 1.0f);
             }

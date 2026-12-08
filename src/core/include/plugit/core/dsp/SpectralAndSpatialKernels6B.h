@@ -27,6 +27,7 @@ public:
         apB2_.fill(0.0f);
         prevIn_ = 0.0f;
         phase_ = 0.0f;
+        lastFb_ = 0.0f;
     }
 
     inline void processSample(float x, float shiftHz, float feedback, float& outUp, float& outDown) noexcept
@@ -35,7 +36,7 @@ public:
         static constexpr std::array<float, 4> kCoeffA = {0.6923878f, 0.9360654322959f, 0.9882295226860f, 0.9987488452737f};
         static constexpr std::array<float, 4> kCoeffB = {0.4021921162426f, 0.8561710882420f, 0.9722909545651f, 0.9952884791278f};
 
-        const float sig = sanitizeSample(x + lastFb_ * std::clamp(feedback, -0.85f, 0.85f));
+        const float sig = sanitizeSample(x + lastFb_ * std::clamp(feedback, -0.72f, 0.72f));
         float iPath = sig;
         for (size_t s = 0; s < 4; ++s) {
             const float a = kCoeffA[s] * kCoeffA[s];
@@ -65,9 +66,11 @@ public:
 
         const float c = std::cos(phase_);
         const float s = std::sin(phase_);
-        outUp = sanitizeSample(iPath * c - qPath * s);
-        outDown = sanitizeSample(iPath * c + qPath * s);
-        lastFb_ = outUp;
+        // Attenuate by 1/sqrt(2) across quadrature sum and softly limit feedback to prevent self-oscillation blowup
+        constexpr float kQuadGain = 0.70710678f;
+        outUp = sanitizeAudio(std::tanh((iPath * c - qPath * s) * kQuadGain));
+        outDown = sanitizeAudio(std::tanh((iPath * c + qPath * s) * kQuadGain));
+        lastFb_ = outUp * 0.85f;
     }
 
 private:
@@ -151,7 +154,17 @@ private:
             readCursor_ += (nextRand01() - 0.5f) * 32.0f;
         }
 
-        const int basePos = static_cast<int>(std::floor(readCursor_)) - static_cast<int>(kFftN);
+        int basePos = static_cast<int>(std::floor(readCursor_)) - static_cast<int>(kFftN);
+        float readEnergy = 0.0f;
+        for (size_t i = 0; i < kFftN; ++i) {
+            const size_t rIdx = static_cast<size_t>((basePos + static_cast<int>(i)) % static_cast<int>(kBufSize) + static_cast<int>(kBufSize)) % kBufSize;
+            readEnergy += std::abs(ringL_[rIdx]) + std::abs(ringR_[rIdx]);
+        }
+        // If readCursor_ still sits in startup silence while recent ring audio exists, snap immediately to latest audio frame
+        if (!freeze && readEnergy < 1.0e-5f) {
+            readCursor_ = static_cast<float>(wr_);
+            basePos = static_cast<int>(wr_) - static_cast<int>(kFftN);
+        }
         for (size_t i = 0; i < kFftN; ++i) {
             const size_t rIdx = static_cast<size_t>((basePos + static_cast<int>(i)) % static_cast<int>(kBufSize) + static_cast<int>(kBufSize)) % kBufSize;
             const float w = window_[i];
@@ -297,6 +310,7 @@ public:
         dropEnv_ = 1.0f;
         dropHold_ = 0;
         hissLp_ = 0.0f;
+        noiseGate_ = 0.0f;
     }
 
     inline void processSample(float inL, float inR, float damage, float hissAmt, float wowDepth,
@@ -326,8 +340,12 @@ public:
             dropEnv_ += (1.0f - dropEnv_) * 0.015f;
         }
 
+        const float inLevel = std::max(std::abs(inL), std::abs(inR));
+        noiseGate_ = (inLevel > noiseGate_) ? (noiseGate_ + (inLevel - noiseGate_) * 0.05f) : (noiseGate_ * 0.9994f);
+        const float noiseScale = (noiseGate_ > 1.0e-4f) ? std::min(1.0f, noiseGate_ * 80.0f) : 0.0f;
+
         const float crackle = (r01 > (1.0f - damage * 0.0006f)) ? (white * 0.25f) : 0.0f;
-        const float noise = hissLp_ * hissAmt * 0.045f + crackle;
+        const float noise = (hissLp_ * hissAmt * 0.045f + crackle) * noiseScale;
         outL = sanitizeSample(wL * dropEnv_ + noise);
         outR = sanitizeSample(wR * dropEnv_ + noise * 0.92f);
     }
@@ -335,7 +353,7 @@ public:
 private:
     double sr_ = 48000.0;
     DelayLine lineL_, lineR_;
-    float wowPh_ = 0.0f, dropEnv_ = 1.0f, hissLp_ = 0.0f;
+    float wowPh_ = 0.0f, dropEnv_ = 1.0f, hissLp_ = 0.0f, noiseGate_ = 0.0f;
     int dropHold_ = 0;
     uint32_t rng_ = 0x71A2B3C4u;
 };

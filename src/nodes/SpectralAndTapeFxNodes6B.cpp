@@ -62,7 +62,7 @@ public:
         const float paramA = paramA_.load(std::memory_order_relaxed);
         const float paramB = paramB_.load(std::memory_order_relaxed);
         const float mix = mix_.load(std::memory_order_relaxed);
-        const bool fr = freeze_.load(std::memory_order_relaxed) || (mode_ == StftSpectralEngine::Mode::Freeze && paramA > 0.5f);
+        const bool fr = freeze_.load(std::memory_order_relaxed);
         for (size_t i = 0; i < n; ++i) {
             const float mod = inputs[2].audioOrCv[i];
             const float pA = (mode_ == StftSpectralEngine::Mode::PitchShift)
@@ -535,7 +535,7 @@ void regSpecFx(NodeRegistry& reg, const char* id, const char* name, const char* 
     reg.registerNode(std::move(meta), [args...]() { return std::make_unique<NodeT>(args...); });
 }
 
-void register_fx_spectral_freeze_pro(NodeRegistry& reg) { regSpecFx<SpectralFxNode>(reg, "fx.spectral_freeze_pro", "Spectral Freeze Pro (STFT)", "Spectral FX", "fx.spectral_freeze_pro", StftSpectralEngine::Mode::Freeze, 1.0f, 0.9f); }
+void register_fx_spectral_freeze_pro(NodeRegistry& reg) { regSpecFx<SpectralFxNode>(reg, "fx.spectral_freeze_pro", "Spectral Freeze Pro (STFT)", "Spectral FX", "fx.spectral_freeze_pro", StftSpectralEngine::Mode::Freeze, 0.0f, 0.9f); }
 void register_fx_spectral_blur(NodeRegistry& reg)    { regSpecFx<SpectralFxNode>(reg, "fx.spectral_blur", "Spectral Blur", "Spectral FX", "fx.spectral_blur", StftSpectralEngine::Mode::Blur, 0.88f, 0.2f); }
 void register_fx_spectral_gate(NodeRegistry& reg)    { regSpecFx<SpectralFxNode>(reg, "fx.spectral_gate", "Spectral Denoiser Gate", "Spectral FX", "fx.spectral_gate", StftSpectralEngine::Mode::Gate, 0.45f, 0.1f); }
 void register_fx_spectral_shift(NodeRegistry& reg)   { regSpecFx<SpectralFxNode>(reg, "fx.spectral_shift", "Spectral Bin Shift", "Spectral FX", "fx.spectral_shift", StftSpectralEngine::Mode::BinShift, 0.35f, 0.0f); }

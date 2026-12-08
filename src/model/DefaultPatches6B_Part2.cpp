@@ -35,6 +35,8 @@ bool loadShowcasePart2(PatchDocument& doc, const std::string& id, const nodes::N
 
         const uint64_t clkId = doc.addNode(reg, "seq.swing_clock", 60.0f, 160.0f, false);
         const uint64_t grvId = doc.addNode(reg, "comp.groove_circle", 240.0f, 120.0f, false);
+        const uint64_t snrDiv = doc.addNode(reg, "seq.clock_divider_pro", 240.0f, 240.0f, false);
+        const uint64_t hatDiv = doc.addNode(reg, "seq.clock_divider_pro", 240.0f, 350.0f, false);
         const uint64_t kckId = doc.addNode(reg, "inst.drum_kick", 460.0f, 80.0f, false);
         const uint64_t snrId = doc.addNode(reg, "inst.drum_snare", 460.0f, 220.0f, false);
         const uint64_t hatId = doc.addNode(reg, "inst.drum_hihat", 460.0f, 360.0f, false);
@@ -42,10 +44,19 @@ bool loadShowcasePart2(PatchDocument& doc, const std::string& id, const nodes::N
         const uint64_t shpId = doc.addNode(reg, "fx.transient_shaper", 900.0f, 160.0f, false);
         const uint64_t outId = doc.addNode(reg, "core.audio_out", 1120.0f, 160.0f, false);
 
+        doc.setNodeParam(snrDiv, "multOrSwing", 4.0f, false);
+        doc.setNodeParam(hatDiv, "multOrSwing", 2.0f, false);
+        doc.setNodeParam(mixId, "ch1", 0.55f, false);
+        doc.setNodeParam(mixId, "ch2", 0.40f, false);
+        doc.setNodeParam(mixId, "ch3", 0.30f, false);
+        doc.setNodeParam(outId, "gain", 0.65f, false);
+
         doc.addCable(core::SignalType::CV, clkId, 0, grvId, 0, false);
+        doc.addCable(core::SignalType::CV, clkId, 0, snrDiv, 0, false);
+        doc.addCable(core::SignalType::CV, clkId, 0, hatDiv, 0, false);
         doc.addCable(core::SignalType::CV, grvId, 2, kckId, 0, false);
-        doc.addCable(core::SignalType::CV, clkId, 0, snrId, 0, false);
-        doc.addCable(core::SignalType::CV, clkId, 0, hatId, 0, false);
+        doc.addCable(core::SignalType::CV, snrDiv, 0, snrId, 0, false);
+        doc.addCable(core::SignalType::CV, hatDiv, 0, hatId, 0, false);
         doc.addCable(core::SignalType::Audio, kckId, 0, mixId, 0, false);
         doc.addCable(core::SignalType::Audio, snrId, 0, mixId, 1, false);
         doc.addCable(core::SignalType::Audio, hatId, 0, mixId, 2, false);
@@ -188,17 +199,28 @@ bool loadShowcasePart2(PatchDocument& doc, const std::string& id, const nodes::N
         doc.exportConfig().pluginName = "Eurorack19Param";
         doc.exportConfig().isSynth = true;
 
+        doc.exportConfig().needsMidiInput = true;
         const uint64_t rckNode = doc.addNode(reg, "mod.rack_canvas", 80.0f, 340.0f, false);
-        const uint64_t lfoId = doc.addNode(reg, "mod.lfo_wide", 80.0f, 160.0f, false);
+        const uint64_t midiId = doc.addNode(reg, "core.midi_in", 40.0f, 80.0f, false);
+        const uint64_t cvId = doc.addNode(reg, "midi.note_to_cv", 160.0f, 80.0f, false);
+        const uint64_t lfoId = doc.addNode(reg, "mod.lfo_wide", 80.0f, 220.0f, false);
         const uint64_t oscId = doc.addNode(reg, "osc.basic", 280.0f, 160.0f, false);
+        const uint64_t envId = doc.addNode(reg, "mod.adsr", 280.0f, 280.0f, false);
         const uint64_t fltId = doc.addNode(reg, "flt.diode_ladder", 480.0f, 160.0f, false);
-        const uint64_t outId = doc.addNode(reg, "core.audio_out", 700.0f, 160.0f, false);
+        const uint64_t vcaId = doc.addNode(reg, "util.gain", 600.0f, 160.0f, false);
+        const uint64_t outId = doc.addNode(reg, "core.audio_out", 760.0f, 160.0f, false);
+        doc.setNodeParam(vcaId, "gain", 0.0f, false);
         (void)rckNode;
 
+        doc.addCable(core::SignalType::Midi, midiId, 0, cvId, 0, false);
+        doc.addCable(core::SignalType::CV, cvId, 0, oscId, 0, false);
+        doc.addCable(core::SignalType::CV, cvId, 2, envId, 0, false);
         doc.addCable(core::SignalType::CV, lfoId, 0, fltId, 1, false);
         doc.addCable(core::SignalType::Audio, oscId, 0, fltId, 0, false);
-        doc.addCable(core::SignalType::Audio, fltId, 0, outId, 0, false);
-        doc.addCable(core::SignalType::Audio, fltId, 0, outId, 1, false);
+        doc.addCable(core::SignalType::Audio, fltId, 0, vcaId, 0, false);
+        doc.addCable(core::SignalType::CV, envId, 0, vcaId, 1, false);
+        doc.addCable(core::SignalType::Audio, vcaId, 0, outId, 0, false);
+        doc.addCable(core::SignalType::Audio, vcaId, 0, outId, 1, false);
 
         SceneWidgetModel rackW;
         rackW.id = doc.allocateId();

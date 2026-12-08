@@ -190,6 +190,8 @@ bool loadCreativeShowcasePreset(PatchDocument& doc, const std::string& id, const
         const uint64_t midiIn = b.addNode("core.midi_in", 40.0f, 340.0f);
         const uint64_t noteCv = b.addNode("midi.note_to_cv", 150.0f, 340.0f);
         const uint64_t pad = b.addNode("osc.supersaw", 260.0f, 340.0f);
+        const uint64_t env = b.addNode("mod.adsr", 260.0f, 440.0f);
+        const uint64_t vca = b.addNode("util.gain", 380.0f, 340.0f);
         const uint64_t ambMix = b.addNode("util.mixer4", 600.0f, 340.0f);
         const uint64_t fdn = b.addNode("fx.fdn_reverb", 740.0f, 340.0f);
         const uint64_t tap = b.addNode("util.scope_tap", 920.0f, 240.0f);
@@ -198,12 +200,16 @@ bool loadCreativeShowcasePreset(PatchDocument& doc, const std::string& id, const
         b.setParam(sky, "sunHeight", 0.35f);
         b.setParam(phys, "gravity", -9.8f);
         b.setParam(snd, "binaural", 1.0f);
+        b.setParam(vca, "gain", 0.0f);
         b.setParam(ambMix, "ch1", 0.7f);
         b.setParam(ambMix, "ch2", 0.35f);
         b.setParam(fdn, "mix", 0.38f);
 
         b.wireSignal(core::SignalType::Midi, midiIn, noteCv, false);
         b.wirePort(core::SignalType::CV, noteCv, 0, pad, 0);
+        b.wirePort(core::SignalType::CV, noteCv, 2, env, 0);
+        b.wirePort(core::SignalType::Audio, pad, 0, vca, 0);
+        b.wirePort(core::SignalType::CV, env, 0, vca, 1);
 
         b.wireSignal(core::SignalType::SceneObject, sky, view, false);
         b.wireSignal(core::SignalType::SceneObject, phys, view, false);
@@ -212,9 +218,9 @@ bool loadCreativeShowcasePreset(PatchDocument& doc, const std::string& id, const
         b.wireSignal(core::SignalType::SceneObject, listener, view, false);
         b.wirePort(core::SignalType::SceneObject, snd, 2, view, 0);
         b.wirePort(core::SignalType::SceneObject, view, 0, root, 4);
-        b.wireSignal(core::SignalType::Audio, pad, snd, true);
+        b.wireSignal(core::SignalType::Audio, vca, snd, true);
         b.wirePort(core::SignalType::Audio, snd, 0, ambMix, 0);
-        b.wirePort(core::SignalType::Audio, pad, 0, ambMix, 1);
+        b.wirePort(core::SignalType::Audio, vca, 0, ambMix, 1);
         b.wireSignal(core::SignalType::Audio, ambMix, fdn, true);
         b.wireSignal(core::SignalType::Audio, fdn, tap, true);
         b.wireSignal(core::SignalType::Audio, tap, out, true);

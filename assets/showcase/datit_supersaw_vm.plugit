@@ -4,9 +4,9 @@
     "bundleId": "com.plugit.DatitSupersaw",
     "companyName": "Plugit",
     "isMidiEffect": false,
-    "isSynth": false,
+    "isSynth": true,
     "manufacturerCode": "Plgt",
-    "needsMidiInput": false,
+    "needsMidiInput": true,
     "needsMidiOutput": false,
     "pluginCode": "DTSW",
     "pluginName": "DatitSupersaw",
@@ -18,56 +18,29 @@
       {
         "dstNodeId": 2,
         "dstPort": 0,
-        "id": 7,
-        "joints": [],
-        "signalType": "Audio",
-        "srcNodeId": 1,
-        "srcPort": 0
-      },
-      {
-        "dstNodeId": 2,
-        "dstPort": 1,
-        "id": 8,
-        "joints": [],
-        "signalType": "Audio",
-        "srcNodeId": 1,
-        "srcPort": 1
-      },
-      {
-        "dstNodeId": 3,
-        "dstPort": 0,
-        "id": 9,
-        "joints": [],
-        "signalType": "Audio",
-        "srcNodeId": 2,
-        "srcPort": 0
-      },
-      {
-        "dstNodeId": 3,
-        "dstPort": 1,
         "id": 10,
         "joints": [],
-        "signalType": "Audio",
-        "srcNodeId": 2,
-        "srcPort": 1
+        "signalType": "Midi",
+        "srcNodeId": 1,
+        "srcPort": 0
       },
       {
-        "dstNodeId": 4,
-        "dstPort": 0,
+        "dstNodeId": 3,
+        "dstPort": 2,
         "id": 11,
         "joints": [],
-        "signalType": "Audio",
-        "srcNodeId": 3,
+        "signalType": "CV",
+        "srcNodeId": 2,
         "srcPort": 0
       },
       {
         "dstNodeId": 4,
-        "dstPort": 1,
+        "dstPort": 0,
         "id": 12,
         "joints": [],
-        "signalType": "Audio",
-        "srcNodeId": 3,
-        "srcPort": 1
+        "signalType": "CV",
+        "srcNodeId": 2,
+        "srcPort": 2
       },
       {
         "dstNodeId": 5,
@@ -75,13 +48,22 @@
         "id": 13,
         "joints": [],
         "signalType": "Audio",
+        "srcNodeId": 3,
+        "srcPort": 0
+      },
+      {
+        "dstNodeId": 5,
+        "dstPort": 1,
+        "id": 14,
+        "joints": [],
+        "signalType": "CV",
         "srcNodeId": 4,
         "srcPort": 0
       },
       {
         "dstNodeId": 6,
         "dstPort": 0,
-        "id": 14,
+        "id": 15,
         "joints": [],
         "signalType": "Audio",
         "srcNodeId": 5,
@@ -90,15 +72,60 @@
       {
         "dstNodeId": 6,
         "dstPort": 1,
-        "id": 15,
+        "id": 16,
         "joints": [],
         "signalType": "Audio",
         "srcNodeId": 5,
         "srcPort": 0
+      },
+      {
+        "dstNodeId": 7,
+        "dstPort": 0,
+        "id": 17,
+        "joints": [],
+        "signalType": "Audio",
+        "srcNodeId": 6,
+        "srcPort": 0
+      },
+      {
+        "dstNodeId": 7,
+        "dstPort": 1,
+        "id": 18,
+        "joints": [],
+        "signalType": "Audio",
+        "srcNodeId": 6,
+        "srcPort": 1
+      },
+      {
+        "dstNodeId": 8,
+        "dstPort": 0,
+        "id": 19,
+        "joints": [],
+        "signalType": "Audio",
+        "srcNodeId": 7,
+        "srcPort": 0
+      },
+      {
+        "dstNodeId": 9,
+        "dstPort": 0,
+        "id": 20,
+        "joints": [],
+        "signalType": "Audio",
+        "srcNodeId": 8,
+        "srcPort": 0
+      },
+      {
+        "dstNodeId": 9,
+        "dstPort": 1,
+        "id": 21,
+        "joints": [],
+        "signalType": "Audio",
+        "srcNodeId": 8,
+        "srcPort": 0
       }
     ],
     "groupFrames": [],
-    "masterAudioOutNodeId": 6,
+    "masterAudioOutNodeId": 9,
     "nodes": [
       {
         "bypassed": false,
@@ -107,7 +134,7 @@
         "explicitVisiblePins": [],
         "hiddenUnconnected": false,
         "id": 1,
-        "label": "Audio In",
+        "label": "MIDI In",
         "lockedParams": [],
         "params": {},
         "pos": {
@@ -115,7 +142,7 @@
           "y": 140.0
         },
         "state": {},
-        "typeId": "core.audio_in",
+        "typeId": "core.midi_in",
         "viewMode": 0
       },
       {
@@ -125,6 +152,24 @@
         "explicitVisiblePins": [],
         "hiddenUnconnected": false,
         "id": 2,
+        "label": "MIDI Note to CV",
+        "lockedParams": [],
+        "params": {},
+        "pos": {
+          "x": 130.0,
+          "y": 140.0
+        },
+        "state": {},
+        "typeId": "midi.note_to_cv",
+        "viewMode": 0
+      },
+      {
+        "bypassed": false,
+        "customAccentColor": 0,
+        "customHeight": 0.0,
+        "explicitVisiblePins": [],
+        "hiddenUnconnected": false,
+        "id": 3,
         "label": "Datit Triple Detuned Saw",
         "lockedParams": [],
         "params": {
@@ -148,7 +193,50 @@
         "customHeight": 0.0,
         "explicitVisiblePins": [],
         "hiddenUnconnected": false,
-        "id": 3,
+        "id": 4,
+        "label": "ADSR Envelope",
+        "lockedParams": [],
+        "params": {
+          "attack": 0.009999999776482582,
+          "decay": 0.20000000298023224,
+          "release": 0.30000001192092896,
+          "sustain": 0.699999988079071
+        },
+        "pos": {
+          "x": 250.0,
+          "y": 260.0
+        },
+        "state": {},
+        "typeId": "mod.adsr",
+        "viewMode": 0
+      },
+      {
+        "bypassed": false,
+        "customAccentColor": 0,
+        "customHeight": 0.0,
+        "explicitVisiblePins": [],
+        "hiddenUnconnected": false,
+        "id": 5,
+        "label": "Gain / VCA",
+        "lockedParams": [],
+        "params": {
+          "gain": 0.0
+        },
+        "pos": {
+          "x": 380.0,
+          "y": 140.0
+        },
+        "state": {},
+        "typeId": "util.gain",
+        "viewMode": 0
+      },
+      {
+        "bypassed": false,
+        "customAccentColor": 0,
+        "customHeight": 0.0,
+        "explicitVisiblePins": [],
+        "hiddenUnconnected": false,
+        "id": 6,
         "label": "Datit Hysteresis Tape Sat",
         "lockedParams": [],
         "params": {
@@ -156,7 +244,7 @@
           "p0": 2.0
         },
         "pos": {
-          "x": 470.0,
+          "x": 500.0,
           "y": 140.0
         },
         "state": {
@@ -171,7 +259,7 @@
         "customHeight": 0.0,
         "explicitVisiblePins": [],
         "hiddenUnconnected": false,
-        "id": 4,
+        "id": 7,
         "label": "FDN Concert Reverb",
         "lockedParams": [],
         "params": {
@@ -182,7 +270,7 @@
           "size": 0.7200000286102295
         },
         "pos": {
-          "x": 690.0,
+          "x": 700.0,
           "y": 140.0
         },
         "state": {},
@@ -195,7 +283,7 @@
         "customHeight": 0.0,
         "explicitVisiblePins": [],
         "hiddenUnconnected": false,
-        "id": 5,
+        "id": 8,
         "label": "Scope Tap",
         "lockedParams": [],
         "params": {},
@@ -213,7 +301,7 @@
         "customHeight": 0.0,
         "explicitVisiblePins": [],
         "hiddenUnconnected": false,
-        "id": 6,
+        "id": 9,
         "label": "Audio Out",
         "lockedParams": [],
         "params": {
@@ -252,7 +340,7 @@
     "gridInFront": false,
     "gridSize": 16,
     "hasWoodCheeks": false,
-    "height": 540.0,
+    "height": 560.0,
     "knobStyle": "standard",
     "knobsColor": 4280472558,
     "layerGroups": [],
@@ -278,13 +366,13 @@
         "statePosX": 0.15000000596046448,
         "statePosY": 0.15000000596046448,
         "widgetValues": {
-          "23": 146.8000030517578,
-          "24": 0.014999999664723873,
-          "25": 0.8500000238418579,
-          "26": 2.0,
-          "27": 0.3400000035762787,
-          "28": 0.8500000238418579,
-          "31": 146.8000030517578
+          "29": 146.8000030517578,
+          "30": 0.014999999664723873,
+          "31": 0.8500000238418579,
+          "32": 2.0,
+          "33": 0.3400000035762787,
+          "34": 0.8500000238418579,
+          "37": 146.8000030517578
         }
       },
       {
@@ -294,13 +382,13 @@
         "statePosX": 0.8500000238418579,
         "statePosY": 0.20000000298023224,
         "widgetValues": {
-          "23": 499.6000061035156,
-          "24": 0.023000000044703484,
-          "25": 0.7100000381469727,
-          "26": 3.259999990463257,
-          "27": 0.1599999964237213,
-          "28": 1.1700000762939453,
-          "31": 146.8000030517578
+          "29": 499.6000061035156,
+          "30": 0.023000000044703484,
+          "31": 0.7100000381469727,
+          "32": 3.259999990463257,
+          "33": 0.1599999964237213,
+          "34": 1.1700000762939453,
+          "37": 146.8000030517578
         }
       },
       {
@@ -310,13 +398,13 @@
         "statePosX": 0.20000000298023224,
         "statePosY": 0.8500000238418579,
         "widgetValues": {
-          "23": 538.800048828125,
-          "24": 0.006999999284744263,
-          "25": 0.6299999952316284,
-          "26": 2.9800000190734863,
-          "27": 0.5400000214576721,
-          "28": 1.1700000762939453,
-          "31": 146.8000030517578
+          "29": 538.800048828125,
+          "30": 0.006999999284744263,
+          "31": 0.6299999952316284,
+          "32": 2.9800000190734863,
+          "33": 0.5400000214576721,
+          "34": 1.1700000762939453,
+          "37": 146.8000030517578
         }
       },
       {
@@ -326,13 +414,13 @@
         "statePosX": 0.8500000238418579,
         "statePosY": 0.8500000238418579,
         "widgetValues": {
-          "23": 421.20001220703125,
-          "24": 0.026999998837709427,
-          "25": 0.6500000357627869,
-          "26": 3.259999990463257,
-          "27": 0.48000001907348633,
-          "28": 1.3300000429153442,
-          "31": 146.8000030517578
+          "29": 421.20001220703125,
+          "30": 0.026999998837709427,
+          "31": 0.6500000357627869,
+          "32": 3.259999990463257,
+          "33": 0.48000001907348633,
+          "34": 1.3300000429153442,
+          "37": 146.8000030517578
         }
       }
     ],
@@ -364,7 +452,7 @@
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 16,
+        "id": 22,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -440,7 +528,7 @@
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 17,
+        "id": 23,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -516,7 +604,7 @@
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 18,
+        "id": 24,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -592,7 +680,7 @@
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 19,
+        "id": 25,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -668,7 +756,7 @@
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 20,
+        "id": 26,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -744,7 +832,7 @@
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 21,
+        "id": 27,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -820,7 +908,7 @@
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 22,
+        "id": 28,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -884,7 +972,7 @@
           "skew": 1.0,
           "step": 0.0,
           "suffix": "",
-          "targetNodeId": 2,
+          "targetNodeId": 3,
           "targetParamName": "p0",
           "unit": "Hz"
         },
@@ -896,7 +984,7 @@
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 23,
+        "id": 29,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -960,7 +1048,7 @@
           "skew": 1.0,
           "step": 0.0,
           "suffix": "",
-          "targetNodeId": 2,
+          "targetNodeId": 3,
           "targetParamName": "p1",
           "unit": ""
         },
@@ -972,7 +1060,7 @@
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 24,
+        "id": 30,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -1036,7 +1124,7 @@
           "skew": 1.0,
           "step": 0.0,
           "suffix": "",
-          "targetNodeId": 2,
+          "targetNodeId": 3,
           "targetParamName": "mix",
           "unit": ""
         },
@@ -1048,7 +1136,7 @@
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 25,
+        "id": 31,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -1112,7 +1200,7 @@
           "skew": 1.0,
           "step": 0.0,
           "suffix": "",
-          "targetNodeId": 3,
+          "targetNodeId": 6,
           "targetParamName": "p0",
           "unit": ""
         },
@@ -1124,7 +1212,7 @@
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 26,
+        "id": 32,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -1188,7 +1276,7 @@
           "skew": 1.0,
           "step": 0.0,
           "suffix": "",
-          "targetNodeId": 4,
+          "targetNodeId": 7,
           "targetParamName": "mix",
           "unit": ""
         },
@@ -1200,7 +1288,7 @@
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 27,
+        "id": 33,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -1264,7 +1352,7 @@
           "skew": 1.0,
           "step": 0.0,
           "suffix": "",
-          "targetNodeId": 6,
+          "targetNodeId": 9,
           "targetParamName": "gain",
           "unit": ""
         },
@@ -1276,7 +1364,7 @@
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 28,
+        "id": 34,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -1352,7 +1440,7 @@
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 29,
+        "id": 35,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -1428,7 +1516,7 @@
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 30,
+        "id": 36,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -1492,7 +1580,7 @@
           "skew": 1.0,
           "step": 0.0,
           "suffix": "",
-          "targetNodeId": 2,
+          "targetNodeId": 3,
           "targetParamName": "p0",
           "unit": "Hz"
         },
@@ -1506,7 +1594,7 @@
           "skew": 1.0,
           "step": 0.0,
           "suffix": "",
-          "targetNodeId": 2,
+          "targetNodeId": 3,
           "targetParamName": "p1",
           "unit": ""
         },
@@ -1518,7 +1606,7 @@
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 31,
+        "id": 37,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -1594,7 +1682,7 @@
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 32,
+        "id": 38,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -1670,7 +1758,7 @@
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 33,
+        "id": 39,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -1746,7 +1834,7 @@
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 34,
+        "id": 40,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -1822,7 +1910,7 @@
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 35,
+        "id": 41,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -1891,14 +1979,14 @@
           "unit": ""
         },
         "bounds": {
-          "h": 212.0,
+          "h": 232.0,
           "w": 944.0,
           "x": 18.0,
           "y": 314.0
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 36,
+        "id": 42,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -1974,7 +2062,7 @@
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 37,
+        "id": 43,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -1993,7 +2081,7 @@
           "rangeWhileMoving": false,
           "relativeDepth": false
         },
-        "label": "DATIT TIME-DOMAIN SCOPE",
+        "label": "DATIT TIME-DOMAIN SCOPE & KEYBOARD",
         "layer": {
           "locked": false,
           "parentGroupId": 0,
@@ -2043,14 +2131,14 @@
           "unit": ""
         },
         "bounds": {
-          "h": 166.0,
+          "h": 92.0,
           "w": 912.0,
           "x": 34.0,
           "y": 344.0
         },
         "filmstripFrames": 32,
         "filmstripHorizontal": false,
-        "id": 38,
+        "id": 44,
         "imagePath": "",
         "jack": {
           "cableAlpha": 1.0,
@@ -2076,7 +2164,83 @@
           "visible": true
         },
         "parentWidgetId": 0,
-        "scopeNodeId": 5,
+        "scopeNodeId": 8,
+        "shape": {
+          "arcEndDeg": 135.0,
+          "arcStartDeg": -135.0,
+          "polygonSides": 6,
+          "shadowOffsetX": 4.0,
+          "shadowOffsetY": 6.0,
+          "shapeType": 0,
+          "strokeWidth": 1.5
+        },
+        "style": {
+          "accentColor": 4280472558,
+          "bgColor": 4280033838,
+          "cornerRadius": 8.0,
+          "fontSize": 13.0,
+          "gridDiv": 4,
+          "shadowBlur": 0.0,
+          "snapGrid": true,
+          "tabGroupIndex": -1,
+          "tabLabels": "REVERB|DELAY|TONE",
+          "tabOrder": 0,
+          "tabPageIndex": 0,
+          "textColor": 4293981948
+        },
+        "tooltip": ""
+      },
+      {
+        "appearanceNodeId": 0,
+        "binding": {
+          "dawSlotIndex": -1,
+          "defaultValue": 0.5,
+          "exposedParamId": "",
+          "max": 1.0,
+          "min": 0.0,
+          "prefix": "",
+          "skew": 1.0,
+          "step": 0.0,
+          "suffix": "",
+          "targetNodeId": 0,
+          "targetParamName": "",
+          "unit": ""
+        },
+        "bounds": {
+          "h": 88.0,
+          "w": 912.0,
+          "x": 34.0,
+          "y": 446.0
+        },
+        "filmstripFrames": 32,
+        "filmstripHorizontal": false,
+        "id": 45,
+        "imagePath": "",
+        "jack": {
+          "cableAlpha": 1.0,
+          "connAlpha": 1.0,
+          "isOutput": false,
+          "multipleCables": false,
+          "normalledCv": true,
+          "signalType": 1,
+          "stereoChannel": "",
+          "stereoPairGroup": ""
+        },
+        "kind": "Keyboard",
+        "knobMod": {
+          "modAmount": 0.5,
+          "modulationDisplay": false,
+          "rangeWhileMoving": false,
+          "relativeDepth": false
+        },
+        "label": "Keys",
+        "layer": {
+          "locked": false,
+          "parentGroupId": 0,
+          "visible": true
+        },
+        "parentWidgetId": 0,
+        "scopeNodeId": 0,
         "shape": {
           "arcEndDeg": 135.0,
           "arcStartDeg": -135.0,

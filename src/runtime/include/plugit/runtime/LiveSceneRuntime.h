@@ -173,6 +173,7 @@ private:
     uint64_t physicsGraphHash_ = 0;
     uint64_t primarySceneNodeId_ = 0;
     juce::Image primaryImage_;
+    juce::Image sw3dScratch_;
     juce::Image overlay2DImage_;
     bool has2DOverlay_ = false;
     bool hasLiveContent_ = false;

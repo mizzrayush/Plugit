@@ -234,6 +234,8 @@ public:
     [[nodiscard]] double liveBpm() const noexcept { return liveBpm_.load(std::memory_order_relaxed); }
     [[nodiscard]] double liveBeat() const noexcept { return liveBeat_.load(std::memory_order_relaxed); }
     [[nodiscard]] bool livePlaying() const noexcept { return livePlaying_.load(std::memory_order_relaxed); }
+    void setStandalonePlaying(bool p) noexcept { standalonePlaying_.store(p, std::memory_order_relaxed); }
+    [[nodiscard]] bool standalonePlaying() const noexcept { return standalonePlaying_.load(std::memory_order_relaxed); }
     [[nodiscard]] uint32_t reportedLatencySamples() const noexcept { return reportedLatencySamples_.load(std::memory_order_relaxed); }
     [[nodiscard]] bool findNodeLatency(uint64_t nodeId, core::CompiledExecutionTape::NodeLatencyInfo& out) const;
 
@@ -315,6 +317,7 @@ private:
     std::atomic<double> liveBpm_{120.0};
     std::atomic<double> liveBeat_{0.0};
     std::atomic<bool> livePlaying_{false};
+    std::atomic<bool> standalonePlaying_{false};
     std::atomic<float> masterPeakL_{0.0f};
     std::atomic<float> masterPeakR_{0.0f};
     std::atomic<float> audioCpuPercent_{0.0f};
