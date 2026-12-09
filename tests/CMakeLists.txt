@@ -71,6 +71,7 @@ add_executable(plugit_tests
     test_commercial_wave1_core_and_nodes.cpp
     test_commercial_wave2_datit_lab_assist_mcp.cpp
     test_phase7_scope.cpp
+    test_phase7_factory_presets.cpp
     "${DATIT_EQUIV_DSP_HDR}"
     "${DATIT_EQUIV_SPEC_HDR}"
 )

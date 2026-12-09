@@ -1,8 +1,9 @@
 #include "plugit/export/ExportValidator.h"
+#include "plugit/model/ExposedParameterBindings.h"
 #include "plugit/nodes/Vst3HostNode.h"
 #include <algorithm>
 #include <cctype>
-#include <unordered_set>
+#include <set>
 
 namespace plugit::exporter {
 
@@ -73,19 +74,8 @@ void collectRecursiveNodes(
 
 std::string ExportValidator::makePluginSlug(const std::string& pluginName)
 {
-    std::string slug;
-    slug.reserve(pluginName.size());
-    for (unsigned char c : pluginName) {
-        if (std::isalnum(c))
-            slug.push_back(static_cast<char>(c));
-        else if ((c == ' ' || c == '-' || c == '_') && !slug.empty() && slug.back() != '_')
-            slug.push_back('_');
-    }
-    while (!slug.empty() && slug.back() == '_')
-        slug.pop_back();
-    if (slug.empty() || std::isdigit(static_cast<unsigned char>(slug.front())))
-        slug = "Plugit_" + slug;
-    return slug;
+    // Single slug implementation shared with Factory Preset capture (7.17).
+    return model::makeParamSlug(pluginName);
 }
 
 std::string ExportValidator::deriveFourCharCode(const std::string& seed, bool requireUppercase)
@@ -223,104 +213,19 @@ ExportValidationReport ExportValidator::validate(
         });
     }
 
-    // Collect & validate unique exposed parameters from Scene widgets + legacy bindings
-    std::unordered_set<std::string> usedParamIds;
-    auto tryAddBinding = [&](model::ParameterBindingModel b) {
-        if (b.targetNodeId == 0 || b.targetParamName.empty())
-            return;
-        const auto* targetNode = doc.findNodeRecursive(b.targetNodeId);
-        if (!targetNode || !targetNode->processor) {
-            report.issues.push_back({
-                ExportValidationIssue::Severity::Warning,
-                "ORPHAN_PARAM_BINDING",
-                "Parameter binding '" + b.label + "' references missing node.",
-                b.targetNodeId,
-            });
-            return;
-        }
-        bool foundParam = false;
-        float nodeStep = 0.0f;
-        for (const auto& pd : targetNode->processor->getParameters()) {
-            if (b.targetParamName == pd.id) {
-                foundParam = true;
-                nodeStep = pd.step;
-                break;
-            }
-        }
-        if (!foundParam)
-            return;
-
-        if (b.minValue >= b.maxValue)
-            b.maxValue = b.minValue + 1.0f;
-        if (b.step <= 0.0f && nodeStep > 0.0f)
-            b.step = nodeStep;
-        b.step = std::max(0.0f, b.step);
-        b.defaultValue = std::clamp(b.defaultValue, b.minValue, b.maxValue);
-        if (b.label.empty())
-            b.label = b.targetParamName;
-        if (b.exposedParamId.empty())
-            b.exposedParamId = makePluginSlug(b.label);
-
-        if (usedParamIds.contains(b.exposedParamId)) {
-            const std::string base = b.exposedParamId;
-            int suffix = 2;
-            while (usedParamIds.contains(base + "_" + std::to_string(suffix)))
-                ++suffix;
-            b.exposedParamId = base + "_" + std::to_string(suffix);
-            report.issues.push_back({
-                ExportValidationIssue::Severity::Warning,
-                "DUPLICATE_PARAM_ID",
-                "Duplicate exposedParamId '" + base + "' disambiguated to '" + b.exposedParamId + "'.",
-                b.targetNodeId,
-            });
-        }
-        usedParamIds.insert(b.exposedParamId);
-        report.exposedParameters.push_back(std::move(b));
-    };
-
-    bool hasExplicitDawSlots = false;
-    for (const auto& w : doc.scene().widgets) {
-        if ((w.binding.targetNodeId != 0 && w.binding.dawSlotIndex >= 0)
-            || ((w.kind == model::SceneWidgetKind::XYPad || w.kind == model::SceneWidgetKind::ShaderOrb)
-                && w.bindingY.targetNodeId != 0 && w.bindingY.dawSlotIndex >= 0)) {
-            hasExplicitDawSlots = true;
-            break;
-        }
-    }
-
-    if (hasExplicitDawSlots) {
-        struct SlottedBinding {
-            int32_t slot = 0;
-            size_t order = 0;
-            model::ParameterBindingModel binding;
-        };
-        std::vector<SlottedBinding> slotted;
-        size_t ord = 0;
-        for (const auto& w : doc.scene().widgets) {
-            if (w.binding.targetNodeId != 0 && w.binding.dawSlotIndex >= 0)
-                slotted.push_back({w.binding.dawSlotIndex, ord++, w.binding});
-            if ((w.kind == model::SceneWidgetKind::XYPad || w.kind == model::SceneWidgetKind::ShaderOrb)
-                && w.bindingY.targetNodeId != 0 && w.bindingY.dawSlotIndex >= 0)
-                slotted.push_back({w.bindingY.dawSlotIndex, ord++, w.bindingY});
-        }
-        std::stable_sort(slotted.begin(), slotted.end(), [](const auto& a, const auto& b) {
-            return (a.slot != b.slot) ? (a.slot < b.slot) : (a.order < b.order);
+    // Collect & validate unique exposed parameters from Scene widgets + legacy
+    // bindings through the shared model helper (7.17), so the manifest and
+    // Factory Preset capture always see the same stable exposedParamIds.
+    const auto collected = model::collectExposedParameterBindings(doc);
+    for (const auto& note : collected.notes) {
+        report.issues.push_back({
+            ExportValidationIssue::Severity::Warning,
+            note.code,
+            note.message,
+            note.nodeId,
         });
-        for (const auto& s : slotted)
-            tryAddBinding(s.binding);
-    } else {
-        for (const auto& w : doc.scene().widgets) {
-            if (w.binding.targetNodeId != 0)
-                tryAddBinding(w.binding);
-            if ((w.kind == model::SceneWidgetKind::XYPad || w.kind == model::SceneWidgetKind::ShaderOrb)
-                && w.bindingY.targetNodeId != 0)
-                tryAddBinding(w.bindingY);
-        }
     }
-    for (const auto& b : doc.bindings()) {
-        if (!hasExplicitDawSlots || b.dawSlotIndex >= 0)
-            tryAddBinding(b);
-    }
+    report.exposedParameters = collected.parameters;
 
     report.valid = (report.errorCount() == 0);
     return report;

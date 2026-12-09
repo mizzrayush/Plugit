@@ -6,6 +6,9 @@ add_library(plugit_model STATIC
     PatchVersioning.cpp
     PatchBundle.cpp
     PatchSerialization.cpp
+    ExposedParameterBindings.cpp
+    FactoryPresetBank.cpp
+    FactoryPresetBankCapture.cpp
     DefaultPatches.cpp
     DefaultPatchesScene.cpp
     DefaultPatches6B.cpp
