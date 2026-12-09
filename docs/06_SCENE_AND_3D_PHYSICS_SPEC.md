@@ -1,6 +1,6 @@
 # 06 — Node-Based Scene 2D, 3D PBR, Composable Surface, Jolt Physics, Spatial Audio & Game Worlds Spec
 
-This document specifies the exact architecture, pin/parameter contracts, GPU pipelines, Jolt Physics bridge, spatial acoustics, and 2D/3D game-world serialization implemented inside **`plugit_runtime`** (so Studio Perform Mode and Direct-Exported VST3/CLAP/AU plugins behave identically).
+This document specifies the exact architecture, pin/parameter contracts, GPU pipelines, Jolt Physics bridge, spatial acoustics, and 2D/3D game-world serialization implemented inside **`plugit_runtime`** (so Studio Perform Mode and Direct-Exported VST3/CLAP plugins behave identically).
 
 ---
 
@@ -10,7 +10,7 @@ This document specifies the exact architecture, pin/parameter contracts, GPU pip
 | Backend | Platform / Context | Capabilities |
 |---|---|---|
 | `OpenGL3Core` | Windows / Linux (`juce::OpenGLContext`) | GL 3.3+, float ping-pong `#pass A/B/Image` FBOs, `glDrawElementsInstanced` (`4096` clones), `16` shadow depth maps, `4` planar reflection FBOs, `ShaderCache v1` |
-| `MetalParity` | macOS (`NSView` / Metal or GL 4.1 Core) | Identical PBR/Surface/Post-FX uniform layout & multipass FBO pipeline |
+| `MetalParity` | macOS (`NSView` / Metal) — **not built**: the product is Windows-only ([`ADR-013`](adr/ADR-013-phase7-windows-only-product-scope.md)) | Identical PBR/Surface/Post-FX uniform layout & multipass FBO pipeline |
 | `SoftwareFallback` | Headless CI / `pluginval` / Non-GPU | Deterministic 2D/UI control layout, raycast physics bounds, zone event dispatch, software gradient/wave fallback |
 
 ### B. GLSL Multipass (`Scene`) Execution Order per Frame (`30` or `60` fps)

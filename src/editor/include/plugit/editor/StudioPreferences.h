@@ -24,6 +24,28 @@ struct UserNodePreset {
     bool isDefaultForNode = false;
 };
 
+// ADR-013 / Phase 7: every Phase 7 feature ships behind an opt-in flag and stays
+// off until its owning roadmap task closes. Defaults are all off on purpose.
+struct Phase7FeatureFlags {
+    bool factoryPresetBank = false;
+    bool recorder = false;
+    bool audioPlayer = false;
+    bool folderList = false;
+    bool mpeOut = false;
+    bool ara2 = false;
+    bool renderCli = false;
+    bool updateCheck = false;
+    bool crashReporter = false;
+
+    [[nodiscard]] bool anyEnabled() const noexcept
+    {
+        return factoryPresetBank || recorder || audioPlayer || folderList || mpeOut
+               || ara2 || renderCli || updateCheck || crashReporter;
+    }
+
+    bool operator==(const Phase7FeatureFlags&) const = default;
+};
+
 class StudioPreferences {
 public:
     static constexpr size_t kMaxRecentPatches = 200;
@@ -127,6 +149,9 @@ public:
     std::string assistByokModel;
     std::string assistByokApiKey;
     bool mcpLiveSyncEnabled = true;
+
+    // Phase 7 feature flags (all default off until their owning task closes)
+    Phase7FeatureFlags phase7{};
 
     // 22 Appearance Colour Tokens + 14 Custom Swatches
     std::array<uint32_t, kThemeTokenCount> themeColors{};

@@ -185,7 +185,7 @@ echoR.write(hi);
 | **Datit v2 (`5.41–5.75`)** | `test_datit_v2.cpp` | `step` quantization, `shared data` single allocation across 16 poly voices, `feed` worker thread `0` audio allocs, `latency` PDC host alignment, `spectral` STFT reconstruction `>110 dB SNR`, `switch`/tuple bytecode == C++ transpiler output (`<1e-6`), `pluginval` L10 on exported `spectral` VST3 |
 | **Scene 3D & Jolt (`5.76–5.125`)** | `test_phase5d_scene3d_jolt.cpp` | 60Hz Jolt + `Tempo` sync determinism, `Hinge`/`Spring` Joint `Value`/`Speed` emissions, `PhysicsToAudioRing` `0` allocs, Surface `<=32` op compiler, `343 u/s` Doppler/Occlusion/HRTF ITD math, `30Hz` headless spatial update, exported 3D `.vst3` `pluginval` L10 |
 | **VST3 Sandbox (`6.1–6.28`)** | `test_phase6a_vst3_sandbox.cpp` | Intentional crash in `PlugitCrashDummy.vst3` leaves `PlugitStudio` alive, watchdog timeout zero-fills audio (`0` allocs), base64 chunk lossless reload, `ExportValidator` blocks un-bounced external VST3 |
-| **Catalog & Lab/Assist (`6.29–6.140`)** | `test_phase6_catalog_and_lab.cpp` | All `525+` nodes pass `44.1k`–`192k` Hz (`ScopedNoAllocs`, `0` NaN), 16v `Poly Module` auto-sleep, `The Lab` 100-seed sweep, `style.md` + `references/` parser, 525+ `Help...` patch smoke suite, exported Showcase `VST3`/`CLAP` `pluginval` L10 `SUCCESS` |
+| **Catalog & Lab/Assist (`6.29–6.140`)** | `test_phase6_catalog_and_lab.cpp` | All `599` nodes pass `44.1k`–`192k` Hz (`ScopedNoAllocs`, `0` NaN), 16v `Poly Module` auto-sleep, `The Lab` 100-seed sweep, `style.md` + `references/` parser, 525+ `Help...` patch smoke suite, exported Showcase `VST3`/`CLAP` `pluginval` L10 `SUCCESS` |
 
 ---
 

@@ -287,6 +287,7 @@ nlohmann::json PatchDocument::toJson() const
             {"needsMidiInput", exportConfig_.needsMidiInput},
             {"needsMidiOutput", exportConfig_.needsMidiOutput},
             {"isMidiEffect", exportConfig_.isMidiEffect},
+            {"formats", exportConfig_.exportFormats},
         }},
         {"graph", {
             {"masterAudioOutNodeId", masterOutNodeId_},
@@ -440,6 +441,14 @@ bool PatchDocument::fromJson(const nlohmann::json& j, const nodes::NodeRegistry&
         exportConfig_.needsMidiInput = e.value("needsMidiInput", true);
         exportConfig_.needsMidiOutput = e.value("needsMidiOutput", false);
         exportConfig_.isMidiEffect = e.value("isMidiEffect", false);
+        exportConfig_.exportFormats.clear();
+        if (e.contains("formats") && e["formats"].is_array()) {
+            for (const auto& f : e["formats"])
+                if (f.is_string())
+                    exportConfig_.exportFormats.push_back(f.get<std::string>());
+        }
+        if (exportConfig_.exportFormats.empty())
+            exportConfig_.exportFormats = {"Standalone", "VST3", "CLAP"};
     }
 
     const auto& g = j["graph"];

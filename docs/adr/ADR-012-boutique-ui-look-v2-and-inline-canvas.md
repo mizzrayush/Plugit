@@ -2,6 +2,7 @@
 
 - **Status:** Accepted (`2026-12-08`)
 - **Milestone:** Commercial UI Parity (`10_BOUTIQUE_UI_AND_CANVAS_ROADMAP.md`)
+- **Superseded in part by:** [ADR-013](ADR-013-phase7-windows-only-product-scope.md) — exported binaries are Windows `Standalone`/`VST3`/`CLAP` only. The `AU` wording below is historical; it is not changed here.
 
 ## Context
 MNodes-grade instruments and effects combine frameless GPU shader canvases, embedded custom typography (`Roboto`/`Pixel` fonts), 3D ceramic knobs, segmented retro meters, contrasting split-cockpit chrome, interactive chord/step strips, embedded `Nucli`-style code+graph nodes inside the patch canvas, and visual VST3 thumbnails on hosted plugin cards. To bring Plugit Studio and every Direct-Exported plugin binary (`VST3`, `CLAP`, `AU`, `Standalone`) up to that bar without breaking the strict 6-layer DAG (`AGENTS.md` §3) or `JUCE_WEB_BROWSER=0` lightweight exports, we designed a pure C++/OpenGL/JUCE skinning and Look Studio system layered cleanly across `model`, `runtime`, `host_worker`, and `editor`.

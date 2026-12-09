@@ -70,6 +70,7 @@ add_executable(plugit_tests
     test_phase6e_stress_and_ci_gates.cpp
     test_commercial_wave1_core_and_nodes.cpp
     test_commercial_wave2_datit_lab_assist_mcp.cpp
+    test_phase7_scope.cpp
     "${DATIT_EQUIV_DSP_HDR}"
     "${DATIT_EQUIV_SPEC_HDR}"
 )
@@ -82,6 +83,7 @@ target_include_directories(plugit_tests
 target_compile_definitions(plugit_tests
     PRIVATE
         PLUGIT_TEST_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
+        PLUGIT_REPO_ROOT="${CMAKE_SOURCE_DIR}"
 )
 
 target_link_libraries(plugit_tests
@@ -95,7 +97,10 @@ target_link_libraries(plugit_tests
 )
 
 include(Catch)
-catch_discover_tests(plugit_tests)
+# ADR-013 / 7.8: Phase 7 suites carry the [phase7] Catch2 tag and the matching
+# ctest label, so `ctest -L phase7` runs only the Phase 7 gates.
+catch_discover_tests(plugit_tests TEST_SPEC "~[phase7]")
+catch_discover_tests(plugit_tests TEST_SPEC "[phase7]" PROPERTIES LABELS "phase7")
 
 add_executable(plugit_runtime_tests
     test_exported_processor.cpp
@@ -134,6 +139,7 @@ add_executable(plugit_runtime_tests
     test_commercial_wave4_ux_showcases_docs.cpp
     test_boutique_ui_look_and_canvas.cpp
     test_scene_widget_style_inspector.cpp
+    test_phase7_preferences.cpp
 )
 
 target_include_directories(plugit_runtime_tests
@@ -169,4 +175,5 @@ if(TARGET PlugitHostWorker AND TARGET PlugitCrashDummy_VST3)
     )
 endif()
 
-catch_discover_tests(plugit_runtime_tests)
+catch_discover_tests(plugit_runtime_tests TEST_SPEC "~[phase7]")
+catch_discover_tests(plugit_runtime_tests TEST_SPEC "[phase7]" PROPERTIES LABELS "phase7")

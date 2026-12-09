@@ -3,6 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-12-01
 - **Milestone:** Phase 5D (`5.76–5.125`)
+- **Superseded in part by:** [ADR-013](ADR-013-phase7-windows-only-product-scope.md) — exported binaries are Windows `Standalone`/`VST3`/`CLAP` only. The `AU` wording below is historical; it is not changed here.
 
 ## Context
 Plugit's Visual Scene Studio is transitioning from a fixed front-panel widget canvas (`SceneModel`) into a full node-based 2D/3D GPU rendering, scripting, physics simulation, and spatialized 3D audio engine where visual nodes wire cleanly inside the modular patch graph alongside audio/CV/MIDI/Data nodes and compile deterministically into exported Standalone / VST3 / CLAP / AU binaries.

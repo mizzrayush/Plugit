@@ -50,6 +50,9 @@ struct ExportConfig {
     bool needsMidiInput = true;
     bool needsMidiOutput = false;
     bool isMidiEffect = false;
+    // ADR-013: only Standalone, VST3 and CLAP are exported. Older project files
+    // may list AU/AAX/AUv3/VST2; the export dialog drops those entries.
+    std::vector<std::string> exportFormats{"Standalone", "VST3", "CLAP"};
 };
 
 class PatchDocument;

@@ -1,6 +1,6 @@
-# 04 — Node Taxonomy, Port Contracts & Complete 525+ Catalog Specification
+# 04 — Node Taxonomy, Port Contracts & Complete `599`-Node Catalog Specification
 
-Plugit scales from its **verified `238` built-in nodes** to a **complete `525+` node commercial workstation catalog** — matching every node across MNodes' documented 503-node ecosystem *plus* Plugit-exclusive Direct Export, Datit VM, Jolt Physics, and hardware UI capabilities.
+Plugit has **`599` verified built-in nodes** (see the count note before §4) and targets a **complete commercial workstation catalog** — matching every node across MNodes' documented 503-node ecosystem *plus* Plugit-exclusive Direct Export, Datit VM, Jolt Physics, and hardware UI capabilities.
 
 ---
 
@@ -23,7 +23,7 @@ Plugit scales from its **verified `238` built-in nodes** to a **complete `525+` 
 
 ---
 
-## 2. Verified Current Baseline Inventory (`238` Implemented Nodes)
+## 2. Verified Current Baseline Inventory (`599` Implemented Nodes)
 
 | Layer / Origin | Count | Verified `typeId` Prefixes |
 |---|---:|---|
@@ -40,7 +40,7 @@ Plugit scales from its **verified `238` built-in nodes** to a **complete `525+` 
 
 ---
 
-## 3. Master 525+ Commercial Node Catalog Specification (Every Category)
+## 3. Master 599-Node Commercial Node Catalog Specification (Every Category)
 
 Status Legend: `[DONE]` (Verified in `55/55` CTest) | `[DONE / 5B+]` (Inline UI shipped; view collapse/pin-wrap in `5.1–5.18`) | `[PHASE 5.X]` (Parity Backlog) | `[PHASE 5D]` (Scene 2D/3D PBR, Surface, Jolt Physics & Spatial Audio) | `[PHASE 6A]` (Sandboxed VST3 Host) | `[PHASE 6B]` (Catalog Completion).
 
@@ -300,14 +300,29 @@ All `[PHASE 5D]` executing natively inside `plugit_runtime` (preserved identical
 | **2D/3D Game World Builders (`8`)** | `scene2d.world`, `scene2d.sprite`, `scene2d.character`, `scene2d.enemy`, `scene2d.item`, `scene3d.world`, `scene3d.character`, `scene3d.enemy`, `scene3d.item` | `1..8` 2D levels + **`16x16/32x32` Pixel Sprite Editor** + `Save 1..99`; `256x256` 3D ASCII `Map`/`Heights` + 11 tactile block types |
 
 ### Category 15: Utilities, System & Front Panel Widgets (`41` Nodes)
-- **Utilities & System (`13`):** `util.frame` (`[DONE]`), `util.recorder` (`.wav` stem recorder inside Perform `[6B]`), `util.host_info` (`[6B]`), `util.app` (`[6B]`), `util.gamepad` (`1..4` controllers `[5D]`), `util.keyboard` & `util.keyboard_key` (`[5D]`), `util.folder_list` & `util.file_info` (`[6B]`), `util.open_url` (`[6B]`), `datit.slapback_dly` (`[DONE]`), `datit.polar_invert` (`[DONE]`), `datit.sr_divider` (`[DONE]`).
+- **Utilities & System (documented list corrected `2026-12-09`):** **Implemented** — `util.gamepad` (`1..4` controllers, `[5D]`), `util.keyboard` & `util.keyboard_key` (`[5D]`), `util.gain`, `util.meter_rms`, `util.mixer4`, `util.mute_solo`, `util.pan`, `util.scope_tap`, `util.stereo_balance`, `util.stereo_split_merge`, `util.switch2`, `util.unit_delay`, `util.xfade`, `datit.slapback_dly`, `datit.polar_invert`, `datit.sr_divider` (`[DONE]`).
+  **Not in `src/nodes` today — `[PHASE 7]`, see [`05_MASTER_ROADMAP.md`](05_MASTER_ROADMAP.md):** `util.recorder` (`7.49`), `util.audio_player` (`7.79`), `util.folder_list` (`7.95`), `util.file_info` (`7.99`), `util.host_info`, `util.app`, `util.open_url`, `util.frame` (the frame drawing lives in `ui.*`). Do not mark these `[DONE]` until their `register_*` function exists and their `[phase7]` test passes.
 - **Front Panel Widgets & Styling (`28`):**
   - Implemented `[DONE]` (`10`): `ui.widget_knob`, `ui.widget_button`, `ui.widget_toggle`, `ui.widget_text`, `ui.widget_slider`, `ui.widget_mse`, `ui.colour`, `ui.appearance_changer`, `ui.shape`, `ui.box_shadow`.
   - Phase `5.26–5.31` & `6B` (`18`): `ui.jack_in`, `ui.jack_out`, `ui.widget_slider_thumb`, `ui.widget_range_slider`, `ui.widget_xy_pad`, `ui.widget_combobox`, `ui.widget_radio_group`, `ui.widget_midi_keyboard`, `ui.widget_text_input`, `ui.widget_image`, `ui.widget_film_strip`, `ui.widget_file_drop`, `ui.widget_sample_view`, `ui.widget_sampler`, `ui.widget_midi_drag_export`, `ui.widget_states`, `ui.widget_state_morpher`, `ui.widget_preset_manager`, `ui.widget_loop_ring`, `ui.widget_envelope_view`, `ui.widget_polygon_shadow`, `ui.widget_shader_orb`, `ui.widget_spectrum`, `ui.widget_tab_rack`.
 
+### Category 16: Phase 7 Runtime & Output Nodes (`5` planned — `[PHASE 7]`)
+
+None of these is registered today. Each row names its task and its pin contract so the build can follow the spec. Product scope for this category is fixed in [`ADR-013`](adr/ADR-013-phase7-windows-only-product-scope.md).
+
+| Node (`typeId`) | Task | Pin & Functional Contract |
+|---|---|---|
+| `util.recorder` | `7.49`–`7.78` | In `In 1..8`, `Arm`, `Record`, `Stop`, `Punch`; params `Folder`, `File Name`, `Bit Depth` (`16|24|32f`), `Channels` (`1..8`), `Monitor`, `Follow Transport`, `Max Minutes`; out `Recording`, `Elapsed`, `Remaining`, `File`. Worker-thread `WavAudioFormat` writer behind a lock-free ring, punch and loop modes, path fallback, `RF64` above `4 GB` |
+| `util.audio_player` | `7.79`–`7.94` | In `Play`, `Stop`, `Seek`, `Speed`, `Gain`; params `File`, `Start`, `Loop Start`, `Loop End`, `Loop`, `Sync to Transport`; out `L`, `R`, `Position`, `Playing`, `Done`. Preloaded immutable buffer, click-free seek, transport sync, embedded source on export |
+| `util.folder_list` | `7.95`–`7.110` | Params `Folder`, `Filter`, `Sort`, `Recursive`, `Max Items`; in `Rescan`, `Index`; out `Items`, `Count`, `Selected Name`, `Selected Path`. Worker-thread scan behind an atomic snapshot, feeds `ui.widget_combobox` |
+| `util.file_info` | `7.99` | In `Path`; out `Name`, `Extension`, `Size`, `Mod Time`, `Sample Rate`, `Channels`, `Length`. Read-only metadata probe on a worker thread, no file mutation |
+| `midi.mpe_out` | `7.112`–`7.124` | In `Note`, `Gate`, `Velocity`, `Pitch Bend`, `Pressure`, `Timbre`; out `MIDI Out`. Per-note channel allocation, `Lower`/`Upper` zone, MIDI 2.0 UMP when negotiated, MIDI 1.0 fallback |
+
 ---
 
-## 4. Node Count Summary Toward Commercial Parity (`525+` Target Catalog)
+> **Verified count (`2026-12-09`):** `src/nodes/include/plugit/nodes/SelectiveNodes.h` declares **`599`** `register_*` functions, and that is the current catalog size. The `238` / `~265` / `~325` rows below are historical stage snapshots, not the present number. `7.7` adds a test that fails when the declared count and the documented count differ.
+
+## 4. Node Count Summary Toward Commercial Parity (`599` Verified Catalog)
 
 | Milestone Stage | Verified Node Count | Key Addition |
 |---|---:|---|

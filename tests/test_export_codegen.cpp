@@ -73,7 +73,7 @@ TEST_CASE("ManifestCodegen emits valid ExportManifest, UsedNodesRegister, Embedd
     ExportRequest req;
     req.outputDir = tmpRoot;
     req.sdkRootDir = "D:/MyApps/Plugit";
-    req.formats = {ExportFormat::Standalone, ExportFormat::VST3, ExportFormat::CLAP, ExportFormat::AU};
+    req.formats = {ExportFormat::Standalone, ExportFormat::VST3, ExportFormat::CLAP};
 
     const auto report = ExportValidator::validate(doc, req);
     REQUIRE(report.valid);

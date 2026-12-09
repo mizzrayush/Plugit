@@ -178,6 +178,7 @@ void StudioPreferences::resetToDefaults()
     datitDebounceMs = 220;
     defaultSdkDir.clear();
     defaultDepsDir.clear();
+    phase7 = Phase7FeatureFlags{};
     customShortcuts.clear();
     resetThemeToFactory();
     save();
@@ -284,6 +285,15 @@ void StudioPreferences::load()
         assistByokApiKey = legacyPlainKey;
 #endif
         mcpLiveSyncEnabled = j.value("mcpLiveSyncEnabled", true);
+        phase7.factoryPresetBank = j.value("phase7.factoryPresetBank", false);
+        phase7.recorder = j.value("phase7.recorder", false);
+        phase7.audioPlayer = j.value("phase7.audioPlayer", false);
+        phase7.folderList = j.value("phase7.folderList", false);
+        phase7.mpeOut = j.value("phase7.mpeOut", false);
+        phase7.ara2 = j.value("phase7.ara2", false);
+        phase7.renderCli = j.value("phase7.renderCli", false);
+        phase7.updateCheck = j.value("phase7.updateCheck", false);
+        phase7.crashReporter = j.value("phase7.crashReporter", false);
         vst3SearchFolders.clear();
         if (j.contains("vst3SearchFolders") && j["vst3SearchFolders"].is_array()) {
             for (const auto& vf : j["vst3SearchFolders"]) {
@@ -466,6 +476,15 @@ void StudioPreferences::save() const
         {"assistByokApiKey", assistByokApiKey},
 #endif
         {"mcpLiveSyncEnabled", mcpLiveSyncEnabled},
+        {"phase7.factoryPresetBank", phase7.factoryPresetBank},
+        {"phase7.recorder", phase7.recorder},
+        {"phase7.audioPlayer", phase7.audioPlayer},
+        {"phase7.folderList", phase7.folderList},
+        {"phase7.mpeOut", phase7.mpeOut},
+        {"phase7.ara2", phase7.ara2},
+        {"phase7.renderCli", phase7.renderCli},
+        {"phase7.updateCheck", phase7.updateCheck},
+        {"phase7.crashReporter", phase7.crashReporter},
         {"themeColors", jTheme},
         {"customSwatches", jSwatches},
         {"customShortcuts", customShortcuts},

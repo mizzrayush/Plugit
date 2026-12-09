@@ -3,6 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-11-27
 - **User Decision:** Datit Execution Model Option A (renamed from initial draft codename `Nucli` to `Datit`)
+- **Superseded in part by:** [ADR-013](ADR-013-phase7-windows-only-product-scope.md) — exported binaries are Windows `Standalone`/`VST3`/`CLAP` only. The `AU` wording below is historical; it is not changed here.
 
 ## Context
 Plugit needs a first-class per-sample DSP scripting language (**Datit**) supporting `z^-1` sample feedback, custom filters/oscillators/waveguides, live hot-reloading inside the studio, and bidirectional visual AST sync—without breaking Direct Export or introducing a 50+ MB compiler runtime dependency.

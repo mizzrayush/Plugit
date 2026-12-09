@@ -6,22 +6,21 @@ This specification codifies Plugit's **`ADR-005` Standalone-Only Workstation UI*
 
 ## 1. Standalone Application Architecture & Audio/MIDI Setup (`ADR-005`)
 
-> **`PlugitStudio` builds and ships EXCLUSIVELY as a Standalone Desktop Application (`PlugitStudio.exe` / `PlugitStudio.app`).** Plugit never ships `PlugitStudio` as a VST3/CLAP/AU studio-inside-DAW wrapper — finished user instruments and FX compile natively into lean **`.vst3`**, **`.clap`**, **`.component` (AU)**, and **`.exe`/`.app`** plugins via `plugit_export` ([`02_EXPORT_ARCHITECTURE.md`](02_EXPORT_ARCHITECTURE.md)).
+> **`PlugitStudio` builds and ships EXCLUSIVELY as a Windows Standalone Desktop Application (`PlugitStudio.exe`).** Plugit never ships `PlugitStudio` as a VST3/CLAP studio-inside-DAW wrapper — finished user instruments and FX compile natively into lean **`.vst3`**, **`.clap`** and **`.exe`** plugins via `plugit_export` ([`02_EXPORT_ARCHITECTURE.md`](02_EXPORT_ARCHITECTURE.md), [`ADR-013`](adr/ADR-013-phase7-windows-only-product-scope.md)). `AAX`, `AU`/`AUv3`/`.component` and `VST2` are out of scope.
 
 ### A. Standalone Audio & MIDI Preferences (`Settings -> Audio & MIDI`)
 | Control | Specification | Notes |
 |---|---|---|
-| **Audio Device Type** | `ASIO` (lowest latency on Windows), `WASAPI`, `DirectSound`, `CoreAudio` (macOS) | Persisted in `plugit_studio_prefs.json` |
+| **Audio Device Type** | `ASIO` (lowest latency on Windows), `WASAPI`, `DirectSound` | Persisted in `plugit_studio_prefs.json` (`CoreAudio` is macOS-only and not built, `ADR-013`) |
 | **Output / Input Device** | Selectable OS hardware devices + `[ Test ]` sine ping trigger | Supports independent `1..8` active output & input channels |
 | **Sample Rate** | `44100`, `48000`, `88200`, `96000`, `176400`, `192000` Hz | Live `prepareToPlay()` propagation |
 | **Buffer Size** | `32`, `64`, `128`, `256`, `441 (10ms)`, `512`, `1024`, `2048` samples | Sliced into internal `kSubBlockSize = 64` chunks |
 | **Active MIDI Inputs / Out** | Per-port checkboxes + hardware MIDI Out monitor + Auto-Retry on hot-plug | Zero stuck notes on device disconnect |
-| **Controllers (`Gamepad 1..4`)** | XInput + **native Windows DualShock 4 / DualSense** (USB/BT, zero middleware) + macOS GameController | Polled only when active `Gamepad` or `Script gamepad()` node exists |
-| **macOS Menu Bar** | Uses native macOS top screen menu bar (`File`, `Edit`, `View`, `Help`) | Unobstructed desktop hotkeys |
+| **Controllers (`Gamepad 1..4`)** | XInput + **native Windows DualShock 4 / DualSense** (USB/BT, zero middleware) | Polled only when active `Gamepad` or `Script gamepad()` node exists |
 
 ### B. Multi-Channel Sidechain Preview in Standalone (`Sidechain 1..4`)
 - `core.audio_in` and `core.sidechain_in` support up to **8 channels** (4 stereo buses: `Main`, `Sidechain 1..4` via hardware inputs 3–10 OR internal test/audio player router in Standalone).
-- **Export Parity:** When exported to `.vst3`/`.clap`/`.component`, `ExportManifest.h` exposes up to **4 stereo Sidechain buses** (`Sidechain`, `Sidechain 2`, `Sidechain 3`, `Sidechain 4`) automatically if `core.sidechain_in` is present!
+- **Export Parity:** When exported to `.vst3`/`.clap`/`.exe`, `ExportManifest.h` exposes up to **4 stereo Sidechain buses** (`Sidechain`, `Sidechain 2`, `Sidechain 3`, `Sidechain 4`) automatically if `core.sidechain_in` is present!
 - **`Device Input` Toggle (`Audio In` & `Sidechain In`):** Off by default; enabling allows an `Audio In` inside any deep `Module` or `Rack Module` to read hardware/DAW audio directly without external root wiring.
 
 ---
@@ -153,7 +152,7 @@ struct StudioLayoutBudget {
   - Non-overlapping auto-placement, edge auto-scroll, mouse wheel always scrolls rack (`Shift+Wheel` horizontal), single-cable input replace in 1 Undo, external jack wires clipped at viewport, **Perform per-rack `Undo`**, `.plugprtz` unsaved-edits check, `States` value morphing + recall.
 
 ### C. Versioning, Local Git, DAW Automation / Sidechain / Latency PDC & Diagnostics
-- **DAW Automation (`Expose to DAW`) & Export Parity (`ADR-005`):** Value widgets expose a node-bound `Expose to DAW` toggle (uses `Label Text` -> `Node Name` + `[slot]` collision suffix; `XY Pad` publishes 2 params; duplicated widgets start unexposed); AU exports support **`Instrument`**, **`FX`**, and **`AU MIDI FX` (`aumi`)**; VST3/CLAP Instruments set `PRODUCES_MIDI_OUT` when `MIDI Out` is present; **`GraphCompiler` Automatic Parallel-Path Latency Compensation (PDC Phase Alignment)** equalizes parallel paths cleanly alongside latency-preserving bypass.
+- **DAW Automation (`Expose to DAW`) & Export Parity (`ADR-005`):** Value widgets expose a node-bound `Expose to DAW` toggle (uses `Label Text` -> `Node Name` + `[slot]` collision suffix; `XY Pad` publishes 2 params; duplicated widgets start unexposed); Windows `VST3`/`CLAP` exports support **`Instrument`**, **`FX`** and MIDI-effect roles, per [`ADR-013`](adr/ADR-013-phase7-windows-only-product-scope.md) (no `AU`/`AAX`/`VST2`); `VST3`/`CLAP` Instruments set `PRODUCES_MIDI_OUT` when `MIDI Out` is present; **`GraphCompiler` Automatic Parallel-Path Latency Compensation (PDC Phase Alignment)** equalizes parallel paths cleanly alongside latency-preserving bypass.
 - **`File -> Versions...` (`Keep a version at every save`, ON by default):** Saves up to last **50 auto-saves** + **unlimited named bookmark versions** per project (`<Library>/Versions/<slug>/`, capped `< 256 MB` for heavy looper/sampler patches). **`Restore`** snapshots current unsaved state first before loading selected version.
 - **`Connect to Git` (`Readable project files`):** 1-click initializes `.git` in project folder, generates `.gitignore` (excluding thumbnail churn), flips `Readable project files = ON` (text-diffable Modules/Subgraphs), and commits every `Ctrl+S` with version title (`<Project>: saved` / `<Version Name>`).
 - **Diagnostics (`Graph Stats` `Ctrl+Alt+T`, `Show Node CPU` `Ctrl+Alt+C`, `Show Node Latency`):**

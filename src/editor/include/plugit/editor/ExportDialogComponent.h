@@ -73,7 +73,6 @@ private:
     juce::ToggleButton fmtStandalone_{"Standalone"};
     juce::ToggleButton fmtVst3_{"VST3"};
     juce::ToggleButton fmtClap_{"CLAP"};
-    juce::ToggleButton fmtAuCi_{"AU (macOS CI)"};
 
     juce::TextEditor diagnosticsBox_;
     juce::Label statusLabel_;
@@ -101,6 +100,7 @@ private:
     bool buildFinishedCancelled_ = false;
     bool buildFinishedFailed_ = false;
     std::filesystem::path lastArtifactDir_;
+    std::string legacyFormatNotice_; // One line when an old config carried AU/macOS formats
     juce::Rectangle<float> progressBannerBounds_;
     juce::Rectangle<int> cardBounds_;
 

@@ -2,6 +2,7 @@
 
 - **Status:** Accepted (`2026-12-07`)
 - **Phase:** Phase 6E (`6.106–6.140`) — Commercial Release Ready
+- **Superseded in part by:** [ADR-013](ADR-013-phase7-windows-only-product-scope.md) — the `AU aumi` export type and macOS Universal packaging are out of scope; Windows `VST3` MIDI-output plugins replace them. The AU wording below is historical and not changed here.
 
 ## Context
 With Phases 0–6D delivering the 599-node DSP/MIDI/Scene engine, Datit v2 VM & C++20 transpiler, sandboxed VST3 hosting, `The Lab`, `plugit-mcp`, and bespoke modular rigs, Phase 6E closes the commercial product bar across showcase instruments/FX, visual chrome, Direct Export plugin-type rules (`AU aumi` MIDI FX, `PRODUCES_MIDI_OUT`, `Expose to DAW`), macOS Universal/Windows packaging, and automated multi-rate/fuzz/help-patch CI release gates.

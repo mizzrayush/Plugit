@@ -1,4 +1,4 @@
-name: Plugit Direct Export & Universal Plugin Build
+name: Plugit Direct Export Build
 
 on:
   workflow_dispatch:
@@ -8,22 +8,18 @@ on:
         required: true
         default: "solstice_warm"
       formats:
-        description: "Comma-separated formats"
+        description: "Comma-separated formats (Windows: Standalone, VST3, CLAP)"
         required: true
-        default: "VST3,CLAP,AU,Standalone"
+        default: "VST3,CLAP,Standalone"
 
+# ADR-013: Windows-only. AAX, AU/AUv3 and VST2 are not built.
 jobs:
   export_plugin:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
 
       - name: Setup MSVC (Windows)
-        if: runner.os == 'Windows'
         uses: ilammy/msvc-dev-cmd@v1
 
       - name: Build plugit-cli
@@ -34,20 +30,15 @@ jobs:
       - name: Direct Export Showcase
         shell: bash
         run: |
-          CLI="./build_cli/src/cli/plugit-cli"
-          if [ "${{ runner.os }}" = "Windows" ]; then CLI="./build_cli/src/cli/plugit-cli.exe"; fi
+          CLI="./build_cli/src/cli/plugit-cli.exe"
           "$CLI" export --preset "${{ inputs.showcase_id }}" --formats "${{ inputs.formats }}" --out ./exported_proj --codegen-only
           BUILD_SRC=$(find ./exported_proj -maxdepth 3 -name CMakeLists.txt -print -quit | xargs -r dirname)
           if [ -z "$BUILD_SRC" ]; then BUILD_SRC="./exported_proj"; fi
-          if [ "${{ runner.os }}" = "macOS" ]; then
-            cmake -S "$BUILD_SRC" -B "./exported_build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
-          else
-            cmake -S "$BUILD_SRC" -B "./exported_build" -G Ninja -DCMAKE_BUILD_TYPE=Release
-          fi
+          cmake -S "$BUILD_SRC" -B "./exported_build" -G Ninja -DCMAKE_BUILD_TYPE=Release
           cmake --build "./exported_build" --parallel
 
       - name: Upload Exported Binaries
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ inputs.showcase_id }}-${{ matrix.os }}
+          name: ${{ inputs.showcase_id }}-windows
           path: exported_build/*_artefacts/

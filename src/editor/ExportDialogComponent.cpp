@@ -12,7 +12,7 @@ ExportDialogComponent::ExportDialogComponent(runtime::PlugitAudioProcessor& proc
     : processor_(processor)
     , prefs_(prefs)
 {
-    headerLabel_.setText("Direct Plugin Exporter (Standalone / VST3 / CLAP / AU CI)", juce::dontSendNotification);
+    headerLabel_.setText("Direct Plugin Exporter (Standalone / VST3 / CLAP)", juce::dontSendNotification);
     headerLabel_.setColour(juce::Label::textColourId, theme::live(ThemeToken::MainAccent));
     headerLabel_.setFont(juce::FontOptions(16.0f, juce::Font::bold));
     addAndMakeVisible(headerLabel_);
@@ -54,7 +54,7 @@ ExportDialogComponent::ExportDialogComponent(runtime::PlugitAudioProcessor& proc
     StudioAccessibility::configureControlMetadata(pluginNameEdit_, "Plugin Name", "Display name of exported plugin binary", true);
     StudioAccessibility::configureControlMetadata(companyEdit_, "Manufacturer Company", "Vendor name in DAW plugin metadata", true);
     StudioAccessibility::configureControlMetadata(bundleIdEdit_, "Bundle Identifier", "Reverse-DNS unique identifier (e.g. com.vendor.plugin)", true);
-    StudioAccessibility::configureControlMetadata(manufCodeEdit_, "Manufacturer 4-Char Code", "4-character VST3/AU manufacturer code", true);
+    StudioAccessibility::configureControlMetadata(manufCodeEdit_, "Manufacturer 4-Char Code", "4-character VST3/CLAP manufacturer code", true);
     StudioAccessibility::configureControlMetadata(pluginCodeEdit_, "Plugin 4-Char Code", "4-character unique plugin ID", true);
     StudioAccessibility::configureControlMetadata(versionEdit_, "Semantic Version", "Major.Minor.Patch version string", true);
     StudioAccessibility::configureControlMetadata(outputDirEdit_, "Export Output Folder", "Target build directory", true);
@@ -82,7 +82,6 @@ ExportDialogComponent::ExportDialogComponent(runtime::PlugitAudioProcessor& proc
     setupToggle(fmtStandalone_, true);
     setupToggle(fmtVst3_, true);
     setupToggle(fmtClap_, true);
-    setupToggle(fmtAuCi_, true);
 
     diagnosticsBox_.setMultiLine(true);
     diagnosticsBox_.setReadOnly(true);
@@ -158,6 +157,24 @@ void ExportDialogComponent::loadFromDocument()
     midiInToggle_.setToggleState(cfg.needsMidiInput, juce::dontSendNotification);
     midiOutToggle_.setToggleState(cfg.needsMidiOutput, juce::dontSendNotification);
 
+    // ADR-013: an older saved config may list AU/macOS formats. Drop them with one log line.
+    const auto selection = exporter::parseFormatTokens(cfg.exportFormats);
+    auto selected = [&selection](exporter::ExportFormat f) {
+        return std::find(selection.formats.begin(), selection.formats.end(), f) != selection.formats.end();
+    };
+    fmtStandalone_.setToggleState(selected(exporter::ExportFormat::Standalone), juce::dontSendNotification);
+    fmtVst3_.setToggleState(selected(exporter::ExportFormat::VST3), juce::dontSendNotification);
+    fmtClap_.setToggleState(selected(exporter::ExportFormat::CLAP), juce::dontSendNotification);
+    legacyFormatNotice_.clear();
+    if (!selection.dropped.empty()) {
+        legacyFormatNotice_ = "Legacy export config: dropped unsupported format(s): ";
+        for (size_t i = 0; i < selection.dropped.size(); ++i) {
+            if (i > 0) legacyFormatNotice_ += ", ";
+            legacyFormatNotice_ += selection.dropped[i];
+        }
+        legacyFormatNotice_ += ". Windows builds export Standalone, VST3 and CLAP only (ADR-013).\n";
+    }
+
     const auto defaultOut = juce::File::getSpecialLocation(juce::File::userDocumentsDirectory)
                                 .getChildFile("PlugitExports");
     outputDirEdit_.setText(defaultOut.getFullPathName(), juce::dontSendNotification);
@@ -177,6 +194,12 @@ void ExportDialogComponent::saveConfigToDocument()
     cfg.needsMidiInput = midiInToggle_.getToggleState();
     cfg.needsMidiOutput = midiOutToggle_.getToggleState();
     cfg.isMidiEffect = false;
+    cfg.exportFormats.clear();
+    if (fmtStandalone_.getToggleState()) cfg.exportFormats.emplace_back("Standalone");
+    if (fmtVst3_.getToggleState())       cfg.exportFormats.emplace_back("VST3");
+    if (fmtClap_.getToggleState())       cfg.exportFormats.emplace_back("CLAP");
+    if (cfg.exportFormats.empty())
+        cfg.exportFormats = {"Standalone", "VST3", "CLAP"};
 }
 
 exporter::ExportRequest ExportDialogComponent::buildRequest() const
@@ -193,12 +216,11 @@ exporter::ExportRequest ExportDialogComponent::buildRequest() const
     else
         req.depsCacheDir = exporter::ExportBuilder::detectDepsCache(req.sdkRootDir);
 
-    req.generateCiWorkflow = fmtAuCi_.getToggleState();
+    req.generateCiWorkflow = true; // Generated workflow is Windows-only (ADR-013).
     req.formats.clear();
     if (fmtStandalone_.getToggleState()) req.formats.push_back(exporter::ExportFormat::Standalone);
     if (fmtVst3_.getToggleState()) req.formats.push_back(exporter::ExportFormat::VST3);
     if (fmtClap_.getToggleState()) req.formats.push_back(exporter::ExportFormat::CLAP);
-    if (fmtAuCi_.getToggleState()) req.formats.push_back(exporter::ExportFormat::AU);
     return req;
 }
 
@@ -212,6 +234,8 @@ void ExportDialogComponent::refreshValidation()
     }
 
     std::ostringstream os;
+    if (!legacyFormatNotice_.empty())
+        os << legacyFormatNotice_;
     os << "Status: " << (report.valid ? "READY TO EXPORT" : "VALIDATION BLOCKED") << "\n"
        << "Plugin Slug: " << report.pluginSlug << "\n"
        << "SDK Root: " << (req.sdkRootDir.empty() ? "<not detected>" : req.sdkRootDir.string()) << "\n"
@@ -517,7 +541,6 @@ void ExportDialogComponent::setControlsEnabled(bool enabled)
     fmtStandalone_.setEnabled(enabled);
     fmtVst3_.setEnabled(enabled);
     fmtClap_.setEnabled(enabled);
-    fmtAuCi_.setEnabled(enabled);
     validateBtn_.setEnabled(enabled);
     generateBtn_.setEnabled(enabled);
     buildBtn_.setEnabled(enabled);
@@ -669,7 +692,6 @@ void ExportDialogComponent::resized()
     fmtStandalone_.setBounds(toggleRow2.removeFromLeft(115));
     fmtVst3_.setBounds(toggleRow2.removeFromLeft(80));
     fmtClap_.setBounds(toggleRow2.removeFromLeft(80));
-    fmtAuCi_.setBounds(toggleRow2.removeFromLeft(130));
     card.removeFromTop(10);
 
     progressBannerBounds_ = card.removeFromTop(74).toFloat();

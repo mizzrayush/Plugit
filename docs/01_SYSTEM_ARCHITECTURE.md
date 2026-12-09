@@ -6,7 +6,7 @@ Plugit is a real-time modular synthesizer, audio/MIDI effect workstation, visual
 
 ## 1. Strict 6-Layer Dependency Architecture
 
-To support **Direct Standalone / VST3 / CLAP / AU Export** cleanly without shipping the node-graph editor, VST3 scanner, or Hub inside exported plugins, the codebase is partitioned into 6 strictly ordered CMake targets:
+To support **Direct Standalone / VST3 / CLAP Export** (Windows-only, [ADR-013](adr/ADR-013-phase7-windows-only-product-scope.md)) cleanly without shipping the node-graph editor, VST3 scanner, or Hub inside exported plugins, the codebase is partitioned into 6 strictly ordered CMake targets:
 
 ```mermaid
 flowchart TD
@@ -25,7 +25,7 @@ flowchart TD
     model --> export
     editor --> app["PlugitStudio Desktop App<br/>(Standalone Only — ADR-005)"]
     export --> app
-    runtime -. "linked solo (no editor/export)" .-> exported["Exported User Plugin<br/>(VST3 / CLAP / AU / Standalone)"]
+    runtime -. "linked solo (no editor/export)" .-> exported["Exported User Plugin<br/>(VST3 / CLAP / Standalone)"]
 ```
 
 ### Layer Contracts & Standalone Studio Split ([ADR-002](adr/ADR-002-runtime-editor-split-and-export.md), [ADR-005](adr/ADR-005-standalone-studio-and-responsive-layout.md))
@@ -35,10 +35,10 @@ flowchart TD
 | `plugit_nodes` | `plugit_core` | JUCE UI, `model`, `runtime`, `editor` |
 | `plugit_model` | `plugit_core`, `plugit_nodes`, `nlohmann_json` | JUCE GUI, `runtime`, `editor` |
 | `plugit_runtime` | `plugit_model`, JUCE Audio/GUI/OpenGL, `clap-juce-extensions`, Jolt | `plugit_editor`, `plugit_export` |
-| `plugit_editor` | `plugit_runtime`, `plugit_export` | (Standalone Studio App ONLY — never built as VST3/CLAP/AU) |
+| `plugit_editor` | `plugit_runtime`, `plugit_export` | (Standalone Studio App ONLY — never built as VST3/CLAP) |
 | `plugit_export` | `plugit_model` | `plugit_editor` |
 
-> **Architectural Invariant (`ADR-005`):** **`PlugitStudio` runs EXCLUSIVELY as a Standalone Desktop Application** (`PlugitStudio.exe` / `PlugitStudio.app`). Because `plugit_export` compiles finished creations into lean, self-contained VST3/CLAP/AU/Standalone plugins directly, hosting the full IDE as a DAW plugin is deliberately avoided.
+> **Architectural Invariant (`ADR-005`):** **`PlugitStudio` runs EXCLUSIVELY as a Standalone Desktop Application** (`PlugitStudio.exe`). Because `plugit_export` compiles finished creations into lean, self-contained VST3/CLAP/Standalone plugins (Windows-only, [ADR-013](adr/ADR-013-phase7-windows-only-product-scope.md)) directly, hosting the full IDE as a DAW plugin is deliberately avoided.
 
 ---
 
@@ -120,7 +120,7 @@ A `PolyContainer` encapsulates a child `PatchDocument` subgraph into up to **`kM
    - Zero artificial 128-generic-DAW-slot ceiling (`Param_001..Param_128` retired for Studio).
    - Routes unlimited Scene Studio widgets, local hardware MIDI controllers (`MIDI Learn`), `Script`, and internal modulators directly to `NodeProcessor::setParameter()`.
    - Inspector's **`DAW Export` Order Panel** lets creators tag, name, bound-check, and drag-order which patch controls will compile into `kExposedParameters[]` upon Direct Export (showing an optional 2-slot preview badge on `XY Pad` controls).
-2. **Exported Plugin Mode (`VST3 / CLAP / AU / Standalone` via [02_EXPORT_ARCHITECTURE.md](02_EXPORT_ARCHITECTURE.md)):**
+2. **Exported Plugin Mode (`VST3 / CLAP / Standalone` via [02_EXPORT_ARCHITECTURE.md](02_EXPORT_ARCHITECTURE.md)):**
    - Reads `ExportManifest.h` generated at export time.
    - Registers **only** the patch's exposed parameters in JUCE `APVTS` with their exact user-defined names (collision disambiguation appends `[slot]` cleanly), ranges, skews, units, and default values — plus up to **4 stereo DAW Sidechain buses** when `core.sidechain_in` is present and accurate PDC latency (`getLatencySamples()`).
    - Parameter changes flow lock-free from DAW automation lanes → atomic dirty array read at each `processBlock()` start → `NodeProcessor::setParameter()`.
@@ -139,9 +139,9 @@ A `PolyContainer` encapsulates a child `PatchDocument` subgraph into up to **`kM
 ## 6. Scene Studio (2D/3D GPU Front Panel & Perform Mode)
 
 - **Edit Mode (`src/editor/`):** Drag-and-drop canvas for knobs, sliders, XY pads, keyboards, labels, meters, and shader layers; binds widgets to node parameters and DAW slots.
-- **Perform Mode (`src/runtime/`):** Clean playable front panel rendered identically inside both `PlugitStudio` and **exported Standalone/VST3/CLAP/AU binaries**.
+- **Perform Mode (`src/runtime/`):** Clean playable front panel rendered identically inside both `PlugitStudio` and **exported Standalone/VST3/CLAP binaries**.
 - **GPU Rendering & Audio-to-Uniform Bridge (Phase 5):**
-  - `juce::OpenGLContext` (Windows/Linux/macOS OpenGL, or Metal layer on macOS when needed) renders GLSL shader layers behind/inside widgets.
+  - `juce::OpenGLContext` (OpenGL 3.3+ on Windows) renders GLSL shader layers behind/inside widgets.
   - Audio thread pushes RMS, peak, 64-bin FFT magnitudes, and selected CV taps into a lock-free SPSC `VisualTelemetryFifo`. The GPU render thread drains the latest frame into uniforms (`u_rms`, `u_fft[64]`, `u_cv[16]`, `u_time`).
 
 ---
@@ -150,7 +150,7 @@ A `PolyContainer` encapsulates a child `PatchDocument` subgraph into up to **`kM
 
 - External third-party VST3 plugins run inside a separate helper binary **`PlugitHostWorker.exe`** (one process per hosted plugin instance or per sandbox group).
 - **IPC Bridge:**
-  - OS shared memory (`CreateFileMapping` on Windows / `shm_open` on macOS) carries pre-allocated input/output audio buffers, MIDI ring buffers, and parameter modulation arrays.
+  - OS shared memory (`CreateFileMapping` on Windows) carries pre-allocated input/output audio buffers, MIDI ring buffers, and parameter modulation arrays.
   - Lock-free event/semaphore signaling coordinates sub-block/block processing with timeout watchdog.
 - **Crash Isolation:** If a third-party VST3 segfaults, `PlugitHostWorker` exits, the node outputs silence + shows an offline badge, and `PlugitStudio` / the host DAW stays alive.
 - **Export Policy:** Patches containing third-party hosted VST3 nodes display a clear diagnostic error during Direct Export (exported self-contained binaries require native Plugit/Datit nodes).
@@ -159,11 +159,11 @@ A `PolyContainer` encapsulates a child `PatchDocument` subgraph into up to **`kM
 
 ## 8. Scene 3D Rendering, Multi-Threaded Jolt Physics & Spatial 3D Audio (`Phase 5D`)
 
-All 2D/3D rendering, physics simulation, and spatial acoustics execute directly inside **`plugit_runtime`** (never inside `plugit_editor`), guaranteeing **100% identical runtime visuals and physics interaction inside exported VST3/CLAP/AU plugins**:
+All 2D/3D rendering, physics simulation, and spatial acoustics execute directly inside **`plugit_runtime`** (never inside `plugit_editor`), guaranteeing **100% identical runtime visuals and physics interaction inside exported VST3/CLAP plugins**:
 
 1. **Gfx Backend Abstraction (`plugit_runtime/gfx/`):**
    - Windows/Linux: OpenGL 3.3 Core Profile (`juce::OpenGLContext`) supporting multipass ping-pong `#pass A/B/Image` framebuffers, instanced rendering (`4096` clones), up to `16` shadow depth maps, planar reflections (`4` mirrors), and Kawase Bloom / GTAO / DoF / Temporal AA.
-   - macOS: Metal-backed view parity (`NSView` Metal / GL fallback).
+   - macOS Metal view parity is **not built**: the product is Windows-only ([`ADR-013`](adr/ADR-013-phase7-windows-only-product-scope.md)).
    - Headless CI / Safe Fallback: Deterministic CPU rasterizer fallback allowing `plugit_runtime_tests` and `pluginval` on headless build servers without GPU contexts.
    - **GLSL `ShaderCache v1`:** Compiled shaders & Composable Surface instruction programs (`<= 32` ops, `<= 4` textures) cache to disk under `<AppData>/Plugit/ShaderCache/v1/` keyed by source hash + GPU driver signature.
 2. **Jolt Physics Threading & Deterministic Audio Bridge:**

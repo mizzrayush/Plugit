@@ -27,21 +27,21 @@ using namespace plugit;
 
 std::vector<exporter::ExportFormat> parseFormats(const std::string& csv)
 {
-    std::vector<exporter::ExportFormat> out;
+    std::vector<std::string> tokens;
     std::stringstream ss(csv);
     std::string tok;
-    while (std::getline(ss, tok, ',')) {
-        if (tok == "Standalone" || tok == "standalone") out.push_back(exporter::ExportFormat::Standalone);
-        else if (tok == "VST3" || tok == "vst3")      out.push_back(exporter::ExportFormat::VST3);
-        else if (tok == "CLAP" || tok == "clap")      out.push_back(exporter::ExportFormat::CLAP);
-        else if (tok == "AU" || tok == "au")          out.push_back(exporter::ExportFormat::AU);
-    }
-    return out;
+    while (std::getline(ss, tok, ','))
+        tokens.push_back(tok);
+    // ADR-013: AU/AAX/AUv3/VST2 tokens are dropped on this Windows-only product.
+    auto selection = exporter::parseFormatTokens(tokens);
+    for (const auto& dropped : selection.dropped)
+        std::cerr << "format not supported on Windows, ignored: " << dropped << "\n";
+    return selection.formats;
 }
 
 void printUsage()
 {
-    std::cout << "plugit-cli — Direct Standalone / VST3 / CLAP / AU Exporter\n"
+    std::cout << "plugit-cli — Direct Standalone / VST3 / CLAP Exporter\n"
               << "Usage:\n"
               << "  plugit-cli list-presets\n"
               << "  plugit-cli validate (--preset <id> | --patch <file.plugit>)\n"

@@ -208,20 +208,22 @@ std::string ManifestCodegen::renderCMakeLists(const ExportValidationReport& repo
     const auto& cfg = report.resolvedConfig;
     const auto& slug = report.pluginSlug;
 
-    bool wantStandalone = false, wantVst3 = false, wantClap = false, wantAu = false;
+    // ADR-013: only these three formats are emitted on Windows. AU, AAX, AUv3 and
+    // VST2 never reach the generated CMakeLists.txt.
+    bool wantStandalone = false, wantVst3 = false, wantClap = false;
     for (const auto fmt : request.formats) {
         switch (fmt) {
         case ExportFormat::Standalone: wantStandalone = true; break;
         case ExportFormat::VST3:       wantVst3 = true; break;
         case ExportFormat::CLAP:       wantClap = true; break;
-        case ExportFormat::AU:         wantAu = true; break;
+        default: break; // Rejected earlier by ExportValidator.
         }
     }
 
     std::string juceFormats;
-    if (wantVst3)       juceFormats += " VST3";
     if (wantStandalone) juceFormats += " Standalone";
-    if (wantAu)         juceFormats += " AU";
+    if (wantVst3)       juceFormats += " VST3";
+    if (wantClap)       juceFormats += " CLAP";
     if (juceFormats.empty()) juceFormats = " Standalone";
 
     std::ostringstream os;
@@ -249,17 +251,12 @@ std::string ManifestCodegen::renderCMakeLists(const ExportValidationReport& repo
     }
 
     const std::string sdkPath = request.sdkRootDir.empty() ? "${PLUGIT_SDK_DIR}" : cmakePath(request.sdkRootDir);
-    const char* auMainType = cfg.isMidiEffect ? "kAudioUnitType_MIDIProcessor"
-                           : (cfg.isSynth ? "kAudioUnitType_MusicDevice" : "kAudioUnitType_Effect");
     const char* clapFeatures = cfg.isMidiEffect ? "note-effect utility"
                              : (cfg.isSynth ? "instrument synthesizer" : "audio-effect");
 
     os << "set(PLUGIT_SDK_DIR \"" << sdkPath << "\" CACHE PATH \"Path to Plugit SDK root\")\n"
        << "add_subdirectory(\"${PLUGIT_SDK_DIR}\" plugit_sdk EXCLUDE_FROM_ALL)\n\n"
-       << "set(TARGET_FORMATS" << juceFormats << ")\n"
-       << "if(NOT APPLE)\n"
-       << "    list(REMOVE_ITEM TARGET_FORMATS AU)\n"
-       << "endif()\n\n"
+       << "set(TARGET_FORMATS" << juceFormats << ")\n\n"
        << "juce_add_plugin(" << slug << "\n"
        << "    COMPANY_NAME             \"" << cfg.companyName << "\"\n"
        << "    BUNDLE_ID                \"" << cfg.bundleId << "\"\n"
@@ -272,7 +269,6 @@ std::string ManifestCodegen::renderCMakeLists(const ExportValidationReport& repo
        << "    NEEDS_MIDI_OUTPUT        " << ((cfg.needsMidiOutput || cfg.isMidiEffect) ? "TRUE" : "FALSE") << "\n"
        << "    PRODUCES_MIDI_OUT        " << ((cfg.needsMidiOutput || cfg.isMidiEffect) ? "TRUE" : "FALSE") << "\n"
        << "    IS_MIDI_EFFECT           " << (cfg.isMidiEffect ? "TRUE" : "FALSE") << "\n"
-       << "    AU_MAIN_TYPE             " << auMainType << "\n"
        << "    EDITOR_WANTS_KEYBOARD_FOCUS " << ((cfg.isSynth || cfg.isMidiEffect) ? "TRUE" : "FALSE") << "\n"
        << "    COPY_PLUGIN_AFTER_BUILD  FALSE\n"
        << "    FORMATS                  ${TARGET_FORMATS}\n"
@@ -316,24 +312,17 @@ std::string ManifestCodegen::renderCiWorkflow(const ExportValidationReport& repo
        << "on:\n  workflow_dispatch:\n  push:\n    branches: [main]\n\n"
        << "jobs:\n"
        << "  build:\n"
-       << "    strategy:\n"
-       << "      matrix:\n"
-       << "        os: [windows-latest, macos-latest]\n"
-       << "    runs-on: ${{ matrix.os }}\n"
+       << "    runs-on: windows-latest\n"
        << "    steps:\n"
        << "      - uses: actions/checkout@v4\n"
        << "      - name: Configure (Windows)\n"
-       << "        if: runner.os == 'Windows'\n"
        << "        run: cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release\n"
-       << "      - name: Configure (macOS Universal)\n"
-       << "        if: runner.os == 'macOS'\n"
-       << "        run: cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=\"arm64;x86_64\"\n"
        << "      - name: Build\n"
        << "        run: cmake --build build --parallel\n"
        << "      - name: Upload Artifacts\n"
        << "        uses: actions/upload-artifact@v4\n"
        << "        with:\n"
-       << "          name: " << slug << "-${{ matrix.os }}\n"
+       << "          name: " << slug << "-windows\n"
        << "          path: build/" << slug << "_artefacts/\n";
     return os.str();
 }

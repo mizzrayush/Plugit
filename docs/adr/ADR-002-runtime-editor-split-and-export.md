@@ -3,6 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-11-27
 - **User Decision:** Brand `Plugit`, Direct Export Option A
+- **Superseded in part by:** [ADR-013](ADR-013-phase7-windows-only-product-scope.md) — export formats are Windows-only `Standalone`/`VST3`/`CLAP`. The `.app` and `.component` wording below is historical; it is not changed here.
 
 ## Context
 MNodes lets users build and share patches inside MNodes, but cannot export standalone `.exe`/`.app` or independent `.vst3`/`.clap`/`.component` plugins. Plugit aims to ship Direct Export as a core differentiator.

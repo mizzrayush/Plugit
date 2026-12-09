@@ -2,6 +2,7 @@
 
 - **Status:** Accepted (Explicit Product & Architecture Directive)
 - **Date:** 2026-11-27
+- **Superseded in part by:** [ADR-013](ADR-013-phase7-windows-only-product-scope.md) — Windows-only product; export formats are `Standalone`/`VST3`/`CLAP`. The AU/`.component` and macOS packaging wording below is historical; it is not changed here.
 - **Supersedes / Refines:** Studio VST3 plugin build targets in `01_SYSTEM_ARCHITECTURE.md`, `02_EXPORT_ARCHITECTURE.md`, and `ADR-002` (Exported plugins remain VST3/CLAP/AU/Standalone; `PlugitStudio` itself becomes Standalone-only).
 
 ## Context

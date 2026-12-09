@@ -1,6 +1,6 @@
-# 02 — Direct Export Architecture (Standalone / VST3 / CLAP / AU)
+# 02 — Direct Export Architecture (Windows: Standalone / VST3 / CLAP)
 
-One of Plugit's defining advantages over MNodes is **Direct Binary Export**: turning any user-created patch + Scene Studio front panel into a standalone, distributable instrument, audio FX, or MIDI effect plugin (**Standalone `.exe`/`.app`, `.vst3`, `.clap`, and `.component` AU**) without requiring the end-user to own or load Plugit Studio. Per [ADR-005](adr/ADR-005-standalone-studio-and-responsive-layout.md), **`PlugitStudio` itself runs strictly as a Standalone App**, while user creations export into all 4 plugin/app formats!
+One of Plugit's defining advantages over MNodes is **Direct Binary Export**: turning any user-created patch + Scene Studio front panel into a standalone, distributable instrument, audio FX, or MIDI effect plugin (**Windows `Standalone` `.exe`, `.vst3` and `.clap`**) without requiring the end-user to own or load Plugit Studio. Per [ADR-005](adr/ADR-005-standalone-studio-and-responsive-layout.md), **`PlugitStudio` itself runs strictly as a Standalone App**, while user creations export into those 3 Windows formats ([ADR-013](adr/ADR-013-phase7-windows-only-product-scope.md)).
 
 ---
 
@@ -11,7 +11,7 @@ Per [ADR-002](adr/ADR-002-runtime-editor-split-and-export.md), Direct Export gen
 ### Why This Beats Wrapping a Generic Player
 1. **True DAW Parameter Names & Counts:** Instead of exposing 128 generic `Param_001..Param_128` sliders or clogging host automation menus, the exported plugin registers *only* the exact parameters exposed in Scene/Inspector (`"Oscillator Mix"`, `"Filter Cutoff"`, `"Reverb Decay"`), with `XY Pad` cleanly expanding to dual X/Y host lanes and deterministic collision suffixing if duplicate labels exist.
 2. **Up to 4 Stereo DAW Sidechains (`Sidechain 1..4`):** When a patch contains `core.sidechain_in`, `ExportManifest.h` automatically configures up to `4` stereo sidechain input buses (`Sidechain`, `Sidechain 2`, `Sidechain 3`, `Sidechain 4`, inactive until host routes audio).
-3. **Custom Plugin Identity & Roles:** Generates unique `PLUGIN_NAME`, `COMPANY_NAME`, `BUNDLE_ID`, `PLUGIN_MANUFACTURER_CODE`, `PLUGIN_CODE`, and exact role flags (`Instrument` w/ MIDI+Audio, `FX` w/ Audio+Sidechains, or `MIDI FX` for AU/CLAP/VST3 MIDI processors).
+3. **Custom Plugin Identity & Roles:** Generates unique `PLUGIN_NAME`, `COMPANY_NAME`, `BUNDLE_ID`, `PLUGIN_MANUFACTURER_CODE`, `PLUGIN_CODE`, and exact role flags (`Instrument` w/ MIDI+Audio, `FX` w/ Audio+Sidechains, or `MIDI FX` for `VST3`/`CLAP` MIDI processors).
 4. **Minimal Binary Footprint:** Links only `plugit_core`, `plugit_runtime`, and the node factories actually used in the patch (tree-shaking unused nodes, omitting `plugit_editor`, `Datit` IDE, `The Lab`, `Assist`, and `Vst3Host`).
 5. **Native Speed for Datit Nodes:** During export, `Datit` ASTs (`spectral` STFT loops, `feed` setup tables, per-sample loops) transpile straight to inline C++20 compiled with `-O2`/`/O2`.
 6. **Complete `.plugprtz` / `.plugmodpack` Resource Collection:** Collects referenced `.wav`/`.aiff`/`.flac` samples, PNG/JPG/SVG images, filmstrips, wavetables, `.scl` microtuning scales, pattern files, `.gltf`/`.obj` 3D meshes, and `.ttf`/`.otf` fonts into `EmbeddedPatchData.cpp` (remapping paths portably, while gracefully omitting missing external files with diagnostic alerts).
@@ -27,7 +27,7 @@ flowchart LR
     V --> B["3. BinaryPayloadPacker<br/>Compresses patch + assets<br/>into EmbeddedPatchData.cpp"]
     M --> C["4. CMake + Ninja Build<br/>Links plugit_runtime +<br/>clap-juce-extensions"]
     B --> C
-    C --> OUT["5. Output Artifacts<br/>.exe / .vst3 / .clap (+ .component on macOS)"]
+    C --> OUT["5. Output Artifacts<br/>.exe / .vst3 / .clap (Windows)"]
     OUT --> VAL["6. Optional pluginval Verification"]
 ```
 
@@ -59,22 +59,34 @@ void registerUsedPlugitNodes(plugit::nodes::NodeRegistry& reg) {
 Embeds the validated `.plugit` JSON + any referenced wavetables/samples/GLSL shaders via JUCE `BinaryData` (or generated `constexpr std::array<uint8_t, N>`).
 
 ### D. `CMakeLists.txt` (Generated)
-References the installed/local `Plugit` SDK root (`PLUGIT_SDK_DIR`) and invokes `juce_add_plugin` + `clap_juce_extensions_support` for the user-selected `FORMATS` (`Standalone`, `VST3`, `CLAP`, `AU`).
+References the installed/local `Plugit` SDK root (`PLUGIT_SDK_DIR`) and invokes `juce_add_plugin` + `clap_juce_extensions_support` for the user-selected `FORMATS` (`Standalone`, `VST3`, `CLAP`).
 
 ---
 
-## 4. Cross-Platform Build Reality (Windows vs. macOS)
+## 4. Build Reality — Windows Only (`ADR-013`)
 
-| Target Format | Windows Host (`d:\MyApps\Plugit`) | macOS Host / GitHub Actions `macos-latest` |
+Plugit builds and ships on **Windows** only. There is no macOS job, no codesigning step and no notarization step.
+
+| Target Format | Windows (local MSVC + Ninja) | Notes |
 |---|---|---|
-| **Standalone** | `.exe` (Built locally via MSVC + Ninja) | `.app` (Built via Xcode/Ninja) |
-| **VST3** | `.vst3` bundle (Built locally) | Universal `.vst3` (`arm64` + `x86_64`) |
-| **CLAP** | `.clap` (Built locally via `clap-juce-extensions`) | Universal `.clap` |
-| **AU (Audio Unit)** | *Not supported by Apple SDK on Windows* | `.component` (Built via macOS CI / Mac) |
+| **Standalone** | `.exe` (built locally) | Primary distribution format for non-DAW users |
+| **VST3** | `.vst3` bundle (built locally) | Validated with `pluginval --strictness-level 10` |
+| **CLAP** | `.clap` (built locally via `clap-juce-extensions`) | Validated with `clap-info` |
 
-### Strategy for Windows Users Wanting macOS/AU Exports
-1. **Local Immediate Export:** Windows builds Standalone, VST3, and CLAP locally in seconds using cached `plugit_core` / `plugit_runtime` prebuilt libraries + Ninja.
-2. **Export Bundle / CI Pack:** `plugit_export` can also emit a self-contained **"Source Export Bundle"** (`.zip` with `ExportManifest.h`, `EmbeddedPatchData.cpp`, `CMakeLists.txt`, and a pre-configured `.github/workflows/build_plugin.yml`) so pushing to GitHub automatically compiles signed macOS AU/VST3/CLAP/Standalone artifacts alongside Windows binaries.
+### Formats deliberately out of scope
+
+| Format | Why it is out |
+|---|---|
+| **AAX** (Pro Tools) | Pro Tools-only. Reach it with a third-party VST3-to-AAX wrapper. |
+| **AU / AUv3 / `.component`** | macOS/iOS-only Apple format. It cannot be built or verified on a Windows-only product. |
+| **VST2** | Legacy. It stays disabled (`JUCE_VST3_CAN_REPLACE_VST2=0`); `VST3` replaces it. |
+| **macOS CI / signing / notarization** | No macOS machine or Apple certificate is in scope. |
+
+The decision and its reasons are recorded in [ADR-013](adr/ADR-013-phase7-windows-only-product-scope.md).
+
+### What the export dialog offers
+
+Three checkboxes only: `Standalone`, `VST3`, `CLAP`. An older saved config that carries `AU` or a macOS flag loads with those entries dropped and one log line. `ExportValidator` returns `FORMAT_NOT_SUPPORTED_AU` / `_AAX` / `_AUv3` / `_VST2` when a caller asks for a format outside this set (`7.2`–`7.4`).
 
 ---
 
@@ -105,3 +117,17 @@ Before invoking CMake, `ExportValidator` checks:
 4. **Batch Showcase Export & Verification Gate (`plugit-cli`):**
    - `plugit-cli export-batch --manifest assets/showcase/export_suite.json --formats VST3,CLAP,Standalone --validate-pluginval-level 10`
    - Verifies zero `plugit_editor`, `LabGenerator`, `AssistLayoutPlanner`, or `Vst3HostNode` symbols exist in exported binaries via symbol/import inspection + `pluginval --strictness-level 10` (`SUCCESS`).
+
+---
+
+## 7. Phase 7 Export Extensions (`7.1` – `7.150`, planned)
+
+Phase 7 is specified task by task in [`05_MASTER_ROADMAP.md`](05_MASTER_ROADMAP.md) Part III. The export pipeline gains:
+
+1. **Factory Preset Bank (`7.11`–`7.48`):** `ExportManifest.h` gains `kFactoryPresets[]`, `kFactoryPresetCount` and `kDefaultFactoryPresetIndex`. A preset is **exposed parameter values + Scene widget state**, because the exported graph is fixed. `EmbeddedPatchData.cpp` must not carry the bank, so the data exists once. The exported `DevicePresetBrowserOverlay` `Factory` tab reads the compiled array and skips the disk scan.
+2. **Recorder and player assets (`7.49`–`7.94`):** `util.recorder` writes user `.wav` files at runtime and never embeds them. `util.audio_player` embeds its source file into `EmbeddedPatchData.cpp` so the plugin plays without the maker's folder.
+3. **Runtime file access (`7.95`–`7.110`):** `util.folder_list` / `util.file_info` and `ui.widget_file_drop` let the end user pick IRs and samples at runtime. The export asks the maker whether those files are user-supplied or must be embedded, and records the answer in the manifest.
+4. **MPE / MIDI 2.0 (`7.111`–`7.124`):** `midi.mpe_out` plus a UMP codec emit per-note channels. The manifest gains `kSupportsMidi2`, and `PRODUCES_MIDI_OUT` stays correct for MIDI-effect patches.
+5. **ARA2 (`7.125`–`7.134`):** opt-in `PLUGIT_ENABLE_ARA` on Windows VST3 only. Hosts without ARA take the normal VST3 path.
+6. **Offline render CLI (`7.135`–`7.142`):** `plugit-cli render --patch ... --seconds ... --out ...` renders deterministic WAV files for demos and benchmarks.
+7. **Licensing:** none is built in. `PlugitLicensingHooks.h` behind `PLUGIT_CUSTOM_LICENSING` (`7.145`) is the only extension point, and a default build contains no licensing code.

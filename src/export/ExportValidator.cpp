@@ -206,7 +206,19 @@ ExportValidationReport ExportValidator::validate(
         report.issues.push_back({
             ExportValidationIssue::Severity::Error,
             "NO_FORMATS",
-            "Select at least one export target format (Standalone, VST3, CLAP, AU).",
+            "Select at least one export target format (Standalone, VST3, CLAP).",
+            0,
+        });
+    }
+
+    // ADR-013: AAX, AU / AUv3 and VST2 are not built by this Windows-only product.
+    for (const auto fmt : request.formats) {
+        if (isSupportedExportFormat(fmt))
+            continue;
+        report.issues.push_back({
+            ExportValidationIssue::Severity::Error,
+            unsupportedFormatCode(fmt),
+            unsupportedFormatMessage(fmt),
             0,
         });
     }

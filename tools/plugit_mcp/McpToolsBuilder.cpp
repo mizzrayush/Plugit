@@ -171,7 +171,7 @@ nlohmann::json McpServerSession::handleBuilderTools(const std::string& toolName,
         if (fmts.find("Standalone") != std::string::npos) req.formats.push_back(exporter::ExportFormat::Standalone);
         if (fmts.find("VST3") != std::string::npos) req.formats.push_back(exporter::ExportFormat::VST3);
         if (fmts.find("CLAP") != std::string::npos) req.formats.push_back(exporter::ExportFormat::CLAP);
-        if (fmts.find("AU") != std::string::npos) req.formats.push_back(exporter::ExportFormat::AU);
+        // ADR-013: AU/AAX/AUv3/VST2 are not exported on Windows.
         if (req.formats.empty()) req.formats.push_back(exporter::ExportFormat::VST3);
 
         if (req.sdkRootDir.empty()) req.sdkRootDir = exporter::ExportBuilder::detectSdkRoot();

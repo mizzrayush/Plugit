@@ -406,7 +406,7 @@ ExportBuildResult ExportBuilder::build(
             if (!entry.is_directory()) continue;
             for (const auto& sub : std::filesystem::directory_iterator(entry.path(), ec)) {
                 const auto ext = sub.path().extension().string();
-                if (ext == ".exe" || ext == ".vst3" || ext == ".clap" || ext == ".app" || ext == ".component") {
+                if (ext == ".exe" || ext == ".vst3" || ext == ".clap") {
                     result.artifactPaths.push_back(sub.path());
                 }
             }

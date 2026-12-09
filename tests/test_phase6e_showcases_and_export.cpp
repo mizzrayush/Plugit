@@ -198,11 +198,11 @@ TEST_CASE("Phase 6E: Direct Export AU MIDI FX (aumi), PRODUCES_MIDI_OUT & Expose
     REQUIRE(errCheck == nullptr);
 
     ExportRequest req;
-    req.formats = {ExportFormat::Standalone, ExportFormat::VST3, ExportFormat::CLAP, ExportFormat::AU};
+    req.formats = {ExportFormat::Standalone, ExportFormat::VST3, ExportFormat::CLAP};
     const auto cmake = ManifestCodegen::renderCMakeLists(rep, req, false);
     REQUIRE(cmake.find("IS_MIDI_EFFECT           TRUE") != std::string::npos);
     REQUIRE(cmake.find("PRODUCES_MIDI_OUT        TRUE") != std::string::npos);
-    REQUIRE(cmake.find("AU_MAIN_TYPE             kAudioUnitType_MIDIProcessor") != std::string::npos);
+    REQUIRE(cmake.find("AU_MAIN_TYPE") == std::string::npos); // ADR-013: Windows-only build
     REQUIRE(cmake.find("CLAP_FEATURES note-effect utility") != std::string::npos);
 
     PatchDocument dawDoc;
