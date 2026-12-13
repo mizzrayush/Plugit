@@ -1,4 +1,5 @@
 #include "plugit/runtime/ScenePerformComponent.h"
+#include "plugit/core/dsp/PathSandbox.h"
 #include "plugit/model/ModulePackager.h"
 #include "plugit/runtime/WidgetImageCache.h"
 #include <algorithm>
@@ -50,27 +51,73 @@ void ScenePerformComponent::filesDropped(const juce::StringArray& files, int x, 
                 || it->kind == model::SceneWidgetKind::FileDrop || it->kind == model::SceneWidgetKind::SampleView
                 || it->kind == model::SceneWidgetKind::Sampler)
             {
+                std::string resolved, sbErr;
+                const std::string rawPath = file.getFullPathName().toStdString();
+                if (!core::dsp::PathSandbox::validatePath(rawPath, resolved, sbErr)) {
+                    hoveredTooltip_ = sbErr;
+                    break;
+                }
                 doc.commitHistoryCheckpoint("Drop Media File onto Front Panel Widget");
-                it->imagePath = file.getFullPathName().toStdString();
+                it->imagePath = resolved;
                 if (isImg) {
                     (void)WidgetImageCache::instance().getImage(it->imagePath);
                 } else {
                     const uint64_t nid = it->scopeNodeId != 0 ? it->scopeNodeId : it->binding.targetNodeId;
                     if (auto* nm = doc.findNodeRecursive(nid)) {
+                        nm->state["source"] = it->imagePath;
                         nm->state["assetPath"] = it->imagePath;
                         nm->state["filePath"] = it->imagePath;
                         if (nm->processor)
                             nm->processor->setProgramSource(it->imagePath);
-                        recompile = true;
+                        if (nm->typeId != "util.audio_player" && nm->typeId != "util.folder_list"
+                            && nm->typeId != "util.file_info" && nm->typeId != "fx.convolver"
+                            && nm->typeId != "fx.ir_loader" && nm->typeId != "gen.sampler")
+                            recompile = true;
                     }
                 }
                 break;
             }
         }
     }
+    processor_.syncRuntimeFileLinks();
     if (recompile)
         processor_.recompileGraph();
     repaint();
+}
+
+bool ScenePerformComponent::simulateRuntimeFileDrop(uint64_t widgetId, const std::string& filePath, std::string* errOut)
+{
+    std::string resolved, sbErr;
+    if (!core::dsp::PathSandbox::validatePath(filePath, resolved, sbErr)) {
+        if (errOut) *errOut = sbErr;
+        return false;
+    }
+    bool found = false;
+    {
+        std::lock_guard<std::mutex> lock(processor_.modelMutex());
+        auto& doc = processor_.patchDocument();
+        for (auto& w : doc.scene().widgets) {
+            if (w.id != widgetId)
+                continue;
+            w.imagePath = resolved;
+            const uint64_t nid = w.scopeNodeId != 0 ? w.scopeNodeId : w.binding.targetNodeId;
+            if (auto* nm = doc.findNodeRecursive(nid)) {
+                nm->state["source"] = resolved;
+                nm->state["assetPath"] = resolved;
+                nm->state["filePath"] = resolved;
+                if (nm->processor)
+                    nm->processor->setProgramSource(resolved);
+            }
+            found = true;
+            break;
+        }
+    }
+    if (!found) {
+        if (errOut) *errOut = "Widget not found";
+        return false;
+    }
+    processor_.syncRuntimeFileLinks();
+    return true;
 }
 
 void ScenePerformComponent::handlePresetManagerClick(const model::SceneWidgetModel& w, float sceneX)

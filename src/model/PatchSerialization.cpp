@@ -287,6 +287,8 @@ nlohmann::json PatchDocument::toJson() const
             {"needsMidiInput", exportConfig_.needsMidiInput},
             {"needsMidiOutput", exportConfig_.needsMidiOutput},
             {"isMidiEffect", exportConfig_.isMidiEffect},
+            {"supportsMidi2", exportConfig_.supportsMidi2},
+            {"runtimeAssetPolicy", exportConfig_.runtimeAssetPolicy},
             {"formats", exportConfig_.exportFormats},
         }},
         {"exportFactoryBank", [&]() -> nlohmann::json {
@@ -450,6 +452,10 @@ bool PatchDocument::fromJson(const nlohmann::json& j, const nodes::NodeRegistry&
         exportConfig_.needsMidiInput = e.value("needsMidiInput", true);
         exportConfig_.needsMidiOutput = e.value("needsMidiOutput", false);
         exportConfig_.isMidiEffect = e.value("isMidiEffect", false);
+        exportConfig_.supportsMidi2 = e.value("supportsMidi2", false);
+        exportConfig_.runtimeAssetPolicy = e.value("runtimeAssetPolicy", std::string("embed"));
+        if (exportConfig_.runtimeAssetPolicy != "user_supplied")
+            exportConfig_.runtimeAssetPolicy = "embed";
         exportConfig_.exportFormats.clear();
         if (e.contains("formats") && e["formats"].is_array()) {
             for (const auto& f : e["formats"])

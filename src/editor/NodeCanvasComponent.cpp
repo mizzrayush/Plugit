@@ -304,6 +304,50 @@ void NodeCanvasComponent::syncInlineNodeComponents()
             ptr->setVisible(vis);
     }
 
+    // 7.99: util.audio_player inline waveform + transport strip
+    std::vector<TargetSlot> playerSlots;
+    {
+        std::lock_guard<std::mutex> lock(processor_.modelMutex());
+        const auto& doc = activeDocument();
+        for (const auto& node : doc.nodes()) {
+            if (node.typeId != "util.audio_player" || node.viewMode == model::NodeViewMode::Compact)
+                continue;
+            const auto layout = computeVisualNodeLayout(node, &doc, false);
+            const auto wb = layout.inlineEditorBounds;
+            if (wb.getWidth() < 200.0f || wb.getHeight() < 90.0f)
+                continue;
+            const int sx = static_cast<int>(std::lround(wb.getX() * zoom_ + panOffset_.x));
+            const int sy = static_cast<int>(std::lround(wb.getY() * zoom_ + panOffset_.y));
+            const int sw = std::max(1, static_cast<int>(std::lround(wb.getWidth() * zoom_)));
+            const int sh = std::max(1, static_cast<int>(std::lround(wb.getHeight() * zoom_)));
+            playerSlots.push_back({node.id, juce::Rectangle<int>(sx, sy, sw, sh)});
+        }
+    }
+
+    std::unordered_set<uint64_t> keepPlayer;
+    for (const auto& t : playerSlots) keepPlayer.insert(t.nodeId);
+    for (auto it = inlineAudioPlayerViews_.begin(); it != inlineAudioPlayerViews_.end();) {
+        if (!keepPlayer.contains(it->first)) {
+            removeChildComponent(it->second.get());
+            it = inlineAudioPlayerViews_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    for (const auto& t : playerSlots) {
+        auto& ptr = inlineAudioPlayerViews_[t.nodeId];
+        if (!ptr) {
+            ptr = std::make_unique<InlineAudioPlayerNodeView>(processor_, t.nodeId);
+            ptr->onRequestLoadFile = [this](uint64_t nid) { openAssetPickerForNode(nid); };
+            addChildComponent(*ptr);
+        }
+        if (ptr->getBounds() != t.screenBounds)
+            ptr->setBounds(t.screenBounds);
+        const bool vis = zoomAllows && !t.screenBounds.isEmpty();
+        if (ptr->isVisible() != vis)
+            ptr->setVisible(vis);
+    }
+
     for (auto it = inlineDatitViews_.begin(); it != inlineDatitViews_.end();) {
         if (!keep.contains(it->first)) {
             removeChildComponent(it->second.get());

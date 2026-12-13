@@ -74,6 +74,7 @@ add_executable(plugit_tests
     test_phase7_factory_presets.cpp
     test_phase7_factory_bank_b2.cpp
     test_phase7_recorder.cpp
+    test_phase7_mpe_ump.cpp
     "${DATIT_EQUIV_DSP_HDR}"
     "${DATIT_EQUIV_SPEC_HDR}"
 )
@@ -145,6 +146,9 @@ add_executable(plugit_runtime_tests
     test_phase7_preferences.cpp
     test_phase7_exported_presets.cpp
     test_phase7_hardening_c2.cpp
+    test_phase7_audio_player.cpp
+    test_phase7_file_nodes.cpp
+    test_phase7_render_cli.cpp
 )
 
 target_include_directories(plugit_runtime_tests
@@ -159,6 +163,7 @@ target_compile_definitions(plugit_runtime_tests
         JUCE_USE_CURL=0
         JUCE_DISPLAY_SPLASH_SCREEN=0
         PLUGIT_FONTS_DIR="${CMAKE_SOURCE_DIR}/assets/fonts"
+        PLUGIT_REPO_ROOT="${CMAKE_SOURCE_DIR}"
 )
 
 target_link_libraries(plugit_runtime_tests

@@ -681,6 +681,14 @@ void register_mod_prob_pairs8(NodeRegistry&);
 // Phase 7 Section C: runtime WAV recorder (7.49)
 void register_util_recorder(NodeRegistry&);
 
+// Phase 7 Section D: streaming-safe clip player (7.87)
+void register_util_audio_player(NodeRegistry&);
+
+// Phase 7 Sections E & F: file/folder discovery & MPE/UMP output (7.103, 7.107, 7.120)
+void register_util_folder_list(NodeRegistry&);
+void register_util_file_info(NodeRegistry&);
+void register_midi_mpe_out(NodeRegistry&);
+
 [[nodiscard]] inline std::string typeIdToRegisterSymbol(std::string_view typeId)
 {
     std::string fn = "register_";

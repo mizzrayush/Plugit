@@ -1,5 +1,6 @@
 add_library(plugit_runtime STATIC
     PlugitAudioProcessor.cpp
+    JuceAudioCodecBridge.cpp
     PlugitExportedProcessor.cpp
     PlugitPerformEditor.cpp
     RackCanvasRuntime.cpp

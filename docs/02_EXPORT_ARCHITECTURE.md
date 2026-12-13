@@ -145,8 +145,16 @@ A preset can never add, remove or rewire a node, change the plugin identity, or 
 
 2. **Recorder and player assets (`7.49`–`7.102`):** `util.recorder` writes user `.wav` files at runtime and never embeds them (with Section C2 hardening `7.82`–`7.84`). `util.audio_player` embeds its source file into `EmbeddedPatchData.cpp` so the plugin plays without the maker's folder.
 3. **Runtime file access (`7.103`–`7.118`):** `util.folder_list` / `util.file_info` and `ui.widget_file_drop` let the end user pick IRs and samples at runtime. The export asks the maker whether those files are user-supplied or must be embedded, and records the answer in the manifest.
-4. **MPE / MIDI 2.0 (`7.119`–`7.132`):** `midi.mpe_out` plus a UMP codec emit per-note channels. The manifest gains `kSupportsMidi2`, and `PRODUCES_MIDI_OUT` stays correct for MIDI-effect patches.
-5. **Offline render CLI (`7.133`–`7.140`):** `plugit-cli render --patch ... --seconds ... --out ...` renders deterministic WAV files for demos and benchmarks.
+4. **MPE / MIDI 2.0 (`7.119`–`7.132`):** `midi.mpe_out` plus `UmpCodec.h` emit per-note channels (`Lower` ch `2..16` w/ master ch `1`, `Upper` ch `15..1` w/ master ch `16`, MIDI 2.0 UMP when negotiated or transparent MIDI 1.0 fallback). The manifest emits `kSupportsMidi2`, and `PRODUCES_MIDI_OUT` / `isMidiEffect` stay exact when no audio out is present.
+5. **Offline render CLI (`7.133`–`7.140`):** Deterministic headless renderer (`OfflinePatchRenderer`) + `WavStreamWriter` (`16|24|32`-float PCM/IEEE). Examples:
+   - Single preset/patch WAV render:
+     `plugit-cli render --preset init_poly --seconds 1 --bits 24 --out build/phase7_g/init_poly_demo.wav`
+   - External `.mid` file + tail + seed:
+     `plugit-cli render --patch my_synth.plugit --midi perf.mid --seconds 4 --tail 1.5 --sr 48000 --bits 24 --seed 1337 --out take.wav`
+   - Batch showcase demos:
+     `plugit-cli render --batch-showcases --seconds 0.75 --limit 3 --out build/demos`
+   - Real-audio benchmarks table (`docs/BENCHMARKS.md`):
+     `plugit-cli benchmark --out docs/BENCHMARKS.md`
 6. **Licensing:** none is built in. `PlugitLicensingHooks.h` behind `PLUGIT_CUSTOM_LICENSING` (`7.143`) is the only extension point, and a default build contains no licensing code.
 7. **Exported UX Parity (`ADR-015`, `7.145`–`7.156`):** Exported plugins support per-vendor `%APPDATA%` User Presets, A/B compare, runtime parameter Undo/Redo, runtime MIDI CC Learn persisted in DAW state, formatted parameter text/parsing, and scale persistence without depending on Studio editor code.
 8. **Multi-Out & Global Oversampling (`7.157`–`7.171`):** `ExportConfig::auxOutputBusCount` (`0..15`) emits up to `16` stereo buses (`kAuxOutputBusCount`) with disabled-bus Main fallback; graph/container `1x/2x/4x/8x` oversampling and `flt.linear_phase_eq` update `setLatencySamples()` PDC automatically.

@@ -287,10 +287,10 @@ void StudioPreferences::load()
         mcpLiveSyncEnabled = j.value("mcpLiveSyncEnabled", true);
         phase7.factoryPresetBank = j.value("phase7.factoryPresetBank", true);
         phase7.recorder = j.value("phase7.recorder", true);
-        phase7.audioPlayer = j.value("phase7.audioPlayer", false);
-        phase7.folderList = j.value("phase7.folderList", false);
-        phase7.mpeOut = j.value("phase7.mpeOut", false);
-        phase7.renderCli = j.value("phase7.renderCli", false);
+        phase7.audioPlayer = j.value("phase7.audioPlayer", true);
+        phase7.folderList = j.value("phase7.folderList", true);
+        phase7.mpeOut = j.value("phase7.mpeOut", true);
+        phase7.renderCli = j.value("phase7.renderCli", true);
         phase7.updateCheck = j.value("phase7.updateCheck", false);
         phase7.crashReporter = j.value("phase7.crashReporter", false);
         vst3SearchFolders.clear();

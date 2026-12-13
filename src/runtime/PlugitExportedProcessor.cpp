@@ -1,4 +1,5 @@
 #include "plugit/runtime/PlugitExportedProcessor.h"
+#include "plugit/nodes/AudioPlayerNode.h"
 #include <algorithm>
 
 namespace plugit::runtime {
@@ -52,6 +53,21 @@ PlugitExportedProcessor::PlugitExportedProcessor(ExportedPluginSpec spec)
 void PlugitExportedProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
 {
     PlugitAudioProcessor::prepareToPlay(sampleRate, samplesPerBlock);
+
+    // 7.96: ensure any util.audio_player loading embedded audio finishes before
+    // the first audio callback so exported plugins play immediately.
+    auto waitGraph = [](auto& self, const std::vector<model::NodeModel>& nodes) -> void {
+        for (const auto& nm : nodes) {
+            if (auto* player = dynamic_cast<nodes::AudioPlayerNode*>(nm.processor.get()))
+                (void)player->waitForLoad(4000);
+            if (nm.subgraph != nullptr)
+                self(self, nm.subgraph->nodes());
+        }
+    };
+    {
+        std::lock_guard<std::mutex> lock(modelMutex_);
+        waitGraph(waitGraph, patchDoc_.nodes());
+    }
 
     // 7.41: apply the default preset on the first prepare only, and never over
     // a state the host restored.

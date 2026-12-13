@@ -11,7 +11,8 @@ bool NodeCanvasComponent::isInterestedInFileDrag(const juce::StringArray& files)
 {
     for (const auto& f : files) {
         const auto ext = juce::File(f).getFileExtension().toLowerCase();
-        if (ext == ".wav" || ext == ".scl" || ext == ".plugsubgraph"
+        if (ext == ".wav" || ext == ".aif" || ext == ".aiff" || ext == ".flac"
+            || ext == ".scl" || ext == ".plugsubgraph"
             || ext == ".pluglook" || ext == ".plugit" || ext == ".plugitbundle"
             || ext == ".plugmod" || ext == ".plugmodpack" || ext == ".plugmprst")
             return true;
@@ -157,7 +158,8 @@ void NodeCanvasComponent::filesDropped(const juce::StringArray& files, int x, in
         return;
     }
 
-    if (ext != ".wav" && ext != ".scl") return;
+    const bool isAudioAsset = (ext == ".wav" || ext == ".aif" || ext == ".aiff" || ext == ".flac");
+    if (!isAudioAsset && ext != ".scl") return;
     const std::string pathStr = file.getFullPathName().toStdString();
     bool applied = false;
 
@@ -182,12 +184,14 @@ void NodeCanvasComponent::filesDropped(const juce::StringArray& files, int x, in
                     }
                 }
             }
-            if ((ext == ".wav" && (it->typeId == "gen.sampler" || it->typeId == "osc.wavetable_user"))
+            if ((isAudioAsset && (it->typeId == "util.audio_player"
+                                  || (ext == ".wav" && (it->typeId == "gen.sampler" || it->typeId == "osc.wavetable_user"))))
                 || (ext == ".scl" && it->typeId == "math.scala_quantize"))
             {
                 if (auto* nm = doc.findNode(it->id); nm && nm->processor) {
                     doc.commitHistoryCheckpoint();
                     if (nm->processor->setProgramSource(pathStr)) {
+                        nm->state["source"] = pathStr;
                         nm->state["assetPath"] = pathStr;
                         applied = true;
                     }
@@ -197,11 +201,15 @@ void NodeCanvasComponent::filesDropped(const juce::StringArray& files, int x, in
         }
 
         if (!applied) {
-            const std::string spawnType = (ext == ".wav") ? "gen.sampler" : "math.scala_quantize";
+            const std::string spawnType = isAudioAsset
+                ? ((ext == ".wav") ? "gen.sampler" : "util.audio_player")
+                : "math.scala_quantize";
             const uint64_t nid = doc.addNode(processor_.registry(), spawnType, worldPos.x - 107.0f, worldPos.y - 40.0f, true);
             if (auto* nm = doc.findNode(nid); nm && nm->processor) {
-                if (nm->processor->setProgramSource(pathStr))
+                if (nm->processor->setProgramSource(pathStr)) {
+                    nm->state["source"] = pathStr;
                     nm->state["assetPath"] = pathStr;
+                }
                 selectedNodeIds_.clear();
                 selectedNodeIds_.insert(nid);
                 applied = true;
@@ -226,10 +234,12 @@ void NodeCanvasComponent::openAssetPickerForNode(uint64_t nodeId)
             typeId = nm->typeId;
     }
     const bool isScala = (typeId == "math.scala_quantize" || typeId == "midi.scala_tune");
+    const bool isPlayer = (typeId == "util.audio_player");
     assetChooser_ = std::make_unique<juce::FileChooser>(
-        isScala ? "Load Scala Tuning (.scl)" : "Load Audio Sample / Wavetable (.wav)",
+        isScala ? "Load Scala Tuning (.scl)"
+                : (isPlayer ? "Load Audio File (.wav, .aif, .flac)" : "Load Audio Sample / Wavetable (.wav)"),
         juce::File::getSpecialLocation(juce::File::userDocumentsDirectory),
-        isScala ? "*.scl" : "*.wav");
+        isScala ? "*.scl" : (isPlayer ? "*.wav;*.aif;*.aiff;*.flac" : "*.wav"));
 
     juce::Component::SafePointer<NodeCanvasComponent> safeThis(this);
     assetChooser_->launchAsync(
@@ -252,6 +262,7 @@ void NodeCanvasComponent::openAssetPickerForNode(uint64_t nodeId)
                             ok = true;
                         }
                     } else if (nm->processor->setProgramSource(pathStr)) {
+                        nm->state["source"] = pathStr;
                         nm->state["assetPath"] = pathStr;
                         ok = true;
                     }

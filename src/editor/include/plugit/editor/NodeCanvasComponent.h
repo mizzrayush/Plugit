@@ -3,6 +3,7 @@
 #include "plugit/editor/CanvasGeometry.h"
 #include "plugit/editor/CanvasHudComponents.h"
 #include "plugit/editor/InlineDatitNodeView.h"
+#include "plugit/editor/InlineAudioPlayerNodeView.h"
 #include "plugit/editor/InlineRecorderNodeView.h"
 #include "plugit/runtime/PlugitAudioProcessor.h"
 #include <functional>
@@ -288,6 +289,7 @@ private:
     std::unique_ptr<CanvasBottomDockComponent> bottomDock_;
     std::unordered_map<uint64_t, std::unique_ptr<InlineDatitNodeView>> inlineDatitViews_;
     std::unordered_map<uint64_t, std::unique_ptr<InlineRecorderNodeView>> inlineRecorderViews_;
+    std::unordered_map<uint64_t, std::unique_ptr<InlineAudioPlayerNodeView>> inlineAudioPlayerViews_;
 };
 
 } // namespace plugit::editor

@@ -1,7 +1,9 @@
 add_library(plugit_export STATIC
     ExportPlanner.cpp
     ExportValidator.cpp
+    EmbeddedAudioCodegen.cpp
     ManifestCodegen.cpp
+    OfflineRenderer.cpp
     ExportBuilder.cpp
 )
 

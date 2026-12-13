@@ -141,6 +141,8 @@ struct NodeLayoutInfo {
     float baseW = showBody ? ((inlineH > 0.0f) ? 222.0f : kNodeWidth) : 138.0f;
     if (isDatitExp)
         baseW = 620.0f;
+    else if (showBody && node.typeId == "util.audio_player")
+        baseW = 336.0f;
     else if (showBody && node.typeId == "host.vst3")
         baseW = 248.0f;
     const float nodeW = baseW + pinMargins;

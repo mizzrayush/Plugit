@@ -1,0 +1,254 @@
+{
+  "exportConfig": {
+    "bundleId": "com.plugit.fileinfohelp",
+    "companyName": "Plugit",
+    "isMidiEffect": false,
+    "isSynth": false,
+    "manufacturerCode": "Plgt",
+    "needsMidiInput": false,
+    "needsMidiOutput": false,
+    "pluginCode": "PlFI",
+    "pluginName": "PlugitIrLoaderDemo",
+    "runtimeAssetPolicy": "user_supplied",
+    "version": "1.0.0"
+  },
+  "graph": {
+    "cableTies": [],
+    "cables": [
+      {
+        "dstNodeId": 2,
+        "dstPort": 0,
+        "id": 10,
+        "joints": [],
+        "signalType": "Audio",
+        "srcNodeId": 1,
+        "srcPort": 0
+      },
+      {
+        "dstNodeId": 2,
+        "dstPort": 1,
+        "id": 11,
+        "joints": [],
+        "signalType": "Audio",
+        "srcNodeId": 1,
+        "srcPort": 1
+      },
+      {
+        "dstNodeId": 3,
+        "dstPort": 0,
+        "id": 12,
+        "joints": [],
+        "signalType": "Audio",
+        "srcNodeId": 2,
+        "srcPort": 0
+      },
+      {
+        "dstNodeId": 3,
+        "dstPort": 1,
+        "id": 13,
+        "joints": [],
+        "signalType": "Audio",
+        "srcNodeId": 2,
+        "srcPort": 1
+      },
+      {
+        "dstNodeId": 4,
+        "dstPort": 0,
+        "id": 14,
+        "joints": [],
+        "signalType": "Data",
+        "srcNodeId": 5,
+        "srcPort": 3
+      }
+    ],
+    "groupFrames": [],
+    "masterAudioOutNodeId": 3,
+    "nodes": [
+      {
+        "bypassed": false,
+        "customAccentColor": 0,
+        "customHeight": 0.0,
+        "explicitVisiblePins": [],
+        "hiddenUnconnected": false,
+        "id": 1,
+        "label": "Audio In",
+        "lockedParams": [],
+        "params": {},
+        "pos": {
+          "x": 100.0,
+          "y": 140.0
+        },
+        "state": {},
+        "typeId": "core.audio_in",
+        "viewMode": 0
+      },
+      {
+        "bypassed": false,
+        "customAccentColor": 0,
+        "customHeight": 0.0,
+        "explicitVisiblePins": [],
+        "hiddenUnconnected": false,
+        "id": 2,
+        "label": "IR Convolver",
+        "lockedParams": [],
+        "params": {
+          "damp": 0.25,
+          "irPreset": 5.0,
+          "mix": 0.65,
+          "preDelayMs": 2.0,
+          "width": 1.0
+        },
+        "pos": {
+          "x": 380.0,
+          "y": 140.0
+        },
+        "state": {
+          "source": "assets/audio/hall_ir_demo.wav"
+        },
+        "typeId": "fx.convolver",
+        "viewMode": 0
+      },
+      {
+        "bypassed": false,
+        "customAccentColor": 0,
+        "customHeight": 0.0,
+        "explicitVisiblePins": [],
+        "hiddenUnconnected": false,
+        "id": 3,
+        "label": "Audio Out",
+        "lockedParams": [],
+        "params": {
+          "gain": 0.85
+        },
+        "pos": {
+          "x": 680.0,
+          "y": 140.0
+        },
+        "state": {},
+        "typeId": "core.audio_out",
+        "viewMode": 0
+      },
+      {
+        "bypassed": false,
+        "customAccentColor": 0,
+        "customHeight": 0.0,
+        "explicitVisiblePins": [],
+        "hiddenUnconnected": false,
+        "id": 4,
+        "label": "File Info",
+        "lockedParams": [],
+        "params": {},
+        "pos": {
+          "x": 380.0,
+          "y": 320.0
+        },
+        "state": {
+          "source": "assets/audio/hall_ir_demo.wav"
+        },
+        "typeId": "util.file_info",
+        "viewMode": 0
+      },
+      {
+        "bypassed": false,
+        "customAccentColor": 0,
+        "customHeight": 0.0,
+        "explicitVisiblePins": [],
+        "hiddenUnconnected": false,
+        "id": 5,
+        "label": "Folder List",
+        "lockedParams": [],
+        "params": {
+          "index": 0.0,
+          "maxItems": 32.0,
+          "recursive": 0.0,
+          "sort": 0.0,
+          "watch": 0.0
+        },
+        "pos": {
+          "x": 100.0,
+          "y": 320.0
+        },
+        "state": {
+          "filter": "wav",
+          "source": "assets/audio"
+        },
+        "typeId": "util.folder_list",
+        "viewMode": 0
+      }
+    ]
+  },
+  "meta": {
+    "author": "Plugit",
+    "category": "Utilities",
+    "name": "Help: File Info & IR Loader",
+    "patchId": "help_util_file_info",
+    "pluginRole": "effect"
+  },
+  "scene": {
+    "accentColor": 4281908728,
+    "activeStateIndex": 0,
+    "backgroundColor": 4279375132,
+    "backgroundImageMode": 0,
+    "backgroundImagePath": "",
+    "cableAlpha": 0.72,
+    "customFragmentShader": "",
+    "gpuShaderEnabled": true,
+    "gridInFront": false,
+    "gridSize": 16,
+    "height": 520.0,
+    "layerGroups": [],
+    "legacyBindings": [],
+    "panelLocked": false,
+    "panelTitle": "File Info & IR Loader",
+    "panelWires": [],
+    "shaderPresetId": "obsidian_grid",
+    "skin": "ObsidianCyan",
+    "snapToGrid": true,
+    "states": [],
+    "tooltipBgColor": 3892973591,
+    "tooltipTextColor": 4294967295,
+    "widgets": [
+      {
+        "appearanceNodeId": 0,
+        "binding": {
+          "dawSlotIndex": 0,
+          "exposedParamId": "IrMix",
+          "label": "IR Mix",
+          "maxValue": 1.0,
+          "minValue": 0.0,
+          "skew": 1.0,
+          "step": 0.0,
+          "targetNodeId": 2,
+          "targetParamName": "mix",
+          "unit": ""
+        },
+        "bounds": {
+          "h": 92.0,
+          "w": 92.0,
+          "x": 40.0,
+          "y": 40.0
+        },
+        "id": 201,
+        "kind": "RotaryKnob",
+        "label": "IR Mix",
+        "layer": {
+          "locked": false,
+          "parentGroupId": 0,
+          "visible": true
+        },
+        "parentWidgetId": 0,
+        "scopeNodeId": 0,
+        "style": {
+          "accentColor": 4281908728,
+          "bgColor": 4280033838,
+          "cornerRadius": 10.0,
+          "fontSize": 13.0,
+          "textColor": 4293981948
+        },
+        "tooltip": "IR Wet Mix"
+      }
+    ],
+    "width": 920.0
+  },
+  "schemaVersion": 1
+}

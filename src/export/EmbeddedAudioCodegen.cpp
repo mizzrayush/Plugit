@@ -1,0 +1,168 @@
+#include "EmbeddedAudioCodegen.h"
+#include <algorithm>
+#include <cctype>
+#include <fstream>
+#include <iomanip>
+#include <sstream>
+#include <unordered_map>
+
+namespace plugit::exporter {
+namespace {
+
+std::string sanitizeAssetSegment(const std::string& raw)
+{
+    std::string out;
+    out.reserve(raw.size());
+    for (unsigned char c : raw) {
+        if (std::isalnum(c) || c == '.' || c == '_' || c == '-')
+            out.push_back(static_cast<char>(c));
+        else
+            out.push_back('_');
+    }
+    return out.empty() ? std::string("clip.wav") : out;
+}
+
+std::string escapeCppLiteral(const std::string& s)
+{
+    std::string out;
+    out.reserve(s.size() + 8);
+    for (char c : s) {
+        if (c == '\\') out += "\\\\";
+        else if (c == '"') out += "\\\"";
+        else if (c == '\n') out += "\\n";
+        else out.push_back(c);
+    }
+    return out;
+}
+
+std::filesystem::path resolveReadableAssetPath(const std::string& raw, const std::filesystem::path& sdkRootDir)
+{
+    std::error_code ec;
+    const std::filesystem::path p(raw);
+    if (std::filesystem::is_regular_file(p, ec))
+        return p;
+    if (!sdkRootDir.empty() && p.is_relative()) {
+        const auto rel = sdkRootDir / p;
+        if (std::filesystem::is_regular_file(rel, ec))
+            return rel;
+    }
+    return {};
+}
+
+} // namespace
+
+bool collectEmbeddedAudioAssets(
+    nlohmann::json& graphObj,
+    const std::filesystem::path& sdkRootDir,
+    std::vector<EmbeddedAudioAsset>& outAssets,
+    std::string& errOut,
+    bool embedUserAudio)
+{
+    if (!embedUserAudio)
+        return true;
+
+    std::unordered_map<std::string, std::string> dedup;
+    std::size_t totalBytes = 0;
+
+    auto visit = [&](auto& self, nlohmann::json& obj) -> bool {
+        if (!obj.is_object() || !obj.contains("nodes") || !obj["nodes"].is_array())
+            return true;
+        for (auto& jn : obj["nodes"]) {
+            if (jn.value("typeId", "") == "util.audio_player"
+                && jn.contains("state") && jn["state"].is_object())
+            {
+                std::string rawPath;
+                if (jn["state"].contains("source") && jn["state"]["source"].is_string())
+                    rawPath = jn["state"]["source"].get<std::string>();
+                if (rawPath.empty() && jn["state"].contains("assetPath") && jn["state"]["assetPath"].is_string())
+                    rawPath = jn["state"]["assetPath"].get<std::string>();
+
+                if (!rawPath.empty() && rawPath.rfind("embedded://", 0) != 0) {
+                    const auto resolved = resolveReadableAssetPath(rawPath, sdkRootDir);
+                    if (resolved.empty()) {
+                        errOut = "Cannot embed audio for util.audio_player; file not found: " + rawPath;
+                        return false;
+                    }
+                    std::error_code ec;
+                    const auto canon = std::filesystem::weakly_canonical(resolved, ec).string();
+                    const std::string key = canon.empty() ? resolved.string() : canon;
+                    auto it = dedup.find(key);
+                    std::string uri;
+                    if (it != dedup.end()) {
+                        uri = it->second;
+                    } else {
+                        std::ifstream ifs(resolved, std::ios::binary);
+                        if (!ifs) {
+                            errOut = "Cannot read audio asset for export: " + resolved.string();
+                            return false;
+                        }
+                        std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(ifs)),
+                                                   std::istreambuf_iterator<char>());
+                        if (bytes.empty()) {
+                            errOut = "Audio asset is empty: " + resolved.string();
+                            return false;
+                        }
+                        if (totalBytes + bytes.size() > kMaxEmbeddedAudioAssetTotalBytes) {
+                            errOut = "Embedded audio assets exceed the 32 MB export limit.";
+                            return false;
+                        }
+                        totalBytes += bytes.size();
+                        uri = "embedded://audio_player/" + std::to_string(outAssets.size()) + "/"
+                            + sanitizeAssetSegment(resolved.filename().string());
+                        dedup.emplace(key, uri);
+                        outAssets.push_back(EmbeddedAudioAsset{uri, std::move(bytes)});
+                    }
+                    jn["state"]["source"] = uri;
+                    jn["state"]["assetPath"] = uri;
+                }
+            }
+            if (jn.contains("subgraph") && jn["subgraph"].is_object()) {
+                if (!self(self, jn["subgraph"]))
+                    return false;
+            }
+        }
+        return true;
+    };
+
+    return visit(visit, graphObj);
+}
+
+std::string renderEmbeddedAudioAssetsSection(std::span<const EmbeddedAudioAsset> assets)
+{
+    std::ostringstream os;
+    os << "\nstruct EmbeddedAudioAssetSpan {\n"
+       << "    const char* uri;\n"
+       << "    const std::uint8_t* data;\n"
+       << "    std::size_t size;\n"
+       << "};\n\n";
+
+    for (std::size_t idx = 0; idx < assets.size(); ++idx) {
+        const auto& bytes = assets[idx].bytes;
+        os << "inline constexpr std::uint8_t kEmbeddedAudioAsset_" << idx << "[" << bytes.size() << "] = {\n";
+        os << std::hex << std::setfill('0');
+        for (std::size_t i = 0; i < bytes.size(); ++i) {
+            if (i % 16 == 0) os << "    ";
+            os << "0x" << std::setw(2) << static_cast<unsigned>(bytes[i]);
+            if (i + 1 < bytes.size()) os << ", ";
+            if (i % 16 == 15 || i + 1 == bytes.size()) os << "\n";
+        }
+        os << std::dec << "};\n\n";
+    }
+
+    if (assets.empty()) {
+        os << "std::span<const EmbeddedAudioAssetSpan> getEmbeddedAudioAssets() noexcept\n{\n"
+           << "    return {};\n}\n\n";
+    } else {
+        os << "inline constexpr std::array<EmbeddedAudioAssetSpan, " << assets.size() << "> kEmbeddedAudioAssets = {{\n";
+        for (std::size_t idx = 0; idx < assets.size(); ++idx) {
+            os << "    {\"" << escapeCppLiteral(assets[idx].uri) << "\", "
+               << "kEmbeddedAudioAsset_" << idx << ", sizeof(kEmbeddedAudioAsset_" << idx << ")},\n";
+        }
+        os << "}};\n\n"
+           << "std::span<const EmbeddedAudioAssetSpan> getEmbeddedAudioAssets() noexcept\n{\n"
+           << "    return kEmbeddedAudioAssets;\n}\n\n";
+    }
+    return os.str();
+}
+
+} // namespace plugit::exporter

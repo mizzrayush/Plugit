@@ -1,0 +1,344 @@
+{
+  "exportConfig": {
+    "bundleId": "com.plugit.mpeouthelp",
+    "companyName": "Plugit",
+    "isMidiEffect": false,
+    "isSynth": true,
+    "manufacturerCode": "Plgt",
+    "needsMidiInput": true,
+    "needsMidiOutput": true,
+    "pluginCode": "PlMP",
+    "pluginName": "MpeOutDemo",
+    "supportsMidi2": true,
+    "version": "1.0.0"
+  },
+  "graph": {
+    "cableTies": [],
+    "cables": [
+      {
+        "dstNodeId": 2,
+        "dstPort": 0,
+        "id": 10,
+        "joints": [],
+        "signalType": "Midi",
+        "srcNodeId": 1,
+        "srcPort": 0
+      },
+      {
+        "dstNodeId": 3,
+        "dstPort": 0,
+        "id": 11,
+        "joints": [],
+        "signalType": "Midi",
+        "srcNodeId": 2,
+        "srcPort": 0
+      },
+      {
+        "dstNodeId": 4,
+        "dstPort": 0,
+        "id": 12,
+        "joints": [],
+        "signalType": "Midi",
+        "srcNodeId": 2,
+        "srcPort": 0
+      },
+      {
+        "dstNodeId": 5,
+        "dstPort": 0,
+        "id": 13,
+        "joints": [],
+        "signalType": "Audio",
+        "srcNodeId": 4,
+        "srcPort": 0
+      },
+      {
+        "dstNodeId": 5,
+        "dstPort": 1,
+        "id": 14,
+        "joints": [],
+        "signalType": "Audio",
+        "srcNodeId": 4,
+        "srcPort": 1
+      }
+    ],
+    "groupFrames": [],
+    "masterAudioOutNodeId": 5,
+    "nodes": [
+      {
+        "bypassed": false,
+        "customAccentColor": 0,
+        "customHeight": 0.0,
+        "explicitVisiblePins": [],
+        "hiddenUnconnected": false,
+        "id": 1,
+        "label": "MIDI In",
+        "lockedParams": [],
+        "params": {},
+        "pos": {
+          "x": 80.0,
+          "y": 140.0
+        },
+        "state": {},
+        "typeId": "core.midi_in",
+        "viewMode": 0
+      },
+      {
+        "bypassed": false,
+        "customAccentColor": 0,
+        "customHeight": 0.0,
+        "explicitVisiblePins": [],
+        "hiddenUnconnected": false,
+        "id": 2,
+        "label": "MPE Out",
+        "lockedParams": [],
+        "params": {
+          "bendRange": 48.0,
+          "members": 15.0,
+          "retriggerCh": 1.0,
+          "stealPolicy": 0.0,
+          "zone": 0.0
+        },
+        "pos": {
+          "x": 300.0,
+          "y": 140.0
+        },
+        "state": {},
+        "typeId": "midi.mpe_out",
+        "viewMode": 0
+      },
+      {
+        "bypassed": false,
+        "customAccentColor": 0,
+        "customHeight": 0.0,
+        "explicitVisiblePins": [],
+        "hiddenUnconnected": false,
+        "id": 3,
+        "label": "MIDI Out",
+        "lockedParams": [],
+        "params": {},
+        "pos": {
+          "x": 580.0,
+          "y": 280.0
+        },
+        "state": {},
+        "typeId": "core.midi_out",
+        "viewMode": 0
+      },
+      {
+        "bypassed": false,
+        "customAccentColor": 0,
+        "customHeight": 0.0,
+        "explicitVisiblePins": [],
+        "hiddenUnconnected": false,
+        "id": 4,
+        "label": "Poly Synth",
+        "lockedParams": [],
+        "params": {
+          "gain": 0.75,
+          "stealMode": 0.0,
+          "voices": 8.0
+        },
+        "pos": {
+          "x": 540.0,
+          "y": 120.0
+        },
+        "state": {},
+        "subgraph": {
+          "cableTies": [],
+          "cables": [
+            {
+              "dstNodeId": 2,
+              "dstPort": 0,
+              "id": 100,
+              "joints": [],
+              "signalType": "CV",
+              "srcNodeId": 1,
+              "srcPort": 0
+            },
+            {
+              "dstNodeId": 3,
+              "dstPort": 0,
+              "id": 101,
+              "joints": [],
+              "signalType": "Audio",
+              "srcNodeId": 2,
+              "srcPort": 0
+            },
+            {
+              "dstNodeId": 3,
+              "dstPort": 1,
+              "id": 102,
+              "joints": [],
+              "signalType": "CV",
+              "srcNodeId": 1,
+              "srcPort": 2
+            },
+            {
+              "dstNodeId": 4,
+              "dstPort": 0,
+              "id": 103,
+              "joints": [],
+              "signalType": "Audio",
+              "srcNodeId": 3,
+              "srcPort": 0
+            },
+            {
+              "dstNodeId": 4,
+              "dstPort": 1,
+              "id": 104,
+              "joints": [],
+              "signalType": "Audio",
+              "srcNodeId": 3,
+              "srcPort": 0
+            }
+          ],
+          "groupFrames": [],
+          "masterAudioOutNodeId": 4,
+          "nodes": [
+            {
+              "bypassed": false,
+              "customAccentColor": 0,
+              "customHeight": 0.0,
+              "explicitVisiblePins": [],
+              "hiddenUnconnected": false,
+              "id": 1,
+              "label": "Voice Info",
+              "lockedParams": [],
+              "params": {},
+              "pos": { "x": 80.0, "y": 120.0 },
+              "state": {},
+              "typeId": "poly.voice_info",
+              "viewMode": 0
+            },
+            {
+              "bypassed": false,
+              "customAccentColor": 0,
+              "customHeight": 0.0,
+              "explicitVisiblePins": [],
+              "hiddenUnconnected": false,
+              "id": 2,
+              "label": "Saw Osc",
+              "lockedParams": [],
+              "params": { "detuneCents": 0.0, "pw": 0.5, "waveform": 2.0 },
+              "pos": { "x": 300.0, "y": 120.0 },
+              "state": {},
+              "typeId": "osc.basic",
+              "viewMode": 0
+            },
+            {
+              "bypassed": false,
+              "customAccentColor": 0,
+              "customHeight": 0.0,
+              "explicitVisiblePins": [],
+              "hiddenUnconnected": false,
+              "id": 3,
+              "label": "VCA",
+              "lockedParams": [],
+              "params": { "gain": 0.65 },
+              "pos": { "x": 500.0, "y": 120.0 },
+              "state": {},
+              "typeId": "util.gain",
+              "viewMode": 0
+            },
+            {
+              "bypassed": false,
+              "customAccentColor": 0,
+              "customHeight": 0.0,
+              "explicitVisiblePins": [],
+              "hiddenUnconnected": false,
+              "id": 4,
+              "label": "Poly Out",
+              "lockedParams": [],
+              "params": {},
+              "pos": { "x": 680.0, "y": 120.0 },
+              "state": {},
+              "typeId": "poly.audio_out",
+              "viewMode": 0
+            }
+          ]
+        },
+        "typeId": "core.poly_container",
+        "viewMode": 0
+      },
+      {
+        "bypassed": false,
+        "customAccentColor": 0,
+        "customHeight": 0.0,
+        "explicitVisiblePins": [],
+        "hiddenUnconnected": false,
+        "id": 5,
+        "label": "Audio Out",
+        "lockedParams": [],
+        "params": {
+          "gain": 0.85
+        },
+        "pos": {
+          "x": 800.0,
+          "y": 120.0
+        },
+        "state": {},
+        "typeId": "core.audio_out",
+        "viewMode": 0
+      }
+    ]
+  },
+  "meta": {
+    "author": "Plugit",
+    "category": "MIDI Processors",
+    "name": "Help: MPE & MIDI 2.0 Out",
+    "patchId": "help_midi_mpe_out",
+    "pluginRole": "instrument"
+  },
+  "scene": {
+    "accentColor": 4289170426,
+    "activeStateIndex": 0,
+    "backgroundColor": 4279375132,
+    "backgroundImageMode": 0,
+    "backgroundImagePath": "",
+    "cableAlpha": 0.72,
+    "customFragmentShader": "",
+    "gpuShaderEnabled": true,
+    "gridInFront": false,
+    "gridSize": 16,
+    "height": 520.0,
+    "layerGroups": [],
+    "legacyBindings": [],
+    "panelLocked": false,
+    "panelTitle": "MPE Expressive Lead",
+    "panelWires": [],
+    "shaderPresetId": "obsidian_grid",
+    "skin": "ObsidianCyan",
+    "snapToGrid": true,
+    "states": [],
+    "tooltipBgColor": 3892973591,
+    "tooltipTextColor": 4294967295,
+    "widgets": [
+      {
+        "appearanceNodeId": 0,
+        "binding": {
+          "dawSlotIndex": 0,
+          "exposedParamId": "BendRange",
+          "label": "Bend Range",
+          "maxValue": 96.0,
+          "minValue": 1.0,
+          "skew": 1.0,
+          "step": 1.0,
+          "targetNodeId": 2,
+          "targetParamName": "bendRange",
+          "unit": "st"
+        },
+        "bounds": { "h": 92.0, "w": 92.0, "x": 40.0, "y": 40.0 },
+        "id": 101,
+        "kind": "RotaryKnob",
+        "label": "Bend Range",
+        "layer": { "locked": false, "parentGroupId": 0, "visible": true },
+        "parentWidgetId": 0,
+        "scopeNodeId": 0,
+        "style": { "accentColor": 4289170426, "bgColor": 4280033838, "cornerRadius": 10.0, "fontSize": 13.0, "textColor": 4293981948 },
+        "tooltip": "MPE Pitch Bend Range (semitones)"
+      }
+    ],
+    "width": 920.0
+  },
+  "schemaVersion": 1
+}

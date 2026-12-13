@@ -1,14 +1,19 @@
 #include "plugit/nodes/CoreNodes.h"
 #include "plugit/nodes/SelectiveNodes.h"
 #include "plugit/core/dsp/DspMath.h"
+#include "plugit/core/dsp/AudioFileDecoder.h"
 #include "plugit/core/dsp/PartitionedConvolver.h"
+#include "plugit/core/dsp/PathSandbox.h"
 #include "plugit/core/dsp/ReverbTopologies6B.h"
-#include "plugit/core/dsp/WavLoader.h"
 #include <algorithm>
 #include <array>
 #include <atomic>
 #include <cmath>
+#include <condition_variable>
+#include <deque>
 #include <memory>
+#include <mutex>
+#include <thread>
 
 namespace plugit::nodes {
 
@@ -20,13 +25,19 @@ void registerConvolverAndReverbNodes6BPart2(NodeRegistry&);
 namespace {
 
 // 1-3 & 5-6. Partitioned Stereo Convolver Family (Hall Convolver, IR Loader, Reverse Reverb, Guitar Cabinet IR)
+// Phase 7 Section E (7.110): Worker-thread IR decoding + epoch-guarded atomic swap + 10ms click-free wet crossfade.
 class PartitionedConvolverNode final : public NodeProcessor {
 public:
     PartitionedConvolverNode(const char* typeId, int defaultPreset, float defaultDecay, float defaultMix)
         : typeId_(typeId), preset_(defaultPreset), decay_(defaultDecay), mix_(defaultMix)
     {
-        conv_ = std::make_unique<PartitionedStereoConvolver>();
+        auto init = std::make_shared<PartitionedStereoConvolver>();
+        init->prebakeAllPresets(defaultDecay, 1.0f, 48000.0);
+        ownedConv_ = std::move(init);
+        activeConv_.store(ownedConv_.get(), std::memory_order_release);
+        startWorker();
     }
+    ~PartitionedConvolverNode() override { shutdownWorker(); }
 
     const char* getTypeId() const noexcept override { return typeId_; }
     std::span<const PortDescriptor> getPorts() const noexcept override
@@ -51,17 +62,28 @@ public:
     void prepare(double sr, size_t) override
     {
         sr_ = std::max(8000.0, sr);
-        if (conv_) {
-            conv_->prebakeAllPresets(decay_.load(std::memory_order_relaxed), width_.load(std::memory_order_relaxed), sr_);
-            if (!wavPath_.empty()) {
-                const auto wav = WavLoader::loadFromFile(wavPath_);
-                if (wav.valid && !wav.left.empty())
-                    conv_->loadCustomWavIr(wav.left, wav.right.empty() ? wav.left : wav.right, width_.load(std::memory_order_relaxed));
-            }
-            conv_->reset();
+        const float w = width_.load(std::memory_order_relaxed);
+        const float d = decay_.load(std::memory_order_relaxed);
+        std::string curPath;
+        {
+            std::lock_guard<std::mutex> lock(pathMutex_);
+            curPath = wavPath_;
         }
+        auto next = std::make_shared<PartitionedStereoConvolver>();
+        next->prebakeAllPresets(d, w, sr_);
+        next->reset();
+        publishConvolver(std::move(next), false);
+        if (!curPath.empty())
+            queueIrLoad(curPath);
     }
-    void reset() noexcept override { if (conv_) conv_->reset(); }
+    void reset() noexcept override
+    {
+        const uint64_t enterEpoch = audioEpoch_.fetch_add(1u, std::memory_order_acq_rel);
+        if (auto* c = activeConv_.load(std::memory_order_acquire))
+            c->reset();
+        xfadePos_ = xfadeTotal_;
+        audioEpoch_.store(enterEpoch + 2u, std::memory_order_release);
+    }
     void setParameter(uint32_t idx, float v) noexcept override
     {
         if (idx == 0) preset_.store(static_cast<int>(std::clamp(std::round(v), 0.0f, 5.0f)), std::memory_order_relaxed);
@@ -72,44 +94,234 @@ public:
     }
     bool setProgramSource(std::string_view s, std::string* errOut = nullptr) override
     {
-        wavPath_ = std::string(s);
-        if (wavPath_.empty())
+        std::string resolved;
+        if (!s.empty()) {
+            std::string sbErr;
+            if (!PathSandbox::validatePath(s, resolved, sbErr)) {
+                {
+                    std::lock_guard<std::mutex> lock(pathMutex_);
+                    wavPath_ = std::string(s);
+                }
+                loadState_.store(2, std::memory_order_release); // Missing/Error
+                if (errOut) *errOut = sbErr;
+                return false;
+            }
+        }
+        {
+            std::lock_guard<std::mutex> lock(pathMutex_);
+            wavPath_ = std::string(s);
+        }
+        if (s.empty()) {
+            loadState_.store(0, std::memory_order_release);
             return true;
-        const auto wav = WavLoader::loadFromFile(wavPath_);
-        if (!wav.valid || wav.left.empty()) {
-            if (errOut) *errOut = "Failed to load WAV impulse response: " + wavPath_;
-            return false;
         }
-        if (conv_) {
-            conv_->loadCustomWavIr(wav.left, wav.right.empty() ? wav.left : wav.right, width_.load(std::memory_order_relaxed));
-            preset_.store(5, std::memory_order_relaxed);
-        }
+        queueIrLoad(resolved);
         return true;
     }
-    std::string_view getProgramSource() const noexcept override { return wavPath_; }
+    std::string_view getProgramSource() const noexcept override
+    {
+        std::lock_guard<std::mutex> lock(pathMutex_);
+        return wavPath_;
+    }
+    bool readVisualTelemetry(NodeVisualTelemetry& out) const noexcept override
+    {
+        out.stage = loadState_.load(std::memory_order_acquire); // 0=idle, 1=loaded, 2=error/missing, 3=loading
+        out.primaryValue = mix_.load(std::memory_order_relaxed);
+        return true;
+    }
     void processSubBlock(const ProcessContext& ctx, std::span<const PortView> inputs, std::span<PortView> outputs) noexcept override
     {
+        const uint64_t enterEpoch = audioEpoch_.fetch_add(1u, std::memory_order_acq_rel);
+        struct EpochGuard {
+            std::atomic<uint64_t>& e;
+            uint64_t base;
+            ~EpochGuard() { e.store(base + 2u, std::memory_order_release); }
+        } guard{audioEpoch_, enterEpoch};
+
         const size_t n = std::min(ctx.numSamples, kSubBlockSize);
-        if (!conv_) return;
+        auto* conv = activeConv_.load(std::memory_order_acquire);
+        if (!conv) {
+            std::fill_n(outputs[0].audioOrCv.data(), n, 0.0f);
+            std::fill_n(outputs[1].audioOrCv.data(), n, 0.0f);
+            return;
+        }
+
+        const uint32_t seq = swapSeq_.load(std::memory_order_acquire);
+        if (seq != lastSwapSeq_) {
+            lastSwapSeq_ = seq;
+            xfadeTotal_ = std::max<size_t>(128u, static_cast<size_t>(std::round(0.010 * sr_)));
+            xfadePos_ = 0u;
+        }
+
         const size_t pdSamples = static_cast<size_t>(std::max(0.0f, preDelayMs_.load(std::memory_order_relaxed)) * 0.001f * static_cast<float>(sr_));
         const float mx = mix_.load(std::memory_order_relaxed);
-        conv_->processStereoSubBlock(n, inputs[0].audioOrCv.data(), inputs[1].audioOrCv.data(),
-                                     outputs[0].audioOrCv.data(), outputs[1].audioOrCv.data(),
-                                     pdSamples, damp_.load(std::memory_order_relaxed), mx, 1.0f - mx,
-                                     preset_.load(std::memory_order_relaxed));
+        const float dp = damp_.load(std::memory_order_relaxed);
+        const int slot = preset_.load(std::memory_order_relaxed);
+
+        conv->processStereoSubBlock(n, inputs[0].audioOrCv.data(), inputs[1].audioOrCv.data(),
+                                    outputs[0].audioOrCv.data(), outputs[1].audioOrCv.data(),
+                                    pdSamples, dp, mx, 1.0f - mx, slot);
+
+        if (xfadePos_ < xfadeTotal_) {
+            auto* fadeOutConv = fadingConv_.load(std::memory_order_acquire);
+            if (fadeOutConv && fadeOutConv != conv) {
+                fadeOutConv->processStereoSubBlock(n, inputs[0].audioOrCv.data(), inputs[1].audioOrCv.data(),
+                                                   fadeL_.data(), fadeR_.data(),
+                                                   pdSamples, dp, mx, 1.0f - mx, slot);
+                constexpr float kHalfPi = 1.57079632679f;
+                for (size_t i = 0; i < n; ++i) {
+                    const float t = std::clamp(static_cast<float>(xfadePos_) / static_cast<float>(xfadeTotal_), 0.0f, 1.0f);
+                    const float gOld = std::cos(t * kHalfPi);
+                    const float gNew = std::sin(t * kHalfPi);
+                    outputs[0].audioOrCv[i] = sanitizeAudio(outputs[0].audioOrCv[i] * gNew + fadeL_[i] * gOld);
+                    outputs[1].audioOrCv[i] = sanitizeAudio(outputs[1].audioOrCv[i] * gNew + fadeR_[i] * gOld);
+                    if (xfadePos_ < xfadeTotal_) ++xfadePos_;
+                }
+            } else {
+                xfadePos_ = xfadeTotal_;
+            }
+        }
     }
 
 private:
+    void queueIrLoad(const std::string& resolvedPath)
+    {
+        const uint64_t nextGen = ++loadGen_;
+        loadState_.store(3, std::memory_order_release);
+        {
+            std::lock_guard<std::mutex> lock(workerMutex_);
+            queuedPath_ = resolvedPath;
+            queuedGen_ = nextGen;
+            hasJob_ = true;
+        }
+        workerCv_.notify_one();
+    }
+
+    void publishConvolver(std::shared_ptr<PartitionedStereoConvolver> next, bool withCrossfade)
+    {
+        const uint64_t retiredEpoch = audioEpoch_.load(std::memory_order_acquire);
+        std::lock_guard<std::mutex> lock(convLifetimeMutex_);
+        if (ownedConv_) {
+            if (withCrossfade) {
+                if (fadingOwner_)
+                    retiredConvs_.push_back({retiredEpoch, std::move(fadingOwner_)});
+                fadingOwner_ = std::move(ownedConv_);
+                fadingConv_.store(fadingOwner_.get(), std::memory_order_release);
+            } else {
+                fadingConv_.store(nullptr, std::memory_order_release);
+                if (fadingOwner_)
+                    retiredConvs_.push_back({retiredEpoch, std::move(fadingOwner_)});
+                retiredConvs_.push_back({retiredEpoch, std::move(ownedConv_)});
+            }
+        }
+        ownedConv_ = std::move(next);
+        activeConv_.store(ownedConv_.get(), std::memory_order_release);
+        if (withCrossfade)
+            swapSeq_.fetch_add(1u, std::memory_order_release);
+
+        const uint64_t nowEpoch = audioEpoch_.load(std::memory_order_acquire);
+        const bool idle = (nowEpoch & 1u) == 0u;
+        while (!retiredConvs_.empty()) {
+            const auto& front = retiredConvs_.front();
+            if ((idle && nowEpoch >= front.epoch) || ((nowEpoch >> 1) > (front.epoch >> 1)))
+                retiredConvs_.pop_front();
+            else
+                break;
+        }
+    }
+
+    void startWorker()
+    {
+        std::lock_guard<std::mutex> lock(workerMutex_);
+        if (worker_.joinable()) return;
+        quitWorker_ = false;
+        worker_ = std::thread([this]() { workerLoop(); });
+    }
+
+    void shutdownWorker()
+    {
+        {
+            std::lock_guard<std::mutex> lock(workerMutex_);
+            if (!worker_.joinable()) return;
+            quitWorker_ = true;
+            hasJob_ = false;
+        }
+        workerCv_.notify_one();
+        worker_.join();
+    }
+
+    void workerLoop()
+    {
+        for (;;) {
+            std::string path;
+            uint64_t jobGen = 0;
+            {
+                std::unique_lock<std::mutex> lock(workerMutex_);
+                workerCv_.wait(lock, [this]() { return quitWorker_ || hasJob_; });
+                if (quitWorker_) return;
+                path = std::move(queuedPath_);
+                jobGen = queuedGen_;
+                hasJob_ = false;
+            }
+            std::string err;
+            auto clip = AudioClipCache::loadOrGet(path, err);
+            if (jobGen != loadGen_.load(std::memory_order_acquire))
+                continue;
+            if (!clip || !clip->valid || clip->left.empty()) {
+                loadState_.store(2, std::memory_order_release);
+                continue;
+            }
+            auto next = std::make_shared<PartitionedStereoConvolver>();
+            const float d = decay_.load(std::memory_order_relaxed);
+            const float w = width_.load(std::memory_order_relaxed);
+            next->prebakeAllPresets(d, w, sr_);
+            next->loadCustomWavIr(clip->left, clip->right.empty() ? clip->left : clip->right, w);
+            next->reset();
+            if (jobGen != loadGen_.load(std::memory_order_acquire))
+                continue;
+            preset_.store(5, std::memory_order_relaxed);
+            publishConvolver(std::move(next), true);
+            loadState_.store(1, std::memory_order_release);
+        }
+    }
+
     const char* typeId_;
-    std::unique_ptr<PartitionedStereoConvolver> conv_;
+    std::atomic<PartitionedStereoConvolver*> activeConv_{nullptr};
+    std::atomic<PartitionedStereoConvolver*> fadingConv_{nullptr};
+    std::atomic<uint64_t> audioEpoch_{0};
+    struct RetiredConv { uint64_t epoch = 0; std::shared_ptr<PartitionedStereoConvolver> conv; };
+    std::mutex convLifetimeMutex_;
+    std::shared_ptr<PartitionedStereoConvolver> ownedConv_;
+    std::shared_ptr<PartitionedStereoConvolver> fadingOwner_;
+    std::deque<RetiredConv> retiredConvs_;
+
+    std::array<float, kSubBlockSize> fadeL_{};
+    std::array<float, kSubBlockSize> fadeR_{};
+    std::atomic<uint32_t> swapSeq_{0};
+    uint32_t lastSwapSeq_ = 0;
+    size_t xfadePos_ = 0;
+    size_t xfadeTotal_ = 0;
+
     double sr_ = 48000.0;
     std::atomic<int> preset_{0};
+    std::atomic<int> loadState_{0};
     std::atomic<float> decay_{1.6f};
     std::atomic<float> preDelayMs_{8.0f};
     std::atomic<float> damp_{0.25f};
     std::atomic<float> width_{1.0f};
     std::atomic<float> mix_{0.38f};
+
+    mutable std::mutex pathMutex_;
     std::string wavPath_;
+
+    std::atomic<uint64_t> loadGen_{0};
+    std::mutex workerMutex_;
+    std::condition_variable workerCv_;
+    std::thread worker_;
+    bool quitWorker_ = false;
+    bool hasJob_ = false;
+    std::string queuedPath_;
+    uint64_t queuedGen_ = 0;
 };
 
 // 3. fx.early_reflections — Dedicated 16-Tap Image-Source Room Reflection Matrix

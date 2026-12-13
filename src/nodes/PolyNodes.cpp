@@ -114,7 +114,7 @@ void PolyContainerNode::processSubBlock(
         vCtx.voiceVelocity = vs.velocity;
         vCtx.voiceGate = vs.gate ? 1.0f : 0.0f;
         vCtx.voiceAftertouch = vs.aftertouch;
-        vCtx.voicePitchBendCv = allocator_.pitchBendSemitones() / 12.0f;
+        vCtx.voicePitchBendCv = allocator_.voicePitchBendSemitones(v) / 12.0f;
         vCtx.voiceModWheel = allocator_.modWheel();
         vCtx.voiceTriggerDip = allocator_.consumeRetrigger(v);
         vCtx.parentCvInputs = parentCvScratch_;

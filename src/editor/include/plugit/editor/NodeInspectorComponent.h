@@ -34,6 +34,7 @@ private:
 
     void rebuildFields();
     void appendFeedRowForNode(uint64_t nodeId, uint32_t feedIndex, const std::string& feedName);
+    void appendAudioPlayerFileRow(uint64_t nodeId);
     void appendSubgraphPortSection(const model::NodeModel& groupNode);
     void refreshNodePresetsCombo(const std::string& typeId);
     void refreshModuleMorphBar(const model::NodeModel& nm);

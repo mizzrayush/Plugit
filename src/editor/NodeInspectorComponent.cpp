@@ -931,6 +931,9 @@ void NodeInspectorComponent::rebuildFields()
                 appendFeedRowForNode(nm->id, static_cast<uint32_t>(fi), vmNode->feedName(fi));
         }
 
+        if (nm->typeId == "util.audio_player")
+            appendAudioPlayerFileRow(nm->id);
+
         if ((nm->typeId == "core.macro_group" || nm->typeId == "mod.module") && nm->subgraph != nullptr)
             appendSubgraphPortSection(*nm);
 

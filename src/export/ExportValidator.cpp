@@ -139,6 +139,7 @@ ExportValidationReport ExportValidator::validate(
     bool hasAudioIn = false;
     bool hasMidiIn = false;
     bool hasMidiOut = false;
+    bool hasMpeOut = false;
     bool hasScript = false;
 
     auto scanIoNodes = [&](auto& self, const model::PatchDocument& d) -> void {
@@ -147,6 +148,7 @@ ExportValidationReport ExportValidator::validate(
             else if (n.typeId == "core.audio_in" || n.typeId == "core.sidechain_in") hasAudioIn = true;
             else if (n.typeId == "core.midi_in" || n.typeId == "core.midi_cc_in") hasMidiIn = true;
             else if (n.typeId == "core.midi_out") hasMidiOut = true;
+            else if (n.typeId == "midi.mpe_out") { hasMidiOut = true; hasMpeOut = true; }
             else if (n.typeId == "scene.script") hasScript = true;
             if (n.subgraph)
                 self(self, *n.subgraph);
@@ -156,7 +158,9 @@ ExportValidationReport ExportValidator::validate(
 
     if (hasMidiOut || hasScript)
         report.resolvedConfig.needsMidiOutput = true;
-    if (hasMidiIn && hasMidiOut && !hasAudioOut) {
+    if (hasMpeOut)
+        report.resolvedConfig.supportsMidi2 = true;
+    if ((hasMidiIn || hasMpeOut) && hasMidiOut && !hasAudioOut) {
         report.resolvedConfig.isMidiEffect = true;
         report.resolvedConfig.isSynth = false;
     }

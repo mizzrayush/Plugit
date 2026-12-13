@@ -8,10 +8,10 @@ TEST_CASE("Phase 7: every feature flag defaults match shipped section state (7.9
     const Phase7FeatureFlags flags{};
     REQUIRE(flags.factoryPresetBank);
     REQUIRE(flags.recorder);
-    REQUIRE_FALSE(flags.audioPlayer);
-    REQUIRE_FALSE(flags.folderList);
-    REQUIRE_FALSE(flags.mpeOut);
-    REQUIRE_FALSE(flags.renderCli);
+    REQUIRE(flags.audioPlayer);
+    REQUIRE(flags.folderList);
+    REQUIRE(flags.mpeOut);
+    REQUIRE(flags.renderCli);
     REQUIRE_FALSE(flags.updateCheck);
     REQUIRE_FALSE(flags.crashReporter);
     REQUIRE(flags.anyEnabled());

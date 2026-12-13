@@ -1,15 +1,22 @@
 #include "plugit/nodes/CoreNodes.h"
 #include "plugit/nodes/SelectiveNodes.h"
+#include "plugit/core/dsp/AudioFileDecoder.h"
 #include "plugit/core/dsp/DelayLine.h"
 #include "plugit/core/dsp/DspMath.h"
+#include "plugit/core/dsp/PathSandbox.h"
 #include "plugit/core/dsp/ScalaTuning.h"
 #include "plugit/core/dsp/WavLoader.h"
 #include <algorithm>
 #include <array>
 #include <atomic>
 #include <cmath>
+#include <condition_variable>
+#include <deque>
 #include <fstream>
+#include <memory>
+#include <mutex>
 #include <sstream>
+#include <thread>
 #include <vector>
 
 namespace plugit::nodes {
@@ -152,9 +159,12 @@ private:
     std::atomic<float> lastPhase_{0.0f}, lastPeak_{0.0f};
 };
 
-// 105. gen.sampler (One-shot / Looping Sample Zone Player with built-in piano-pluck fallback or WAV load)
+// 105. gen.sampler (One-shot / Looping Sample Zone Player with worker-thread swap + 10ms fade)
 class SamplerNode final : public NodeProcessor {
 public:
+    SamplerNode() { startWorker(); }
+    ~SamplerNode() override { shutdownWorker(); }
+
     const char* getTypeId() const noexcept override { return "gen.sampler"; }
     std::span<const PortDescriptor> getPorts() const noexcept override
     {
@@ -177,23 +187,30 @@ public:
     void prepare(double sr, size_t) override
     {
         sr_ = std::max(8000.0, sr);
-        if (left_.empty()) {
+        if (!defaultClip_ || defaultClip_->sampleRate != static_cast<uint32_t>(sr_)) {
+            auto synth = std::make_shared<dsp::DecodedAudioClip>();
             const size_t len = static_cast<size_t>(sr_ * 0.6);
-            left_.resize(len);
-            right_.resize(len);
+            synth->sampleRate = static_cast<uint32_t>(sr_);
+            synth->numChannels = 2;
+            synth->left.resize(len);
+            synth->right.resize(len);
             for (size_t i = 0; i < len; ++i) {
                 const double t = static_cast<double>(i) / sr_;
                 const float env = static_cast<float>(std::exp(-t * 6.0));
                 const float v = static_cast<float>(std::sin(dsp::kTwoPi * 261.625565 * t) * 0.7
                                                   + std::sin(dsp::kTwoPi * 523.251 * t) * 0.25) * env;
-                left_[i] = v;
-                right_[i] = v;
+                synth->left[i] = v;
+                synth->right[i] = v;
             }
+            synth->valid = true;
+            synth->buildWaveformThumb();
+            defaultClip_ = std::move(synth);
         }
-        rebuildThumb();
+        if (activeClip_.load(std::memory_order_acquire) == nullptr)
+            activeClip_.store(defaultClip_.get(), std::memory_order_release);
         reset();
     }
-    void reset() noexcept override { playing_ = false; prevGate_ = false; cursor_ = 0.0; }
+    void reset() noexcept override { playing_ = false; prevGate_ = false; cursor_ = 0.0; fadePos_ = fadeTotal_; }
     void setParameter(uint32_t idx, float v) noexcept override
     {
         if (idx == 0) start_.store(std::clamp(v, 0.0f, 0.9f), std::memory_order_relaxed);
@@ -201,31 +218,79 @@ public:
         if (idx == 2) rev_.store(v >= 0.5f ? 1 : 0, std::memory_order_relaxed);
         if (idx == 3) tune_.store(std::clamp(v, -24.0f, 24.0f), std::memory_order_relaxed);
     }
-    bool setProgramSource(std::string_view wavPath, std::string*) override
+    bool setProgramSource(std::string_view wavPath, std::string* errOut = nullptr) override
     {
-        const auto d = dsp::WavLoader::loadFromFile(std::string(wavPath));
-        if (!d.valid || d.left.empty()) return false;
-        sourcePath_ = std::string(wavPath);
-        left_ = d.left;
-        right_ = d.right;
-        rebuildThumb();
+        std::string resolved;
+        if (!wavPath.empty()) {
+            std::string sbErr;
+            if (!dsp::PathSandbox::validatePath(wavPath, resolved, sbErr)) {
+                {
+                    std::lock_guard<std::mutex> lock(pathMutex_);
+                    sourcePath_ = std::string(wavPath);
+                }
+                loadState_.store(2, std::memory_order_release);
+                if (errOut) *errOut = sbErr;
+                return false;
+            }
+        }
+        {
+            std::lock_guard<std::mutex> lock(pathMutex_);
+            sourcePath_ = std::string(wavPath);
+        }
+        if (wavPath.empty()) {
+            publishClip(nullptr);
+            loadState_.store(0, std::memory_order_release);
+            return true;
+        }
+        const uint64_t nextGen = ++loadGen_;
+        loadState_.store(3, std::memory_order_release);
+        {
+            std::lock_guard<std::mutex> lock(workerMutex_);
+            queuedPath_ = resolved;
+            queuedGen_ = nextGen;
+            hasJob_ = true;
+        }
+        workerCv_.notify_one();
         return true;
     }
-    std::string_view getProgramSource() const noexcept override { return sourcePath_; }
+    std::string_view getProgramSource() const noexcept override
+    {
+        std::lock_guard<std::mutex> lock(pathMutex_);
+        return sourcePath_;
+    }
     void processSubBlock(const ProcessContext& ctx, std::span<const PortView> inputs, std::span<PortView> outputs) noexcept override
     {
-        const size_t len = left_.size();
+        const uint64_t enterEpoch = audioEpoch_.fetch_add(1u, std::memory_order_acq_rel);
+        struct EpochGuard {
+            std::atomic<uint64_t>& e;
+            uint64_t base;
+            ~EpochGuard() { e.store(base + 2u, std::memory_order_release); }
+        } guard{audioEpoch_, enterEpoch};
+
+        const auto* clip = activeClip_.load(std::memory_order_acquire);
+        const size_t len = (clip && clip->valid) ? clip->numFrames() : 0u;
         const float st = start_.load(std::memory_order_relaxed);
         const bool lp = loop_.load(std::memory_order_relaxed) != 0;
         const bool rv = rev_.load(std::memory_order_relaxed) != 0;
         const float tune = tune_.load(std::memory_order_relaxed);
         const size_t n = std::min(ctx.numSamples, kSubBlockSize);
 
+        const uint32_t seq = swapSeq_.load(std::memory_order_acquire);
+        if (seq != lastSwapSeq_) {
+            lastSwapSeq_ = seq;
+            fadeTotal_ = std::max<size_t>(128u, static_cast<size_t>(std::round(0.010 * sr_)));
+            fadePos_ = 0u;
+            if (cursor_ >= static_cast<double>(len > 1 ? len - 1 : 0))
+                cursor_ = 0.0;
+        }
+
         for (size_t i = 0; i < n; ++i) {
             const bool gate = inputs[0].audioOrCv[i] > 0.5f;
             if (gate && !prevGate_ && len > 2) {
                 playing_ = true;
                 cursor_ = rv ? static_cast<double>(len - 2) : static_cast<double>(st) * static_cast<double>(len - 2);
+                fadePos_ = 0u;
+                fadeTotal_ = std::max<size_t>(64u, static_cast<size_t>(std::round(0.005 * sr_)));
             }
             prevGate_ = gate;
 
@@ -233,8 +298,14 @@ public:
             if (playing_ && len > 2) {
                 const size_t idx0 = static_cast<size_t>(std::clamp(cursor_, 0.0, static_cast<double>(len - 2)));
                 const float frac = static_cast<float>(cursor_ - static_cast<double>(idx0));
-                oL = left_[idx0] * (1.0f - frac) + left_[idx0 + 1] * frac;
-                oR = right_[idx0] * (1.0f - frac) + right_[idx0 + 1] * frac;
+                oL = clip->left[idx0] * (1.0f - frac) + clip->left[idx0 + 1] * frac;
+                oR = clip->right[idx0] * (1.0f - frac) + clip->right[idx0 + 1] * frac;
+                if (fadePos_ < fadeTotal_) {
+                    const float g = static_cast<float>(fadePos_) / static_cast<float>(std::max<size_t>(1, fadeTotal_));
+                    oL *= g;
+                    oR *= g;
+                    ++fadePos_;
+                }
 
                 const double rate = std::pow(2.0, (static_cast<double>(tune) + inputs[1].audioOrCv[i] * 12.0) / 12.0);
                 cursor_ += rv ? -rate : rate;
@@ -243,8 +314,8 @@ public:
                     else playing_ = false;
                 }
             }
-            outputs[0].audioOrCv[i] = oL;
-            outputs[1].audioOrCv[i] = oR;
+            outputs[0].audioOrCv[i] = dsp::sanitizeSample(oL);
+            outputs[1].audioOrCv[i] = dsp::sanitizeSample(oR);
         }
         isPlayingAtom_.store(playing_ ? 1 : 0, std::memory_order_relaxed);
         lastPosNorm_.store(len > 2 ? static_cast<float>(cursor_ / static_cast<double>(len - 1)) : 0.0f, std::memory_order_relaxed);
@@ -253,37 +324,105 @@ public:
     {
         out.phase = lastPosNorm_.load(std::memory_order_relaxed);
         out.stage = isPlayingAtom_.load(std::memory_order_relaxed);
+        out.secondaryValue = static_cast<float>(loadState_.load(std::memory_order_acquire));
         return true;
     }
     size_t readWaveformThumb(std::span<float> dst) const noexcept override
     {
-        const size_t n = std::min(dst.size(), thumb_.size());
-        for (size_t i = 0; i < n; ++i)
-            dst[i] = thumb_[i].load(std::memory_order_relaxed);
+        const auto* clip = activeClip_.load(std::memory_order_acquire);
+        if (!clip || dst.empty()) return 0;
+        const size_t n = std::min(dst.size(), clip->waveformThumb.size());
+        std::copy_n(clip->waveformThumb.data(), n, dst.data());
         return n;
     }
 private:
-    void rebuildThumb() noexcept
+    void publishClip(std::shared_ptr<const dsp::DecodedAudioClip> next)
     {
-        if (left_.empty()) return;
-        const size_t len = left_.size();
-        const size_t bins = thumb_.size();
-        for (size_t b = 0; b < bins; ++b) {
-            const size_t s0 = (b * len) / bins;
-            const size_t s1 = std::max(s0 + 1, ((b + 1) * len) / bins);
-            float pk = 0.0f;
-            for (size_t i = s0; i < std::min(s1, len); ++i)
-                pk = std::max(pk, std::abs(left_[i]));
-            thumb_[b].store(pk, std::memory_order_relaxed);
+        const uint64_t retiredEpoch = audioEpoch_.load(std::memory_order_acquire);
+        std::lock_guard<std::mutex> lock(clipLifetimeMutex_);
+        if (ownedClip_)
+            retiredClips_.push_back({retiredEpoch, std::move(ownedClip_)});
+        ownedClip_ = std::move(next);
+        const dsp::DecodedAudioClip* ptr = ownedClip_ ? ownedClip_.get() : defaultClip_.get();
+        activeClip_.store(ptr, std::memory_order_release);
+        swapSeq_.fetch_add(1u, std::memory_order_release);
+
+        const uint64_t nowEpoch = audioEpoch_.load(std::memory_order_acquire);
+        const bool idle = (nowEpoch & 1u) == 0u;
+        while (!retiredClips_.empty()) {
+            const auto& front = retiredClips_.front();
+            if ((idle && nowEpoch >= front.epoch) || ((nowEpoch >> 1) > (front.epoch >> 1)))
+                retiredClips_.pop_front();
+            else
+                break;
+        }
+    }
+    void startWorker()
+    {
+        std::lock_guard<std::mutex> lock(workerMutex_);
+        if (worker_.joinable()) return;
+        quitWorker_ = false;
+        worker_ = std::thread([this]() { workerLoop(); });
+    }
+    void shutdownWorker()
+    {
+        {
+            std::lock_guard<std::mutex> lock(workerMutex_);
+            if (!worker_.joinable()) return;
+            quitWorker_ = true;
+            hasJob_ = false;
+        }
+        workerCv_.notify_one();
+        worker_.join();
+    }
+    void workerLoop()
+    {
+        for (;;) {
+            std::string path;
+            uint64_t jobGen = 0;
+            {
+                std::unique_lock<std::mutex> lock(workerMutex_);
+                workerCv_.wait(lock, [this]() { return quitWorker_ || hasJob_; });
+                if (quitWorker_) return;
+                path = std::move(queuedPath_);
+                jobGen = queuedGen_;
+                hasJob_ = false;
+            }
+            std::string err;
+            auto clip = dsp::AudioClipCache::loadOrGet(path, err);
+            if (jobGen != loadGen_.load(std::memory_order_acquire))
+                continue;
+            if (!clip || !clip->valid || clip->left.empty()) {
+                loadState_.store(2, std::memory_order_release);
+                continue;
+            }
+            publishClip(std::move(clip));
+            loadState_.store(1, std::memory_order_release);
         }
     }
     double sr_ = 48000.0, cursor_ = 0.0;
     bool playing_ = false, prevGate_ = false;
-    std::vector<float> left_, right_;
+    std::shared_ptr<dsp::DecodedAudioClip> defaultClip_;
+    std::atomic<const dsp::DecodedAudioClip*> activeClip_{nullptr};
+    std::atomic<uint64_t> audioEpoch_{0};
+    struct RetiredClip { uint64_t epoch = 0; std::shared_ptr<const dsp::DecodedAudioClip> clip; };
+    std::mutex clipLifetimeMutex_;
+    std::shared_ptr<const dsp::DecodedAudioClip> ownedClip_;
+    std::deque<RetiredClip> retiredClips_;
+    std::atomic<uint32_t> swapSeq_{0};
+    uint32_t lastSwapSeq_ = 0;
+    size_t fadePos_ = 0, fadeTotal_ = 0;
+    mutable std::mutex pathMutex_;
     std::string sourcePath_;
-    std::array<std::atomic<float>, 48> thumb_{};
     std::atomic<float> start_{0.0f}, tune_{0.0f}, lastPosNorm_{0.0f};
-    std::atomic<int> loop_{0}, rev_{0}, isPlayingAtom_{0};
+    std::atomic<int> loop_{0}, rev_{0}, isPlayingAtom_{0}, loadState_{0};
+    std::atomic<uint64_t> loadGen_{0};
+    std::mutex workerMutex_;
+    std::condition_variable workerCv_;
+    std::thread worker_;
+    bool quitWorker_ = false, hasJob_ = false;
+    std::string queuedPath_;
+    uint64_t queuedGen_ = 0;
 };
 
 // 106. math.scala_quantize

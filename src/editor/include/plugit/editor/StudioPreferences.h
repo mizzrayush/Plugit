@@ -29,10 +29,10 @@ struct UserNodePreset {
 struct Phase7FeatureFlags {
     bool factoryPresetBank = true;
     bool recorder = true;
-    bool audioPlayer = false;
-    bool folderList = false;
-    bool mpeOut = false;
-    bool renderCli = false;
+    bool audioPlayer = true;
+    bool folderList = true;
+    bool mpeOut = true;
+    bool renderCli = true;
     bool updateCheck = false;
     bool crashReporter = false;
 
@@ -44,7 +44,7 @@ struct Phase7FeatureFlags {
 
     [[nodiscard]] bool anyUnreleasedEnabled() const noexcept
     {
-        return audioPlayer || folderList || mpeOut || renderCli || updateCheck || crashReporter;
+        return updateCheck || crashReporter;
     }
 
     bool operator==(const Phase7FeatureFlags&) const = default;

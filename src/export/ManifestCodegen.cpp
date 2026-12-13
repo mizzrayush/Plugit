@@ -1,4 +1,5 @@
 #include "plugit/export/ManifestCodegen.h"
+#include "EmbeddedAudioCodegen.h"
 #include "plugit/core/datit/DatitCppTranspiler.h"
 #include "plugit/nodes/SelectiveNodes.h"
 #include <cmath>
@@ -93,7 +94,9 @@ std::string ManifestCodegen::renderManifestHeader(const ExportValidationReport& 
        << "inline constexpr bool kIsSynth = " << (cfg.isSynth ? "true" : "false") << ";\n"
        << "inline constexpr bool kNeedsMidiInput = " << (cfg.needsMidiInput ? "true" : "false") << ";\n"
        << "inline constexpr bool kNeedsMidiOutput = " << (cfg.needsMidiOutput ? "true" : "false") << ";\n"
-       << "inline constexpr bool kIsMidiEffect = " << (cfg.isMidiEffect ? "true" : "false") << ";\n\n"
+       << "inline constexpr bool kIsMidiEffect = " << (cfg.isMidiEffect ? "true" : "false") << ";\n"
+       << "inline constexpr bool kSupportsMidi2 = " << (cfg.supportsMidi2 ? "true" : "false") << ";\n"
+       << "inline constexpr const char* kRuntimeAssetPolicy = \"" << escapeCppString(cfg.runtimeAssetPolicy) << "\";\n\n"
        << "struct ExposedParamSpec {\n"
        << "    const char* id;\n"
        << "    const char* displayName;\n"
@@ -221,11 +224,14 @@ std::string ManifestCodegen::renderUsedNodesRegister(const ExportValidationRepor
     return os.str();
 }
 
-std::string ManifestCodegen::renderEmbeddedPatchJsonString(const std::string& json)
+std::string renderEmbeddedPatchDataImpl(const std::string& json,
+                                        std::span<const EmbeddedAudioAsset> audioAssets)
 {
     std::ostringstream os;
-    os << "#include <cstddef>\n"
+    os << "#include <array>\n"
+       << "#include <cstddef>\n"
        << "#include <cstdint>\n"
+       << "#include <span>\n"
        << "#include <string_view>\n\n"
        << "namespace plugit::generated {\n\n"
        << "inline constexpr uint8_t kEmbeddedPatchBytes[" << json.size() << "] = {\n";
@@ -245,9 +251,15 @@ std::string ManifestCodegen::renderEmbeddedPatchJsonString(const std::string& js
        << "std::string_view getEmbeddedPatchJson() noexcept\n"
        << "{\n"
        << "    return {reinterpret_cast<const char*>(kEmbeddedPatchBytes), sizeof(kEmbeddedPatchBytes)};\n"
-       << "}\n\n"
+       << "}\n"
+       << renderEmbeddedAudioAssetsSection(audioAssets)
        << "} // namespace plugit::generated\n";
     return os.str();
+}
+
+std::string ManifestCodegen::renderEmbeddedPatchJsonString(const std::string& json)
+{
+    return renderEmbeddedPatchDataImpl(json, {});
 }
 
 std::string ManifestCodegen::renderEmbeddedPatchData(const model::PatchDocument& doc)
@@ -258,19 +270,34 @@ std::string ManifestCodegen::renderEmbeddedPatchData(const model::PatchDocument&
 std::string ManifestCodegen::renderEntryCpp()
 {
     return R"(#include "ExportManifest.h"
+#include "plugit/core/dsp/AudioFileDecoder.h"
 #include "plugit/nodes/NodeRegistry.h"
+#include "plugit/runtime/JuceAudioCodecBridge.h"
 #include "plugit/runtime/PlugitExportedProcessor.h"
 #include <cstddef>
+#include <cstdint>
+#include <span>
 #include <string_view>
 #include <utility>
 
 namespace plugit::generated {
+struct EmbeddedAudioAssetSpan {
+    const char* uri;
+    const std::uint8_t* data;
+    std::size_t size;
+};
 void registerUsedPlugitNodes(plugit::nodes::NodeRegistry& registry);
 std::string_view getEmbeddedPatchJson() noexcept;
+std::span<const EmbeddedAudioAssetSpan> getEmbeddedAudioAssets() noexcept;
 } // namespace plugit::generated
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
 {
+    plugit::runtime::registerJuceAudioCodecs();
+    for (const auto& asset : plugit::generated::getEmbeddedAudioAssets()) {
+        plugit::core::dsp::EmbeddedAudioRegistry::registerAsset(
+            asset.uri, std::span<const std::uint8_t>(asset.data, asset.size));
+    }
     plugit::runtime::ExportedPluginSpec spec;
     spec.pluginName = plugit::generated::kPluginName;
     spec.isSynth = plugit::generated::kIsSynth;
@@ -493,8 +520,13 @@ GeneratedExportProject ManifestCodegen::generate(
                 self(self, jn["subgraph"]);
         }
     };
-    if (patchedJson.contains("graph"))
+    std::vector<EmbeddedAudioAsset> embeddedAudio;
+    const bool embedAudio = (report.resolvedConfig.runtimeAssetPolicy != "user_supplied");
+    if (patchedJson.contains("graph")) {
+        if (!collectEmbeddedAudioAssets(patchedJson["graph"], request.sdkRootDir, embeddedAudio, out.errorMessage, embedAudio))
+            return out;
         visitGraph(visitGraph, patchedJson["graph"]);
+    }
 
     const bool hasTranspiled = !txEntries.empty();
     if (hasTranspiled) {
@@ -525,7 +557,7 @@ GeneratedExportProject ManifestCodegen::generate(
 
     if (!writeTextFile(out.manifestHeaderPath, manifestText, out.errorMessage)) return out;
     if (!writeTextFile(out.nodesRegisterPath,  renderUsedNodesRegister(report, hasTranspiled), out.errorMessage)) return out;
-    if (!writeTextFile(out.patchDataPath,      renderEmbeddedPatchJsonString(patchedJson.dump()), out.errorMessage)) return out;
+    if (!writeTextFile(out.patchDataPath,      renderEmbeddedPatchDataImpl(patchedJson.dump(), embeddedAudio), out.errorMessage)) return out;
     if (!writeTextFile(out.entryCppPath,       renderEntryCpp(), out.errorMessage)) return out;
     if (!writeTextFile(out.cmakeListsPath,     renderCMakeLists(report, request, hasTranspiled), out.errorMessage)) return out;
 

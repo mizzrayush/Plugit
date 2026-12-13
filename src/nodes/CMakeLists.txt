@@ -56,6 +56,7 @@ add_library(plugit_nodes STATIC
     ModAndMicrotonalNodes6B_Part2.cpp
     MidiUtilityNodes6B_Part1.cpp
     MidiUtilityNodes6B_Part2.cpp
+    MidiMpeOutNode.cpp
     MidiGenerativeNodes6B.cpp
     MidiGenerativeNodes6B_Part2.cpp
     CompositionalNodes6B.cpp
@@ -68,6 +69,9 @@ add_library(plugit_nodes STATIC
     TextLogicNodes6B_Part2.cpp
     SystemUtilNodes6B.cpp
     SystemUtilRecorderNode.cpp
+    SystemUtilAudioPlayerNode.cpp
+    SystemUtilFolderListNode.cpp
+    SystemUtilFileInfoNode.cpp
     FlagshipParityNodes6B.cpp
     FlagshipParityNodes6B_Part2.cpp
 )

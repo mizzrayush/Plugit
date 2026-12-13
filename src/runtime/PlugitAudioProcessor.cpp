@@ -1,4 +1,7 @@
 #include "plugit/runtime/PlugitAudioProcessor.h"
+#include "plugit/runtime/JuceAudioCodecBridge.h"
+#include "plugit/nodes/FileInfoNode.h"
+#include "plugit/nodes/FolderListNode.h"
 #include "plugit/runtime/PlugitPerformEditor.h"
 #include "plugit/runtime/LiveSceneRuntime.h"
 #include "plugit/runtime/Vst3PluginScanner.h"
@@ -86,6 +89,7 @@ PlugitAudioProcessor::PlugitAudioProcessor(RuntimeConfig config)
     : AudioProcessor(makeBusesProperties(config))
     , config_(std::move(config))
 {
+    registerJuceAudioCodecs();
     subBlockMidiScratch_.reserve(core::kMaxEventsPerSubBlock);
     midiOutSwap_.ensureSize(4096);
 
@@ -363,9 +367,67 @@ int PlugitAudioProcessor::pushPreviewAudio(const float* left, const float* right
     return previewAudioFifo_.push(left, right, numSamples);
 }
 
+void PlugitAudioProcessor::syncRuntimeFileLinks()
+{
+    std::lock_guard<std::mutex> lock(modelMutex_);
+    auto& nodes = patchDoc_.nodes();
+
+    for (auto& nm : nodes) {
+        if (nm.typeId == "util.folder_list") {
+            if (auto* fl = dynamic_cast<nodes::FolderListNode*>(nm.processor.get())) {
+                if (nm.state.contains("filter") && nm.state["filter"].is_string()) {
+                    const auto f = nm.state["filter"].get<std::string>();
+                    if (!f.empty() && f != fl->filter())
+                        fl->setFilter(f);
+                }
+                fl->pollMessageThread();
+            }
+        }
+    }
+
+    for (auto& w : patchDoc_.scene().widgets) {
+        if (w.kind == model::SceneWidgetKind::ComboBox && w.binding.targetNodeId != 0) {
+            if (const auto* src = patchDoc_.findNodeRecursive(w.binding.targetNodeId)) {
+                if (src->typeId == "util.folder_list" && src->processor) {
+                    const std::string items = src->processor->readTextOutput(0);
+                    if (!items.empty()) {
+                        w.itemsList = items;
+                        w.tabLabels = items;
+                    }
+                }
+            }
+        }
+    }
+
+    for (const auto& cable : patchDoc_.cables()) {
+        if (cable.signalType != core::SignalType::Data)
+            continue;
+        auto* src = patchDoc_.findNodeRecursive(cable.srcNodeId);
+        auto* dst = patchDoc_.findNodeRecursive(cable.dstNodeId);
+        if (!src || !dst || !src->processor || !dst->processor)
+            continue;
+        if (src->typeId == "util.folder_list" && (cable.srcPort == 2 || cable.srcPort == 3)) {
+            const std::string txt = src->processor->readTextOutput(cable.srcPort);
+            if (!txt.empty() && dst->processor->getProgramSource() != txt) {
+                dst->state["source"] = txt;
+                dst->state["assetPath"] = txt;
+                dst->processor->setTextInput(cable.dstPort, txt);
+            }
+        } else if (src->typeId == "util.file_info" && cable.srcPort == 1) {
+            const std::string txt = src->processor->readTextOutput(1);
+            if (!txt.empty() && dst->processor->getProgramSource() != txt) {
+                dst->state["source"] = txt;
+                dst->state["assetPath"] = txt;
+                dst->processor->setTextInput(cable.dstPort, txt);
+            }
+        }
+    }
+}
+
 void PlugitAudioProcessor::timerCallback()
 {
     reclaimer_.reclaim();
+    syncRuntimeFileLinks();
     spatialAudioEngine_.tick30Hz(1.0f / 30.0f, &physicsWorld_);
     if (vst3Supervisor_) {
         {
@@ -473,6 +535,7 @@ void PlugitAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
         heldMidiNotesAudio_.fill(0);
         heldMidiNoteCountAudio_ = 0;
     }
+    const double blockStartPpq = hasHostPpq ? hostPpq : fallbackBeatAccum_;
     if (hasHostPpq) {
         fallbackBeatAccum_ = hostPpq;
     } else if (numSamples > 0) {
@@ -576,6 +639,9 @@ void PlugitAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
         ctx.samplePosition = totalSamplesProcessed_;
         ctx.isPlaying = subPlaying;
         ctx.bpm = bpm;
+        ctx.ppqPosition = blockStartPpq
+                        + (static_cast<double>(offset) / std::max(8000.0, currentSampleRate_)) * (bpm / 60.0);
+        ctx.hasHostPpq = hasHostPpq;
         ctx.globalBusBank = globalBusBank_.get();
         ctx.hostAudioInLeft = hostInL ? (hostInL + offset) : nullptr;
         ctx.hostAudioInRight = hostInR ? (hostInR + offset) : nullptr;

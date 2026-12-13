@@ -84,6 +84,23 @@ ExportDialogComponent::ExportDialogComponent(runtime::PlugitAudioProcessor& proc
     setupToggle(fmtVst3_, true);
     setupToggle(fmtClap_, true);
 
+    runtimeAssetPolicyLbl_.setColour(juce::Label::textColourId, theme::live(ThemeToken::SecondaryText));
+    runtimeAssetPolicyLbl_.setFont(juce::FontOptions(12.0f));
+    addAndMakeVisible(runtimeAssetPolicyLbl_);
+    runtimeAssetPolicyBox_.addItem("Embed Audio", 1);
+    runtimeAssetPolicyBox_.addItem("User-Supplied", 2);
+    runtimeAssetPolicyBox_.setSelectedId(1, juce::dontSendNotification);
+    runtimeAssetPolicyBox_.onChange = [this]() {
+        saveConfigToDocument();
+        refreshValidation();
+    };
+    StudioAccessibility::configureControlMetadata(
+        runtimeAssetPolicyBox_,
+        "Runtime Asset Policy",
+        "Choose whether referenced audio files are embedded or supplied at runtime",
+        true);
+    addAndMakeVisible(runtimeAssetPolicyBox_);
+
     factoryPresetsLbl_.setColour(juce::Label::textColourId, theme::live(ThemeToken::SecondaryText));
     factoryPresetsLbl_.setFont(juce::FontOptions(12.0f));
     addAndMakeVisible(factoryPresetsLbl_);
@@ -190,6 +207,8 @@ void ExportDialogComponent::loadFromDocument()
     fmtStandalone_.setToggleState(selected(exporter::ExportFormat::Standalone), juce::dontSendNotification);
     fmtVst3_.setToggleState(selected(exporter::ExportFormat::VST3), juce::dontSendNotification);
     fmtClap_.setToggleState(selected(exporter::ExportFormat::CLAP), juce::dontSendNotification);
+    runtimeAssetPolicyBox_.setSelectedId(cfg.runtimeAssetPolicy == "user_supplied" ? 2 : 1,
+                                         juce::dontSendNotification);
     legacyFormatNotice_.clear();
     if (!selection.dropped.empty()) {
         legacyFormatNotice_ = "Legacy export config: dropped unsupported format(s): ";
@@ -223,6 +242,7 @@ void ExportDialogComponent::saveConfigToDocument()
     if (fmtStandalone_.getToggleState()) cfg.exportFormats.emplace_back("Standalone");
     if (fmtVst3_.getToggleState())       cfg.exportFormats.emplace_back("VST3");
     if (fmtClap_.getToggleState())       cfg.exportFormats.emplace_back("CLAP");
+    cfg.runtimeAssetPolicy = (runtimeAssetPolicyBox_.getSelectedId() == 2) ? "user_supplied" : "embed";
     if (cfg.exportFormats.empty())
         cfg.exportFormats = {"Standalone", "VST3", "CLAP"};
 }
@@ -768,6 +788,9 @@ void ExportDialogComponent::resized()
     fmtStandalone_.setBounds(toggleRow2.removeFromLeft(115));
     fmtVst3_.setBounds(toggleRow2.removeFromLeft(80));
     fmtClap_.setBounds(toggleRow2.removeFromLeft(80));
+    toggleRow2.removeFromLeft(16);
+    runtimeAssetPolicyLbl_.setBounds(toggleRow2.removeFromLeft(96));
+    runtimeAssetPolicyBox_.setBounds(toggleRow2.removeFromLeft(140));
     card.removeFromTop(6);
 
     const bool showFactoryRow = (prefs_ == nullptr) || prefs_->phase7.factoryPresetBank;

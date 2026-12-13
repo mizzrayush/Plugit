@@ -29,6 +29,8 @@ struct ProcessContext {
     uint64_t samplePosition = 0;
     bool isPlaying = false;
     double bpm = 120.0;
+    double ppqPosition = 0.0;
+    bool hasHostPpq = false;
 
     // Optional host sub-block I/O views provided by PlugitAudioProcessor or PolyContainer (zero-copy)
     const float* hostAudioInLeft = nullptr;
@@ -64,6 +66,8 @@ struct ProcessContext {
     uint32_t parallelCopyCount = 1;
     float hostCpuPercent = 0.0f;
     uint32_t graphLatencySamples = 0;
+    uint32_t deterministicSeed = 0;
+    bool hostNegotiatesMidi2 = false;
 };
 
 struct ParameterDescriptor {
@@ -165,6 +169,10 @@ public:
     // Optional programmable DSP source attachment (Message Thread only, e.g. datit.vm).
     virtual bool setProgramSource(std::string_view /*source*/, std::string* /*errOut*/ = nullptr) { return false; }
     [[nodiscard]] virtual std::string_view getProgramSource() const noexcept { return {}; }
+
+    // Optional text output / input bridge for Data/Text nodes (Message Thread only, zero audio alloc).
+    [[nodiscard]] virtual std::string readTextOutput(uint32_t /*portIdx*/) const { return {}; }
+    virtual bool setTextInput(uint32_t /*portIdx*/, std::string_view value) { return setProgramSource(value); }
 
     // Optional polyphony-shared `shared data` container handle (shared across PolyContainer voices).
     virtual void setSharedDataBankHandle(std::shared_ptr<datit::SharedDataBank> bank) { (void)bank; }

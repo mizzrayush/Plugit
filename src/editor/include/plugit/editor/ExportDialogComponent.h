@@ -78,6 +78,8 @@ private:
     juce::ToggleButton fmtStandalone_{"Standalone"};
     juce::ToggleButton fmtVst3_{"VST3"};
     juce::ToggleButton fmtClap_{"CLAP"};
+    juce::Label runtimeAssetPolicyLbl_{"", "Runtime Assets"};
+    juce::ComboBox runtimeAssetPolicyBox_;
 
     // Phase 7 (7.30): factory preset bank row.
     juce::Label factoryPresetsLbl_{"", "Factory Presets"};

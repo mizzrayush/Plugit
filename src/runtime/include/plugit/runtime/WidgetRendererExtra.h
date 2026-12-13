@@ -327,6 +327,14 @@ inline void paintExtraSceneWidget(
                 g.setColour(accent.withAlpha(0.75f));
                 g.drawVerticalLine(static_cast<int>(endPx), inner.getY(), inner.getBottom());
             }
+            if (nm && nm->processor) {
+                core::NodeVisualTelemetry tele{};
+                if (nm->processor->readVisualTelemetry(tele) && tele.phase > 0.0f) {
+                    const float playPx = inner.getX() + std::clamp(tele.phase, 0.0f, 1.0f) * inner.getWidth();
+                    g.setColour(tele.stage != 0 ? accent.brighter(0.55f) : juce::Colours::white.withAlpha(0.45f));
+                    g.drawVerticalLine(static_cast<int>(playPx), inner.getY(), inner.getBottom());
+                }
+            }
         }
         if (!w.label.empty() && w.label != "Knob") {
             g.setColour(txt.withAlpha(0.82f));

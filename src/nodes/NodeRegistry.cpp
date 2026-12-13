@@ -127,6 +127,10 @@ void registerAllBuiltinNodes(NodeRegistry& registry)
     registerSystemUtilNodes6B(registry);
     registerFlagshipParityNodes6B(registry);
     register_util_recorder(registry);
+    register_util_audio_player(registry);
+    register_util_folder_list(registry);
+    register_util_file_info(registry);
+    register_midi_mpe_out(registry);
 }
 
 bool registerNodeById(NodeRegistry& registry, std::string_view typeId)

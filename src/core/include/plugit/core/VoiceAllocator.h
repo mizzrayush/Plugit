@@ -31,6 +31,7 @@ struct VoiceState {
     float velocity = 0.0f;
     float aftertouch = 0.0f;
     float slide = 0.5f;
+    float pitchBendSemis = 0.0f;
     uint64_t ageCounter = 0;
     uint32_t silentBlocks = 0;
     float lastPeak = 0.0f;
@@ -91,6 +92,12 @@ public:
 
     void setStealMode(VoiceStealMode mode) noexcept { stealMode_ = mode; }
     void setMonoPriority(MonoNotePriority prio) noexcept { monoPriority_ = prio; }
+    void setMpeConfig(bool enabled, uint8_t masterChannel = 0, float bendRangeSemis = 48.0f) noexcept
+    {
+        mpeMode_ = enabled;
+        mpeMasterChannel_ = masterChannel & 0x0Fu;
+        mpeBendRangeSemis_ = std::clamp(bendRangeSemis, 1.0f, 96.0f);
+    }
 
     // Distributes incoming sub-block MIDI events into per-voice event arrays (0 heap allocations).
     void processSubBlockMidi(
@@ -185,14 +192,46 @@ public:
                         pushVoiceEvent(v, ev, perVoiceEvents, perVoiceCounts);
                     }
                 }
-            } else if (kind == 0xE0u) { // 14-bit Pitch Bend
+            } else if (kind == 0xE0u) { // 14-bit Pitch Bend (global or MPE per-channel)
                 const int raw14 = (static_cast<int>(ev.data2) << 7) | static_cast<int>(ev.data1);
-                pitchBendSemis_ = (static_cast<float>(raw14 - 8192) / 8192.0f) * 2.0f;
-            } else if (kind == 0xD0u) { // Channel Pressure
+                const float norm = static_cast<float>(raw14 - 8192) / 8192.0f;
+                const bool isMember = (mpeMode_ && ch != mpeMasterChannel_) || (!mpeMode_ && ch != 0);
+                if (isMember) {
+                    const float semis = norm * (mpeMode_ ? mpeBendRangeSemis_ : 2.0f);
+                    bool matched = false;
+                    for (size_t v = 0; v < numVoices_; ++v) {
+                        if (voices_[v].allocated && voices_[v].channel == ch) {
+                            voices_[v].pitchBendSemis = semis;
+                            matched = true;
+                        }
+                    }
+                    if (!matched && !mpeMode_)
+                        pitchBendSemis_ = norm * 2.0f;
+                } else {
+                    pitchBendSemis_ = norm * 2.0f;
+                }
+            } else if (kind == 0xD0u) { // Channel Pressure (global or MPE per-channel)
                 const float at = static_cast<float>(ev.data1) / 127.0f;
-                for (size_t v = 0; v < numVoices_; ++v) {
-                    if (voices_[v].allocated)
-                        voices_[v].aftertouch = at;
+                const bool isMember = (mpeMode_ && ch != mpeMasterChannel_) || (!mpeMode_ && ch != 0);
+                if (isMember) {
+                    bool matched = false;
+                    for (size_t v = 0; v < numVoices_; ++v) {
+                        if (voices_[v].allocated && voices_[v].channel == ch) {
+                            voices_[v].aftertouch = at;
+                            matched = true;
+                        }
+                    }
+                    if (!matched && !mpeMode_) {
+                        for (size_t v = 0; v < numVoices_; ++v) {
+                            if (voices_[v].allocated)
+                                voices_[v].aftertouch = at;
+                        }
+                    }
+                } else {
+                    for (size_t v = 0; v < numVoices_; ++v) {
+                        if (voices_[v].allocated)
+                            voices_[v].aftertouch = at;
+                    }
                 }
             } else if (kind == 0xA0u) { // Poly Key Pressure
                 const float at = static_cast<float>(ev.data2) / 127.0f;
@@ -267,6 +306,10 @@ public:
         return r;
     }
     [[nodiscard]] float pitchBendSemitones() const noexcept { return pitchBendSemis_; }
+    [[nodiscard]] float voicePitchBendSemitones(size_t idx) const noexcept
+    {
+        return (idx < numVoices_) ? (pitchBendSemis_ + voices_[idx].pitchBendSemis) : pitchBendSemis_;
+    }
     [[nodiscard]] float modWheel() const noexcept { return modWheel_; }
     [[nodiscard]] size_t activeVoiceCount() const noexcept
     {
@@ -384,6 +427,9 @@ private:
         v.note = static_cast<int>(note);
         v.channel = ch;
         v.velocity = static_cast<float>(vel) / 127.0f;
+        v.aftertouch = 0.0f;
+        v.slide = 0.5f;
+        v.pitchBendSemis = 0.0f;
         v.ageCounter = ageSeq_++;
         v.silentBlocks = 0;
     }
@@ -405,6 +451,9 @@ private:
     VoiceStealMode stealMode_ = VoiceStealMode::Oldest;
     MonoNotePriority monoPriority_ = MonoNotePriority::Last;
     bool sustainPedal_ = false;
+    bool mpeMode_ = false;
+    uint8_t mpeMasterChannel_ = 0;
+    float mpeBendRangeSemis_ = 48.0f;
     float pitchBendSemis_ = 0.0f;
     float modWheel_ = 0.0f;
     uint64_t ageSeq_ = 1;

@@ -58,6 +58,7 @@ public:
 
     bool isInterestedInFileDrag(const juce::StringArray& files) override;
     void filesDropped(const juce::StringArray& files, int x, int y) override;
+    bool simulateRuntimeFileDrop(uint64_t widgetId, const std::string& filePath, std::string* errOut = nullptr);
 
     bool isInterestedInDragSource(const SourceDetails& dragSourceDetails) override;
     void itemDragEnter(const SourceDetails& dragSourceDetails) override;

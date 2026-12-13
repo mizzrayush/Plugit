@@ -1,5 +1,6 @@
 #include "plugit/core/datit/DatitCppTranspiler.h"
 #include "plugit/export/ExportBuilder.h"
+#include "plugit/export/OfflineRenderer.h"
 
 namespace plugit::cli {
 int runExportShowcasesCommand(const std::string& outDir);
@@ -52,6 +53,8 @@ void printUsage()
               << "  plugit-cli diff (--preset-a <id> --preset-b <id> | <a.plugit> <b.plugit>)\n"
               << "  plugit-cli gen-help-patches [--out <dir>]\n"
               << "  plugit-cli build-mcpb --out <file.mcpb>\n"
+              << "  plugit-cli render (--preset <id> | --patch <file.plugit> | --batch-showcases) --out <path>\n"
+              << "             [--seconds N] [--tail N] [--sr HZ] [--bits 16|24|32] [--midi <file.mid>] [--seed N]\n"
               << "  plugit-cli export (--preset <id> | --patch <file.plugit>) --out <dir>\n"
               << "             [--formats Standalone,VST3,CLAP] [--name MyPlugin] [--company MyCo]\n"
               << "             [--sdk <dir>] [--deps <dir>] [--build-type RelWithDebInfo|Release] [--codegen-only]\n";
@@ -445,6 +448,70 @@ int main(int argc, char** argv)
             std::cout << "  [" << (iss.severity == exporter::ExportValidationIssue::Severity::Error ? "ERR" : "WARN")
                       << "] " << iss.code << ": " << iss.message << "\n";
         return rep.valid ? 0 : 3;
+    }
+
+    if (cmd == "render") {
+        exporter::OfflineRenderConfig rcfg;
+        std::string rPreset, rPatch, rOut, rMidi;
+        bool batchShowcases = false;
+        size_t maxBatch = 0;
+
+        for (int i = 2; i < argc; ++i) {
+            const std::string arg = argv[i];
+            auto nextVal = [&](std::string& dst) -> bool {
+                if (i + 1 >= argc) return false;
+                dst = argv[++i];
+                return true;
+            };
+            std::string val;
+            if (arg == "--help" || arg == "-h") { printUsage(); return 0; }
+            else if (arg == "--preset") { if (!nextVal(rPreset)) return 1; }
+            else if (arg == "--patch") { if (!nextVal(rPatch)) return 1; }
+            else if (arg == "--out") { if (!nextVal(rOut)) return 1; }
+            else if (arg == "--midi") { if (!nextVal(rMidi)) return 1; }
+            else if (arg == "--seconds") { if (!nextVal(val)) return 1; rcfg.seconds = std::stod(val); }
+            else if (arg == "--tail") { if (!nextVal(val)) return 1; rcfg.tailSeconds = std::stod(val); }
+            else if (arg == "--sr") { if (!nextVal(val)) return 1; rcfg.sampleRate = std::stod(val); }
+            else if (arg == "--bits") { if (!nextVal(val)) return 1; rcfg.bitDepth = std::stoi(val); }
+            else if (arg == "--seed") { if (!nextVal(val)) return 1; rcfg.seed = static_cast<uint32_t>(std::stoul(val)); }
+            else if (arg == "--batch-showcases") { batchShowcases = true; }
+            else if (arg == "--limit") { if (!nextVal(val)) return 1; maxBatch = static_cast<size_t>(std::stoull(val)); }
+            else {
+                std::cerr << "Unknown render flag: " << arg << "\n";
+                return 1;
+            }
+        }
+
+        if (rOut.empty()) {
+            std::cerr << "render requires --out <file.wav | dir>\n";
+            return 1;
+        }
+        if (batchShowcases) {
+            const auto batch = exporter::OfflinePatchRenderer::renderShowcaseDemos(
+                rOut, reg, maxBatch, rcfg.seconds, rcfg.sampleRate, rcfg.bitDepth);
+            size_t ok = 0;
+            for (const auto& item : batch) {
+                if (item.render.success) {
+                    ++ok;
+                    std::cout << item.id << ": " << item.render.summaryLine << "\n";
+                } else {
+                    std::cerr << item.id << " FAIL: " << item.render.errorMessage << "\n";
+                }
+            }
+            return (ok == batch.size() && !batch.empty()) ? 0 : 4;
+        }
+
+        rcfg.outWav = rOut;
+        if (!rMidi.empty()) rcfg.midiFile = rMidi;
+        const auto rr = !rPreset.empty()
+            ? exporter::OfflinePatchRenderer::renderPreset(rPreset, reg, rcfg)
+            : exporter::OfflinePatchRenderer::renderPatchFile(rPatch, reg, rcfg);
+        if (!rr.success) {
+            std::cerr << "Render failed: " << rr.errorMessage << "\n";
+            return 4;
+        }
+        std::cout << rr.summaryLine << "\n";
+        return 0;
     }
 
     if (cmd == "export") {

@@ -1,5 +1,6 @@
 #include "plugit/export/ExportBuilder.h"
 #include "plugit/export/ExportValidator.h"
+#include "plugit/export/OfflineRenderer.h"
 #include "plugit/model/PatchDocument.h"
 #include "plugit/model/ShowcasePanelBuilder.h"
 #include "plugit/nodes/CoreNodes.h"
@@ -292,7 +293,22 @@ int runBenchmarkCommand(const std::string& outFile)
         md << "| `" << r.id << "` | " << r.nodeCount << " | " << r.tapeSteps
            << " | " << r.compileMs << " | " << r.renderMs << " | " << r.cpuPct << "% |\n";
     }
-    md << "\nGenerated deterministically via `plugit-cli benchmark`.\n";
+    md << "\n## Offline Audio Render Verification (Phase 7 `plugit-cli render`)\n\n"
+       << "| Showcase ID | Duration (s) | Peak | RMS | Realtime Factor | Status |\n"
+       << "|---|---:|---:|---:|---:|---|\n";
+    for (const auto& tid : {std::string("init_poly"), std::string("rhythm_808"), std::string("solstice_warm")}) {
+        exporter::OfflineRenderConfig rcfg;
+        rcfg.sampleRate = 48000.0;
+        rcfg.seconds = 0.5;
+        rcfg.bitDepth = 24;
+        rcfg.outWav = std::filesystem::temp_directory_path() / ("plugit_bench_" + tid + ".wav");
+        const auto rr = exporter::OfflinePatchRenderer::renderPreset(tid, reg, rcfg);
+        std::error_code rmEc;
+        std::filesystem::remove(rcfg.outWav, rmEc);
+        md << "| `" << tid << "` | " << rr.durationSec << " | " << rr.peak << " | " << rr.rms
+           << " | " << rr.realtimeFactor << "x | " << (rr.success ? "OK" : rr.errorMessage) << " |\n";
+    }
+    md << "\nGenerated deterministically via `plugit-cli benchmark` + `OfflinePatchRenderer`.\n";
 
     std::cout << "Wrote benchmark report (" << rows.size() << " flagship showcases) -> " << outPath.string() << "\n";
     return 0;

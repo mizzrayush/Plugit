@@ -1,0 +1,195 @@
+{
+  "exportConfig": {
+    "bundleId": "com.plugit.folderlisthelp",
+    "companyName": "Plugit",
+    "isMidiEffect": false,
+    "isSynth": false,
+    "manufacturerCode": "Plgt",
+    "needsMidiInput": false,
+    "needsMidiOutput": false,
+    "pluginCode": "PlFL",
+    "pluginName": "PlugitSamplePickerDemo",
+    "runtimeAssetPolicy": "embed",
+    "version": "1.0.0"
+  },
+  "graph": {
+    "cableTies": [],
+    "cables": [
+      {
+        "dstNodeId": 3,
+        "dstPort": 0,
+        "id": 10,
+        "joints": [],
+        "signalType": "Audio",
+        "srcNodeId": 2,
+        "srcPort": 0
+      },
+      {
+        "dstNodeId": 3,
+        "dstPort": 1,
+        "id": 11,
+        "joints": [],
+        "signalType": "Audio",
+        "srcNodeId": 2,
+        "srcPort": 1
+      }
+    ],
+    "groupFrames": [],
+    "masterAudioOutNodeId": 3,
+    "nodes": [
+      {
+        "bypassed": false,
+        "customAccentColor": 0,
+        "customHeight": 0.0,
+        "explicitVisiblePins": [],
+        "hiddenUnconnected": false,
+        "id": 1,
+        "label": "Folder List",
+        "lockedParams": [],
+        "params": {
+          "index": 0.0,
+          "maxItems": 64.0,
+          "recursive": 0.0,
+          "sort": 0.0,
+          "watch": 0.0
+        },
+        "pos": {
+          "x": 120.0,
+          "y": 140.0
+        },
+        "state": {
+          "filter": "wav",
+          "source": "assets/audio"
+        },
+        "typeId": "util.folder_list",
+        "viewMode": 0
+      },
+      {
+        "bypassed": false,
+        "customAccentColor": 0,
+        "customHeight": 0.0,
+        "explicitVisiblePins": [],
+        "hiddenUnconnected": false,
+        "id": 2,
+        "label": "Audio Player",
+        "lockedParams": [],
+        "params": {
+          "gain": 1.0,
+          "loop": 1.0,
+          "loopEnd": 0.5,
+          "loopStart": 0.0,
+          "play": 1.0,
+          "quality": 0.0,
+          "seek": 0.0,
+          "speed": 1.0,
+          "start": 0.0,
+          "syncTransport": 0.0
+        },
+        "pos": {
+          "x": 380.0,
+          "y": 140.0
+        },
+        "state": {
+          "assetPath": "assets/audio/backing_track_demo.wav",
+          "source": "assets/audio/backing_track_demo.wav"
+        },
+        "typeId": "util.audio_player",
+        "viewMode": 0
+      },
+      {
+        "bypassed": false,
+        "customAccentColor": 0,
+        "customHeight": 0.0,
+        "explicitVisiblePins": [],
+        "hiddenUnconnected": false,
+        "id": 3,
+        "label": "Audio Out",
+        "lockedParams": [],
+        "params": {
+          "gain": 0.85
+        },
+        "pos": {
+          "x": 720.0,
+          "y": 160.0
+        },
+        "state": {},
+        "typeId": "core.audio_out",
+        "viewMode": 0
+      }
+    ]
+  },
+  "meta": {
+    "author": "Plugit",
+    "category": "Utilities",
+    "name": "Help: Folder List Sample Picker",
+    "patchId": "help_util_folder_list",
+    "pluginRole": "effect"
+  },
+  "scene": {
+    "accentColor": 4281908728,
+    "activeStateIndex": 0,
+    "backgroundColor": 4279375132,
+    "backgroundImageMode": 0,
+    "backgroundImagePath": "",
+    "cableAlpha": 0.72,
+    "customFragmentShader": "",
+    "gpuShaderEnabled": true,
+    "gridInFront": false,
+    "gridSize": 16,
+    "height": 520.0,
+    "layerGroups": [],
+    "legacyBindings": [],
+    "panelLocked": false,
+    "panelTitle": "Folder Sample Picker",
+    "panelWires": [],
+    "shaderPresetId": "obsidian_grid",
+    "skin": "ObsidianCyan",
+    "snapToGrid": true,
+    "states": [],
+    "tooltipBgColor": 3892973591,
+    "tooltipTextColor": 4294967295,
+    "widgets": [
+      {
+        "appearanceNodeId": 0,
+        "binding": {
+          "dawSlotIndex": 0,
+          "exposedParamId": "ClipIndex",
+          "label": "Clip",
+          "maxValue": 15.0,
+          "minValue": 0.0,
+          "skew": 1.0,
+          "step": 1.0,
+          "targetNodeId": 1,
+          "targetParamName": "index",
+          "unit": ""
+        },
+        "bounds": {
+          "h": 36.0,
+          "w": 220.0,
+          "x": 40.0,
+          "y": 40.0
+        },
+        "id": 101,
+        "kind": "ComboBox",
+        "label": "Clip",
+        "layer": {
+          "locked": false,
+          "parentGroupId": 0,
+          "visible": true
+        },
+        "parentWidgetId": 0,
+        "scopeNodeId": 0,
+        "style": {
+          "accentColor": 4281908728,
+          "bgColor": 4280033838,
+          "cornerRadius": 6.0,
+          "fontSize": 13.0,
+          "textColor": 4293981948
+        },
+        "tooltip": "Pick audio file from folder"
+      }
+    ],
+    "width": 920.0
+  },
+  "schemaVersion": 1
+}

@@ -1,5 +1,6 @@
 #include "plugit/editor/NodeInspectorComponent.h"
 #include "plugit/editor/PlugitLookAndFeel.h"
+#include "plugit/nodes/AudioPlayerNode.h"
 #include "plugit/nodes/DatitVmNode.h"
 #include <algorithm>
 #include <cmath>
@@ -179,12 +180,121 @@ private:
     juce::TextButton testBtn_{"Test"};
 };
 
+class AudioPlayerFileRowComponent final : public juce::Component {
+public:
+    AudioPlayerFileRowComponent(runtime::PlugitAudioProcessor& proc,
+                                uint64_t nodeId,
+                                std::function<void()> onChanged)
+        : processor_(proc)
+        , nodeId_(nodeId)
+        , onChanged_(std::move(onChanged))
+    {
+        titleLabel_.setText("Audio File (WAV / AIFF / FLAC)", juce::dontSendNotification);
+        titleLabel_.setFont(11.0f);
+        titleLabel_.setColour(juce::Label::textColourId, theme::live(ThemeToken::MainAccent));
+        addAndMakeVisible(titleLabel_);
+
+        pathEdit_.setColour(juce::TextEditor::backgroundColourId, theme::live(ThemeToken::Background));
+        pathEdit_.setColour(juce::TextEditor::textColourId, theme::live(ThemeToken::InterfaceText));
+        pathEdit_.setColour(juce::TextEditor::outlineColourId, theme::live(ThemeToken::Borders));
+        pathEdit_.setFont(11.0f);
+        pathEdit_.onReturnKey = [this]() { applyPath(pathEdit_.getText().toStdString()); };
+        pathEdit_.onFocusLost = [this]() { applyPath(pathEdit_.getText().toStdString()); };
+        addAndMakeVisible(pathEdit_);
+
+        browseBtn_.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff103d52));
+        browseBtn_.setColour(juce::TextButton::textColourOffId, juce::Colours::white);
+        browseBtn_.onClick = [this]() { openPicker(); };
+        addAndMakeVisible(browseBtn_);
+
+        syncFromNode();
+    }
+
+    void resized() override
+    {
+        auto r = getLocalBounds();
+        titleLabel_.setBounds(r.removeFromTop(16));
+        browseBtn_.setBounds(r.removeFromRight(68).reduced(1, 2));
+        pathEdit_.setBounds(r.reduced(0, 2));
+    }
+
+private:
+    void syncFromNode()
+    {
+        std::lock_guard<std::mutex> lock(processor_.modelMutex());
+        if (const auto* nm = processor_.patchDocument().findNodeRecursive(nodeId_); nm && nm->processor) {
+            const auto src = std::string(nm->processor->getProgramSource());
+            pathEdit_.setText(juce::String::fromUTF8(src.c_str()), juce::dontSendNotification);
+            if (const auto* player = dynamic_cast<const nodes::AudioPlayerNode*>(nm->processor.get())) {
+                const auto st = player->loadState();
+                browseBtn_.setButtonText(st == nodes::AudioPlayerNode::LoadState::MissingFile ? "Locate..." : "Load...");
+            }
+        }
+    }
+
+    void applyPath(const std::string& pathStr)
+    {
+        {
+            std::lock_guard<std::mutex> lock(processor_.modelMutex());
+            if (auto* nm = processor_.patchDocument().findNodeRecursive(nodeId_); nm && nm->processor) {
+                if (nm->processor->getProgramSource() == pathStr)
+                    return;
+                processor_.patchDocument().commitHistoryCheckpoint("Set Audio Player File");
+                (void)nm->processor->setProgramSource(pathStr);
+                if (!nm->state.is_object())
+                    nm->state = nlohmann::json::object();
+                nm->state["source"] = pathStr;
+                nm->state["assetPath"] = pathStr;
+            }
+        }
+        syncFromNode();
+        if (onChanged_)
+            onChanged_();
+    }
+
+    void openPicker()
+    {
+        chooser_ = std::make_unique<juce::FileChooser>(
+            "Load Audio File (.wav, .aif, .flac)",
+            juce::File::getSpecialLocation(juce::File::userDocumentsDirectory),
+            "*.wav;*.aif;*.aiff;*.flac");
+        juce::Component::SafePointer<AudioPlayerFileRowComponent> safeThis(this);
+        chooser_->launchAsync(
+            juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+            [safeThis](const juce::FileChooser& fc) {
+                if (safeThis == nullptr)
+                    return;
+                const auto f = fc.getResult();
+                if (f.existsAsFile())
+                    safeThis->applyPath(f.getFullPathName().toStdString());
+            });
+    }
+
+    runtime::PlugitAudioProcessor& processor_;
+    uint64_t nodeId_ = 0;
+    std::function<void()> onChanged_;
+    std::unique_ptr<juce::FileChooser> chooser_;
+    juce::Label titleLabel_;
+    juce::TextEditor pathEdit_;
+    juce::TextButton browseBtn_{"Load..."};
+};
+
 } // namespace
 
 void NodeInspectorComponent::appendFeedRowForNode(uint64_t nodeId, uint32_t feedIndex, const std::string& feedName)
 {
     auto row = std::make_unique<FeedRowComponent>(
         processor_, nodeId, feedIndex, feedName,
+        [this]() { if (onMutated) onMutated(); });
+    if (auto* viewed = viewport_.getViewedComponent())
+        viewed->addAndMakeVisible(*row);
+    feedRows_.push_back(std::move(row));
+}
+
+void NodeInspectorComponent::appendAudioPlayerFileRow(uint64_t nodeId)
+{
+    auto row = std::make_unique<AudioPlayerFileRowComponent>(
+        processor_, nodeId,
         [this]() { if (onMutated) onMutated(); });
     if (auto* viewed = viewport_.getViewedComponent())
         viewed->addAndMakeVisible(*row);
