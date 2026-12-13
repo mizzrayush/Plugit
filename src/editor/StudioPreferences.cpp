@@ -285,12 +285,11 @@ void StudioPreferences::load()
         assistByokApiKey = legacyPlainKey;
 #endif
         mcpLiveSyncEnabled = j.value("mcpLiveSyncEnabled", true);
-        phase7.factoryPresetBank = j.value("phase7.factoryPresetBank", false);
-        phase7.recorder = j.value("phase7.recorder", false);
+        phase7.factoryPresetBank = j.value("phase7.factoryPresetBank", true);
+        phase7.recorder = j.value("phase7.recorder", true);
         phase7.audioPlayer = j.value("phase7.audioPlayer", false);
         phase7.folderList = j.value("phase7.folderList", false);
         phase7.mpeOut = j.value("phase7.mpeOut", false);
-        phase7.ara2 = j.value("phase7.ara2", false);
         phase7.renderCli = j.value("phase7.renderCli", false);
         phase7.updateCheck = j.value("phase7.updateCheck", false);
         phase7.crashReporter = j.value("phase7.crashReporter", false);
@@ -481,7 +480,6 @@ void StudioPreferences::save() const
         {"phase7.audioPlayer", phase7.audioPlayer},
         {"phase7.folderList", phase7.folderList},
         {"phase7.mpeOut", phase7.mpeOut},
-        {"phase7.ara2", phase7.ara2},
         {"phase7.renderCli", phase7.renderCli},
         {"phase7.updateCheck", phase7.updateCheck},
         {"phase7.crashReporter", phase7.crashReporter},

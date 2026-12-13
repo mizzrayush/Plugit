@@ -6,7 +6,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include "plugit/export/ExportValidator.h"
 #include "plugit/model/ExposedParameterBindings.h"
-#include "plugit/model/FactoryPresetBank.h"
+#include "plugit/model/FactoryPresetCapture.h"
 #include "plugit/nodes/CoreNodes.h"
 #include "plugit/nodes/SelectiveNodes.h"
 #include <nlohmann/json.hpp>

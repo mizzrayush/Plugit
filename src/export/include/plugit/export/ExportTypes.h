@@ -141,12 +141,20 @@ struct ExportValidationIssue {
     uint64_t nodeId = 0;
 };
 
+// Phase 7 (7.34): a generated `ExportManifest.h` that grows past this cap means
+// the factory bank was not de-duplicated. Fail before CMake instead of writing
+// a header the compiler will choke on.
+inline constexpr size_t kMaxRenderedManifestBytes = 512u * 1024u;
+
 struct ExportValidationReport {
     bool valid = false;
     std::string pluginSlug;
     model::ExportConfig resolvedConfig{};
     std::set<std::string> usedNodeTypeIds;
     std::vector<model::ParameterBindingModel> exposedParameters;
+    // Phase 7 (7.36): the resolved `Include in Export` subset, already sorted by
+    // `order` then `id`, so codegen only renders what the validator accepted.
+    model::FactoryPresetBank factoryBank;
     std::vector<ExportValidationIssue> issues;
 
     [[nodiscard]] size_t errorCount() const noexcept

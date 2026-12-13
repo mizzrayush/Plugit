@@ -32,6 +32,18 @@ std::string cmakePath(const std::filesystem::path& p)
     return p.generic_string();
 }
 
+std::string formatDoubleLiteral(double v)
+{
+    if (!std::isfinite(v))
+        return "0.0";
+    std::ostringstream os;
+    os << std::setprecision(17) << v;
+    std::string s = os.str();
+    if (s.find('.') == std::string::npos && s.find('e') == std::string::npos && s.find('E') == std::string::npos)
+        s += ".0";
+    return s;
+}
+
 std::string formatFloatLiteral(float v)
 {
     if (!std::isfinite(v))
@@ -68,6 +80,7 @@ std::string ManifestCodegen::renderManifestHeader(const ExportValidationReport& 
     std::ostringstream os;
     os << "#pragma once\n"
        << "#include <array>\n"
+       << "#include <cstddef>\n"
        << "#include <cstdint>\n"
        << "#include <span>\n\n"
        << "namespace plugit::generated {\n\n"
@@ -112,7 +125,79 @@ std::string ManifestCodegen::renderManifestHeader(const ExportValidationReport& 
        << "inline std::span<const ExposedParamSpec> getExposedParameters() noexcept\n"
        << "{\n"
        << "    return kExposedParameters;\n"
-       << "}\n\n"
+       << "}\n\n";
+
+    // ---- Factory preset bank (7.31 - 7.33, 7.81) -------------------------
+    // The exported plugin keeps one fixed graph, so a preset is a list of
+    // exposed parameter ids plus normalized values and front-panel widget
+    // state (ADR-014). Names and categories are escaped; no absolute path
+    // is ever emitted.
+    const auto& bank = report.factoryBank;
+    os << "struct FactoryPresetParamSpec {\n"
+       << "    const char* exposedId;\n"
+       << "    double normalizedValue;\n"
+       << "};\n\n"
+       << "struct FactoryPresetWidgetSpec {\n"
+       << "    std::uint64_t widgetId;\n"
+       << "    const char* targetParamName;\n"
+       << "    double value;\n"
+       << "    const char* textValue;\n"
+       << "    bool hasTextValue;\n"
+       << "};\n\n"
+       << "struct FactoryPresetSpecGenerated {\n"
+       << "    const char* id;\n"
+       << "    const char* name;\n"
+       << "    const char* category;\n"
+       << "    const char* author;\n"
+       << "    const FactoryPresetParamSpec* params;\n"
+       << "    std::size_t paramCount;\n"
+       << "    const FactoryPresetWidgetSpec* widgets;\n"
+       << "    std::size_t widgetCount;\n"
+       << "};\n\n";
+
+    for (size_t i = 0; i < bank.size(); ++i) {
+        const auto& preset = bank.presets()[i];
+        os << "inline constexpr std::array<FactoryPresetParamSpec, " << preset.params.size()
+           << "> kFactoryPresetParams_" << i << " = {{\n";
+        for (const auto& pv : preset.params) {
+            os << "    {\"" << escapeCppString(pv.exposedId) << "\", "
+               << formatDoubleLiteral(pv.normalizedValue) << "},\n";
+        }
+        os << "}};\n\n";
+
+        if (!preset.widgets.empty()) {
+            os << "inline constexpr std::array<FactoryPresetWidgetSpec, " << preset.widgets.size()
+               << "> kFactoryPresetWidgets_" << i << " = {{\n";
+            for (const auto& wv : preset.widgets) {
+                os << "    {" << wv.widgetId << "ULL, "
+                   << "\"" << escapeCppString(wv.targetParamName) << "\", "
+                   << formatDoubleLiteral(wv.value) << ", "
+                   << "\"" << escapeCppString(wv.textValue) << "\", "
+                   << (wv.hasTextValue ? "true" : "false") << "},\n";
+            }
+            os << "}};\n\n";
+        }
+    }
+
+    os << "inline constexpr std::array<FactoryPresetSpecGenerated, " << bank.size()
+       << "> kFactoryPresets = {{\n";
+    for (size_t i = 0; i < bank.size(); ++i) {
+        const auto& preset = bank.presets()[i];
+        os << "    {\"" << escapeCppString(preset.id) << "\", "
+           << "\"" << escapeCppString(preset.name) << "\", "
+           << "\"" << escapeCppString(preset.category) << "\", "
+           << "\"" << escapeCppString(preset.author) << "\", "
+           << "kFactoryPresetParams_" << i << ".data(), "
+           << preset.params.size() << ", ";
+        if (preset.widgets.empty())
+            os << "nullptr, 0},\n";
+        else
+            os << "kFactoryPresetWidgets_" << i << ".data(), " << preset.widgets.size() << "},\n";
+    }
+    os << "}};\n"
+       << "inline constexpr std::size_t kFactoryPresetCount = " << bank.size() << ";\n"
+       << "inline constexpr int kDefaultFactoryPresetIndex = " << bank.defaultPresetIndex() << ";\n"
+       << "inline constexpr bool kFactoryPresetHasBank = " << (bank.empty() ? "false" : "true") << ";\n\n"
        << "} // namespace plugit::generated\n";
     return os.str();
 }
@@ -175,7 +260,9 @@ std::string ManifestCodegen::renderEntryCpp()
     return R"(#include "ExportManifest.h"
 #include "plugit/nodes/NodeRegistry.h"
 #include "plugit/runtime/PlugitExportedProcessor.h"
+#include <cstddef>
 #include <string_view>
+#include <utility>
 
 namespace plugit::generated {
 void registerUsedPlugitNodes(plugit::nodes::NodeRegistry& registry);
@@ -198,6 +285,23 @@ juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
             p.minValue, p.maxValue, p.defaultValue, p.skew, p.unit, p.step,
         });
     }
+    for (const auto& preset : plugit::generated::kFactoryPresets) {
+        plugit::runtime::ExportedPresetDesc desc;
+        desc.id = preset.id;
+        desc.name = preset.name;
+        desc.category = preset.category;
+        desc.author = preset.author;
+        desc.values.reserve(preset.paramCount);
+        for (std::size_t i = 0; i < preset.paramCount; ++i)
+            desc.values.push_back({preset.params[i].exposedId, preset.params[i].normalizedValue});
+        desc.widgets.reserve(preset.widgetCount);
+        for (std::size_t i = 0; i < preset.widgetCount; ++i) {
+            const auto& w = preset.widgets[i];
+            desc.widgets.push_back({w.widgetId, w.targetParamName, w.value, w.textValue, w.hasTextValue});
+        }
+        spec.presets.push_back(std::move(desc));
+    }
+    spec.defaultPresetIndex = plugit::generated::kDefaultFactoryPresetIndex;
     return new plugit::runtime::PlugitExportedProcessor(std::move(spec));
 }
 )";
@@ -340,6 +444,19 @@ GeneratedExportProject ManifestCodegen::generate(
 
     std::error_code ec;
     out.stagingDir = request.outputDir / report.pluginSlug / "build_src";
+
+    // 7.34: fail before CMake when the manifest outgrows the cap, and leave no
+    // staging directory behind.
+    const std::string manifestText = renderManifestHeader(report);
+    if (manifestText.size() > kMaxRenderedManifestBytes) {
+        std::error_code removeEc;
+        std::filesystem::remove_all(out.stagingDir, removeEc);
+        out.errorMessage = "Generated ExportManifest.h is " + std::to_string(manifestText.size())
+            + " bytes, above the " + std::to_string(kMaxRenderedManifestBytes)
+            + "-byte cap. Remove duplicate factory presets or shorten their names.";
+        return out;
+    }
+
     std::filesystem::create_directories(out.stagingDir, ec);
     if (ec) {
         out.errorMessage = "Failed to create staging directory: " + ec.message();
@@ -347,6 +464,9 @@ GeneratedExportProject ManifestCodegen::generate(
     }
 
     nlohmann::json patchedJson = doc.toJson();
+    // 7.35: the bank lives in the manifest only. Strip it from the embedded
+    // patch JSON so the export carries one copy.
+    patchedJson.erase("exportFactoryBank");
     struct TxEntry { std::string cls; std::string typeId; std::string cpp; };
     std::vector<TxEntry> txEntries;
 
@@ -403,7 +523,7 @@ GeneratedExportProject ManifestCodegen::generate(
     out.entryCppPath       = out.stagingDir / "ExportedPluginEntry.cpp";
     out.cmakeListsPath     = out.stagingDir / "CMakeLists.txt";
 
-    if (!writeTextFile(out.manifestHeaderPath, renderManifestHeader(report), out.errorMessage)) return out;
+    if (!writeTextFile(out.manifestHeaderPath, manifestText, out.errorMessage)) return out;
     if (!writeTextFile(out.nodesRegisterPath,  renderUsedNodesRegister(report, hasTranspiled), out.errorMessage)) return out;
     if (!writeTextFile(out.patchDataPath,      renderEmbeddedPatchJsonString(patchedJson.dump()), out.errorMessage)) return out;
     if (!writeTextFile(out.entryCppPath,       renderEntryCpp(), out.errorMessage)) return out;

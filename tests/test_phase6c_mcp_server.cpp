@@ -8,11 +8,11 @@
 using namespace plugit::mcp;
 using namespace plugit::model;
 
-TEST_CASE("Phase 6C MCP: McpDocsIndex indexes all 599 nodes, 73 Datit programs, 74 Learn tutorials & pitfalls", "[phase6c][mcp][docs]")
+TEST_CASE("Phase 6C MCP: McpDocsIndex indexes all 599 nodes, 73 Datit programs, 75 Learn tutorials & pitfalls", "[phase6c][mcp][docs]")
 {
     McpServerSession session;
     REQUIRE(session.registry().count() >= 599);
-    REQUIRE(McpDocsIndex::tutorialCatalog().size() == 74);
+    REQUIRE(McpDocsIndex::tutorialCatalog().size() == 75);
     REQUIRE(McpDocsIndex::datitCatalog().size() == 73);
     REQUIRE(McpDocsIndex::cookbookCatalog().size() >= 10);
     REQUIRE(McpDocsIndex::signalTypeDocs().size() == 7);

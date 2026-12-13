@@ -226,6 +226,27 @@ public:
     void endWidgetParamGesture(const model::ParameterBindingModel& binding);
     void applyWidgetParamChange(const model::ParameterBindingModel& binding, float plainValue);
     [[nodiscard]] virtual int32_t resolveSlotForBinding(const model::ParameterBindingModel& binding) const noexcept;
+
+    // Phase 7 (7.38 / 7.40): the compiled factory bank of an exported plugin.
+    // Studio builds return an empty list and fall back to the built-in patches.
+    struct RuntimeFactoryPreset {
+        std::string id;
+        std::string name;
+        std::string category;
+        std::string author;
+    };
+    [[nodiscard]] virtual std::vector<RuntimeFactoryPreset> runtimeFactoryPresets() const { return {}; }
+    // Name shown in the PresetManager / plugin header. An exported plugin
+    // returns empty once the user moves a parameter away from the preset
+    // (7.42).
+    // Callers hold modelMutex_ (paint path) or run on the message thread, so
+    // this must stay lock-free.
+    [[nodiscard]] virtual std::string activeFactoryPresetName() const
+    {
+        return patchDoc_.scene().activeDevicePresetName;
+    }
+    [[nodiscard]] virtual int defaultRuntimeFactoryPresetIndex() const noexcept { return -1; }
+    virtual bool applyRuntimeFactoryPreset(const std::string& presetId) { (void)presetId; return false; }
     [[nodiscard]] float getSlotNormalizedValue(int32_t slotIndex) const noexcept;
     [[nodiscard]] float masterPeakLeft() const noexcept { return masterPeakL_.load(std::memory_order_relaxed); }
     [[nodiscard]] float masterPeakRight() const noexcept { return masterPeakR_.load(std::memory_order_relaxed); }

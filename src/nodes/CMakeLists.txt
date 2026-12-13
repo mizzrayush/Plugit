@@ -67,6 +67,7 @@ add_library(plugit_nodes STATIC
     TextLogicNodes6B_Part1.cpp
     TextLogicNodes6B_Part2.cpp
     SystemUtilNodes6B.cpp
+    SystemUtilRecorderNode.cpp
     FlagshipParityNodes6B.cpp
     FlagshipParityNodes6B_Part2.cpp
 )

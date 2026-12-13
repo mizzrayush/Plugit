@@ -125,9 +125,31 @@ Before invoking CMake, `ExportValidator` checks:
 Phase 7 is specified task by task in [`05_MASTER_ROADMAP.md`](05_MASTER_ROADMAP.md) Part III. The export pipeline gains:
 
 1. **Factory Preset Bank (`7.11`–`7.48`):** `ExportManifest.h` gains `kFactoryPresets[]`, `kFactoryPresetCount` and `kDefaultFactoryPresetIndex`. **An exported plugin keeps one fixed graph, so a preset is parameter and widget state only** — it can never add, remove or rewire a node. Capture therefore stores exposed parameter values (normalized `0..1`) plus Scene widget state, because the exported graph is fixed. `EmbeddedPatchData.cpp` must not carry the bank, so the data exists once. The exported `DevicePresetBrowserOverlay` `Factory` tab reads the compiled array and skips the disk scan.
-2. **Recorder and player assets (`7.49`–`7.94`):** `util.recorder` writes user `.wav` files at runtime and never embeds them. `util.audio_player` embeds its source file into `EmbeddedPatchData.cpp` so the plugin plays without the maker's folder.
-3. **Runtime file access (`7.95`–`7.110`):** `util.folder_list` / `util.file_info` and `ui.widget_file_drop` let the end user pick IRs and samples at runtime. The export asks the maker whether those files are user-supplied or must be embedded, and records the answer in the manifest.
-4. **MPE / MIDI 2.0 (`7.111`–`7.124`):** `midi.mpe_out` plus a UMP codec emit per-note channels. The manifest gains `kSupportsMidi2`, and `PRODUCES_MIDI_OUT` stays correct for MIDI-effect patches.
-5. **ARA2 (`7.125`–`7.134`):** opt-in `PLUGIT_ENABLE_ARA` on Windows VST3 only. Hosts without ARA take the normal VST3 path.
-6. **Offline render CLI (`7.135`–`7.142`):** `plugit-cli render --patch ... --seconds ... --out ...` renders deterministic WAV files for demos and benchmarks.
-7. **Licensing:** none is built in. `PlugitLicensingHooks.h` behind `PLUGIT_CUSTOM_LICENSING` (`7.145`) is the only extension point, and a default build contains no licensing code.
+
+### 7.1 Authoring the Factory Preset Bank
+
+Open **Export → Factory Presets (N) → Edit...**. The authoring dialog edits a working copy of the bank; each confirmed action commits the whole bank to the project as one undo step, so Rename, Category, Duplicate, Delete, drag reorder, Set Default and Include in Export all restore exactly the previous bank.
+
+- **Capture Current State** snapshots every exposed parameter (normalized `0..1`, so the preset survives range edits) plus front panel widget values, including `ui.text_input` strings. Hidden parameters are dropped from the parameter list with one report line and kept as widget state.
+- **Order** is the list order. `order` is rewritten to `0..n-1` after every edit, and codegen sorts by `order` then `id`, so the generated header is byte-stable.
+- **Categories** group the list in the exported browser. Every preset needs a non-empty category.
+- **Default preset** is `-1` (host state wins), `0` (first preset) or an explicit index. It is applied on the first `prepareToPlay` only, and never over a host-restored state. An `Init` preset is offered, never forced.
+- **Caps:** 128 presets and 256 KB of serialized bank. The dialog shows the measured size and a de-duplication hint; export is blocked with the same message. A generated manifest above 512 KB fails before CMake and leaves no staging directory.
+- **Include in Export** removes a preset from the baked bank without deleting it from the project. Excluded presets never reach `ExportManifest.h`.
+- **Stale values:** when an exposed widget or id disappears from the graph, the row reports it and **Drop Stale Values** removes only the missing entries.
+- **Bulk import** reads `.plugfactorybank`, `.plugmprst` and `.plugpreset` files from a folder, keeps folder order, skips duplicate names and reports every skip.
+- **Preview Recall** applies a preset to the live patch without closing the dialog; `Esc` restores the pre-preview state.
+- **Project persistence:** the bank is stored in the `.plugit` file under `exportFactoryBank`. `EmbeddedPatchData.cpp` never carries it.
+
+A preset can never add, remove or rewire a node, change the plugin identity, or carry an absolute path. It carries exposed parameter values and front panel state only.
+
+2. **Recorder and player assets (`7.49`–`7.102`):** `util.recorder` writes user `.wav` files at runtime and never embeds them (with Section C2 hardening `7.82`–`7.84`). `util.audio_player` embeds its source file into `EmbeddedPatchData.cpp` so the plugin plays without the maker's folder.
+3. **Runtime file access (`7.103`–`7.118`):** `util.folder_list` / `util.file_info` and `ui.widget_file_drop` let the end user pick IRs and samples at runtime. The export asks the maker whether those files are user-supplied or must be embedded, and records the answer in the manifest.
+4. **MPE / MIDI 2.0 (`7.119`–`7.132`):** `midi.mpe_out` plus a UMP codec emit per-note channels. The manifest gains `kSupportsMidi2`, and `PRODUCES_MIDI_OUT` stays correct for MIDI-effect patches.
+5. **Offline render CLI (`7.133`–`7.140`):** `plugit-cli render --patch ... --seconds ... --out ...` renders deterministic WAV files for demos and benchmarks.
+6. **Licensing:** none is built in. `PlugitLicensingHooks.h` behind `PLUGIT_CUSTOM_LICENSING` (`7.143`) is the only extension point, and a default build contains no licensing code.
+7. **Exported UX Parity (`ADR-015`, `7.145`–`7.156`):** Exported plugins support per-vendor `%APPDATA%` User Presets, A/B compare, runtime parameter Undo/Redo, runtime MIDI CC Learn persisted in DAW state, formatted parameter text/parsing, and scale persistence without depending on Studio editor code.
+8. **Multi-Out & Global Oversampling (`7.157`–`7.171`):** `ExportConfig::auxOutputBusCount` (`0..15`) emits up to `16` stereo buses (`kAuxOutputBusCount`) with disabled-bus Main fallback; graph/container `1x/2x/4x/8x` oversampling and `flt.linear_phase_eq` update `setLatencySamples()` PDC automatically.
+9. **Neural, Stretch & SFZ Multisampler Asset Packaging (`7.172`–`7.200`):** Curated `.nam` / AIDA-X weights and compact kits embed in `EmbeddedPatchData.cpp`, while large SFZ/DFD libraries package as checksummed companion `.plugsamplepack` archives next to the binary or accept runtime user-folder selection.
+10. **CLAP Poly-Mod & Custom Native C++ Node SDK (`7.201`–`7.214`):** `ManifestCodegen` emits `polyModulatable` flags (`CLAP_PARAM_IS_MODULATABLE_PER_NOTE_ID`) for CLAP with transparent VST3 fallback, and compiles/links patch-attached `PlugitNodeSdk.h` `.cpp` nodes via `registerCustomNodes()`.
+11. **Per-Export Windows Installer & Opt-In Signing (`7.215`–`7.221`):** `InstallerCodegen` generates deterministic Inno Setup `.iss` scripts (`ISCC.exe` optional) and invokes `signtool.exe` only when explicitly enabled by the maker (zero passwords stored in `.plugit`).

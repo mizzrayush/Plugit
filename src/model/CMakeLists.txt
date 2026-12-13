@@ -9,6 +9,7 @@ add_library(plugit_model STATIC
     ExposedParameterBindings.cpp
     FactoryPresetBank.cpp
     FactoryPresetBankCapture.cpp
+    FactoryPresetBankOps.cpp
     DefaultPatches.cpp
     DefaultPatchesScene.cpp
     DefaultPatches6B.cpp

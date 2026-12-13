@@ -678,6 +678,9 @@ void register_mod_ahd_env(NodeRegistry&);
 void register_mod_trig_env(NodeRegistry&);
 void register_mod_prob_pairs8(NodeRegistry&);
 
+// Phase 7 Section C: runtime WAV recorder (7.49)
+void register_util_recorder(NodeRegistry&);
+
 [[nodiscard]] inline std::string typeIdToRegisterSymbol(std::string_view typeId)
 {
     std::string fn = "register_";

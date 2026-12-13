@@ -14,7 +14,7 @@ LearnTutorialsDialog::LearnTutorialsDialog(runtime::PlugitAudioProcessor& proces
     closeBtn_.onClick = [this]() { if (onDismiss) onDismiss(); };
     addAndMakeVisible(closeBtn_);
 
-    searchEdit_.setTextToShowWhenEmpty("Search 74 lessons (convolver, EDO, 32v, waveshaper, MIDI)...", theme::live(ThemeToken::SecondaryText));
+    searchEdit_.setTextToShowWhenEmpty("Search 75 lessons (convolver, EDO, 32v, waveshaper, MIDI)...", theme::live(ThemeToken::SecondaryText));
     searchEdit_.onTextChange = [this]() { refilter(); };
     addAndMakeVisible(searchEdit_);
 

@@ -1,4 +1,5 @@
 #include "plugit/editor/ExportDialogComponent.h"
+#include "plugit/editor/FactoryPresetBankDialog.h"
 #include "plugit/editor/PlugitLookAndFeel.h"
 #include "plugit/editor/StudioAccessibility.h"
 #include <algorithm>
@@ -82,6 +83,30 @@ ExportDialogComponent::ExportDialogComponent(runtime::PlugitAudioProcessor& proc
     setupToggle(fmtStandalone_, true);
     setupToggle(fmtVst3_, true);
     setupToggle(fmtClap_, true);
+
+    factoryPresetsLbl_.setColour(juce::Label::textColourId, theme::live(ThemeToken::SecondaryText));
+    factoryPresetsLbl_.setFont(juce::FontOptions(12.0f));
+    addAndMakeVisible(factoryPresetsLbl_);
+    factoryPresetsEditBtn_.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff21262d));
+    factoryPresetsEditBtn_.onClick = [this]() { openFactoryPresetDialog(); };
+    addAndMakeVisible(factoryPresetsEditBtn_);
+    factoryPresetsIncludeToggle_.setColour(juce::ToggleButton::textColourId, juce::Colour(0xffc9d1d9));
+    factoryPresetsIncludeToggle_.onClick = [this]() {
+        const bool include = factoryPresetsIncludeToggle_.getToggleState();
+        {
+            std::lock_guard<std::mutex> lock(processor_.modelMutex());
+            auto bank = processor_.patchDocument().exportFactoryBank();
+            for (auto& preset : bank.presets())
+                preset.includeInExport = include;
+            processor_.patchDocument().setExportFactoryBank(std::move(bank), true);
+        }
+        refreshFactoryPresetRow();
+        refreshValidation();
+    };
+    addAndMakeVisible(factoryPresetsIncludeToggle_);
+    StudioAccessibility::configureButton(factoryPresetsEditBtn_, "Edit Factory Presets",
+                                         "Author the factory preset bank baked into the exported plugin");
+    refreshFactoryPresetRow();
 
     diagnosticsBox_.setMultiLine(true);
     diagnosticsBox_.setReadOnly(true);
@@ -265,12 +290,63 @@ void ExportDialogComponent::refreshValidation()
         }
     }
 
+    refreshFactoryPresetRow();
+
     diagnosticsBox_.setText(os.str(), juce::dontSendNotification);
     statusLabel_.setText(
         report.valid ? "Validation passed cleanly." : "Fix validation errors before exporting.",
         juce::dontSendNotification);
     generateBtn_.setEnabled(report.valid && !building_.load());
     buildBtn_.setEnabled(report.valid && !req.sdkRootDir.empty() && !building_.load());
+}
+
+void ExportDialogComponent::refreshFactoryPresetRow()
+{
+    const bool showRow = (prefs_ == nullptr) || prefs_->phase7.factoryPresetBank;
+    factoryPresetRowVisible_ = showRow;
+    factoryPresetsLbl_.setVisible(showRow);
+    factoryPresetsEditBtn_.setVisible(showRow);
+    factoryPresetsIncludeToggle_.setVisible(showRow);
+    if (!showRow)
+        return;
+
+    size_t count = 0;
+    size_t included = 0;
+    {
+        std::lock_guard<std::mutex> lock(processor_.modelMutex());
+        const auto& bank = processor_.patchDocument().exportFactoryBank();
+        count = bank.size();
+        for (const auto& preset : bank.presets())
+            if (preset.includeInExport)
+                ++included;
+    }
+    factoryPresetsLbl_.setText("Factory Presets (" + juce::String(static_cast<int>(count))
+                                   + ", " + juce::String(static_cast<int>(included)) + " in export)",
+                               juce::dontSendNotification);
+    factoryPresetsIncludeToggle_.setToggleState(count > 0 && included == count,
+                                                juce::dontSendNotification);
+    factoryPresetsEditBtn_.setEnabled(!building_.load());
+}
+
+void ExportDialogComponent::openFactoryPresetDialog()
+{
+    if (factoryPresetsDialog_ != nullptr)
+        return;
+    factoryPresetsDialog_ = std::make_unique<FactoryPresetBankDialog>(processor_);
+    addAndMakeVisible(*factoryPresetsDialog_);
+    factoryPresetsDialog_->setBounds(getLocalBounds());
+    factoryPresetsDialog_->onClose = [this]() {
+        if (factoryPresetsDialog_ != nullptr) {
+            removeChildComponent(factoryPresetsDialog_.get());
+            factoryPresetsDialog_.reset();
+        }
+        refreshFactoryPresetRow();
+        refreshValidation();
+    };
+    factoryPresetsDialog_->onBankChanged = [this]() {
+        refreshFactoryPresetRow();
+        refreshValidation();
+    };
 }
 
 void ExportDialogComponent::runGenerateOnly()
@@ -692,7 +768,27 @@ void ExportDialogComponent::resized()
     fmtStandalone_.setBounds(toggleRow2.removeFromLeft(115));
     fmtVst3_.setBounds(toggleRow2.removeFromLeft(80));
     fmtClap_.setBounds(toggleRow2.removeFromLeft(80));
-    card.removeFromTop(10);
+    card.removeFromTop(6);
+
+    const bool showFactoryRow = (prefs_ == nullptr) || prefs_->phase7.factoryPresetBank;
+    factoryPresetRowVisible_ = showFactoryRow;
+    factoryPresetsLbl_.setVisible(showFactoryRow);
+    factoryPresetsEditBtn_.setVisible(showFactoryRow);
+    factoryPresetsIncludeToggle_.setVisible(showFactoryRow);
+    if (showFactoryRow) {
+        auto factoryRow = card.removeFromTop(24);
+        factoryPresetsRowBounds_ = factoryRow;
+        factoryPresetsLbl_.setBounds(factoryRow.removeFromLeft(210));
+        factoryPresetsEditBtn_.setBounds(factoryRow.removeFromLeft(76));
+        factoryRow.removeFromLeft(8);
+        factoryPresetsIncludeToggle_.setBounds(factoryRow.removeFromLeft(140));
+        card.removeFromTop(8);
+    } else {
+        factoryPresetsRowBounds_ = {};
+    }
+
+    if (factoryPresetsDialog_ != nullptr)
+        factoryPresetsDialog_->setBounds(getLocalBounds());
 
     progressBannerBounds_ = card.removeFromTop(74).toFloat();
     card.removeFromTop(8);

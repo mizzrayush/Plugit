@@ -227,6 +227,20 @@ ExportValidationReport ExportValidator::validate(
     }
     report.exposedParameters = collected.parameters;
 
+    // Phase 7 (7.36 / 7.37): resolve the factory bank before the manifest step,
+    // validate it, and surface every FACTORY_PRESET_* code as a readable row.
+    report.factoryBank = doc.exportFactoryBank().exportedSubset();
+    for (const auto& bankIssue : model::FactoryPresetBankValidator::validate(report.factoryBank)) {
+        report.issues.push_back({
+            ExportValidationIssue::Severity::Error,
+            bankIssue.codeName(),
+            bankIssue.presetId.empty()
+                ? bankIssue.message
+                : (bankIssue.message + " (preset '" + bankIssue.presetId + "')"),
+            0,
+        });
+    }
+
     report.valid = (report.errorCount() == 0);
     return report;
 }

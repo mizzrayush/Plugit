@@ -1,4 +1,5 @@
 #include "plugit/model/FactoryPresetBank.h"
+#include <nlohmann/json.hpp>
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -294,6 +295,40 @@ std::vector<const FactoryPresetSpec*> FactoryPresetBank::presetsInCategory(const
         if (p.category == category)
             out.push_back(&p);
     }
+    return out;
+}
+
+// Export subset (7.33 / 7.36): the `Include in Export` flag removes presets
+// from the baked bank without deleting them from the project. Ordering is
+// `order` then `id` so the generated header is byte-stable across saves.
+FactoryPresetBank FactoryPresetBank::exportedSubset() const
+{
+    std::vector<const FactoryPresetSpec*> kept;
+    kept.reserve(presets_.size());
+    for (const auto& p : presets_) {
+        if (p.includeInExport)
+            kept.push_back(&p);
+    }
+    std::stable_sort(kept.begin(), kept.end(), [](const FactoryPresetSpec* a, const FactoryPresetSpec* b) {
+        if (a->order != b->order)
+            return a->order < b->order;
+        return a->id < b->id;
+    });
+
+    FactoryPresetBank out;
+    out.setBankVersion(bankVersion_);
+    const FactoryPresetSpec* defaultPreset = nullptr;
+    if (defaultPresetIndex_ >= 0 && static_cast<size_t>(defaultPresetIndex_) < presets_.size())
+        defaultPreset = &presets_[static_cast<size_t>(defaultPresetIndex_)];
+
+    for (const auto* p : kept) {
+        FactoryPresetSpec copy = *p;
+        copy.id = p->id;
+        (void)out.addPreset(std::move(copy));
+        if (p == defaultPreset)
+            out.defaultPresetIndex_ = static_cast<int>(out.presets_.size()) - 1;
+    }
+    out.syncDefaultFlags();
     return out;
 }
 

@@ -1,8 +1,9 @@
-# ADR-013: Phase 7 Product Scope — Windows-Only, Factory Preset Bank, Runtime File Nodes, MPE/UMP, ARA2 & Offline Render
+# ADR-013: Phase 7 Product Scope — Windows-Only, Factory Preset Bank, Runtime File Nodes, MPE/UMP & Offline Render
 
 - **Status:** Accepted (`2026-12-09`)
-- **Milestone:** Phase 7 (`docs/05_MASTER_ROADMAP.md`, tasks `7.1–7.150`)
+- **Milestone:** Phase 7 (`docs/05_MASTER_ROADMAP.md`, tasks `7.1–7.225`)
 - **Supersedes (in part):** [ADR-005](ADR-005-standalone-studio-and-responsive-layout.md) (AU/`.component` and macOS packaging wording), [ADR-002](ADR-002-runtime-editor-split-and-export.md) (format list)
+- **Extended by:** [ADR-015](ADR-015-phase7-option-b-commercial-vst-expansion.md) (Option B Commercial VST Expansion, tasks `7.79–7.225`)
 
 ## Context
 
@@ -18,7 +19,7 @@ Phases 0–6E closed the node catalog (`599` registered `typeId`s), the Direct E
 
 1. **Windows-only product, three export formats.**
    - Direct Export builds **`Standalone` (`.exe`), `VST3` and `CLAP`** only.
-   - **Out of scope:** `AAX` (Pro Tools; wrap the exported VST3), `AU` / `AUv3` / `.component` (macOS/iOS), `VST2` (legacy), macOS CI, codesigning, notarization, `.pkg` / `.app` packaging.
+   - **Out of scope:** `AAX` (Pro Tools; wrap the exported VST3), `AU` / `AUv3` / `.component` (macOS/iOS), `VST2` (legacy), `ARA2` (removed/deferred due to Celemony SDK licensing and high host-quirk complexity vs ROI), macOS CI, codesigning, notarization, `.pkg` / `.app` packaging.
    - AU code paths in `ManifestCodegen` / `ExportPlanner` sit behind macOS compile guards or are removed. No export dialog offers them. `ExportValidator` returns an actionable message that names this ADR.
 
 2. **Factory Preset Bank is baked into the exported binary.**
@@ -38,8 +39,7 @@ Phases 0–6E closed the node catalog (`599` registered `typeId`s), the Direct E
    - `util.folder_list` + `util.file_info`: runtime folder scan and file metadata, feeding `ui.widget_combobox`, `ui.widget_file_drop`, IR and sample selection inside the exported plugin.
    - `midi.mpe_out` + a UMP encoder: MPE per-note channel allocation and MIDI 2.0 output, with MIDI 1.0 fallback.
 
-5. **Tier 3 differentiators, without VST2.**
-   - **ARA2**: optional CMake feature (`PLUGIT_ENABLE_ARA=ON`), Windows VST3 only. A host without ARA takes the normal plugin path.
+5. **Tier 3 differentiators, without VST2 or ARA2.**
    - **Offline render CLI**: `plugit-cli render --patch ... --seconds ... --out ...` for deterministic demos and audio-based benchmarks.
    - **Update check and crash reporter**: both opt-in, both off by default, neither uploads data.
 
@@ -47,6 +47,6 @@ Phases 0–6E closed the node catalog (`599` registered `typeId`s), the Direct E
 
 - `docs/02` §4 describes only the Windows build reality: `Standalone`, `VST3`, `CLAP`. `AU`, `AUv3`, `AAX` and `VST2` are marked out of scope.
 - `docs/04` marks the four runtime nodes honestly as `[PHASE 7]` and lists their pin contracts.
-- `docs/05` gains a `7.1–7.150` specification with one verification gate per task. No Phase 7 item becomes `[DONE]` before its Catch2 test and its `pluginval` Level 10 run pass on Windows.
+- `docs/05` gains a `7.1–7.225` specification with one verification gate per task (`7.79–7.225` defined by [ADR-015](ADR-015-phase7-option-b-commercial-vst-expansion.md)). No Phase 7 item becomes `[DONE]` before its Catch2 test and its `pluginval` Level 10 run pass on Windows.
 - `docs/STATUS.md` lists Phase 7 as `Planned (0/150)`, so the release ledger never claims unbuilt work.
 - A maker who needs AAX, AU or AUv3 must wrap the exported VST3, or wait for a future ADR that reopens the platform decision.

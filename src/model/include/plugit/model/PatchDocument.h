@@ -3,6 +3,7 @@
 #include "plugit/core/ExecutionTape.h"
 #include "plugit/core/GraphCompiler.h"
 #include "plugit/core/NodeProcessor.h"
+#include "plugit/model/FactoryPresetBank.h"
 #include "plugit/model/SceneModel.h"
 #include "plugit/nodes/NodeRegistry.h"
 #include <nlohmann/json.hpp>
@@ -324,6 +325,13 @@ public:
     bool redoTo(size_t redoIndex, const nodes::NodeRegistry& registry);
     void clearHistory();
 
+    // Phase 7 export Factory Preset Bank (7.26): persisted in the project under
+    // `exportFactoryBank`, edited through the authoring dialog, and baked into
+    // `ExportManifest.h` by ManifestCodegen.
+    [[nodiscard]] const FactoryPresetBank& exportFactoryBank() const noexcept { return exportFactoryBank_; }
+    [[nodiscard]] FactoryPresetBank& exportFactoryBank() noexcept { return exportFactoryBank_; }
+    void setExportFactoryBank(FactoryPresetBank bank, bool recordUndo = true);
+
     // Factory Preset Bank
     [[nodiscard]] static std::vector<FactoryPresetEntry> factoryPresets();
     bool loadFactoryPreset(const std::string& presetId, const nodes::NodeRegistry& registry);
@@ -339,6 +347,7 @@ private:
 
     PatchMetadata meta_{};
     ExportConfig exportConfig_{};
+    FactoryPresetBank exportFactoryBank_{};
     SceneModel scene_{};
     uint64_t nextId_ = 1;
     uint64_t minNextId_ = 1;

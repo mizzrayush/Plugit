@@ -105,6 +105,19 @@ void PatchDocument::commitHistoryCheckpoint(std::string description)
     pushUndoSnapshot(std::move(description));
 }
 
+void PatchDocument::setExportFactoryBank(FactoryPresetBank bank, bool recordUndo)
+{
+    // One bank replacement is one undo step (7.27): the dialog edits a copy and
+    // commits it here, so Rename / Duplicate / Delete / Reorder / Set Default
+    // each restore exactly the previous bank.
+    if (recordUndo) {
+        pushUndoSnapshot("Edit Factory Presets");
+    } else {
+        ++changeRevision_;
+    }
+    exportFactoryBank_ = std::move(bank);
+}
+
 void PatchDocument::clearHistory()
 {
     undoStack_.clear();

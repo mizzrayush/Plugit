@@ -53,7 +53,7 @@ const std::vector<McpTutorialEntry>& McpDocsIndex::tutorialCatalog()
 {
     static const std::vector<McpTutorialEntry> kLessons = []() {
         struct RawTut { const char* id; const char* track; const char* title; const char* sum; };
-        static constexpr RawTut kRaw[74] = {
+        static constexpr RawTut kRaw[75] = {
             {"L01_sine_out", "1. Foundations & Core Graph", "Hello Audio: Sine to Stereo Out", "Sine oscillator routed directly to Master core.audio_out with safe headroom."},
             {"L02_midi_pitch", "1. Foundations & Core Graph", "MIDI Note-to-CV Pitch & Gate", "Convert incoming MIDI notes into 1V/Oct pitchCv and velocity-scaled gateCv."},
             {"L03_adsr_vca", "1. Foundations & Core Graph", "Sculpting Envelopes with ADSR & VCA", "Zero-bleed VCA modulation using mod.adsr and util.gain."},
@@ -127,11 +127,12 @@ const std::vector<McpTutorialEntry>& McpDocsIndex::tutorialCatalog()
             {"L71_jolt_spatial", "10. Scene Studio, 3D Physics & Direct Export", "Jolt 3D Rigid-Body Physics & Binaural Spatial Audio", "Couple 3D orbital physics collisions directly into spatialized synthesis."},
             {"L72_vst3_sandbox", "10. Scene Studio, 3D Physics & Direct Export", "Out-of-Process Sandboxed VST3 Plugin Hosting", "Crash-isolated VST3 plugin worker hosting with shared-memory ring buffers."},
             {"L73_daw_128", "10. Scene Studio, 3D Physics & Direct Export", "Studio 128 DAW Slots vs. Exact Direct Export Params", "Manage 128 fixed DAW automation slots in Studio and exact counts on Export."},
-            {"L74_export_l10", "10. Scene Studio, 3D Physics & Direct Export", "Direct Self-Contained VST3/CLAP Export & Pluginval L10", "Compile selective zero-bloat VST3/CLAP/Standalone binaries validated at Level 10."}
+            {"L74_export_l10", "10. Scene Studio, 3D Physics & Direct Export", "Direct Self-Contained VST3/CLAP Export & Pluginval L10", "Compile selective zero-bloat VST3/CLAP/Standalone binaries validated at Level 10."},
+            {"L75_recorder", "10. Scene Studio, 3D Physics & Direct Export", "Runtime WAV Recorder: Arm, Punch & Take Files", "Capture the live graph to a 16/24/32f WAV on a worker thread without blocking audio."}
         };
         std::vector<McpTutorialEntry> v;
-        v.reserve(74);
-        for (int i = 0; i < 74; ++i) {
+        v.reserve(75);
+        for (int i = 0; i < 75; ++i) {
             v.push_back({i + 1, kRaw[i].id, kRaw[i].track, kRaw[i].title, kRaw[i].sum});
         }
         return v;

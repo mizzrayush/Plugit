@@ -260,6 +260,50 @@ void NodeCanvasComponent::syncInlineNodeComponents()
     keep.reserve(desired.size());
     for (const auto& t : desired) keep.insert(t.nodeId);
 
+    // 7.71: the recorder shows a compact strip whenever the node is wide
+    // enough, with the same zoom/LOD rules as the Datit live view.
+    std::vector<TargetSlot> recorderSlots;
+    {
+        std::lock_guard<std::mutex> lock(processor_.modelMutex());
+        const auto& doc = activeDocument();
+        for (const auto& node : doc.nodes()) {
+            if (node.typeId != "util.recorder" || node.viewMode == model::NodeViewMode::Compact)
+                continue;
+            const auto layout = computeVisualNodeLayout(node, &doc, false);
+            const auto wb = layout.inlineEditorBounds;
+            if (wb.getWidth() < 160.0f || wb.getHeight() < 80.0f)
+                continue;
+            const int sx = static_cast<int>(std::lround(wb.getX() * zoom_ + panOffset_.x));
+            const int sy = static_cast<int>(std::lround(wb.getY() * zoom_ + panOffset_.y));
+            const int sw = std::max(1, static_cast<int>(std::lround(wb.getWidth() * zoom_)));
+            const int sh = std::max(1, static_cast<int>(std::lround(wb.getHeight() * zoom_)));
+            recorderSlots.push_back({node.id, juce::Rectangle<int>(sx, sy, sw, sh)});
+        }
+    }
+
+    std::unordered_set<uint64_t> keepRecorder;
+    for (const auto& t : recorderSlots) keepRecorder.insert(t.nodeId);
+    for (auto it = inlineRecorderViews_.begin(); it != inlineRecorderViews_.end();) {
+        if (!keepRecorder.contains(it->first)) {
+            removeChildComponent(it->second.get());
+            it = inlineRecorderViews_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    for (const auto& t : recorderSlots) {
+        auto& ptr = inlineRecorderViews_[t.nodeId];
+        if (!ptr) {
+            ptr = std::make_unique<InlineRecorderNodeView>(processor_, t.nodeId);
+            addChildComponent(*ptr);
+        }
+        if (ptr->getBounds() != t.screenBounds)
+            ptr->setBounds(t.screenBounds);
+        const bool vis = zoomAllows && !t.screenBounds.isEmpty();
+        if (ptr->isVisible() != vis)
+            ptr->setVisible(vis);
+    }
+
     for (auto it = inlineDatitViews_.begin(); it != inlineDatitViews_.end();) {
         if (!keep.contains(it->first)) {
             removeChildComponent(it->second.get());

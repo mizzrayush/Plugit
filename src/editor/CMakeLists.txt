@@ -20,6 +20,7 @@ add_library(plugit_editor STATIC
     CanvasAssetDrop.cpp
     InlineNodeEditors.cpp
     InlineDatitNodeView.cpp
+    InlineRecorderNodeView.cpp
     InlineWaveformEditors.cpp
     NodePaletteComponent.cpp
     SceneEditComponent.cpp
@@ -44,6 +45,8 @@ add_library(plugit_editor STATIC
     UndoHistoryDrawerComponent.cpp
     PresetBrowserComponent.cpp
     ExportDialogComponent.cpp
+    FactoryPresetBankDialog.cpp
+    FactoryPresetBankDialogActions.cpp
     DatitIdeComponent.cpp
     DatitIdeComponentV2.cpp
     DatitIdeCompletion.cpp

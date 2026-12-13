@@ -1,5 +1,4 @@
 #pragma once
-#include "plugit/model/PatchDocument.h"
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -22,6 +21,10 @@ namespace plugit::model {
 // `ManifestCodegen` (7.31+). Nothing here touches the audio thread: capture
 // and apply run on the message thread and hand values to the engine through
 // the existing parameter slots.
+//
+// This header stays free of `PatchDocument` and UI toolkit includes so
+// `plugit_model` can hold a bank by value; capture / apply live in
+// `FactoryPresetCapture.h`.
 // ---------------------------------------------------------------------------
 
 inline constexpr uint32_t kFactoryPresetBankVersion = 1;
@@ -129,6 +132,11 @@ public:
     // Rewrites `order` to the vector position and re-derives `isDefault`.
     void reindexOrders() noexcept;
 
+    // copy of the bank with only `includeInExport` presets, in `order` then
+    // `id` order, for codegen (7.33). Default index is remapped to the filtered
+    // list and becomes -1 (host wins) when the default preset is excluded.
+    [[nodiscard]] FactoryPresetBank exportedSubset() const;
+
 private:
     void syncDefaultFlags() noexcept;
 
@@ -157,29 +165,5 @@ public:
     [[nodiscard]] static bool isValid(const FactoryPresetBank& bank) noexcept;
     [[nodiscard]] static FactoryPresetBankIssue firstIssue(const FactoryPresetBank& bank);
 };
-
-// Capture / apply (7.15 / 7.17). Both run on the message thread; B2 wires them
-// into single undoable commands.
-struct FactoryPresetCaptureReport {
-    size_t exposedCaptured = 0;
-    size_t nonExposedDropped = 0;
-    size_t widgetsCaptured = 0;
-    // Exactly one summary line when anything was dropped from the parameter
-    // list: the export only exposes `kExposedParameters`, so hidden
-    // parameters never reach `params[]` (7.17).
-    std::vector<std::string> lines;
-};
-
-struct FactoryPresetApplyReport {
-    size_t paramsApplied = 0;
-    size_t paramsMissing = 0;
-    size_t widgetsApplied = 0;
-    size_t widgetsMissing = 0;
-
-    [[nodiscard]] bool allApplied() const noexcept { return paramsMissing == 0 && widgetsMissing == 0; }
-};
-
-[[nodiscard]] FactoryPresetCaptureReport captureFactoryPreset(const PatchDocument& doc, FactoryPresetSpec& preset);
-[[nodiscard]] FactoryPresetApplyReport applyFactoryPreset(const FactoryPresetSpec& preset, PatchDocument& doc);
 
 } // namespace plugit::model

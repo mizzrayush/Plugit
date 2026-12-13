@@ -84,17 +84,30 @@ void ScenePerformComponent::handlePresetManagerClick(const model::SceneWidgetMod
     const float nextStart = std::max(prevEnd, saveStart - std::min(22.0f, hw));
     const float localX = sceneX - w.x;
 
-    const auto presets = model::PatchDocument::factoryPresets();
-    std::string curName, curId;
+    // 7.40: an exported plugin cycles its baked factory bank; the standalone
+    // editor keeps the built-in showcase patches.
+    struct BankEntry { std::string id, name, category; bool runtime = false; };
+    std::vector<BankEntry> presets;
+    for (const auto& p : processor_.runtimeFactoryPresets())
+        presets.push_back({p.id, p.name, p.category, true});
+    if (presets.empty()) {
+        for (const auto& p : model::PatchDocument::factoryPresets())
+            presets.push_back({p.id, p.name, p.category, false});
+    }
+
+    std::string curName, curId, liveName;
     {
         std::lock_guard<std::mutex> lock(processor_.modelMutex());
         curName = processor_.patchDocument().name();
         curId = processor_.patchDocument().meta().patchId;
+        liveName = processor_.activeFactoryPresetName();
     }
 
     int curIdx = 0;
     for (size_t i = 0; i < presets.size(); ++i) {
-        if ((!curId.empty() && presets[i].id == curId) || presets[i].name == curName) {
+        if ((!liveName.empty() && presets[i].name == liveName)
+            || (!curId.empty() && presets[i].id == curId)
+            || presets[i].name == curName) {
             curIdx = static_cast<int>(i);
             break;
         }
@@ -103,6 +116,11 @@ void ScenePerformComponent::handlePresetManagerClick(const model::SceneWidgetMod
     auto loadByIndex = [this, &presets](int idx) {
         if (presets.empty()) return;
         const auto& fp = presets[static_cast<size_t>(idx)];
+        if (fp.runtime) {
+            if (processor_.applyRuntimeFactoryPreset(fp.id))
+                refreshUiNow();
+            return;
+        }
         {
             std::lock_guard<std::mutex> lock(processor_.modelMutex());
             processor_.patchDocument().loadFactoryPreset(fp.id, processor_.registry());
@@ -134,6 +152,11 @@ void ScenePerformComponent::handlePresetManagerClick(const model::SceneWidgetMod
             else if (r == 3) safeThis->refreshUiNow();
             else if (r >= 100 && static_cast<size_t>(r - 100) < presets.size()) {
                 const auto& fp = presets[static_cast<size_t>(r - 100)];
+                if (fp.runtime) {
+                    if (safeThis->processor_.applyRuntimeFactoryPreset(fp.id))
+                        safeThis->refreshUiNow();
+                    return;
+                }
                 {
                     std::lock_guard<std::mutex> lock(safeThis->processor_.modelMutex());
                     safeThis->processor_.patchDocument().loadFactoryPreset(fp.id, safeThis->processor_.registry());

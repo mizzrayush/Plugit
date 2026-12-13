@@ -216,18 +216,37 @@ void DevicePresetBrowserOverlay::refreshCatalog()
         }
     }
 
-    for (const auto& fp : model::PatchDocument::factoryPresets()) {
-        CatalogEntry e;
-        e.isFactoryPatch = true;
-        e.idOrPath = fp.id;
-        e.name = fp.name;
-        e.category = fp.category.empty() ? "Factory" : fp.category;
-        e.author = "Plugit Factory";
-        e.deviceId = devId;
-        e.favoriteKey = "fac:" + fp.id;
-        e.isFavorite = favoriteKeys_.count(e.favoriteKey) > 0;
-        e.tagsSummary = "Curated Factory Patch";
-        allEntries_.push_back(std::move(e));
+    // Phase 7 (7.38 / 7.43): an exported plugin lists its compiled bank and
+    // never scans the disk again. Studio builds keep the built-in patches.
+    const auto compiledPresets = processor_.runtimeFactoryPresets();
+    if (!compiledPresets.empty()) {
+        for (const auto& fp : compiledPresets) {
+            CatalogEntry e;
+            e.isFactoryPatch = true;
+            e.idOrPath = fp.id;
+            e.name = fp.name;
+            e.category = fp.category.empty() ? "Factory" : fp.category;
+            e.author = fp.author.empty() ? "Plugit Factory" : fp.author;
+            e.deviceId = devId;
+            e.favoriteKey = "fac:" + fp.id;
+            e.isFavorite = favoriteKeys_.count(e.favoriteKey) > 0;
+            e.tagsSummary = "Compiled Factory Preset";
+            allEntries_.push_back(std::move(e));
+        }
+    } else {
+        for (const auto& fp : model::PatchDocument::factoryPresets()) {
+            CatalogEntry e;
+            e.isFactoryPatch = true;
+            e.idOrPath = fp.id;
+            e.name = fp.name;
+            e.category = fp.category.empty() ? "Factory" : fp.category;
+            e.author = "Plugit Factory";
+            e.deviceId = devId;
+            e.favoriteKey = "fac:" + fp.id;
+            e.isFavorite = favoriteKeys_.count(e.favoriteKey) > 0;
+            e.tagsSummary = "Curated Factory Patch";
+            allEntries_.push_back(std::move(e));
+        }
     }
 
     std::set<std::string> cats;
@@ -370,6 +389,13 @@ bool DevicePresetBrowserOverlay::loadSelected()
     if (!sel) return false;
 
     if (sel->isFactoryPatch) {
+        if (processor_.applyRuntimeFactoryPreset(sel->idOrPath)) {
+            // Compiled bank recall: values land on the exposed parameter slots
+            // and the fixed graph, so no reload or recompile is needed (7.39).
+            if (onPresetApplied)
+                onPresetApplied();
+            return true;
+        }
         {
             std::lock_guard<std::mutex> lock(processor_.modelMutex());
             processor_.patchDocument().loadFactoryPreset(sel->idOrPath, processor_.registry());

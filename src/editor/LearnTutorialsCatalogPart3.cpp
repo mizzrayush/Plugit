@@ -224,6 +224,13 @@ void appendTrack7To10Lessons(std::vector<LearnLesson>& out)
          "Open File -> Export Plugin... (or click Export in top bar) and select VST3 + CLAP + Standalone.",
          "Plugit selectively links ONLY the node types present in your patch for tiny ultra-fast binaries.",
          "Validate the exported .vst3 directly with Pluginval at Strictness Level 10 for commercial sign-off."});
+    add(75, "L75_recorder", t10, "Runtime WAV Recorder: Arm, Punch & Take Files",
+        "Capture the live graph to a 16/24/32f WAV on a worker thread without blocking the audio path.",
+        "util.recorder", "util.gain", false, false, false,
+        {"Wire an oscillator or audio source into util.recorder In 1..8 and raise Arm, then Record (or enable Follow Transport).",
+         "Watch Recording, Elapsed, Remaining and Dropped pins update while the take writes in the background.",
+         "Set Bit Depth and Channels, and use Punch Gate with a CV window for sample-accurate punch in/out.",
+         "Press Stop, then Reveal File in the inline strip to open the finished WAV in your player."});
 }
 
 } // namespace plugit::editor

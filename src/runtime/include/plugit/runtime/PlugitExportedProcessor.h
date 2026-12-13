@@ -1,5 +1,6 @@
 #pragma once
 #include "plugit/runtime/PlugitAudioProcessor.h"
+#include <atomic>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -20,6 +21,30 @@ struct ExportedParamDesc {
     float step = 0.0f;
 };
 
+// Phase 7 (7.31 / 7.39): one baked factory preset. Values are normalized
+// 0..1 against the exported parameter binding, and the graph never changes.
+struct ExportedPresetValueDesc {
+    const char* exposedId = "";
+    double normalizedValue = 0.0;
+};
+
+struct ExportedPresetWidgetDesc {
+    uint64_t widgetId = 0;
+    const char* targetParamName = "";
+    double value = 0.0;
+    const char* textValue = "";
+    bool hasTextValue = false;
+};
+
+struct ExportedPresetDesc {
+    const char* id = "";
+    const char* name = "";
+    const char* category = "";
+    const char* author = "";
+    std::vector<ExportedPresetValueDesc> values;
+    std::vector<ExportedPresetWidgetDesc> widgets;
+};
+
 struct ExportedPluginSpec {
     const char* pluginName = "PlugitPlugin";
     bool isSynth = true;
@@ -29,6 +54,8 @@ struct ExportedPluginSpec {
     std::string_view patchJson;
     void (*registerNodesFn)(nodes::NodeRegistry&) = nullptr;
     std::vector<ExportedParamDesc> parameters;
+    std::vector<ExportedPresetDesc> presets;
+    int defaultPresetIndex = -1; // -1 = host state wins (7.41)
 };
 
 // AudioProcessor hosting a self-contained exported Plugit patch with exact DAW parameters
@@ -40,13 +67,26 @@ public:
 
     [[nodiscard]] int32_t resolveSlotForBinding(const model::ParameterBindingModel& binding) const noexcept override;
 
+    void prepareToPlay(double sampleRate, int samplesPerBlock) override;
+    void setStateInformation(const void* data, int sizeInBytes) override;
+
+    [[nodiscard]] std::vector<RuntimeFactoryPreset> runtimeFactoryPresets() const override;
+    [[nodiscard]] std::string activeFactoryPresetName() const override;
+    [[nodiscard]] int defaultRuntimeFactoryPresetIndex() const noexcept override { return spec_.defaultPresetIndex; }
+    bool applyRuntimeFactoryPreset(const std::string& presetId) override;
+
 protected:
     void appendCustomTapeBindings(core::CompiledExecutionTape& tape) override;
     void syncRegisteredParametersFromPatch() override;
     void flushRegisteredParametersToPatch() override;
 
 private:
+    bool applyFactoryPresetByIndex(size_t index);
+
     ExportedPluginSpec spec_;
+    bool hostStateRestored_ = false;
+    bool defaultPresetApplied_ = false;
+    std::atomic<int> activePresetIndex_{-1};
 };
 
 } // namespace plugit::runtime

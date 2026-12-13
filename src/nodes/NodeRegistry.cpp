@@ -1,6 +1,7 @@
 #include "plugit/nodes/NodeRegistry.h"
 #include "plugit/nodes/CoreNodes.h"
 #include "plugit/nodes/DatitVmNode.h"
+#include "plugit/nodes/SelectiveNodes.h"
 
 namespace plugit::nodes {
 
@@ -125,6 +126,7 @@ void registerAllBuiltinNodes(NodeRegistry& registry)
     registerTextLogicNodes6BPart2(registry);
     registerSystemUtilNodes6B(registry);
     registerFlagshipParityNodes6B(registry);
+    register_util_recorder(registry);
 }
 
 bool registerNodeById(NodeRegistry& registry, std::string_view typeId)

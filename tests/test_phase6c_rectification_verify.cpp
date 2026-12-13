@@ -293,9 +293,9 @@ TEST_CASE("Phase 6C Rectify: All 73 Runnable Datit programs compile, execute & M
     }
 
     const auto& tuts = McpDocsIndex::tutorialCatalog();
-    REQUIRE(tuts.size() == 74);
+    REQUIRE(tuts.size() == 75);
     REQUIRE(tuts.front().id == "L01_sine_out");
-    REQUIRE(tuts.back().id == "L74_export_l10");
+    REQUIRE(tuts.back().id == "L75_recorder");
     REQUIRE(McpDocsIndex::pitfallCatalog().size() >= 12);
 
     // MCP non-overwriting _edited, unknown URI -32602, dryRun reveal, & schema_v2 inside .mcpb

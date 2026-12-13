@@ -166,14 +166,14 @@ TEST_CASE("Phase 6B Packager: .plugmod/.plugmodpack/.plugmprst checksum validati
     std::filesystem::remove_all(tempRoot, ec);
 }
 
-TEST_CASE("Phase 6B Tutorials & Help: All 74 lessons & 265 node help docs compile & validate cleanly", "[phase6b][tutorials][help]")
+TEST_CASE("Phase 6B Tutorials & Help: All 75 lessons & 265 node help docs compile & validate cleanly", "[phase6b][tutorials][help]")
 {
     RuntimeJuceGuard6B juceGuard;
     NodeRegistry reg;
     registerAllBuiltinNodes(reg);
 
     const auto& lessons = LearnTutorialsCatalog::allLessons();
-    REQUIRE(lessons.size() == 74);
+    REQUIRE(lessons.size() == 75);
     REQUIRE(LearnTutorialsCatalog::trackNames().size() == 10);
 
     for (const auto& l : lessons) {

@@ -49,6 +49,148 @@ PlugitExportedProcessor::PlugitExportedProcessor(ExportedPluginSpec spec)
     recompileGraph();
 }
 
+void PlugitExportedProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
+{
+    PlugitAudioProcessor::prepareToPlay(sampleRate, samplesPerBlock);
+
+    // 7.41: apply the default preset on the first prepare only, and never over
+    // a state the host restored.
+    if (!defaultPresetApplied_ && !hostStateRestored_
+        && spec_.defaultPresetIndex >= 0
+        && static_cast<size_t>(spec_.defaultPresetIndex) < spec_.presets.size()) {
+        defaultPresetApplied_ = true;
+        (void)applyFactoryPresetByIndex(static_cast<size_t>(spec_.defaultPresetIndex));
+    }
+    defaultPresetApplied_ = true;
+}
+
+void PlugitExportedProcessor::setStateInformation(const void* data, int sizeInBytes)
+{
+    PlugitAudioProcessor::setStateInformation(data, sizeInBytes);
+    hostStateRestored_ = true;
+}
+
+std::vector<PlugitAudioProcessor::RuntimeFactoryPreset> PlugitExportedProcessor::runtimeFactoryPresets() const
+{
+    std::vector<RuntimeFactoryPreset> out;
+    out.reserve(spec_.presets.size());
+    for (const auto& p : spec_.presets)
+        out.push_back({p.id, p.name, p.category, p.author});
+    return out;
+}
+
+std::string PlugitExportedProcessor::activeFactoryPresetName() const
+{
+    const int idx = activePresetIndex_.load(std::memory_order_acquire);
+    if (idx < 0 || static_cast<size_t>(idx) >= spec_.presets.size())
+        return {};
+    const auto& preset = spec_.presets[static_cast<size_t>(idx)];
+    // 7.42: once any exposed value moves, the preset name no longer describes
+    // what is heard, so the header clears it.
+    for (const auto& value : preset.values) {
+        for (size_t i = 0; i < spec_.parameters.size() && i < registeredParams_.size(); ++i) {
+            if (spec_.parameters[i].id == nullptr || value.exposedId == nullptr)
+                continue;
+            if (std::string_view(value.exposedId) != spec_.parameters[i].id)
+                continue;
+            if (auto* param = registeredParams_[i]) {
+                const auto* base = static_cast<const juce::AudioProcessorParameter*>(param);
+                if (std::abs(base->getValue() - static_cast<float>(value.normalizedValue)) > 1.0e-4f)
+                    return {};
+            }
+            break;
+        }
+    }
+    return preset.name;
+}
+
+bool PlugitExportedProcessor::applyRuntimeFactoryPreset(const std::string& presetId)
+{
+    for (size_t i = 0; i < spec_.presets.size(); ++i) {
+        if (presetId == spec_.presets[i].id)
+            return applyFactoryPresetByIndex(i);
+    }
+    return false;
+}
+
+bool PlugitExportedProcessor::applyFactoryPresetByIndex(size_t index)
+{
+    if (index >= spec_.presets.size())
+        return false;
+
+    struct PendingParamWrite {
+        uint64_t nodeId = 0;
+        const char* paramName = "";
+        float plain = 0.0f;
+    };
+    const auto& preset = spec_.presets[index];
+    std::vector<PendingParamWrite> pendingWrites;
+    pendingWrites.reserve(preset.values.size());
+
+    // Emit balanced DAW host gestures outside modelMutex_ (7.81).
+    for (const auto& value : preset.values) {
+        for (size_t i = 0; i < spec_.parameters.size() && i < registeredParams_.size(); ++i) {
+            if (value.exposedId == nullptr || spec_.parameters[i].id == nullptr)
+                continue;
+            if (std::string_view(value.exposedId) != spec_.parameters[i].id)
+                continue;
+            const float normalized = static_cast<float>(std::clamp(value.normalizedValue, 0.0, 1.0));
+            if (auto* param = registeredParams_[i]) {
+                const float plain = param->convertFrom0to1(normalized);
+                param->beginChangeGesture();
+                param->setValueNotifyingHost(normalized);
+                param->endChangeGesture();
+                pendingWrites.push_back({spec_.parameters[i].targetNodeId,
+                                         spec_.parameters[i].targetParamName,
+                                         plain});
+            }
+            break;
+        }
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(modelMutex_);
+        activePresetIndex_.store(static_cast<int>(index), std::memory_order_release);
+        patchDoc_.scene().activeDevicePresetName = preset.name;
+        for (const auto& w : pendingWrites)
+            patchDoc_.setNodeParam(w.nodeId, w.paramName, w.plain, false);
+
+        std::vector<core::NodeProcessor*> targets;
+        for (const auto& wv : preset.widgets) {
+            auto* widget = patchDoc_.scene().findWidget(wv.widgetId);
+            if (widget == nullptr)
+                continue;
+            if (wv.hasTextValue)
+                widget->label = wv.textValue != nullptr ? wv.textValue : "";
+            if (wv.targetParamName != nullptr && wv.targetParamName[0] != '\0') {
+                uint64_t nodeId = 0;
+                if (widget->binding.targetNodeId != 0 && widget->binding.targetParamName == wv.targetParamName)
+                    nodeId = widget->binding.targetNodeId;
+                else if (widget->bindingY.targetNodeId != 0 && widget->bindingY.targetParamName == wv.targetParamName)
+                    nodeId = widget->bindingY.targetNodeId;
+                if (nodeId != 0) {
+                    const float plainVal = static_cast<float>(wv.value);
+                    patchDoc_.setNodeParam(nodeId, wv.targetParamName, plainVal, false);
+                    targets.clear();
+                    patchDoc_.collectTargetProcessors(nodeId, targets);
+                    for (auto* tp : targets) {
+                        if (tp == nullptr)
+                            continue;
+                        const auto descs = tp->getParameters();
+                        for (uint32_t pIdx = 0; pIdx < descs.size(); ++pIdx) {
+                            if (std::string_view(descs[pIdx].id) == wv.targetParamName) {
+                                tp->setParameter(pIdx, plainVal);
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return true;
+}
+
 int32_t PlugitExportedProcessor::resolveSlotForBinding(const model::ParameterBindingModel& binding) const noexcept
 {
     for (size_t i = 0; i < spec_.parameters.size(); ++i) {

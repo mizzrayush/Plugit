@@ -24,15 +24,14 @@ struct UserNodePreset {
     bool isDefaultForNode = false;
 };
 
-// ADR-013 / Phase 7: every Phase 7 feature ships behind an opt-in flag and stays
-// off until its owning roadmap task closes. Defaults are all off on purpose.
+// ADR-013 / Phase 7: shipped Phase 7 features default ON; unbuilt sections
+// remain gated OFF behind their opt-in flags until their owning task closes.
 struct Phase7FeatureFlags {
-    bool factoryPresetBank = false;
-    bool recorder = false;
+    bool factoryPresetBank = true;
+    bool recorder = true;
     bool audioPlayer = false;
     bool folderList = false;
     bool mpeOut = false;
-    bool ara2 = false;
     bool renderCli = false;
     bool updateCheck = false;
     bool crashReporter = false;
@@ -40,7 +39,12 @@ struct Phase7FeatureFlags {
     [[nodiscard]] bool anyEnabled() const noexcept
     {
         return factoryPresetBank || recorder || audioPlayer || folderList || mpeOut
-               || ara2 || renderCli || updateCheck || crashReporter;
+               || renderCli || updateCheck || crashReporter;
+    }
+
+    [[nodiscard]] bool anyUnreleasedEnabled() const noexcept
+    {
+        return audioPlayer || folderList || mpeOut || renderCli || updateCheck || crashReporter;
     }
 
     bool operator==(const Phase7FeatureFlags&) const = default;

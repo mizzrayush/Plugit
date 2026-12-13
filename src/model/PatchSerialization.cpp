@@ -289,6 +289,15 @@ nlohmann::json PatchDocument::toJson() const
             {"isMidiEffect", exportConfig_.isMidiEffect},
             {"formats", exportConfig_.exportFormats},
         }},
+        {"exportFactoryBank", [&]() -> nlohmann::json {
+            // Absent for patches that never authored a bank, so older files stay
+            // byte-identical. The embedded export patch strips this key again
+            // (7.35) - the bank lives in the manifest only.
+            if (exportFactoryBank_.empty()
+                && exportFactoryBank_.defaultPresetIndex() == kDefaultPresetIndexHostWins)
+                return nullptr;
+            return nlohmann::json::parse(FactoryPresetBankCodec::serialize(exportFactoryBank_), nullptr, false);
+        }()},
         {"graph", {
             {"masterAudioOutNodeId", masterOutNodeId_},
             {"nodes", jNodes},
@@ -449,6 +458,15 @@ bool PatchDocument::fromJson(const nlohmann::json& j, const nodes::NodeRegistry&
         }
         if (exportConfig_.exportFormats.empty())
             exportConfig_.exportFormats = {"Standalone", "VST3", "CLAP"};
+    }
+
+    exportFactoryBank_.clear();
+    if (j.contains("exportFactoryBank") && j["exportFactoryBank"].is_object())
+    {
+        FactoryPresetBank loadedBank;
+        std::string bankErr;
+        if (FactoryPresetBankCodec::parse(j["exportFactoryBank"].dump(), loadedBank, &bankErr))
+            exportFactoryBank_ = std::move(loadedBank);
     }
 
     const auto& g = j["graph"];

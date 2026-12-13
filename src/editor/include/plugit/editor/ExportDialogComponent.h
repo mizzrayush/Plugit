@@ -16,6 +16,8 @@
 
 namespace plugit::editor {
 
+class FactoryPresetBankDialog;
+
 // Modal overlay for configuring, validating, generating, and compiling direct plugin exports.
 class ExportDialogComponent final : public juce::Component,
                                     private juce::Timer {
@@ -27,6 +29,7 @@ public:
     std::function<void()> onClose;
 
     [[nodiscard]] exporter::ExportRequest buildRequest() const;
+    [[nodiscard]] bool isFactoryPresetRowVisible() const noexcept { return factoryPresetRowVisible_; }
 
     void paint(juce::Graphics& g) override;
     void resized() override;
@@ -42,6 +45,8 @@ private:
     void browseOutputDir();
     void openOutputFolder();
     void setControlsEnabled(bool enabled);
+    void refreshFactoryPresetRow();
+    void openFactoryPresetDialog();
 
     runtime::PlugitAudioProcessor& processor_;
     const StudioPreferences* prefs_ = nullptr;
@@ -73,6 +78,14 @@ private:
     juce::ToggleButton fmtStandalone_{"Standalone"};
     juce::ToggleButton fmtVst3_{"VST3"};
     juce::ToggleButton fmtClap_{"CLAP"};
+
+    // Phase 7 (7.30): factory preset bank row.
+    juce::Label factoryPresetsLbl_{"", "Factory Presets"};
+    juce::TextButton factoryPresetsEditBtn_{"Edit..."};
+    juce::ToggleButton factoryPresetsIncludeToggle_{"Include in Export"};
+    std::unique_ptr<FactoryPresetBankDialog> factoryPresetsDialog_;
+    juce::Rectangle<int> factoryPresetsRowBounds_;
+    bool factoryPresetRowVisible_ = true;
 
     juce::TextEditor diagnosticsBox_;
     juce::Label statusLabel_;

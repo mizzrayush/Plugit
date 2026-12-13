@@ -72,6 +72,8 @@ add_executable(plugit_tests
     test_commercial_wave2_datit_lab_assist_mcp.cpp
     test_phase7_scope.cpp
     test_phase7_factory_presets.cpp
+    test_phase7_factory_bank_b2.cpp
+    test_phase7_recorder.cpp
     "${DATIT_EQUIV_DSP_HDR}"
     "${DATIT_EQUIV_SPEC_HDR}"
 )
@@ -141,6 +143,8 @@ add_executable(plugit_runtime_tests
     test_boutique_ui_look_and_canvas.cpp
     test_scene_widget_style_inspector.cpp
     test_phase7_preferences.cpp
+    test_phase7_exported_presets.cpp
+    test_phase7_hardening_c2.cpp
 )
 
 target_include_directories(plugit_runtime_tests

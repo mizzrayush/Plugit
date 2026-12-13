@@ -344,10 +344,12 @@ inline void paintExtraSceneWidget(
         g.setColour(txt);
         g.setFont(11.5f);
         if (w.kind == model::SceneWidgetKind::PresetManager) {
-            const auto& sc = ctx.doc.scene();
-            const juce::String pTitle = sc.activeDevicePresetName.empty()
+            // 7.42: the exported plugin owns the live preset name and clears it
+            // as soon as a control is moved off the stored values.
+            const std::string liveName = ctx.processor.activeFactoryPresetName();
+            const juce::String pTitle = liveName.empty()
                 ? ((w.label.empty() || w.label == "PresetManager" || w.label == "Init Preset") ? juce::String(ctx.doc.name()) : juce::String(w.label))
-                : juce::String(sc.activeDevicePresetName);
+                : juce::String(liveName);
             const float hw = r.getHeight();
             const auto prevR = r.withWidth(std::min(24.0f, hw));
             const auto overR = r.withLeft(r.getRight() - std::min(24.0f, hw));
