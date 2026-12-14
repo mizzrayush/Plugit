@@ -502,7 +502,7 @@ std::string ManifestCodegen::renderCMakeLists(const ExportValidationReport& repo
         }
         os << ")\n"
            << "target_include_directories(" << slug << "_custom_nodes PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} \"${PLUGIT_SDK_DIR}/sdk/include\")\n"
-           << "target_link_libraries(" << slug << "_custom_nodes PRIVATE plugit_core)\n"
+           << "target_link_libraries(" << slug << "_custom_nodes PRIVATE plugit_nodes plugit_core)\n"
            << "foreach(_fmt_target " << slug << "_Standalone " << slug << "_VST3 " << slug << "_CLAP)\n"
            << "    if(TARGET ${_fmt_target})\n"
            << "        target_sources(${_fmt_target} PRIVATE $<TARGET_OBJECTS:" << slug << "_custom_nodes>)\n"
