@@ -10,8 +10,12 @@ namespace plugit::runtime {
 bool ScenePerformComponent::isInterestedInFileDrag(const juce::StringArray& files)
 {
     for (const auto& f : files) {
-        const auto ext = juce::File(f).getFileExtension().toLowerCase();
+        const juce::File jf(f);
+        if (jf.isDirectory())
+            return true;
+        const auto ext = jf.getFileExtension().toLowerCase();
         if (ext == ".wav" || ext == ".aiff" || ext == ".aif" || ext == ".flac"
+            || ext == ".ogg" || ext == ".mp3"
             || ext == ".scl" || ext == ".png" || ext == ".jpg" || ext == ".jpeg"
             || ext == ".plugdevpreset")
             return true;
@@ -23,9 +27,10 @@ void ScenePerformComponent::filesDropped(const juce::StringArray& files, int x, 
 {
     if (files.isEmpty()) return;
     const juce::File file(files[0]);
-    if (!file.existsAsFile()) return;
+    if (!file.exists()) return;
+    const bool isDir = file.isDirectory();
     const auto ext = file.getFileExtension().toLowerCase();
-    if (ext == ".plugdevpreset") {
+    if (!isDir && ext == ".plugdevpreset") {
         model::DevicePresetArchive arc;
         std::string err;
         if (model::ModulePackager::loadDevicePreset(std::filesystem::path(file.getFullPathName().toStdString()), arc, &err)) {
@@ -47,10 +52,17 @@ void ScenePerformComponent::filesDropped(const juce::StringArray& files, int x, 
         for (auto it = widgets.rbegin(); it != widgets.rend(); ++it) {
             if (!doc.scene().isWidgetEffectivelyVisible(*it)) continue;
             if (!juce::Rectangle<float>(it->x, it->y, it->w, it->h).contains(sp)) continue;
-            if (it->kind == model::SceneWidgetKind::Image || it->kind == model::SceneWidgetKind::FilmStrip
-                || it->kind == model::SceneWidgetKind::FileDrop || it->kind == model::SceneWidgetKind::SampleView
-                || it->kind == model::SceneWidgetKind::Sampler)
+            if ((isDir && it->kind == model::SceneWidgetKind::FileDrop)
+                || (!isDir && (it->kind == model::SceneWidgetKind::Image || it->kind == model::SceneWidgetKind::FilmStrip
+                               || it->kind == model::SceneWidgetKind::FileDrop || it->kind == model::SceneWidgetKind::SampleView
+                               || it->kind == model::SceneWidgetKind::Sampler)))
             {
+                const uint64_t nid = it->scopeNodeId != 0 ? it->scopeNodeId : it->binding.targetNodeId;
+                if (isDir) {
+                    const auto* nmCheck = doc.findNodeRecursive(nid);
+                    if (!nmCheck || nmCheck->typeId != "util.folder_list")
+                        continue;
+                }
                 std::string resolved, sbErr;
                 const std::string rawPath = file.getFullPathName().toStdString();
                 if (!core::dsp::PathSandbox::validatePath(rawPath, resolved, sbErr)) {
@@ -59,10 +71,9 @@ void ScenePerformComponent::filesDropped(const juce::StringArray& files, int x, 
                 }
                 doc.commitHistoryCheckpoint("Drop Media File onto Front Panel Widget");
                 it->imagePath = resolved;
-                if (isImg) {
+                if (!isDir && isImg) {
                     (void)WidgetImageCache::instance().getImage(it->imagePath);
                 } else {
-                    const uint64_t nid = it->scopeNodeId != 0 ? it->scopeNodeId : it->binding.targetNodeId;
                     if (auto* nm = doc.findNodeRecursive(nid)) {
                         nm->state["source"] = it->imagePath;
                         nm->state["assetPath"] = it->imagePath;
@@ -221,13 +232,19 @@ void ScenePerformComponent::handlePresetManagerClick(const model::SceneWidgetMod
         return;
     }
     if (localX >= nextStart) {
-        if (!presets.empty())
+        if (processor_.stepUnifiedPreset(+1)) {
+            refreshUiNow();
+        } else if (!presets.empty()) {
             loadByIndex((curIdx + 1) % static_cast<int>(presets.size()));
+        }
         return;
     }
     if (localX <= prevEnd) {
-        if (!presets.empty())
+        if (processor_.stepUnifiedPreset(-1)) {
+            refreshUiNow();
+        } else if (!presets.empty()) {
             loadByIndex((curIdx + static_cast<int>(presets.size()) - 1) % static_cast<int>(presets.size()));
+        }
         return;
     }
 

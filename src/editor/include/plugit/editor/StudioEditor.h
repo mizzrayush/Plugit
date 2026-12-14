@@ -64,6 +64,7 @@ public:
     void openLeftDrawer(LeftRailComponent::ToolTab tab);
     [[nodiscard]] LeftRailComponent::ToolTab activeLeftDrawer() const noexcept { return leftDrawer_; }
     [[nodiscard]] int workspaceModeIndex() const noexcept { return static_cast<int>(mode_); }
+    [[nodiscard]] const std::string& pendingCrashDumpNotice() const noexcept { return pendingCrashDumpNotice_; }
 
 private:
     enum class WorkspaceMode { Patch = 0, SceneEdit = 1, Perform = 2, DatitIde = 3 };
@@ -172,6 +173,7 @@ private:
     std::unordered_map<uint64_t, std::unique_ptr<Vst3HostWindow>> vst3Windows_;
     std::unique_ptr<juce::FileChooser> fileChooser_;
     juce::File currentPatchFile_;
+    std::string pendingCrashDumpNotice_;
     uint64_t savedDocRevision_ = 0;
     int activeFactoryPresetIdx_ = 0;
     juce::Point<float> pendingSpawnWorld_{320.0f, 200.0f};

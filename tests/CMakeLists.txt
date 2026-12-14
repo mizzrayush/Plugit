@@ -149,11 +149,19 @@ add_executable(plugit_runtime_tests
     test_phase7_audio_player.cpp
     test_phase7_file_nodes.cpp
     test_phase7_render_cli.cpp
+    test_phase7_ops_licensing.cpp
+    test_phase7_licensing_stub.cpp
+    test_phase7_exported_ux_parity.cpp
+    test_phase7_multi_out.cpp
 )
 
 target_include_directories(plugit_runtime_tests
     PRIVATE
         ${CMAKE_SOURCE_DIR}/src/editor/include
+)
+
+set_source_files_properties(test_phase7_licensing_stub.cpp
+    PROPERTIES COMPILE_DEFINITIONS "PLUGIT_CUSTOM_LICENSING=1"
 )
 
 target_compile_definitions(plugit_runtime_tests

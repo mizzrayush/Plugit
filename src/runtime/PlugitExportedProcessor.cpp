@@ -1,4 +1,6 @@
 #include "plugit/runtime/PlugitExportedProcessor.h"
+#include "plugit/runtime/ParameterFormatting.h"
+#include "plugit/runtime/PlugitLicensingHooks.h"
 #include "plugit/nodes/AudioPlayerNode.h"
 #include <algorithm>
 
@@ -12,6 +14,11 @@ PlugitExportedProcessor::PlugitExportedProcessor(ExportedPluginSpec spec)
           .producesMidi = spec.producesMidi,
           .isMidiEffect = spec.isMidiEffect,
           .useStudio128Slots = false,
+          .companyName = spec.companyName ? spec.companyName : "Plugit",
+          .auxOutputBusCount = spec.auxOutputBusCount,
+          .auxOutputStereoFallback = spec.auxOutputStereoFallback,
+          .supportsMidi2 = spec.supportsMidi2,
+          .runtimeAssetPolicy = spec.runtimeAssetPolicy ? spec.runtimeAssetPolicy : "embed",
       })
     , spec_(std::move(spec))
 {
@@ -36,30 +43,59 @@ PlugitExportedProcessor::PlugitExportedProcessor(ExportedPluginSpec spec)
         const float skew = std::max(0.05f, p.skew);
         const float interval = std::max(0.0f, p.step);
 
+        const ParamFormatSpec fmtSpec{
+            minV, maxV, defV, skew,
+            p.unit ? p.unit : "",
+            interval,
+            p.choiceLabels ? p.choiceLabels : ""
+        };
+        auto attrs = juce::AudioParameterFloatAttributes()
+            .withLabel(juce::String(p.unit ? p.unit : ""))
+            .withStringFromValueFunction([fmtSpec](float val, int) {
+                return juce::String(formatParameterValue(fmtSpec, val));
+            })
+            .withValueFromStringFunction([fmtSpec](const juce::String& text) {
+                float parsed = fmtSpec.defaultValue;
+                if (parseParameterValue(fmtSpec, text.toStdString(), parsed))
+                    return parsed;
+                return fmtSpec.defaultValue;
+            });
+
         auto* param = new juce::AudioParameterFloat(
             juce::ParameterID{juce::String(p.id), 1},
             juce::String(p.displayName),
             juce::NormalisableRange<float>(minV, maxV, interval, skew),
             defV,
-            juce::AudioParameterFloatAttributes().withLabel(juce::String(p.unit)));
+            attrs);
         registerRuntimeParameter(param);
     }
 
     // Populate initial execution tape & host latency right at construction time
     // (critical so hosts/pluginval querying getLatencySamples() before prepareToPlay see accurate PDC).
     recompileGraph();
+
+#if defined(PLUGIT_CUSTOM_LICENSING) && PLUGIT_CUSTOM_LICENSING
+    const licensing::LicenseContext licCtx{
+        spec_.pluginName ? spec_.pluginName : "",
+        spec_.companyName ? spec_.companyName : "",
+        "",
+        ""
+    };
+    licensing::LicenseState licState{};
+    (void)licensing::invokeOnLoad(licCtx, licState);
+#endif
 }
 
 void PlugitExportedProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
 {
     PlugitAudioProcessor::prepareToPlay(sampleRate, samplesPerBlock);
 
-    // 7.96: ensure any util.audio_player loading embedded audio finishes before
+    // 7.96: ensure any async file/IR/sampler nodes loading assets finish before
     // the first audio callback so exported plugins play immediately.
     auto waitGraph = [](auto& self, const std::vector<model::NodeModel>& nodes) -> void {
         for (const auto& nm : nodes) {
-            if (auto* player = dynamic_cast<nodes::AudioPlayerNode*>(nm.processor.get()))
-                (void)player->waitForLoad(4000);
+            if (nm.processor)
+                (void)nm.processor->waitForPendingWork(4000);
             if (nm.subgraph != nullptr)
                 self(self, nm.subgraph->nodes());
         }

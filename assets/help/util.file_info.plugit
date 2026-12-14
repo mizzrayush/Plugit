@@ -59,6 +59,15 @@
         "signalType": "Data",
         "srcNodeId": 5,
         "srcPort": 3
+      },
+      {
+        "dstNodeId": 2,
+        "dstPort": 2,
+        "id": 15,
+        "joints": [],
+        "signalType": "Data",
+        "srcNodeId": 4,
+        "srcPort": 1
       }
     ],
     "groupFrames": [],
@@ -246,6 +255,33 @@
           "textColor": 4293981948
         },
         "tooltip": "IR Wet Mix"
+      },
+      {
+        "appearanceNodeId": 0,
+        "bounds": {
+          "h": 52.0,
+          "w": 220.0,
+          "x": 156.0,
+          "y": 56.0
+        },
+        "id": 202,
+        "kind": "FileDrop",
+        "label": "Drop IR WAV / AIFF",
+        "layer": {
+          "locked": false,
+          "parentGroupId": 0,
+          "visible": true
+        },
+        "parentWidgetId": 0,
+        "scopeNodeId": 4,
+        "style": {
+          "accentColor": 4281908728,
+          "bgColor": 4280033838,
+          "cornerRadius": 8.0,
+          "fontSize": 12.0,
+          "textColor": 4293981948
+        },
+        "tooltip": "Drop impulse response audio file to inspect & load"
       }
     ],
     "width": 920.0

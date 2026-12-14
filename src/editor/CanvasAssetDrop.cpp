@@ -10,8 +10,12 @@ namespace plugit::editor {
 bool NodeCanvasComponent::isInterestedInFileDrag(const juce::StringArray& files)
 {
     for (const auto& f : files) {
-        const auto ext = juce::File(f).getFileExtension().toLowerCase();
+        const juce::File jf(f);
+        if (jf.isDirectory())
+            return true;
+        const auto ext = jf.getFileExtension().toLowerCase();
         if (ext == ".wav" || ext == ".aif" || ext == ".aiff" || ext == ".flac"
+            || ext == ".ogg" || ext == ".mp3"
             || ext == ".scl" || ext == ".plugsubgraph"
             || ext == ".pluglook" || ext == ".plugit" || ext == ".plugitbundle"
             || ext == ".plugmod" || ext == ".plugmodpack" || ext == ".plugmprst")
@@ -158,7 +162,51 @@ void NodeCanvasComponent::filesDropped(const juce::StringArray& files, int x, in
         return;
     }
 
-    const bool isAudioAsset = (ext == ".wav" || ext == ".aif" || ext == ".aiff" || ext == ".flac");
+    if (file.isDirectory()) {
+        const std::string dirStr = file.getFullPathName().toStdString();
+        bool dirApplied = false;
+        {
+            std::lock_guard<std::mutex> lock(processor_.modelMutex());
+            auto& doc = activeDocument();
+            for (auto it = doc.nodes().rbegin(); it != doc.nodes().rend(); ++it) {
+                if (it->typeId != "util.folder_list") continue;
+                const auto layout = computeNodeLayout(*it);
+                if (!layout.bounds.contains(worldPos)) continue;
+                if (auto* nm = doc.findNode(it->id); nm && nm->processor) {
+                    doc.commitHistoryCheckpoint();
+                    if (nm->processor->setProgramSource(dirStr)) {
+                        nm->state["source"] = dirStr;
+                        nm->state["assetPath"] = dirStr;
+                        dirApplied = true;
+                    }
+                }
+                break;
+            }
+            if (!dirApplied) {
+                const uint64_t nid = doc.addNode(processor_.registry(), "util.folder_list", worldPos.x - 107.0f, worldPos.y - 40.0f, true);
+                if (auto* nm = doc.findNode(nid); nm && nm->processor) {
+                    if (nm->processor->setProgramSource(dirStr)) {
+                        nm->state["source"] = dirStr;
+                        nm->state["assetPath"] = dirStr;
+                    }
+                    selectedNodeIds_.clear();
+                    selectedNodeIds_.insert(nid);
+                    dirApplied = true;
+                }
+            }
+        }
+        if (dirApplied) {
+            processor_.recompileGraph();
+            processor_.syncRuntimeFileLinks();
+            notifySelectionChanged();
+            if (onGraphChanged) onGraphChanged();
+            repaint();
+        }
+        return;
+    }
+
+    const bool isAudioAsset = (ext == ".wav" || ext == ".aif" || ext == ".aiff" || ext == ".flac"
+                               || ext == ".ogg" || ext == ".mp3");
     if (!isAudioAsset && ext != ".scl") return;
     const std::string pathStr = file.getFullPathName().toStdString();
     bool applied = false;
@@ -185,7 +233,11 @@ void NodeCanvasComponent::filesDropped(const juce::StringArray& files, int x, in
                 }
             }
             if ((isAudioAsset && (it->typeId == "util.audio_player"
-                                  || (ext == ".wav" && (it->typeId == "gen.sampler" || it->typeId == "osc.wavetable_user"))))
+                                  || it->typeId == "gen.sampler"
+                                  || it->typeId == "osc.wavetable_user"
+                                  || it->typeId == "fx.convolver"
+                                  || it->typeId == "fx.ir_loader"
+                                  || it->typeId == "util.file_info"))
                 || (ext == ".scl" && it->typeId == "math.scala_quantize"))
             {
                 if (auto* nm = doc.findNode(it->id); nm && nm->processor) {

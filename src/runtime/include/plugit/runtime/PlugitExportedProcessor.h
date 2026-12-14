@@ -19,6 +19,7 @@ struct ExportedParamDesc {
     float skew = 1.0f;
     const char* unit = "";
     float step = 0.0f;
+    const char* choiceLabels = "";
 };
 
 // Phase 7 (7.31 / 7.39): one baked factory preset. Values are normalized
@@ -56,6 +57,11 @@ struct ExportedPluginSpec {
     std::vector<ExportedParamDesc> parameters;
     std::vector<ExportedPresetDesc> presets;
     int defaultPresetIndex = -1; // -1 = host state wins (7.41)
+    const char* companyName = "Plugit";
+    int auxOutputBusCount = 0;
+    bool auxOutputStereoFallback = true;
+    bool supportsMidi2 = false;
+    const char* runtimeAssetPolicy = "embed";
 };
 
 // AudioProcessor hosting a self-contained exported Plugit patch with exact DAW parameters

@@ -647,6 +647,11 @@ void SettingsDialogComponent::selectTab(Tab t)
     highContrastToggle_.setVisible(g);
     reducedMotionToggle_.setVisible(g);
     screenReaderToggle_.setVisible(g);
+    optInUpdatesToggle_.setVisible(g);
+    updateFeedLbl_.setVisible(g);
+    updateFeedEdit_.setVisible(g);
+    optInCrashDumpsToggle_.setVisible(g);
+    checkUpdatesBtn_.setVisible(g);
     revealCrashReportsBtn_.setVisible(g);
     revealLogsBtn_.setVisible(g);
 

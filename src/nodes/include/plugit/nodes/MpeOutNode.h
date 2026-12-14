@@ -61,14 +61,33 @@ public:
         prevCvTimbre_ = -1.0f;
         umpCount_ = 0;
         lastBlockUsedMidi2_ = false;
+        pendingConfigRpn_ = false;
+        hasProcessedBlock_ = false;
     }
+
+    void queueMpeConfigRpn() noexcept { pendingConfigRpn_ = true; }
 
     void setParameter(uint32_t idx, float value) noexcept override
     {
         switch (idx) {
-        case 0: upperZone_.store(value >= 0.5f, std::memory_order_relaxed); break;
-        case 1: memberCount_.store(static_cast<int>(std::clamp(std::round(value), 1.0f, 15.0f)), std::memory_order_relaxed); break;
-        case 2: bendRangeSemis_.store(static_cast<int>(std::clamp(std::round(value), 1.0f, 96.0f)), std::memory_order_relaxed); break;
+        case 0: {
+            const bool next = (value >= 0.5f);
+            if (next != upperZone_.exchange(next, std::memory_order_relaxed) && hasProcessedBlock_)
+                pendingConfigRpn_ = true;
+            break;
+        }
+        case 1: {
+            const int next = static_cast<int>(std::clamp(std::round(value), 1.0f, 15.0f));
+            if (next != memberCount_.exchange(next, std::memory_order_relaxed) && hasProcessedBlock_)
+                pendingConfigRpn_ = true;
+            break;
+        }
+        case 2: {
+            const int next = static_cast<int>(std::clamp(std::round(value), 1.0f, 96.0f));
+            if (next != bendRangeSemis_.exchange(next, std::memory_order_relaxed) && hasProcessedBlock_)
+                pendingConfigRpn_ = true;
+            break;
+        }
         case 3: stealReleaseFirst_.store(value >= 0.5f, std::memory_order_relaxed); break;
         case 4: retriggerSameCh_.store(value >= 0.5f, std::memory_order_relaxed); break;
         default: break;
@@ -89,17 +108,22 @@ public:
         const int bendSt = std::clamp(bendRangeSemis_.load(std::memory_order_relaxed), 1, 96);
         const uint8_t masterCh = upper ? 15u : 0u; // 0-based channel: Lower master=0(ch1), Upper master=15(ch16)
 
-        auto emitEvent = [&](const core::MidiEvent& ev) noexcept {
+        auto emitMidiPortOnly = [&](const core::MidiEvent& ev) noexcept {
             if (outputs[0].midiCount && *outputs[0].midiCount < outputs[0].midiEvents.size()) {
                 outputs[0].midiEvents[*outputs[0].midiCount] = ev;
                 (*outputs[0].midiCount)++;
             }
-            if (ctx.hostMidiOutBuffer && ctx.hostMidiOutCount && *ctx.hostMidiOutCount < ctx.hostMidiOutCapacity) {
-                ctx.hostMidiOutBuffer[(*ctx.hostMidiOutCount)++] = ev;
-            }
-            if (ctx.hostNegotiatesMidi2 && umpCount_ < kMaxUmpPerBlock) {
-                umpOut_[umpCount_++] = core::UmpCodec::encodeMidi2FromMidi1(ev);
-            }
+        };
+        auto pushUmpPacket = [&](const core::UmpPacket& pkt) noexcept {
+            if (umpCount_ < kMaxUmpPerBlock)
+                umpOut_[umpCount_++] = pkt;
+            if (ctx.hostUmpOutBuffer && ctx.hostUmpOutCount && *ctx.hostUmpOutCount < ctx.hostUmpOutCapacity)
+                ctx.hostUmpOutBuffer[(*ctx.hostUmpOutCount)++] = pkt;
+        };
+        auto emitEvent = [&](const core::MidiEvent& ev) noexcept {
+            emitMidiPortOnly(ev);
+            if (ctx.hostNegotiatesMidi2)
+                pushUmpPacket(core::UmpCodec::encodeMidi2FromMidi1(ev));
         };
 
         auto memberChannelAt = [upper](int slotIdx) noexcept -> uint8_t {
@@ -109,6 +133,21 @@ public:
                 ? static_cast<uint8_t>(14 - slotIdx)
                 : static_cast<uint8_t>(1 + slotIdx);
         };
+
+        // Emit standard MPE Configuration Message (RPN 00 06) + Pitch Bend Sensitivity (RPN 00 00)
+        // when zone/members/bendRange changes dynamically (without altering default initial setup streams).
+        if (pendingConfigRpn_) {
+            pendingConfigRpn_ = false;
+            emitEvent(core::MidiEvent{static_cast<uint8_t>(0xB0u | masterCh), 101u, 0u, 0u});
+            emitEvent(core::MidiEvent{static_cast<uint8_t>(0xB0u | masterCh), 100u, 6u, 0u});
+            emitEvent(core::MidiEvent{static_cast<uint8_t>(0xB0u | masterCh), 6u, static_cast<uint8_t>(members), 0u});
+            emitEvent(core::MidiEvent{static_cast<uint8_t>(0xB0u | masterCh), 38u, 0u, 0u});
+            const uint8_t firstMember = memberChannelAt(0);
+            emitEvent(core::MidiEvent{static_cast<uint8_t>(0xB0u | firstMember), 101u, 0u, 0u});
+            emitEvent(core::MidiEvent{static_cast<uint8_t>(0xB0u | firstMember), 100u, 0u, 0u});
+            emitEvent(core::MidiEvent{static_cast<uint8_t>(0xB0u | firstMember), 6u, static_cast<uint8_t>(bendSt), 0u});
+            emitEvent(core::MidiEvent{static_cast<uint8_t>(0xB0u | firstMember), 38u, 0u, 0u});
+        }
 
         // 1. Incoming MIDI stream: pass through existing non-master MPE notes/expressions (7.127)
         //    or allocate member channels for master-channel / mono MIDI input (7.121, 7.122).
@@ -228,12 +267,16 @@ public:
                 if (std::abs(bendCv - prevCvBend_) > 1.0e-4f) {
                     prevCvBend_ = bendCv;
                     const int raw14 = std::clamp(static_cast<int>(std::round((bendCv * 0.5f + 0.5f) * 16383.0f)), 0, 16383);
-                    emitEvent(core::MidiEvent{static_cast<uint8_t>(0xE0u | cvChannel_),
-                                              static_cast<uint8_t>(raw14 & 0x7Fu),
-                                              static_cast<uint8_t>((raw14 >> 7) & 0x7Fu), off});
-                    if (ctx.hostNegotiatesMidi2 && umpCount_ < kMaxUmpPerBlock) {
-                        umpOut_[umpCount_++] = core::UmpCodec::makePerNotePitchBend(
-                            cvChannel_, static_cast<uint8_t>(cvNoteActive_), bendCv, off);
+                    const core::MidiEvent pbEv{
+                        static_cast<uint8_t>(0xE0u | cvChannel_),
+                        static_cast<uint8_t>(raw14 & 0x7Fu),
+                        static_cast<uint8_t>((raw14 >> 7) & 0x7Fu),
+                        off
+                    };
+                    emitMidiPortOnly(pbEv);
+                    if (ctx.hostNegotiatesMidi2) {
+                        pushUmpPacket(core::UmpCodec::makePerNotePitchBend(
+                            cvChannel_, static_cast<uint8_t>(cvNoteActive_), bendCv, off));
                     }
                 }
                 if (std::abs(pressCv - prevCvPress_) > 5.0e-3f) {
@@ -249,7 +292,7 @@ public:
             }
             prevGateCv_ = gateCv;
         }
-        (void)bendSt;
+        hasProcessedBlock_ = true;
     }
 
     [[nodiscard]] bool isUpperZone() const noexcept { return upperZone_.load(std::memory_order_relaxed); }
@@ -323,14 +366,16 @@ private:
             }
         }
 
-        // 3. Released slot (keep active held notes intact; steal oldest released first)
+        // 3. Steal victim according to stealPolicy: ReleaseFirst prefers released (!gate) slots first;
+        //    Oldest always picks the minimum-age slot across all member channels.
         int victim = -1;
-        for (int s = 0; s < members; ++s) {
-            if (!slots_[s].gate && (victim < 0 || slots_[s].age < slots_[victim].age))
-                victim = s;
+        if (stealReleaseFirst_.load(std::memory_order_relaxed)) {
+            for (int s = 0; s < members; ++s) {
+                if (!slots_[s].gate && (victim < 0 || slots_[s].age < slots_[victim].age))
+                    victim = s;
+            }
         }
 
-        // 4. Steal oldest held slot if all channels gated
         if (victim < 0) {
             victim = 0;
             for (int s = 1; s < members; ++s) {
@@ -367,6 +412,8 @@ private:
     std::array<core::UmpPacket, kMaxUmpPerBlock> umpOut_{};
     size_t umpCount_ = 0;
     bool lastBlockUsedMidi2_ = false;
+    bool pendingConfigRpn_ = false;
+    bool hasProcessedBlock_ = false;
 };
 
 } // namespace plugit::nodes

@@ -32,6 +32,15 @@
         "signalType": "Audio",
         "srcNodeId": 2,
         "srcPort": 1
+      },
+      {
+        "dstNodeId": 2,
+        "dstPort": 5,
+        "id": 12,
+        "joints": [],
+        "signalType": "Data",
+        "srcNodeId": 1,
+        "srcPort": 3
       }
     ],
     "groupFrames": [],

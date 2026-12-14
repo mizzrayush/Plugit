@@ -1,5 +1,6 @@
 #include "plugit/runtime/ScenePerformComponent.h"
 #include "plugit/runtime/LiveSceneRuntime.h"
+#include "plugit/runtime/ParameterFormatting.h"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -307,6 +308,32 @@ void ScenePerformComponent::paintOverlayLocked(
             {
                 g.setFont(8.5f);
                 g.drawText(focusedTabAxis_ == 1 ? "Y" : "X", fwRect.withWidth(14.0f).withHeight(12.0f), juce::Justification::centred);
+            }
+        }
+        if (w.binding.targetNodeId != 0 && !w.binding.targetParamName.empty()) {
+            const int32_t slot = processor_.resolveSlotForBinding(w.binding);
+            if (slot >= 0) {
+                const bool isArmed = (processor_.midiLearnArmedSlot() == slot);
+                const int cc = processor_.midiCcForSlot(slot);
+                if (isArmed) {
+                    const float pulse = 0.55f + 0.45f * std::sin(animPhaseSec_ * 6.0f);
+                    const auto wr = juce::Rectangle<float>(w.x, w.y, w.w, w.h);
+                    g.setColour(juce::Colour(0xfff59e0bu).withAlpha(pulse));
+                    g.drawRoundedRectangle(wr.expanded(1.5f), 6.0f, 1.8f);
+                    const juce::Rectangle<float> pill(wr.getRight() - 42.0f, wr.getY() + 2.0f, 40.0f, 14.0f);
+                    g.setColour(juce::Colour(0xd978350fu));
+                    g.fillRoundedRectangle(pill, 3.0f);
+                    g.setColour(juce::Colour(0xfffde68au));
+                    g.setFont(juce::FontOptions(8.5f, juce::Font::bold));
+                    g.drawText("LEARN", pill, juce::Justification::centred);
+                } else if (cc >= 0) {
+                    const juce::Rectangle<float> pill(w.x + w.w - 34.0f, w.y + 2.0f, 32.0f, 13.0f);
+                    g.setColour(juce::Colour(0xcc083344u));
+                    g.fillRoundedRectangle(pill, 3.0f);
+                    g.setColour(juce::Colour(0xff22d3eeu));
+                    g.setFont(juce::FontOptions(8.0f, juce::Font::bold));
+                    g.drawText("CC" + juce::String(cc), pill, juce::Justification::centred);
+                }
             }
         }
     }
@@ -647,6 +674,41 @@ void ScenePerformComponent::mouseDown(const juce::MouseEvent& e)
             return;
     }
 
+    const bool isBoundKnobOrSlider =
+        (hitWidget.kind == model::SceneWidgetKind::RotaryKnob
+         || hitWidget.kind == model::SceneWidgetKind::VerticalSlider
+         || hitWidget.kind == model::SceneWidgetKind::HorizontalSlider
+         || hitWidget.kind == model::SceneWidgetKind::SliderThumbH
+         || hitWidget.kind == model::SceneWidgetKind::SliderThumbV);
+
+    if (e.mods.isRightButtonDown()
+        && hitWidget.binding.targetNodeId != 0
+        && !hitWidget.binding.targetParamName.empty()
+        && hitWidget.kind != model::SceneWidgetKind::JackIn
+        && hitWidget.kind != model::SceneWidgetKind::JackOut
+        && hitWidget.kind != model::SceneWidgetKind::StateMorpher
+        && hitWidget.kind != model::SceneWidgetKind::States)
+    {
+        showBoundWidgetContextMenu(hitWidget, localPointToGlobal(e.getPosition()));
+        return;
+    }
+
+    // 7.153: Alt-click or Ctrl-click on bound knob/slider resets to default with Undo
+    if (isBoundKnobOrSlider
+        && (e.mods.isAltDown() || e.mods.isCtrlDown())
+        && !e.mods.isRightButtonDown()
+        && hitWidget.binding.targetNodeId != 0
+        && !hitWidget.binding.targetParamName.empty())
+    {
+        const auto before = processor_.captureRuntimeSnapshot();
+        processor_.applyWidgetParamChange(hitWidget.binding, hitWidget.binding.defaultValue);
+        const auto after = processor_.captureRuntimeSnapshot();
+        processor_.paramUndoStack().pushEdit("Reset Default", before, after);
+        activeWidgetId_ = 0;
+        refreshUiNow();
+        return;
+    }
+
     if (e.mods.isRightButtonDown()
         && (hitWidget.kind == model::SceneWidgetKind::JackIn || hitWidget.kind == model::SceneWidgetKind::JackOut)) {
         struct WireEntry { uint64_t wireId; juce::String label; };
@@ -744,6 +806,10 @@ void ScenePerformComponent::mouseDown(const juce::MouseEvent& e)
          || hitWidget.kind == model::SceneWidgetKind::ShaderOrb
          || hitWidget.kind == model::SceneWidgetKind::SampleView);
     if (isContinuousGesture) {
+        processor_.paramUndoStack().beginGesture(
+            hitWidget.label.empty() ? hitWidget.binding.targetParamName : hitWidget.label,
+            processor_.captureRuntimeSnapshot());
+        gestureUndoArmed_ = true;
         if (hitWidget.binding.targetNodeId != 0 && !hitWidget.binding.targetParamName.empty()) {
             processor_.beginWidgetParamGesture(hitWidget.binding);
             activeGestureBindings_.push_back(hitWidget.binding);
@@ -773,11 +839,50 @@ void ScenePerformComponent::mouseDown(const juce::MouseEvent& e)
         const int idx = std::clamp(static_cast<int>(((sp.x - hitWidget.x) / std::max(1.0f, hitWidget.w)) * static_cast<float>(n)), 0, n - 1);
         const float norm = (n > 1) ? (static_cast<float>(idx) / static_cast<float>(n - 1)) : 0.0f;
         processor_.applyWidgetParamChange(hitWidget.binding, normalizedToPlainWithSkew(norm, hitWidget.binding));
+    } else if (hitWidget.kind == model::SceneWidgetKind::FileDrop) {
+        if (!e.mods.isRightButtonDown()) {
+            const uint64_t nid = hitWidget.scopeNodeId != 0 ? hitWidget.scopeNodeId : hitWidget.binding.targetNodeId;
+            bool isFolderTarget = false;
+            {
+                std::lock_guard<std::mutex> lock(processor_.modelMutex());
+                if (const auto* nm = processor_.patchDocument().findNodeRecursive(nid))
+                    isFolderTarget = (nm->typeId == "util.folder_list");
+            }
+            const uint64_t wid = hitWidget.id;
+            const juce::String title = isFolderTarget ? "Choose Folder" : "Choose Audio / Scale / Image File";
+            const juce::String filters = isFolderTarget ? "*" : "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3;*.scl;*.png;*.jpg";
+            fileDropChooser_ = std::make_unique<juce::FileChooser>(
+                title, juce::File::getSpecialLocation(juce::File::userDocumentsDirectory), filters);
+            juce::Component::SafePointer<ScenePerformComponent> safeThis(this);
+            const int flags = juce::FileBrowserComponent::openMode
+                | (isFolderTarget ? juce::FileBrowserComponent::canSelectDirectories
+                                  : juce::FileBrowserComponent::canSelectFiles);
+            fileDropChooser_->launchAsync(flags, [safeThis, wid](const juce::FileChooser& fc) {
+                if (!safeThis) return;
+                const auto f = fc.getResult();
+                if (f != juce::File{}) {
+                    std::string err;
+                    (void)safeThis->simulateRuntimeFileDrop(wid, f.getFullPathName().toStdString(), &err);
+                    safeThis->refreshUiNow();
+                }
+            });
+            return;
+        }
     } else if (hitWidget.kind == model::SceneWidgetKind::ComboBox) {
         juce::StringArray opts;
         opts.addTokens(hitWidget.tabLabels.empty() ? "Option A|Option B|Option C" : juce::String(hitWidget.tabLabels), "|", "");
         const int n = std::max(1, opts.size());
-        const int cur = std::clamp(static_cast<int>(std::round(startNormX_ * static_cast<float>(n - 1))), 0, n - 1);
+        const float span = std::max(1.0e-6f, hitWidget.binding.maxValue - hitWidget.binding.minValue);
+        const bool isDiscreteStep = (hitWidget.binding.step >= 0.99f && span > 0.5f);
+        const int cur = isDiscreteStep
+            ? std::clamp(static_cast<int>(std::lround(std::pow(std::clamp(startNormX_, 0.0f, 1.0f), 1.0f / std::max(0.05f, hitWidget.binding.skew)) * span)), 0, n - 1)
+            : std::clamp(static_cast<int>(std::round(startNormX_ * static_cast<float>(n - 1))), 0, n - 1);
+        auto applyComboIndex = [&](int idx) {
+            const float plain = isDiscreteStep
+                ? std::clamp(hitWidget.binding.minValue + static_cast<float>(idx), hitWidget.binding.minValue, hitWidget.binding.maxValue)
+                : normalizedToPlainWithSkew((n > 1) ? (static_cast<float>(idx) / static_cast<float>(n - 1)) : 0.0f, hitWidget.binding);
+            processor_.applyWidgetParamChange(hitWidget.binding, plain);
+        };
         if (isShowing() && !e.mods.isRightButtonDown()) {
             juce::PopupMenu menu;
             for (int i = 0; i < n; ++i)
@@ -787,18 +892,19 @@ void ScenePerformComponent::mouseDown(const juce::MouseEvent& e)
             const auto screenPt = localPointToGlobal(e.getPosition());
             const auto targetScreen = juce::Rectangle<int>(screenPt.x, screenPt.y, 120, 24);
             menu.showMenuAsync(juce::PopupMenu::Options().withTargetScreenArea(targetScreen),
-                [safeThis, binding, n](int picked) {
+                [safeThis, binding, n, isDiscreteStep](int picked) {
                     if (!safeThis || picked <= 0) return;
                     const int idx = std::clamp(picked - 1, 0, n - 1);
-                    const float norm = (n > 1) ? (static_cast<float>(idx) / static_cast<float>(n - 1)) : 0.0f;
-                    safeThis->processor_.applyWidgetParamChange(binding, normalizedToPlainWithSkew(norm, binding));
+                    const float plain = isDiscreteStep
+                        ? std::clamp(binding.minValue + static_cast<float>(idx), binding.minValue, binding.maxValue)
+                        : normalizedToPlainWithSkew((n > 1) ? (static_cast<float>(idx) / static_cast<float>(n - 1)) : 0.0f, binding);
+                    safeThis->processor_.applyWidgetParamChange(binding, plain);
                     safeThis->refreshUiNow();
                 });
             return;
         }
         const int nxt = (cur + 1) % n;
-        const float norm = (n > 1) ? (static_cast<float>(nxt) / static_cast<float>(n - 1)) : 0.0f;
-        processor_.applyWidgetParamChange(hitWidget.binding, normalizedToPlainWithSkew(norm, hitWidget.binding));
+        applyComboIndex(nxt);
     } else if (hitWidget.kind == model::SceneWidgetKind::States) {
         handleStatesWidgetClick(hitWidget, sp, e.mods.isRightButtonDown());
         return;
@@ -1202,6 +1308,10 @@ void ScenePerformComponent::mouseUp(const juce::MouseEvent& e)
         }
         processor_.applyWidgetParamChange(b, normalizedToPlainWithSkew(0.0f, b));
     }
+    if (gestureUndoArmed_) {
+        gestureUndoArmed_ = false;
+        processor_.paramUndoStack().commitGesture(processor_.captureRuntimeSnapshot());
+    }
     activeWidgetId_ = 0;
     processor_.liveSceneRuntime().handleMouseUp(processor_, false);
     refreshUiNow();
@@ -1210,10 +1320,8 @@ void ScenePerformComponent::mouseUp(const juce::MouseEvent& e)
 void ScenePerformComponent::mouseDoubleClick(const juce::MouseEvent& e)
 {
     const auto sp = toSceneCoords(e.position);
-    model::ParameterBindingModel b{};
-    model::ParameterBindingModel bY{};
+    model::SceneWidgetModel hitW{};
     bool found = false;
-    bool hasSecondAxis = false;
     {
         std::lock_guard<std::mutex> lock(processor_.modelMutex());
         for (auto it = processor_.patchDocument().scene().widgets.rbegin();
@@ -1230,30 +1338,189 @@ void ScenePerformComponent::mouseDoubleClick(const juce::MouseEvent& e)
                     || w.kind == model::SceneWidgetKind::XYPad
                     || w.kind == model::SceneWidgetKind::ShaderOrb))
             {
-                b = w.binding;
+                hitW = w;
                 found = true;
-                if ((w.kind == model::SceneWidgetKind::XYPad || w.kind == model::SceneWidgetKind::ShaderOrb)
-                    && w.bindingY.targetNodeId != 0 && !w.bindingY.targetParamName.empty())
-                {
-                    bY = w.bindingY;
-                    hasSecondAxis = true;
-                }
                 break;
             }
         }
     }
     if (found) {
-        if (b.targetNodeId != 0 && !b.targetParamName.empty())
-            processor_.applyWidgetParamChange(b, b.defaultValue);
-        if (hasSecondAxis)
-            processor_.applyWidgetParamChange(bY, bY.defaultValue);
-        refreshUiNow();
+        if ((hitW.kind == model::SceneWidgetKind::XYPad || hitW.kind == model::SceneWidgetKind::ShaderOrb)) {
+            const auto before = processor_.captureRuntimeSnapshot();
+            if (hitW.binding.targetNodeId != 0 && !hitW.binding.targetParamName.empty())
+                processor_.applyWidgetParamChange(hitW.binding, hitW.binding.defaultValue);
+            if (hitW.bindingY.targetNodeId != 0 && !hitW.bindingY.targetParamName.empty())
+                processor_.applyWidgetParamChange(hitW.bindingY, hitW.bindingY.defaultValue);
+            processor_.paramUndoStack().pushEdit("Reset Pad Default", before, processor_.captureRuntimeSnapshot());
+            refreshUiNow();
+        } else if (hitW.binding.targetNodeId != 0 && !hitW.binding.targetParamName.empty()) {
+            openNumericEntryPopover(hitW.id, {hitW.x + hitW.w * 0.5f, hitW.y + hitW.h * 0.5f});
+        }
     } else if (processor_.liveSceneRuntime().hasLiveSceneContent()
                && processor_.liveSceneRuntime().handleMouseDoubleClick(
                    processor_, e.position, getLocalBounds().toFloat()))
     {
         refreshUiNow();
     }
+}
+
+void ScenePerformComponent::dismissNumericEntryPopover()
+{
+    if (numericEntryEditor_) {
+        removeChildComponent(numericEntryEditor_.get());
+        numericEntryEditor_.reset();
+    }
+    numericEntryWidgetId_ = 0;
+}
+
+bool ScenePerformComponent::applyDirectTextEntry(uint64_t widgetId, const std::string& text)
+{
+    model::ParameterBindingModel binding{};
+    ParamFormatSpec fmt{};
+    {
+        std::lock_guard<std::mutex> lock(processor_.modelMutex());
+        const auto& doc = processor_.patchDocument();
+        const auto* w = doc.scene().findWidget(widgetId);
+        if (!w || w->binding.targetNodeId == 0 || w->binding.targetParamName.empty())
+            return false;
+        binding = w->binding;
+        fmt.minValue = binding.minValue;
+        fmt.maxValue = (binding.maxValue > binding.minValue) ? binding.maxValue : (binding.minValue + 1.0f);
+        fmt.defaultValue = binding.defaultValue;
+        fmt.skew = binding.skew;
+        fmt.unit = binding.unit.c_str();
+        fmt.step = binding.step;
+        fmt.choiceLabels = binding.choiceLabels.c_str();
+        if (const auto* nm = doc.findNodeRecursive(binding.targetNodeId); nm && nm->processor) {
+            for (const auto& pd : nm->processor->getParameters()) {
+                if (binding.targetParamName == pd.id) {
+                    if (fmt.unit[0] == '\0' && pd.unit != nullptr)
+                        fmt.unit = pd.unit;
+                    if (fmt.step <= 0.0f && pd.step > 0.0f)
+                        fmt.step = pd.step;
+                    if (fmt.choiceLabels[0] == '\0' && pd.choiceLabels != nullptr)
+                        fmt.choiceLabels = pd.choiceLabels;
+                    break;
+                }
+            }
+        }
+    }
+
+    float plain = fmt.defaultValue;
+    if (!parseParameterValue(fmt, text, plain))
+        return false;
+
+    const auto before = processor_.captureRuntimeSnapshot();
+    processor_.applyWidgetParamChange(binding, plain);
+    processor_.paramUndoStack().pushEdit("Direct Value Entry", before, processor_.captureRuntimeSnapshot());
+    refreshUiNow();
+    return true;
+}
+
+void ScenePerformComponent::openNumericEntryPopover(uint64_t widgetId, juce::Point<float> scenePt)
+{
+    dismissNumericEntryPopover();
+    std::string initialText;
+    {
+        std::lock_guard<std::mutex> lock(processor_.modelMutex());
+        const auto& doc = processor_.patchDocument();
+        const auto* w = doc.scene().findWidget(widgetId);
+        if (!w || w->binding.targetNodeId == 0 || w->binding.targetParamName.empty())
+            return;
+        float curVal = w->binding.defaultValue;
+        const char* unitPtr = w->binding.unit.c_str();
+        float stepVal = w->binding.step;
+        const char* choicesPtr = w->binding.choiceLabels.c_str();
+        if (const auto* nm = doc.findNodeRecursive(w->binding.targetNodeId)) {
+            if (const auto it = nm->params.find(w->binding.targetParamName); it != nm->params.end())
+                curVal = it->second;
+            if (nm->processor) {
+                for (const auto& pd : nm->processor->getParameters()) {
+                    if (w->binding.targetParamName == pd.id) {
+                        if (unitPtr[0] == '\0' && pd.unit != nullptr) unitPtr = pd.unit;
+                        if (stepVal <= 0.0f && pd.step > 0.0f) stepVal = pd.step;
+                        if (choicesPtr[0] == '\0' && pd.choiceLabels != nullptr) choicesPtr = pd.choiceLabels;
+                        break;
+                    }
+                }
+            }
+        }
+        const ParamFormatSpec fmt{
+            w->binding.minValue, w->binding.maxValue, w->binding.defaultValue,
+            w->binding.skew, unitPtr, stepVal, choicesPtr
+        };
+        initialText = formatParameterValue(fmt, curVal);
+    }
+
+    numericEntryWidgetId_ = widgetId;
+    numericEntryEditor_ = std::make_unique<juce::TextEditor>("NumericValueEntry");
+    numericEntryEditor_->setTitle("Direct Parameter Value Entry");
+    numericEntryEditor_->setDescription("Type numeric value with optional units and press Enter");
+    numericEntryEditor_->setWantsKeyboardFocus(true);
+    numericEntryEditor_->setText(initialText, false);
+    numericEntryEditor_->selectAll();
+    numericEntryEditor_->onReturnKey = [this]() {
+        const uint64_t wid = numericEntryWidgetId_;
+        const std::string txt = numericEntryEditor_ ? numericEntryEditor_->getText().toStdString() : std::string{};
+        dismissNumericEntryPopover();
+        if (wid != 0)
+            (void)applyDirectTextEntry(wid, txt);
+        grabKeyboardFocus();
+    };
+    numericEntryEditor_->onEscapeKey = [this]() {
+        dismissNumericEntryPopover();
+        grabKeyboardFocus();
+    };
+    numericEntryEditor_->onFocusLost = [this]() {
+        dismissNumericEntryPopover();
+    };
+
+    const int cx = std::clamp(static_cast<int>(scenePt.x), 56, std::max(56, getWidth() - 56));
+    const int cy = std::clamp(static_cast<int>(scenePt.y), 18, std::max(18, getHeight() - 18));
+    numericEntryEditor_->setBounds(cx - 52, cy - 13, 104, 26);
+    addAndMakeVisible(*numericEntryEditor_);
+    numericEntryEditor_->grabKeyboardFocus();
+}
+
+void ScenePerformComponent::showBoundWidgetContextMenu(const model::SceneWidgetModel& w, juce::Point<int> screenPt)
+{
+    const int32_t slot = processor_.resolveSlotForBinding(w.binding);
+    const bool isArmed = (slot >= 0 && processor_.midiLearnArmedSlot() == slot);
+    const bool hasMapping = (slot >= 0 && processor_.hasMidiCcMappingForSlot(slot));
+
+    juce::PopupMenu menu;
+    menu.addSectionHeader(w.label.empty() ? w.binding.targetParamName : w.label);
+    menu.addItem(1, "Enter Value...");
+    menu.addItem(2, "Reset to Default");
+    if (slot >= 0) {
+        menu.addSeparator();
+        menu.addItem(3, isArmed ? "Cancel MIDI Learn" : "MIDI Learn");
+        menu.addItem(4, "Clear MIDI CC", hasMapping);
+    }
+
+    juce::Component::SafePointer<ScenePerformComponent> safeThis(this);
+    const auto wCopy = w;
+    menu.showMenuAsync(
+        juce::PopupMenu::Options().withTargetScreenArea({screenPt.x, screenPt.y, 1, 1}),
+        [safeThis, wCopy, slot, isArmed](int choice) {
+            if (!safeThis || choice <= 0)
+                return;
+            if (choice == 1) {
+                safeThis->openNumericEntryPopover(wCopy.id, {wCopy.x + wCopy.w * 0.5f, wCopy.y + wCopy.h * 0.5f});
+            } else if (choice == 2) {
+                const auto before = safeThis->processor_.captureRuntimeSnapshot();
+                safeThis->processor_.applyWidgetParamChange(wCopy.binding, wCopy.binding.defaultValue);
+                safeThis->processor_.paramUndoStack().pushEdit("Reset Default", before, safeThis->processor_.captureRuntimeSnapshot());
+                safeThis->refreshUiNow();
+            } else if (choice == 3 && slot >= 0) {
+                if (isArmed) safeThis->processor_.cancelMidiLearn();
+                else safeThis->processor_.armMidiLearn(slot);
+                safeThis->refreshUiNow();
+            } else if (choice == 4 && slot >= 0) {
+                safeThis->processor_.clearMidiLearnForSlot(slot);
+                safeThis->refreshUiNow();
+            }
+        });
 }
 
 void ScenePerformComponent::mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel)
@@ -1562,6 +1829,22 @@ bool ScenePerformComponent::keyPressed(const juce::KeyPress& key)
         }
         if (devicePresetOverlay_->keyPressed(key))
             return true;
+    }
+    if (key.getModifiers().isCommandDown()) {
+        const auto ch = key.getTextCharacter();
+        const bool isZ = key.isKeyCode('Z') || key.isKeyCode('z') || ch == 'z' || ch == 'Z' || ch == 26;
+        const bool isY = key.isKeyCode('Y') || key.isKeyCode('y') || ch == 'y' || ch == 'Y' || ch == 25;
+        if (isZ) {
+            if (key.getModifiers().isShiftDown() ? processor_.redoRuntimeParam() : processor_.undoRuntimeParam()) {
+                refreshUiNow();
+                return true;
+            }
+        } else if (isY) {
+            if (processor_.redoRuntimeParam()) {
+                refreshUiNow();
+                return true;
+            }
+        }
     }
     if (handlePerformAccessibilityKeyPress(key))
         return true;

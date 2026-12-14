@@ -18,6 +18,23 @@
 
 namespace plugit::core::dsp {
 
+// Convert UTF-8 std::string_view <-> std::filesystem::path portably (crucial on MSVC Windows).
+[[nodiscard]] inline std::filesystem::path utf8ToPath(std::string_view utf8)
+{
+    if (utf8.empty())
+        return {};
+    std::u8string u8;
+    u8.resize(utf8.size());
+    std::memcpy(u8.data(), utf8.data(), utf8.size());
+    return std::filesystem::path(std::move(u8));
+}
+
+[[nodiscard]] inline std::string pathToUtf8(const std::filesystem::path& p)
+{
+    const auto u8 = p.u8string();
+    return std::string(reinterpret_cast<const char*>(u8.data()), u8.size());
+}
+
 // Phase 7 Section D (7.89, 7.96, 7.98): immutable decoded audio buffer shared
 // across AudioPlayerNode instances and PolyContainer voices without duplication.
 struct DecodedAudioClip {
@@ -433,7 +450,7 @@ public:
             return true;
         }
 
-        std::ifstream ifs(std::filesystem::path(path), std::ios::binary);
+        std::ifstream ifs(utf8ToPath(path), std::ios::binary);
         if (!ifs) {
             errOut = "Missing File";
             return false;
@@ -469,11 +486,14 @@ public:
         std::string key = path;
         if (path.rfind("embedded://", 0) != 0) {
             std::error_code ec;
-            const auto canon = std::filesystem::weakly_canonical(std::filesystem::path(path), ec);
-            if (!ec)
-                key = canon.generic_string();
-            const auto sz = std::filesystem::file_size(path, ec);
-            const auto mt = std::filesystem::last_write_time(path, ec);
+            const auto wp = utf8ToPath(path);
+            const auto canon = std::filesystem::weakly_canonical(wp, ec);
+            if (!ec) {
+                const auto u8 = canon.generic_u8string();
+                key.assign(reinterpret_cast<const char*>(u8.data()), u8.size());
+            }
+            const auto sz = std::filesystem::file_size(wp, ec);
+            const auto mt = std::filesystem::last_write_time(wp, ec);
             if (!ec) {
                 key += "#" + std::to_string(sz) + "#"
                      + std::to_string(mt.time_since_epoch().count());

@@ -1,6 +1,7 @@
 #pragma once
 #include "plugit/core/NodeProcessor.h"
 #include "plugit/core/dsp/AudioFileDecoder.h"
+#include "plugit/core/dsp/PathSandbox.h"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -49,6 +50,7 @@ public:
             {"Seek", SignalType::CV, false},
             {"Speed", SignalType::CV, false},
             {"Gain", SignalType::CV, false},
+            {"pathData", SignalType::Data, false},
             {"L", SignalType::Audio, true},
             {"R", SignalType::Audio, true},
             {"Position", SignalType::CV, true},
@@ -142,19 +144,21 @@ public:
         const bool isEmbedded = (srcStr.rfind("embedded://", 0) == 0);
         std::string resolvedPath = srcStr;
         if (!isEmbedded) {
-            std::error_code ec;
-            std::filesystem::path p(srcStr);
-            if (!std::filesystem::exists(p, ec) && p.is_relative() && srcStr.find("..") == std::string::npos) {
-                auto base = std::filesystem::current_path(ec);
-                for (int depth = 0; depth < 3 && !ec && base.has_parent_path(); ++depth) {
-                    base = base.parent_path();
-                    if (std::filesystem::exists(base / p, ec)) {
-                        resolvedPath = (base / p).string();
-                        break;
-                    }
-                }
+            std::vector<std::string> roots;
+            {
+                std::lock_guard<std::mutex> lock(sourceMutex_);
+                roots = allowedRoots_;
             }
-            if (!std::filesystem::exists(std::filesystem::path(resolvedPath), ec) || ec) {
+            std::string sbErr;
+            if (!core::dsp::PathSandbox::validatePath(srcStr, resolvedPath, sbErr, roots)) {
+                publishClip(nullptr);
+                setStatus(LoadState::MissingFile, sbErr.empty() ? "Access denied" : sbErr);
+                if (errOut)
+                    *errOut = sbErr;
+                return true;
+            }
+            std::error_code ec;
+            if (!std::filesystem::exists(core::dsp::utf8ToPath(resolvedPath), ec) || ec) {
                 // 7.94: keep last path for Locate, emit clear status, output silence.
                 publishClip(nullptr);
                 setStatus(LoadState::MissingFile, "Missing File");
@@ -211,7 +215,7 @@ public:
             const auto pos = sourcePath_.find_last_of('/');
             return (pos != std::string::npos) ? sourcePath_.substr(pos + 1) : sourcePath_;
         }
-        return std::filesystem::path(sourcePath_).filename().string();
+        return core::dsp::pathToUtf8(core::dsp::utf8ToPath(sourcePath_).filename());
     }
     [[nodiscard]] double clipDurationSeconds() const noexcept
     {
@@ -233,6 +237,13 @@ public:
     [[nodiscard]] bool isPlaying() const noexcept { return playingState_.load(std::memory_order_relaxed); }
     [[nodiscard]] bool isDone() const noexcept { return doneState_.load(std::memory_order_relaxed); }
 
+    bool waitForPendingWork(int timeoutMs = 2000) override { return waitForLoad(timeoutMs); }
+    void setAllowedSandboxRoots(std::vector<std::string> roots) override
+    {
+        std::lock_guard<std::mutex> lock(sourceMutex_);
+        allowedRoots_ = std::move(roots);
+    }
+
     bool waitForLoad(int timeoutMs = 4000) const
     {
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
@@ -246,8 +257,11 @@ public:
 
     size_t readWaveformThumb(std::span<float> dst) const noexcept override
     {
-        const auto* clip = activeClipPtr_.load(std::memory_order_acquire);
-        if (clip == nullptr || !clip->valid || dst.empty())
+        if (dst.empty())
+            return 0;
+        std::lock_guard<std::mutex> lock(clipLifetimeMutex_);
+        const auto* clip = ownedClip_.get();
+        if (clip == nullptr || !clip->valid)
             return 0;
         const size_t n = std::min(dst.size(), clip->waveformThumb.size());
         std::copy_n(clip->waveformThumb.data(), n, dst.data());
@@ -267,7 +281,7 @@ public:
                          std::span<const core::PortView> inputs,
                          std::span<core::PortView> outputs) noexcept override
     {
-        const uint64_t enterEpoch = audioEpoch_.fetch_add(1u, std::memory_order_acq_rel);
+        const uint64_t enterEpoch = audioEpoch_.fetch_add(1u, std::memory_order_seq_cst);
         struct EpochGuard {
             std::atomic<uint64_t>& e;
             uint64_t base;
@@ -540,17 +554,22 @@ private:
 
     void publishClip(std::shared_ptr<const core::dsp::DecodedAudioClip> next)
     {
-        const uint64_t retiredEpoch = audioEpoch_.load(std::memory_order_acquire);
         std::lock_guard<std::mutex> lock(clipLifetimeMutex_);
         if (ownedClip_)
-            retiredClips_.push_back({retiredEpoch, std::move(ownedClip_)});
+            retiredClips_.push_back({0u, std::move(ownedClip_), false});
         ownedClip_ = std::move(next);
-        activeClipPtr_.store(ownedClip_.get(), std::memory_order_release);
+        activeClipPtr_.store(ownedClip_.get(), std::memory_order_seq_cst);
         clipDurationSec_.store(ownedClip_ ? ownedClip_->durationSeconds() : 0.0, std::memory_order_relaxed);
         clipSampleRate_.store(ownedClip_ ? ownedClip_->sampleRate : 0u, std::memory_order_relaxed);
         clipFrames_.store(ownedClip_ ? ownedClip_->numFrames() : 0u, std::memory_order_relaxed);
 
-        const uint64_t nowEpoch = audioEpoch_.load(std::memory_order_acquire);
+        const uint64_t nowEpoch = audioEpoch_.load(std::memory_order_seq_cst);
+        for (auto& r : retiredClips_) {
+            if (!r.epochAssigned) {
+                r.epoch = nowEpoch;
+                r.epochAssigned = true;
+            }
+        }
         const bool audioIdle = (nowEpoch & 1u) == 0u;
         while (!retiredClips_.empty()) {
             const auto& front = retiredClips_.front();
@@ -668,6 +687,7 @@ private:
     mutable std::mutex sourceMutex_;
     std::string sourcePath_;
     mutable std::string cachedSourceView_;
+    std::vector<std::string> allowedRoots_;
     uint64_t loadGeneration_ = 0;
 
     mutable std::mutex statusMutex_;
@@ -676,8 +696,9 @@ private:
     struct RetiredClip {
         uint64_t epoch = 0;
         std::shared_ptr<const core::dsp::DecodedAudioClip> clip;
+        bool epochAssigned = false;
     };
-    std::mutex clipLifetimeMutex_;
+    mutable std::mutex clipLifetimeMutex_;
     std::shared_ptr<const core::dsp::DecodedAudioClip> ownedClip_;
     std::deque<RetiredClip> retiredClips_;
 

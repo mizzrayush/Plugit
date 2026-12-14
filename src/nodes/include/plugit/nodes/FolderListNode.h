@@ -162,6 +162,9 @@ public:
         allowedRoots_ = std::move(roots);
     }
 
+    void setAllowedSandboxRoots(std::vector<std::string> roots) override { setAllowedRoots(std::move(roots)); }
+    bool waitForPendingWork(int timeoutMs = 2000) override { return waitForScan(timeoutMs); }
+
     void setScanBackendForTest(ScanBackendFn fn)
     {
         std::lock_guard<std::mutex> lock(configMutex_);
@@ -180,7 +183,7 @@ public:
         workerCv_.notify_one();
     }
 
-    // Message-thread service: dispatches audio-thread Rescan requests, parameter changes, or mtime watch.
+    // Message-thread service: dispatches audio-thread Rescan requests or parameter changes (zero filesystem I/O).
     void pollMessageThread()
     {
         bool needScan = rescanRequestedFromAudio_.exchange(false, std::memory_order_acq_rel);
@@ -188,23 +191,6 @@ public:
         if (pSeq != lastServicedParamSeq_) {
             lastServicedParamSeq_ = pSeq;
             needScan = true;
-        }
-        if (!needScan && watchEnabled_.load(std::memory_order_relaxed)) {
-            std::string dir;
-            {
-                std::lock_guard<std::mutex> lock(configMutex_);
-                dir = folderPath_;
-            }
-            if (!dir.empty()) {
-                std::string resolved, err;
-                if (core::dsp::PathSandbox::validatePath(dir, resolved, err)) {
-                    std::error_code ec;
-                    const auto mt = std::filesystem::last_write_time(resolved, ec);
-                    const int64_t ticks = ec ? 0 : static_cast<int64_t>(mt.time_since_epoch().count());
-                    if (ticks != 0 && ticks != lastObservedDirMtime_.load(std::memory_order_relaxed))
-                        needScan = true;
-                }
-            }
         }
         if (needScan)
             triggerRescan();
@@ -226,7 +212,7 @@ public:
                          std::span<const core::PortView> inputs,
                          std::span<core::PortView> outputs) noexcept override
     {
-        const uint64_t enterEpoch = audioEpoch_.fetch_add(1u, std::memory_order_acq_rel);
+        const uint64_t enterEpoch = audioEpoch_.fetch_add(1u, std::memory_order_seq_cst);
         struct EpochGuard {
             std::atomic<uint64_t>& e;
             uint64_t base;
@@ -346,14 +332,48 @@ private:
     {
         for (;;) {
             uint64_t jobGen = 0;
+            bool runJob = false;
             {
                 std::unique_lock<std::mutex> lock(workerMutex_);
-                workerCv_.wait(lock, [this]() { return quitWorker_ || hasJob_; });
+                if (watchEnabled_.load(std::memory_order_acquire)) {
+                    workerCv_.wait_for(lock, std::chrono::milliseconds(250),
+                                       [this]() { return quitWorker_ || hasJob_; });
+                } else {
+                    workerCv_.wait(lock, [this]() { return quitWorker_ || hasJob_; });
+                }
                 if (quitWorker_) return;
-                jobGen = queuedGen_;
-                hasJob_ = false;
+                if (hasJob_) {
+                    jobGen = queuedGen_;
+                    hasJob_ = false;
+                    runJob = true;
+                }
             }
-            executeScanJob(jobGen);
+            if (runJob) {
+                executeScanJob(jobGen);
+                continue;
+            }
+            if (watchEnabled_.load(std::memory_order_acquire)) {
+                std::string dir;
+                std::vector<std::string> roots;
+                {
+                    std::lock_guard<std::mutex> lock(configMutex_);
+                    dir = folderPath_;
+                    roots = allowedRoots_;
+                }
+                if (!dir.empty()) {
+                    std::string resolved, err;
+                    if (core::dsp::PathSandbox::validatePath(dir, resolved, err, roots)) {
+                        std::error_code ec;
+                        const auto mt = std::filesystem::last_write_time(core::dsp::utf8ToPath(resolved), ec);
+                        const int64_t ticks = ec ? 0 : static_cast<int64_t>(mt.time_since_epoch().count());
+                        if (ticks != 0 && ticks != lastObservedDirMtime_.load(std::memory_order_acquire)) {
+                            const uint64_t watchGen = ++scanGen_;
+                            scanComplete_.store(false, std::memory_order_release);
+                            executeScanJob(watchGen);
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -443,7 +463,7 @@ private:
         }
 
         std::error_code ec;
-        const std::filesystem::path dir(resolved);
+        const std::filesystem::path dir = core::dsp::utf8ToPath(resolved);
         const auto st = std::filesystem::status(dir, ec);
         if (ec == std::errc::permission_denied) {
             outStatus = StatusKind::AccessDenied;
@@ -461,7 +481,7 @@ private:
         const auto exts = parseExtensions(filter);
         auto matchesFilter = [&](const std::filesystem::path& p) -> bool {
             if (exts.empty()) return true;
-            std::string ext = p.extension().string();
+            std::string ext = core::dsp::pathToUtf8(p.extension());
             for (auto& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
             return std::find(exts.begin(), exts.end(), ext) != exts.end();
         };
@@ -471,8 +491,8 @@ private:
             if (!de.is_regular_file(dec) || dec) return;
             if (!matchesFilter(de.path())) return;
             FileEntry fe;
-            fe.name = de.path().filename().string();
-            fe.fullPath = de.path().lexically_normal().string();
+            fe.name = core::dsp::pathToUtf8(de.path().filename());
+            fe.fullPath = core::dsp::pathToUtf8(de.path().lexically_normal());
             const auto sz = de.file_size(dec);
             fe.sizeBytes = dec ? 0u : static_cast<uint64_t>(sz);
             const auto mt = de.last_write_time(dec);
@@ -528,14 +548,19 @@ private:
 
     void publishSnapshot(std::shared_ptr<const FolderSnapshot> next)
     {
-        const uint64_t retiredEpoch = audioEpoch_.load(std::memory_order_acquire);
         std::lock_guard<std::mutex> lock(snapshotMutex_);
         if (ownedSnapshot_)
-            retiredSnapshots_.push_back({retiredEpoch, std::move(ownedSnapshot_)});
+            retiredSnapshots_.push_back({0u, std::move(ownedSnapshot_), false});
         ownedSnapshot_ = std::move(next);
-        activeSnapshot_.store(ownedSnapshot_.get(), std::memory_order_release);
+        activeSnapshot_.store(ownedSnapshot_.get(), std::memory_order_seq_cst);
 
-        const uint64_t nowEpoch = audioEpoch_.load(std::memory_order_acquire);
+        const uint64_t nowEpoch = audioEpoch_.load(std::memory_order_seq_cst);
+        for (auto& r : retiredSnapshots_) {
+            if (!r.epochAssigned) {
+                r.epoch = nowEpoch;
+                r.epochAssigned = true;
+            }
+        }
         const bool idle = (nowEpoch & 1u) == 0u;
         while (!retiredSnapshots_.empty()) {
             const auto& front = retiredSnapshots_.front();
@@ -548,7 +573,7 @@ private:
 
     std::atomic<const FolderSnapshot*> activeSnapshot_{nullptr};
     std::atomic<uint64_t> audioEpoch_{0};
-    struct RetiredSnap { uint64_t epoch = 0; std::shared_ptr<const FolderSnapshot> snap; };
+    struct RetiredSnap { uint64_t epoch = 0; std::shared_ptr<const FolderSnapshot> snap; bool epochAssigned = false; };
     mutable std::mutex snapshotMutex_;
     std::shared_ptr<const FolderSnapshot> ownedSnapshot_;
     std::deque<RetiredSnap> retiredSnapshots_;

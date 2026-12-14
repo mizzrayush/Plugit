@@ -37,6 +37,10 @@ public:
     void closeDevicePresetOverlay();
     void openRackBrowserModal(uint64_t widgetId);
     void closeRackBrowserOverlay();
+    void openBrowsePresetsModal() { openDevicePresetBrowserModal(model::SceneWidgetModel{}); }
+    bool applyDirectTextEntry(uint64_t widgetId, const std::string& text);
+    void openNumericEntryPopover(uint64_t widgetId, juce::Point<float> scenePt);
+    void dismissNumericEntryPopover();
     void refreshUiNow();
     void notifyPatchReloaded();
 
@@ -84,6 +88,7 @@ private:
     void handleStateMorpherRightClick(const model::SceneWidgetModel& w, juce::Point<float> sp);
     void openDevicePresetBrowserModal(const model::SceneWidgetModel& w);
     void openSaveDevicePresetDialog(const model::SceneWidgetModel& w);
+    void showBoundWidgetContextMenu(const model::SceneWidgetModel& w, juce::Point<int> screenPt);
     bool handlePerformAccessibilityKeyPress(const juce::KeyPress& key);
     [[nodiscard]] float resolveEffectiveScaleFactor() const noexcept;
     bool handleRackMouseDown(const model::SceneWidgetModel& w, const juce::MouseEvent& e, juce::Point<float> sp);
@@ -141,6 +146,10 @@ private:
     float rackKnobStartVal_ = 0.0f;
     std::unique_ptr<DevicePresetBrowserOverlay> devicePresetOverlay_;
     std::unique_ptr<juce::Component> rackBrowserOverlay_;
+    std::unique_ptr<juce::FileChooser> fileDropChooser_;
+    std::unique_ptr<juce::TextEditor> numericEntryEditor_;
+    uint64_t numericEntryWidgetId_ = 0;
+    bool gestureUndoArmed_ = false;
 };
 
 } // namespace plugit::runtime

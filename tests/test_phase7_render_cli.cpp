@@ -197,5 +197,38 @@ TEST_CASE("Phase 7 G: NaN detector catches unstable node, showcase batch renders
         REQUIRE(runCli({ "render", "--preset", "init_poly", "--seconds", "0.25", "--bits", "16",
                          "--out", juce::String(cliOut.string()) }) == 0u);
         REQUIRE(std::filesystem::exists(cliOut));
+
+        // Regression checks for render --help, --batch-showcases, and invalid numeric flags
+        REQUIRE(runCli({ "render", "--help" }) == 0u);
+        const auto batchDir = tmp.dir / "cli_batch";
+        REQUIRE(runCli({ "render", "--batch-showcases", "--limit", "2", "--seconds", "0.15",
+                         "--out", juce::String(batchDir.string()) }) == 0u);
+        REQUIRE(runCli({ "render", "--preset", "init_poly", "--bits", "8",
+                         "--out", juce::String((tmp.dir / "bad_bits.wav").string()) }) != 0u);
+        REQUIRE(runCli({ "render", "--preset", "init_poly", "--seconds", "not_a_number",
+                         "--out", juce::String((tmp.dir / "bad_sec.wav").string()) }) != 0u);
     }
+
+    // Seed divergence on osc.noise + GlobalBusBank offline render + >32 MIDI burst carry-over
+    PatchDocument noiseDoc;
+    const uint64_t nOsc = noiseDoc.addNode(reg, "osc.noise", 80, 80);
+    const uint64_t nOut = noiseDoc.addNode(reg, "core.audio_out", 260, 80);
+    noiseDoc.addCable(SignalType::Audio, nOsc, 0, nOut, 0);
+    noiseDoc.addCable(SignalType::Audio, nOsc, 0, nOut, 1);
+
+    OfflineRenderConfig scfg;
+    scfg.seconds = 0.05;
+    scfg.sampleRate = 48000.0;
+    scfg.bitDepth = 32;
+    scfg.seed = 1111u;
+    scfg.outWav = tmp.dir / "seed1.wav";
+    REQUIRE(OfflinePatchRenderer::renderDocument(noiseDoc, reg, scfg).success);
+    scfg.seed = 2222u;
+    scfg.outWav = tmp.dir / "seed2.wav";
+    REQUIRE(OfflinePatchRenderer::renderDocument(noiseDoc, reg, scfg).success);
+    REQUIRE(readBinary(tmp.dir / "seed1.wav") != readBinary(tmp.dir / "seed2.wav"));
+
+    scfg.bitDepth = 8;
+    scfg.outWav = tmp.dir / "invalid_depth.wav";
+    REQUIRE_FALSE(OfflinePatchRenderer::renderDocument(noiseDoc, reg, scfg).success);
 }

@@ -51,6 +51,7 @@ nlohmann::json bindingToJson(const ParameterBindingModel& b)
         {"prefix", b.prefix},
         {"suffix", b.suffix},
         {"step", b.step},
+        {"choiceLabels", b.choiceLabels},
     };
 }
 
@@ -71,6 +72,7 @@ ParameterBindingModel bindingFromJson(const nlohmann::json& jb, uint64_t widgetI
     b.prefix = jb.value("prefix", "");
     b.suffix = jb.value("suffix", "");
     b.step = jb.value("step", 0.0f);
+    b.choiceLabels = jb.value("choiceLabels", "");
     return b;
 }
 
@@ -289,6 +291,8 @@ nlohmann::json PatchDocument::toJson() const
             {"isMidiEffect", exportConfig_.isMidiEffect},
             {"supportsMidi2", exportConfig_.supportsMidi2},
             {"runtimeAssetPolicy", exportConfig_.runtimeAssetPolicy},
+            {"auxOutputBusCount", exportConfig_.auxOutputBusCount},
+            {"auxOutputStereoFallback", exportConfig_.auxOutputStereoFallback},
             {"formats", exportConfig_.exportFormats},
         }},
         {"exportFactoryBank", [&]() -> nlohmann::json {
@@ -456,6 +460,8 @@ bool PatchDocument::fromJson(const nlohmann::json& j, const nodes::NodeRegistry&
         exportConfig_.runtimeAssetPolicy = e.value("runtimeAssetPolicy", std::string("embed"));
         if (exportConfig_.runtimeAssetPolicy != "user_supplied")
             exportConfig_.runtimeAssetPolicy = "embed";
+        exportConfig_.auxOutputBusCount = std::clamp(e.value("auxOutputBusCount", 0), 0, 15);
+        exportConfig_.auxOutputStereoFallback = e.value("auxOutputStereoFallback", true);
         exportConfig_.exportFormats.clear();
         if (e.contains("formats") && e["formats"].is_array()) {
             for (const auto& f : e["formats"])

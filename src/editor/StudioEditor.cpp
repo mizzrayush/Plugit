@@ -1,4 +1,5 @@
 #include "plugit/editor/StudioEditor.h"
+#include "plugit/editor/CrashReporter.h"
 #include "plugit/editor/StandaloneAudioBridge.h"
 #include "plugit/editor/StudioAccessibility.h"
 #include "plugit/model/FactoryLibraryInstaller.h"
@@ -265,6 +266,7 @@ StudioEditor::StudioEditor(runtime::PlugitAudioProcessor& processor)
     undoDrawer_.onHistoryJumped = [this]() { refreshFromDocument(); };
     undoDrawer_.onCloseRequested = [this]() { showUndoDrawer_ = false; resized(); };
     busMonitorDrawer_ = std::make_unique<BusMonitorDrawer>(processor_.patchDocument());
+    busMonitorDrawer_->setAudioProcessor(&processor_);
     addChildComponent(*busMonitorDrawer_);
 
     labDrawer_ = std::make_unique<LabDrawerComponent>(processor_, prefs_);
@@ -942,6 +944,36 @@ StudioEditor::StudioEditor(runtime::PlugitAudioProcessor& processor)
     setResizeLimits(StudioLayoutBudget::kWindowMinW, StudioLayoutBudget::kWindowMinH, 3840, 2160);
     setSize(1360, 820);
 
+    if (prefs_.phase7.crashReporter) {
+        const auto dumpDir = prefs_.crashDumpDir.empty()
+            ? std::filesystem::path(StudioPreferences::crashReportsDir().getFullPathName().toStdString())
+            : std::filesystem::path(prefs_.crashDumpDir);
+        const auto pending = CrashReporter::listPendingCrashDumps(dumpDir);
+        if (!pending.empty()) {
+            const std::string notice = "Found " + std::to_string(pending.size())
+                + " local crash minidump(s) (never uploaded): " + dumpDir.string();
+            pendingCrashDumpNotice_ = notice;
+            titleLabel_.setTooltip(juce::String::fromUTF8(notice.c_str()));
+            CrashReporter::markCrashDumpsSeen(dumpDir);
+            juce::Component::SafePointer<StudioEditor> safeThis(this);
+            juce::MessageManager::callAsync([safeThis, dumpDir, notice]() {
+                if (!safeThis || !safeThis->isShowing())
+                    return;
+                juce::AlertWindow::showOkCancelBox(
+                    juce::AlertWindow::WarningIcon,
+                    "Plugit Local Crash Report",
+                    juce::String::fromUTF8(notice.c_str()),
+                    "Open Crash Reports Folder",
+                    "Dismiss",
+                    safeThis.getComponent(),
+                    juce::ModalCallbackFunction::create([dumpDir](int res) {
+                        if (res == 1)
+                            juce::File(juce::String::fromUTF8(dumpDir.string().c_str())).revealToUser();
+                    }));
+            });
+        }
+    }
+
     if (!prefs_.skipWelcomeOnStartup)
         showWelcomeModal();
 }
@@ -1011,6 +1043,14 @@ void StudioEditor::applyPreferences()
     sendLookAndFeelChange();
 
     scenePerform_.setReducedMotion(prefs_.reducedMotion);
+    if (prefs_.phase7.crashReporter) {
+        const auto dumpDir = prefs_.crashDumpDir.empty()
+            ? std::filesystem::path(StudioPreferences::crashReportsDir().getFullPathName().toStdString())
+            : std::filesystem::path(prefs_.crashDumpDir);
+        (void)CrashReporter::install(dumpDir);
+    } else {
+        CrashReporter::uninstall();
+    }
 
     if (prefs_.showTooltips) {
         if (!tooltipWindow_)

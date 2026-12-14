@@ -50,3 +50,31 @@ Phases 0–6E closed the node catalog (`599` registered `typeId`s), the Direct E
 - `docs/05` gains a `7.1–7.225` specification with one verification gate per task (`7.79–7.225` defined by [ADR-015](ADR-015-phase7-option-b-commercial-vst-expansion.md)). No Phase 7 item becomes `[DONE]` before its Catch2 test and its `pluginval` Level 10 run pass on Windows.
 - `docs/STATUS.md` lists Phase 7 as `Planned (0/150)`, so the release ledger never claims unbuilt work.
 - A maker who needs AAX, AU or AUv3 must wrap the exported VST3, or wait for a future ADR that reopens the platform decision.
+
+## Licensing Responsibility & Hook Sample (`7.144`)
+
+- **Maker Responsibility:** Exported `Standalone`, `VST3`, and `CLAP` binaries belong to the plugin maker. Plugit intentionally ships **zero** DRM, serial validation, trial expiration, hardware fingerprinting, or network activation inside the SDK or exported runtime. Third-party activation backends are out of scope.
+- **Default Builds (`PLUGIT_CUSTOM_LICENSING=OFF`):** `PlugitLicensingHooks.h` resolves to inline constexpr no-ops emitting zero licensing symbols.
+- **Custom Licensing Override (`-DPLUGIT_CUSTOM_LICENSING=1`):** Makers link one `.cpp` implementing the `extern "C"` hooks:
+
+```cpp
+#include "plugit/runtime/PlugitLicensingHooks.h"
+
+extern "C" {
+int plugit_license_on_load(const plugit::runtime::licensing::LicenseContext* ctx,
+                           plugit::runtime::licensing::LicenseState* stateOut) noexcept {
+    if (stateOut) *stateOut = {ctx != nullptr, 0};
+    return 1;
+}
+int plugit_license_on_periodic_check(const plugit::runtime::licensing::LicenseContext*,
+                                     plugit::runtime::licensing::LicenseState* stateOut) noexcept {
+    if (stateOut) *stateOut = {true, 0};
+    return 1;
+}
+int plugit_license_on_state_query(const plugit::runtime::licensing::LicenseContext*,
+                                  plugit::runtime::licensing::LicenseState* stateOut) noexcept {
+    if (stateOut) *stateOut = {true, 0};
+    return 1;
+}
+}
+```

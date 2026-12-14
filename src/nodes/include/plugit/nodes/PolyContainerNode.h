@@ -51,6 +51,8 @@ private:
     std::atomic<int> voiceCountParam_{static_cast<int>(core::kMaxPolyVoices)};
     std::atomic<int> stealModeParam_{0};
     std::atomic<float> gainParam_{0.7f};
+    std::atomic<int> mpeModeParam_{0};
+    std::atomic<float> mpeBendRangeParam_{48.0f};
     std::atomic<size_t> lastActiveVoices_{0};
 
     // Pre-allocated scratch buffers (never allocated on audio thread)

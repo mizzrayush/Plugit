@@ -931,7 +931,13 @@ void NodeInspectorComponent::rebuildFields()
                 appendFeedRowForNode(nm->id, static_cast<uint32_t>(fi), vmNode->feedName(fi));
         }
 
-        if (nm->typeId == "util.audio_player")
+        if (nm->typeId == "util.audio_player"
+            || nm->typeId == "util.folder_list"
+            || nm->typeId == "util.file_info"
+            || nm->typeId == "fx.convolver"
+            || nm->typeId == "fx.ir_loader"
+            || nm->typeId == "gen.sampler"
+            || nm->typeId == "osc.wavetable_user")
             appendAudioPlayerFileRow(nm->id);
 
         if ((nm->typeId == "core.macro_group" || nm->typeId == "mod.module") && nm->subgraph != nullptr)

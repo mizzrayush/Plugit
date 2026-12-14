@@ -80,6 +80,26 @@ ExportDialogComponent::ExportDialogComponent(runtime::PlugitAudioProcessor& proc
     setupToggle(synthToggle_, true);
     setupToggle(midiInToggle_, true);
     setupToggle(midiOutToggle_, false);
+    setupToggle(supportsMidi2Toggle_, false);
+    auxBusesLbl_.setColour(juce::Label::textColourId, theme::live(ThemeToken::SecondaryText));
+    auxBusesLbl_.setFont(juce::FontOptions(12.0f));
+    addAndMakeVisible(auxBusesLbl_);
+    auxBusesBox_.addItem("1 (Main)", 1);
+    auxBusesBox_.addItem("2 Stereo", 2);
+    auxBusesBox_.addItem("4 Stereo", 4);
+    auxBusesBox_.addItem("8 Stereo", 8);
+    auxBusesBox_.addItem("16 Stereo", 16);
+    auxBusesBox_.setSelectedId(1, juce::dontSendNotification);
+    auxBusesBox_.onChange = [this]() {
+        saveConfigToDocument();
+        refreshValidation();
+    };
+    StudioAccessibility::configureControlMetadata(
+        auxBusesBox_,
+        "Stereo Output Buses",
+        "Number of stereo output buses exposed to DAW host (1 to 16)",
+        true);
+    addAndMakeVisible(auxBusesBox_);
     setupToggle(fmtStandalone_, true);
     setupToggle(fmtVst3_, true);
     setupToggle(fmtClap_, true);
@@ -198,6 +218,7 @@ void ExportDialogComponent::loadFromDocument()
     synthToggle_.setToggleState(cfg.isSynth, juce::dontSendNotification);
     midiInToggle_.setToggleState(cfg.needsMidiInput, juce::dontSendNotification);
     midiOutToggle_.setToggleState(cfg.needsMidiOutput, juce::dontSendNotification);
+    supportsMidi2Toggle_.setToggleState(cfg.supportsMidi2, juce::dontSendNotification);
 
     // ADR-013: an older saved config may list AU/macOS formats. Drop them with one log line.
     const auto selection = exporter::parseFormatTokens(cfg.exportFormats);
@@ -207,6 +228,9 @@ void ExportDialogComponent::loadFromDocument()
     fmtStandalone_.setToggleState(selected(exporter::ExportFormat::Standalone), juce::dontSendNotification);
     fmtVst3_.setToggleState(selected(exporter::ExportFormat::VST3), juce::dontSendNotification);
     fmtClap_.setToggleState(selected(exporter::ExportFormat::CLAP), juce::dontSendNotification);
+    const int totalStereo = 1 + std::clamp(cfg.auxOutputBusCount, 0, 15);
+    const int chosenId = (totalStereo >= 16) ? 16 : (totalStereo >= 8) ? 8 : (totalStereo >= 4) ? 4 : (totalStereo >= 2) ? 2 : 1;
+    auxBusesBox_.setSelectedId(chosenId, juce::dontSendNotification);
     runtimeAssetPolicyBox_.setSelectedId(cfg.runtimeAssetPolicy == "user_supplied" ? 2 : 1,
                                          juce::dontSendNotification);
     legacyFormatNotice_.clear();
@@ -237,11 +261,14 @@ void ExportDialogComponent::saveConfigToDocument()
     cfg.isSynth = synthToggle_.getToggleState();
     cfg.needsMidiInput = midiInToggle_.getToggleState();
     cfg.needsMidiOutput = midiOutToggle_.getToggleState();
+    cfg.supportsMidi2 = supportsMidi2Toggle_.getToggleState();
     cfg.isMidiEffect = false;
     cfg.exportFormats.clear();
     if (fmtStandalone_.getToggleState()) cfg.exportFormats.emplace_back("Standalone");
     if (fmtVst3_.getToggleState())       cfg.exportFormats.emplace_back("VST3");
     if (fmtClap_.getToggleState())       cfg.exportFormats.emplace_back("CLAP");
+    const int totalStereo = std::max(1, auxBusesBox_.getSelectedId());
+    cfg.auxOutputBusCount = std::clamp(totalStereo - 1, 0, 15);
     cfg.runtimeAssetPolicy = (runtimeAssetPolicyBox_.getSelectedId() == 2) ? "user_supplied" : "embed";
     if (cfg.exportFormats.empty())
         cfg.exportFormats = {"Standalone", "VST3", "CLAP"};
@@ -634,9 +661,14 @@ void ExportDialogComponent::setControlsEnabled(bool enabled)
     synthToggle_.setEnabled(enabled);
     midiInToggle_.setEnabled(enabled);
     midiOutToggle_.setEnabled(enabled);
+    supportsMidi2Toggle_.setEnabled(enabled);
+    auxBusesBox_.setEnabled(enabled);
     fmtStandalone_.setEnabled(enabled);
     fmtVst3_.setEnabled(enabled);
     fmtClap_.setEnabled(enabled);
+    runtimeAssetPolicyBox_.setEnabled(enabled);
+    factoryPresetsEditBtn_.setEnabled(enabled);
+    factoryPresetsIncludeToggle_.setEnabled(enabled);
     validateBtn_.setEnabled(enabled);
     generateBtn_.setEnabled(enabled);
     buildBtn_.setEnabled(enabled);
@@ -779,9 +811,13 @@ void ExportDialogComponent::resized()
     card.removeFromTop(8);
 
     auto toggleRow1 = card.removeFromTop(24);
-    synthToggle_.setBounds(toggleRow1.removeFromLeft(105));
-    midiInToggle_.setBounds(toggleRow1.removeFromLeft(110));
-    midiOutToggle_.setBounds(toggleRow1.removeFromLeft(120));
+    synthToggle_.setBounds(toggleRow1.removeFromLeft(90));
+    midiInToggle_.setBounds(toggleRow1.removeFromLeft(98));
+    midiOutToggle_.setBounds(toggleRow1.removeFromLeft(108));
+    supportsMidi2Toggle_.setBounds(toggleRow1.removeFromLeft(126));
+    toggleRow1.removeFromLeft(8);
+    auxBusesLbl_.setBounds(toggleRow1.removeFromLeft(84));
+    auxBusesBox_.setBounds(toggleRow1.removeFromLeft(std::min(115, toggleRow1.getWidth())));
     card.removeFromTop(4);
 
     auto toggleRow2 = card.removeFromTop(24);

@@ -96,7 +96,9 @@ std::string ManifestCodegen::renderManifestHeader(const ExportValidationReport& 
        << "inline constexpr bool kNeedsMidiOutput = " << (cfg.needsMidiOutput ? "true" : "false") << ";\n"
        << "inline constexpr bool kIsMidiEffect = " << (cfg.isMidiEffect ? "true" : "false") << ";\n"
        << "inline constexpr bool kSupportsMidi2 = " << (cfg.supportsMidi2 ? "true" : "false") << ";\n"
-       << "inline constexpr const char* kRuntimeAssetPolicy = \"" << escapeCppString(cfg.runtimeAssetPolicy) << "\";\n\n"
+       << "inline constexpr const char* kRuntimeAssetPolicy = \"" << escapeCppString(cfg.runtimeAssetPolicy) << "\";\n"
+       << "inline constexpr int kAuxOutputBusCount = " << std::clamp(cfg.auxOutputBusCount, 0, 15) << ";\n"
+       << "inline constexpr bool kAuxOutputStereoFallback = " << (cfg.auxOutputStereoFallback ? "true" : "false") << ";\n\n"
        << "struct ExposedParamSpec {\n"
        << "    const char* id;\n"
        << "    const char* displayName;\n"
@@ -108,6 +110,7 @@ std::string ManifestCodegen::renderManifestHeader(const ExportValidationReport& 
        << "    float skew;\n"
        << "    const char* unit;\n"
        << "    float step;\n"
+       << "    const char* choiceLabels;\n"
        << "};\n\n";
 
     const size_t n = report.exposedParameters.size();
@@ -122,7 +125,8 @@ std::string ManifestCodegen::renderManifestHeader(const ExportValidationReport& 
            << formatFloatLiteral(p.defaultValue) << ", "
            << formatFloatLiteral(p.skew) << ", "
            << "\"" << escapeCppString(p.unit) << "\", "
-           << formatFloatLiteral(p.step) << "},\n";
+           << formatFloatLiteral(p.step) << ", "
+           << "\"" << escapeCppString(p.choiceLabels) << "\"},\n";
     }
     os << "}};\n\n"
        << "inline std::span<const ExposedParamSpec> getExposedParameters() noexcept\n"
@@ -300,16 +304,21 @@ juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
     }
     plugit::runtime::ExportedPluginSpec spec;
     spec.pluginName = plugit::generated::kPluginName;
+    spec.companyName = plugit::generated::kCompanyName;
     spec.isSynth = plugit::generated::kIsSynth;
     spec.acceptsMidi = plugit::generated::kNeedsMidiInput;
     spec.producesMidi = plugit::generated::kNeedsMidiOutput;
     spec.isMidiEffect = plugit::generated::kIsMidiEffect;
+    spec.auxOutputBusCount = plugit::generated::kAuxOutputBusCount;
+    spec.auxOutputStereoFallback = plugit::generated::kAuxOutputStereoFallback;
+    spec.supportsMidi2 = plugit::generated::kSupportsMidi2;
+    spec.runtimeAssetPolicy = plugit::generated::kRuntimeAssetPolicy;
     spec.patchJson = plugit::generated::getEmbeddedPatchJson();
     spec.registerNodesFn = &plugit::generated::registerUsedPlugitNodes;
     for (const auto& p : plugit::generated::getExposedParameters()) {
         spec.parameters.push_back(plugit::runtime::ExportedParamDesc{
             p.id, p.displayName, p.targetNodeId, p.targetParamName,
-            p.minValue, p.maxValue, p.defaultValue, p.skew, p.unit, p.step,
+            p.minValue, p.maxValue, p.defaultValue, p.skew, p.unit, p.step, p.choiceLabels,
         });
     }
     for (const auto& preset : plugit::generated::kFactoryPresets) {
@@ -431,7 +440,11 @@ std::string ManifestCodegen::renderCMakeLists(const ExportValidationReport& repo
        << "    plugit_runtime\n"
        << "    juce::juce_recommended_config_flags\n"
        << "    juce::juce_recommended_warning_flags\n"
-       << ")\n";
+       << ")\n\n"
+       << "option(PLUGIT_CUSTOM_LICENSING \"Enable custom maker licensing hooks\" OFF)\n"
+       << "if(PLUGIT_CUSTOM_LICENSING)\n"
+       << "    target_compile_definitions(" << slug << " PRIVATE PLUGIT_CUSTOM_LICENSING=1)\n"
+       << "endif()\n";
     return os.str();
 }
 

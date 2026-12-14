@@ -1,8 +1,10 @@
 #include "plugit/editor/SettingsDialogComponent.h"
+#include "plugit/editor/CrashReporter.h"
 #include "plugit/editor/PlugitLookAndFeel.h"
 #include "plugit/editor/SettingsAiAssistTab.h"
 #include "plugit/editor/SettingsVst3Tab.h"
 #include "plugit/editor/StudioAccessibility.h"
+#include "plugit/editor/UpdateChecker.h"
 #include "plugit/model/FactoryLibraryInstaller.h"
 #include <algorithm>
 #include <cmath>
@@ -92,11 +94,21 @@ SettingsDialogComponent::SettingsDialogComponent(
     StudioAccessibility::configureButton(resetDefaultsBtn_, "Reset All Preferences", "Restore default preferences and shortcuts");
     StudioAccessibility::configureButton(applyCloseBtn_, "Apply & Close Settings", "Save preferences and close settings dialog");
     StudioAccessibility::configureButton(closeBtn_, "Close Settings", "Dismiss settings dialog");
+    StudioAccessibility::configureButton(checkUpdatesBtn_, "Check for Updates", "Manually check configured release feed URL when opted in");
+    StudioAccessibility::configureButton(revealCrashReportsBtn_, "Crash Reports Folder", "Open local crash reports folder");
+    StudioAccessibility::configureButton(revealLogsBtn_, "Plugin Logs Folder", "Open local plugin logs folder");
+    StudioAccessibility::configureControlMetadata(optInUpdatesToggle_, "Opt-in Update Check", "Allow manual update check without background telemetry", true);
+    StudioAccessibility::configureControlMetadata(updateFeedEdit_, "Update Feed URL", "HTTPS URL for manual update check feed", true);
+    StudioAccessibility::configureControlMetadata(optInCrashDumpsToggle_, "Opt-in Local Crash Minidumps", "Write Windows minidumps locally on crash without uploading", true);
 
     selectTab(Tab::General);
 }
 
-SettingsDialogComponent::~SettingsDialogComponent() = default;
+SettingsDialogComponent::~SettingsDialogComponent()
+{
+    if (updateThread_.joinable())
+        updateThread_.join();
+}
 
 void SettingsDialogComponent::buildGeneralAndGraphTabs()
 {
@@ -155,9 +167,54 @@ void SettingsDialogComponent::buildGeneralAndGraphTabs()
     initToggle(highContrastToggle_, prefs_.highContrastMode);
     initToggle(reducedMotionToggle_, prefs_.reducedMotion);
     initToggle(screenReaderToggle_, prefs_.screenReaderAnnouncements);
+    initToggle(optInUpdatesToggle_, prefs_.phase7.updateCheck);
+    initToggle(optInCrashDumpsToggle_, prefs_.phase7.crashReporter);
+    initLabel(updateFeedLbl_);
+    updateFeedEdit_.setTextToShowWhenEmpty("https://...", juce::Colour(theme::kTextMuted));
+    updateFeedEdit_.setText(juce::String::fromUTF8(prefs_.updateCheckUrl.c_str()), juce::dontSendNotification);
+    updateFeedEdit_.setColour(juce::TextEditor::backgroundColourId, theme::live(ThemeToken::Background));
+    updateFeedEdit_.setColour(juce::TextEditor::textColourId, theme::live(ThemeToken::InterfaceText));
+    updateFeedEdit_.setColour(juce::TextEditor::outlineColourId, theme::live(ThemeToken::Borders));
+    addChildComponent(updateFeedEdit_);
 
-    revealCrashReportsBtn_.onClick = []() {
-        auto dir = StudioPreferences::crashReportsDir();
+    checkUpdatesBtn_.onClick = [this]() {
+        if (updateCheckInFlight_.exchange(true, std::memory_order_acq_rel))
+            return;
+        if (updateThread_.joinable())
+            updateThread_.join();
+
+        UpdateCheckConfig cfg;
+        cfg.optInEnabled = optInUpdatesToggle_.getToggleState();
+        cfg.feedUrl = updateFeedEdit_.getText().trim().toStdString();
+#ifdef PLUGIT_APP_VERSION
+        cfg.currentVersion = PLUGIT_APP_VERSION;
+#else
+        cfg.currentVersion = "0.1.0";
+#endif
+        checkUpdatesBtn_.setEnabled(false);
+        checkUpdatesBtn_.setButtonText("Checking...");
+        juce::Component::SafePointer<SettingsDialogComponent> safeThis(this);
+        updateThread_ = std::thread([safeThis, cfg]() {
+            UpdateChecker checker;
+            const auto res = checker.checkManually(cfg);
+            juce::MessageManager::callAsync([safeThis, res, checker]() {
+                if (!safeThis)
+                    return;
+                safeThis->updateCheckInFlight_.store(false, std::memory_order_release);
+                safeThis->checkUpdatesBtn_.setEnabled(true);
+                safeThis->checkUpdatesBtn_.setButtonText("Check for Updates...");
+                safeThis->infoLbl_.setText(juce::String::fromUTF8(res.message.c_str()), juce::dontSendNotification);
+                if (res.updateAvailable && !res.releaseUrl.empty())
+                    (void)checker.openReleasePage(res.releaseUrl);
+            });
+        });
+    };
+    addChildComponent(checkUpdatesBtn_);
+
+    revealCrashReportsBtn_.onClick = [this]() {
+        const auto dir = prefs_.crashDumpDir.empty()
+            ? StudioPreferences::crashReportsDir()
+            : juce::File(juce::String(prefs_.crashDumpDir));
         dir.createDirectory();
         dir.revealToUser();
     };
@@ -365,6 +422,9 @@ void SettingsDialogComponent::applyAndSave(bool closeAfter)
     prefs_.highContrastMode = highContrastToggle_.getToggleState();
     prefs_.reducedMotion = reducedMotionToggle_.getToggleState();
     prefs_.screenReaderAnnouncements = screenReaderToggle_.getToggleState();
+    prefs_.phase7.updateCheck = optInUpdatesToggle_.getToggleState();
+    prefs_.updateCheckUrl = updateFeedEdit_.getText().trim().toStdString();
+    prefs_.phase7.crashReporter = optInCrashDumpsToggle_.getToggleState();
 
     prefs_.snapToGrid = snapToggle_.getToggleState();
     prefs_.snapNodesToCables = snapCablesToggle_.getToggleState();
@@ -466,34 +526,43 @@ void SettingsDialogComponent::resized()
     b.removeFromBottom(8);
 
     if (activeTab_ == Tab::General) {
-        skipWelcomeToggle_.setBounds(b.removeFromTop(24));
-        openPerformToggle_.setBounds(b.removeFromTop(24));
-        middleC4Toggle_.setBounds(b.removeFromTop(24));
-        splitPanelToggle_.setBounds(b.removeFromTop(24));
-        minimapToggle_.setBounds(b.removeFromTop(24));
-        statsToggle_.setBounds(b.removeFromTop(24));
-        showTooltipsToggle_.setBounds(b.removeFromTop(24));
-        cableTooltipsToggle_.setBounds(b.removeFromTop(24));
-        b.removeFromTop(6);
-        auto r0 = b.removeFromTop(24);
+        skipWelcomeToggle_.setBounds(b.removeFromTop(22));
+        openPerformToggle_.setBounds(b.removeFromTop(22));
+        middleC4Toggle_.setBounds(b.removeFromTop(22));
+        splitPanelToggle_.setBounds(b.removeFromTop(22));
+        minimapToggle_.setBounds(b.removeFromTop(22));
+        statsToggle_.setBounds(b.removeFromTop(22));
+        showTooltipsToggle_.setBounds(b.removeFromTop(22));
+        cableTooltipsToggle_.setBounds(b.removeFromTop(22));
+        b.removeFromTop(4);
+        auto r0 = b.removeFromTop(22);
         startWithLbl_.setBounds(r0.removeFromLeft(140));
         startWithCombo_.setBounds(r0.removeFromLeft(std::min(220, r0.getWidth())));
-        b.removeFromTop(5);
-        auto r1 = b.removeFromTop(24);
+        b.removeFromTop(4);
+        auto r1 = b.removeFromTop(22);
         uiScaleLbl_.setBounds(r1.removeFromLeft(110));
         uiScaleCombo_.setBounds(r1.removeFromLeft(std::min(132, r1.getWidth())));
         r1.removeFromLeft(10);
         fontScaleLbl_.setBounds(r1.removeFromLeft(78));
         fontScaleCombo_.setBounds(r1.removeFromLeft(std::min(96, r1.getWidth())));
-        b.removeFromTop(6);
-        highContrastToggle_.setBounds(b.removeFromTop(22));
-        reducedMotionToggle_.setBounds(b.removeFromTop(22));
-        screenReaderToggle_.setBounds(b.removeFromTop(22));
-        b.removeFromTop(6);
-        auto diagBtns = b.removeFromTop(24);
+        b.removeFromTop(4);
+        highContrastToggle_.setBounds(b.removeFromTop(21));
+        reducedMotionToggle_.setBounds(b.removeFromTop(21));
+        screenReaderToggle_.setBounds(b.removeFromTop(21));
+        b.removeFromTop(5);
+        auto diagBtns = b.removeFromTop(23);
         revealCrashReportsBtn_.setBounds(diagBtns.removeFromLeft(166));
         diagBtns.removeFromLeft(8);
         revealLogsBtn_.setBounds(diagBtns.removeFromLeft(158));
+        diagBtns.removeFromLeft(8);
+        checkUpdatesBtn_.setBounds(diagBtns.removeFromLeft(std::min(156, diagBtns.getWidth())));
+        b.removeFromTop(4);
+        optInUpdatesToggle_.setBounds(b.removeFromTop(21));
+        auto rFeed = b.removeFromTop(22);
+        updateFeedLbl_.setBounds(rFeed.removeFromLeft(126));
+        updateFeedEdit_.setBounds(rFeed);
+        b.removeFromTop(3);
+        optInCrashDumpsToggle_.setBounds(b.removeFromTop(21));
     } else if (activeTab_ == Tab::Graph) {
         snapToggle_.setBounds(b.removeFromTop(25));
         snapCablesToggle_.setBounds(b.removeFromTop(25));

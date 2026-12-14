@@ -3,13 +3,17 @@
 #include "plugit/core/BusBank.h"
 #include "plugit/core/EpochReclaimer.h"
 #include "plugit/core/SignalTypes.h"
+#include "plugit/core/UmpCodec.h"
 #include "plugit/core/VisualTelemetry.h"
 #include "plugit/model/PatchDocument.h"
 #include "plugit/nodes/NodeRegistry.h"
 #include "plugit/runtime/JoltPhysicsWorld.h"
+#include "plugit/runtime/MidiLearnTable.h"
+#include "plugit/runtime/RuntimeParamUndoStack.h"
 #include "plugit/runtime/SpatialAudioEngine.h"
 #include <array>
 #include <atomic>
+#include <filesystem>
 #include <mutex>
 #include <vector>
 
@@ -25,6 +29,11 @@ struct RuntimeConfig {
     bool producesMidi{true};
     bool isMidiEffect{false};
     bool useStudio128Slots{true};
+    juce::String companyName{"Plugit"};
+    int auxOutputBusCount{0};
+    bool auxOutputStereoFallback{true};
+    bool supportsMidi2{false};
+    std::string runtimeAssetPolicy{"embed"};
 };
 
 // Lock-free SPSC ring buffer for injecting UI keyboard MIDI into processBlock().
@@ -248,6 +257,54 @@ public:
     }
     [[nodiscard]] virtual int defaultRuntimeFactoryPresetIndex() const noexcept { return -1; }
     virtual bool applyRuntimeFactoryPreset(const std::string& presetId) { (void)presetId; return false; }
+    [[nodiscard]] const RuntimeConfig& runtimeConfig() const noexcept { return config_; }
+    [[nodiscard]] const std::vector<juce::AudioParameterFloat*>& runtimeParamsList() const noexcept { return registeredParams_; }
+    void triggerParamResync() noexcept { paramSyncGen_.fetch_add(1, std::memory_order_release); }
+
+    // Phase 7 Section I (7.145-7.151): Unified preset stepping, A/B compare, runtime Undo & MIDI Learn
+    struct UnifiedPresetRef {
+        bool isFactory = false;
+        std::string idOrPath;
+        std::string name;
+        std::string category;
+        bool favorite = false;
+    };
+    [[nodiscard]] std::filesystem::path defaultUserPresetDir() const;
+    void setUserPresetDirOverride(std::filesystem::path dir) { userPresetDirOverride_ = std::move(dir); }
+    [[nodiscard]] std::filesystem::path resolvedUserPresetDir() const;
+    [[nodiscard]] std::vector<UnifiedPresetRef> listUnifiedPresets() const;
+    bool applyUnifiedPreset(const UnifiedPresetRef& ref);
+    bool stepUnifiedPreset(int delta);
+
+    [[nodiscard]] RuntimeControlSnapshot captureRuntimeSnapshot();
+    void applyRuntimeSnapshot(const RuntimeControlSnapshot& snap, const char* activePresetNameOverride = nullptr);
+    [[nodiscard]] int activeCompareSlot() const noexcept { return activeCompareSlot_; }
+    void toggleABCompare();
+    void copyActiveCompareToOther();
+
+    [[nodiscard]] RuntimeParamUndoStack& paramUndoStack() noexcept { return paramUndoStack_; }
+    bool undoRuntimeParam();
+    bool redoRuntimeParam();
+
+    void armMidiLearn(int32_t paramSlot) noexcept { midiLearnTargetSlot_ = paramSlot; midiLearn_.armLearn(paramSlot); }
+    void cancelMidiLearn() noexcept { midiLearnTargetSlot_ = -1; midiLearn_.cancelLearn(); }
+    [[nodiscard]] int32_t midiLearnArmedSlot() const noexcept { return midiLearn_.armedParamSlot(); }
+    void clearMidiLearnForSlot(int32_t paramSlot) noexcept { midiLearn_.clearForSlot(paramSlot); }
+    bool addMidiCcMapping(const MidiCcMapping& m) noexcept { return midiLearn_.addOrReplaceMapping(m); }
+    [[nodiscard]] std::vector<MidiCcMapping> listMidiCcMappings() const { return midiLearn_.snapshot(); }
+    [[nodiscard]] bool hasMidiCcMappingForSlot(int32_t paramSlot) const noexcept { return midiLearn_.hasMappingForSlot(paramSlot); }
+    [[nodiscard]] int midiCcForSlot(int32_t paramSlot) const noexcept { return midiLearn_.findCcForSlot(paramSlot); }
+    void pollMidiLearnUpdates();
+
+    // Phase 7 Section J (7.157-7.161): Aux stereo output bus telemetry
+    [[nodiscard]] int auxOutputBusCount() const noexcept { return std::clamp(config_.auxOutputBusCount, 0, static_cast<int>(core::kMaxAuxOutputBuses)); }
+    [[nodiscard]] float auxBusPeakLeft(size_t auxIdx) const noexcept;
+    [[nodiscard]] float auxBusPeakRight(size_t auxIdx) const noexcept;
+    [[nodiscard]] std::span<const core::UmpPacket> lastBlockUmpPackets() const noexcept
+    {
+        return {blockUmpScratch_.data(), blockUmpCount_};
+    }
+
     [[nodiscard]] float getSlotNormalizedValue(int32_t slotIndex) const noexcept;
     [[nodiscard]] float masterPeakLeft() const noexcept { return masterPeakL_.load(std::memory_order_relaxed); }
     [[nodiscard]] float masterPeakRight() const noexcept { return masterPeakR_.load(std::memory_order_relaxed); }
@@ -335,10 +392,25 @@ private:
     uint32_t subBlockMidiOutCount_ = 0;
     std::array<core::MidiEvent, 512> blockMidiOutScratch_{};
     size_t blockMidiOutCount_ = 0;
+    std::array<core::UmpPacket, 256> subBlockUmpScratch_{};
+    uint32_t subBlockUmpCount_ = 0;
+    std::array<core::UmpPacket, 512> blockUmpScratch_{};
+    size_t blockUmpCount_ = 0;
     juce::MidiBuffer midiOutSwap_;
     std::array<float, core::kSubBlockSize> subBlockAudioOutL_{};
     std::array<float, core::kSubBlockSize> subBlockAudioOutR_{};
     std::array<std::array<float, core::kSubBlockSize>, 6> subBlockAudioOutExtra_{};
+    std::array<std::array<float, core::kSubBlockSize>, core::kMaxAuxOutputBuses> subBlockAuxOutL_{};
+    std::array<std::array<float, core::kSubBlockSize>, core::kMaxAuxOutputBuses> subBlockAuxOutR_{};
+    std::array<std::atomic<float>, core::kMaxAuxOutputBuses> auxBusPeakL_{};
+    std::array<std::atomic<float>, core::kMaxAuxOutputBuses> auxBusPeakR_{};
+
+    std::filesystem::path userPresetDirOverride_;
+    RuntimeParamUndoStack paramUndoStack_;
+    std::array<RuntimeControlSnapshot, 2> abCompareSlots_{};
+    int activeCompareSlot_ = 0;
+    MidiLearnTable midiLearn_;
+    int32_t midiLearnTargetSlot_ = -1;
 
     double currentSampleRate_ = 48000.0;
     double fallbackBeatAccum_ = 0.0;

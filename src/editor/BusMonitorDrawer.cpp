@@ -1,5 +1,6 @@
 #include "plugit/editor/BusMonitorDrawer.h"
 #include "plugit/editor/PlugitLookAndFeel.h"
+#include "plugit/runtime/PlugitAudioProcessor.h"
 #include <algorithm>
 #include <cmath>
 #include <map>
@@ -119,13 +120,23 @@ std::vector<BusChannelSummary> BusMonitorDrawer::analyzeDocument(const model::Pa
 void BusMonitorDrawer::refreshFromDocument(const model::PatchDocument& doc)
 {
     rows_ = analyzeDocument(doc);
+    maxAuxBusActive_ = std::max(0, doc.exportConfig().auxOutputBusCount);
+    for (const auto& n : doc.nodes()) {
+        if (n.typeId == "core.audio_out_bus") {
+            int bi = 2;
+            if (const auto it = n.params.find("busIndex"); it != n.params.end())
+                bi = std::clamp(static_cast<int>(std::round(it->second)), 1, 16);
+            maxAuxBusActive_ = std::max(maxAuxBusActive_, bi - 1);
+        }
+    }
     int paired = 0, orphans = 0;
     for (const auto& r : rows_) {
         if (r.isPaired()) ++paired;
         if (r.isOrphan()) ++orphans;
     }
-    statsLbl_.setText(juce::String(static_cast<int>(rows_.size())) + " active buses | "
-                          + juce::String(paired) + " paired | " + juce::String(orphans) + " unmatched",
+    statsLbl_.setText(juce::String(static_cast<int>(rows_.size())) + " wireless | "
+                          + juce::String(paired) + " paired | "
+                          + juce::String(1 + maxAuxBusActive_) + " stereo outs",
                       juce::dontSendNotification);
     listBox_.updateContent();
     repaint();
@@ -158,6 +169,38 @@ void BusMonitorDrawer::paintListBoxItem(int row, juce::Graphics& g, int w, int h
 void BusMonitorDrawer::paint(juce::Graphics& g)
 {
     g.fillAll(juce::Colour(theme::kBgPanel));
+    if (maxAuxBusActive_ > 0 && getHeight() > 140) {
+        const int stripH = std::min(120, 22 + std::min(6, maxAuxBusActive_) * 14);
+        auto strip = getLocalBounds().reduced(6).removeFromBottom(stripH);
+        g.setColour(juce::Colour(theme::kBgDeep));
+        g.fillRoundedRectangle(strip.toFloat(), 4.0f);
+        g.setColour(juce::Colour(theme::kTextSecondary));
+        g.setFont(juce::FontOptions(10.5f, juce::Font::bold));
+        g.drawText("Multi-Out Aux Buses", strip.getX() + 6, strip.getY() + 2, strip.getWidth() - 12, 16,
+                   juce::Justification::centredLeft);
+
+        const int showBuses = std::min(6, maxAuxBusActive_);
+        for (int b = 0; b < showBuses; ++b) {
+            const int y = strip.getY() + 20 + b * 14;
+            const int chLo = 3 + b * 2;
+            const int chHi = chLo + 1;
+            const float peak = processor_
+                ? std::max(processor_->auxBusPeakLeft(static_cast<size_t>(b)),
+                           processor_->auxBusPeakRight(static_cast<size_t>(b)))
+                : 0.0f;
+            g.setColour(juce::Colours::white.withAlpha(0.8f));
+            g.setFont(juce::FontOptions(10.0f));
+            g.drawText("Out " + juce::String(chLo) + "-" + juce::String(chHi),
+                       strip.getX() + 6, y, 64, 12, juce::Justification::centredLeft);
+            const auto barRect = juce::Rectangle<float>(
+                static_cast<float>(strip.getX() + 72), static_cast<float>(y + 2),
+                static_cast<float>(std::max(24, strip.getWidth() - 80)), 8.0f);
+            g.setColour(juce::Colour(0xff1e293bu));
+            g.fillRoundedRectangle(barRect, 2.0f);
+            g.setColour(juce::Colour(theme::kAccentCyan));
+            g.fillRoundedRectangle(barRect.withWidth(barRect.getWidth() * std::clamp(peak, 0.0f, 1.0f)), 2.0f);
+        }
+    }
 }
 
 void BusMonitorDrawer::resized()
@@ -166,6 +209,10 @@ void BusMonitorDrawer::resized()
     titleLbl_.setBounds(area.removeFromTop(20));
     statsLbl_.setBounds(area.removeFromTop(16));
     area.removeFromTop(4);
+    if (maxAuxBusActive_ > 0 && area.getHeight() > 140) {
+        const int stripH = std::min(120, 22 + std::min(6, maxAuxBusActive_) * 14);
+        area.removeFromBottom(stripH + 4);
+    }
     listBox_.setBounds(area);
 }
 

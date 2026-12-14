@@ -1,4 +1,5 @@
 #include "plugit/core/datit/DatitCppTranspiler.h"
+#include "plugit/core/dsp/PathSandbox.h"
 #include "plugit/export/ExportBuilder.h"
 #include "plugit/export/OfflineRenderer.h"
 
@@ -54,7 +55,7 @@ void printUsage()
               << "  plugit-cli gen-help-patches [--out <dir>]\n"
               << "  plugit-cli build-mcpb --out <file.mcpb>\n"
               << "  plugit-cli render (--preset <id> | --patch <file.plugit> | --batch-showcases) --out <path>\n"
-              << "             [--seconds N] [--tail N] [--sr HZ] [--bits 16|24|32] [--midi <file.mid>] [--seed N]\n"
+              << "             [--seconds N] [--tail N] [--sr HZ] [--bits 16|24|32] [--bpm BPM] [--midi <file.mid>] [--seed N]\n"
               << "  plugit-cli export (--preset <id> | --patch <file.plugit>) --out <dir>\n"
               << "             [--formats Standalone,VST3,CLAP] [--name MyPlugin] [--company MyCo]\n"
               << "             [--sdk <dir>] [--deps <dir>] [--build-type RelWithDebInfo|Release] [--codegen-only]\n";
@@ -376,6 +377,146 @@ int main(int argc, char** argv)
         return 0;
     }
 
+    if (cmd == "render") {
+        exporter::OfflineRenderConfig rcfg;
+        std::string rPreset, rPatch, rOut, rMidi;
+        bool batchShowcases = false;
+        size_t maxBatch = 0;
+
+        auto parseDoubleStrict = [](const std::string& s, double& out) -> bool {
+            try {
+                size_t idx = 0;
+                const double v = std::stod(s, &idx);
+                if (idx != s.size() || !std::isfinite(v)) return false;
+                out = v;
+                return true;
+            } catch (...) {
+                return false;
+            }
+        };
+        auto parseUint64Strict = [](const std::string& s, uint64_t& out) -> bool {
+            if (s.empty() || s.front() == '-') return false;
+            try {
+                size_t idx = 0;
+                const uint64_t v = std::stoull(s, &idx);
+                if (idx != s.size()) return false;
+                out = v;
+                return true;
+            } catch (...) {
+                return false;
+            }
+        };
+
+        for (int i = 2; i < argc; ++i) {
+            const std::string arg = argv[i];
+            auto nextVal = [&](std::string& dst) -> bool {
+                if (i + 1 >= argc) return false;
+                dst = argv[++i];
+                return true;
+            };
+            std::string val;
+            if (arg == "--help" || arg == "-h") { printUsage(); return 0; }
+            else if (arg == "--preset") { if (!nextVal(rPreset)) return 1; }
+            else if (arg == "--patch") { if (!nextVal(rPatch)) return 1; }
+            else if (arg == "--out") { if (!nextVal(rOut)) return 1; }
+            else if (arg == "--midi") { if (!nextVal(rMidi)) return 1; }
+            else if (arg == "--seconds") {
+                double d = 0.0;
+                if (!nextVal(val) || !parseDoubleStrict(val, d) || d <= 0.0 || d > 3600.0) {
+                    std::cerr << "Invalid --seconds value: " << val << "\n";
+                    return 1;
+                }
+                rcfg.seconds = d;
+            } else if (arg == "--tail") {
+                double d = 0.0;
+                if (!nextVal(val) || !parseDoubleStrict(val, d) || d < 0.0 || d > 600.0) {
+                    std::cerr << "Invalid --tail value: " << val << "\n";
+                    return 1;
+                }
+                rcfg.tailSeconds = d;
+            } else if (arg == "--sr") {
+                double d = 0.0;
+                if (!nextVal(val) || !parseDoubleStrict(val, d) || d < 8000.0 || d > 384000.0) {
+                    std::cerr << "Invalid --sr value (expected 8000..384000): " << val << "\n";
+                    return 1;
+                }
+                rcfg.sampleRate = d;
+            } else if (arg == "--bpm") {
+                double d = 0.0;
+                if (!nextVal(val) || !parseDoubleStrict(val, d) || d < 20.0 || d > 400.0) {
+                    std::cerr << "Invalid --bpm value (expected 20..400): " << val << "\n";
+                    return 1;
+                }
+                rcfg.bpm = d;
+            } else if (arg == "--bits") {
+                uint64_t b = 0;
+                if (!nextVal(val) || !parseUint64Strict(val, b) || (b != 16 && b != 24 && b != 32)) {
+                    std::cerr << "Invalid --bits value (expected 16, 24, or 32): " << val << "\n";
+                    return 1;
+                }
+                rcfg.bitDepth = static_cast<int>(b);
+            } else if (arg == "--seed") {
+                uint64_t u = 0;
+                if (!nextVal(val) || !parseUint64Strict(val, u)) {
+                    std::cerr << "Invalid --seed value: " << val << "\n";
+                    return 1;
+                }
+                rcfg.seed = static_cast<uint32_t>(u);
+            } else if (arg == "--batch-showcases") {
+                batchShowcases = true;
+            } else if (arg == "--limit") {
+                uint64_t lim = 0;
+                if (!nextVal(val) || !parseUint64Strict(val, lim)) {
+                    std::cerr << "Invalid --limit value: " << val << "\n";
+                    return 1;
+                }
+                maxBatch = static_cast<size_t>(lim);
+            } else {
+                std::cerr << "Unknown render flag: " << arg << "\n";
+                return 1;
+            }
+        }
+
+        if (rOut.empty()) {
+            std::cerr << "render requires --out <file.wav | dir>\n";
+            return 1;
+        }
+        if (!batchShowcases && rPreset.empty() && rPatch.empty()) {
+            std::cerr << "render requires --preset <id>, --patch <file.plugit>, or --batch-showcases\n";
+            return 1;
+        }
+
+        nodes::NodeRegistry reg;
+        nodes::registerAllBuiltinNodes(reg);
+
+        if (batchShowcases) {
+            const auto batch = exporter::OfflinePatchRenderer::renderShowcaseDemos(
+                core::dsp::utf8ToPath(rOut), reg, maxBatch, rcfg.seconds, rcfg.sampleRate, rcfg.bitDepth);
+            size_t ok = 0;
+            for (const auto& item : batch) {
+                if (item.render.success) {
+                    ++ok;
+                    std::cout << item.id << ": " << item.render.summaryLine << "\n";
+                } else {
+                    std::cerr << item.id << " FAIL: " << item.render.errorMessage << "\n";
+                }
+            }
+            return (ok == batch.size() && !batch.empty()) ? 0 : 4;
+        }
+
+        rcfg.outWav = core::dsp::utf8ToPath(rOut);
+        if (!rMidi.empty()) rcfg.midiFile = core::dsp::utf8ToPath(rMidi);
+        const auto rr = !rPreset.empty()
+            ? exporter::OfflinePatchRenderer::renderPreset(rPreset, reg, rcfg)
+            : exporter::OfflinePatchRenderer::renderPatchFile(core::dsp::utf8ToPath(rPatch), reg, rcfg);
+        if (!rr.success) {
+            std::cerr << "Render failed: " << rr.errorMessage << "\n";
+            return 4;
+        }
+        std::cout << rr.summaryLine << "\n";
+        return 0;
+    }
+
     std::string presetId;
     std::string patchPath;
     std::string outDir = "./exported";
@@ -448,70 +589,6 @@ int main(int argc, char** argv)
             std::cout << "  [" << (iss.severity == exporter::ExportValidationIssue::Severity::Error ? "ERR" : "WARN")
                       << "] " << iss.code << ": " << iss.message << "\n";
         return rep.valid ? 0 : 3;
-    }
-
-    if (cmd == "render") {
-        exporter::OfflineRenderConfig rcfg;
-        std::string rPreset, rPatch, rOut, rMidi;
-        bool batchShowcases = false;
-        size_t maxBatch = 0;
-
-        for (int i = 2; i < argc; ++i) {
-            const std::string arg = argv[i];
-            auto nextVal = [&](std::string& dst) -> bool {
-                if (i + 1 >= argc) return false;
-                dst = argv[++i];
-                return true;
-            };
-            std::string val;
-            if (arg == "--help" || arg == "-h") { printUsage(); return 0; }
-            else if (arg == "--preset") { if (!nextVal(rPreset)) return 1; }
-            else if (arg == "--patch") { if (!nextVal(rPatch)) return 1; }
-            else if (arg == "--out") { if (!nextVal(rOut)) return 1; }
-            else if (arg == "--midi") { if (!nextVal(rMidi)) return 1; }
-            else if (arg == "--seconds") { if (!nextVal(val)) return 1; rcfg.seconds = std::stod(val); }
-            else if (arg == "--tail") { if (!nextVal(val)) return 1; rcfg.tailSeconds = std::stod(val); }
-            else if (arg == "--sr") { if (!nextVal(val)) return 1; rcfg.sampleRate = std::stod(val); }
-            else if (arg == "--bits") { if (!nextVal(val)) return 1; rcfg.bitDepth = std::stoi(val); }
-            else if (arg == "--seed") { if (!nextVal(val)) return 1; rcfg.seed = static_cast<uint32_t>(std::stoul(val)); }
-            else if (arg == "--batch-showcases") { batchShowcases = true; }
-            else if (arg == "--limit") { if (!nextVal(val)) return 1; maxBatch = static_cast<size_t>(std::stoull(val)); }
-            else {
-                std::cerr << "Unknown render flag: " << arg << "\n";
-                return 1;
-            }
-        }
-
-        if (rOut.empty()) {
-            std::cerr << "render requires --out <file.wav | dir>\n";
-            return 1;
-        }
-        if (batchShowcases) {
-            const auto batch = exporter::OfflinePatchRenderer::renderShowcaseDemos(
-                rOut, reg, maxBatch, rcfg.seconds, rcfg.sampleRate, rcfg.bitDepth);
-            size_t ok = 0;
-            for (const auto& item : batch) {
-                if (item.render.success) {
-                    ++ok;
-                    std::cout << item.id << ": " << item.render.summaryLine << "\n";
-                } else {
-                    std::cerr << item.id << " FAIL: " << item.render.errorMessage << "\n";
-                }
-            }
-            return (ok == batch.size() && !batch.empty()) ? 0 : 4;
-        }
-
-        rcfg.outWav = rOut;
-        if (!rMidi.empty()) rcfg.midiFile = rMidi;
-        const auto rr = !rPreset.empty()
-            ? exporter::OfflinePatchRenderer::renderPreset(rPreset, reg, rcfg)
-            : exporter::OfflinePatchRenderer::renderPatchFile(rPatch, reg, rcfg);
-        if (!rr.success) {
-            std::cerr << "Render failed: " << rr.errorMessage << "\n";
-            return 4;
-        }
-        std::cout << rr.summaryLine << "\n";
-        return 0;
     }
 
     if (cmd == "export") {

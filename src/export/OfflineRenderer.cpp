@@ -1,6 +1,8 @@
 #include "plugit/export/OfflineRenderer.h"
+#include "plugit/core/BusBank.h"
 #include "plugit/core/ExecutionTape.h"
 #include "plugit/core/NodeProcessor.h"
+#include "plugit/core/dsp/PathSandbox.h"
 #include "plugit/model/ShowcasePanelBuilder.h"
 #include "plugit/nodes/WavStreamWriter.h"
 #include <algorithm>
@@ -43,25 +45,39 @@ uint32_t readVarLen(const uint8_t* data, size_t len, size_t& pos) noexcept
     return v;
 }
 
-bool loadMidiEvents(const std::filesystem::path& path, double sr, double bpm,
+struct RawTickMidi {
+    uint64_t tick = 0;
+    uint32_t seq = 0;
+    bool isTempo = false;
+    uint32_t usPerQuarter = 500000u;
+    core::MidiEvent ev{};
+};
+
+bool loadMidiEvents(const std::filesystem::path& path, double sr, double defaultBpm,
                     std::vector<StampedMidi>& out, std::string& errOut)
 {
     std::ifstream ifs(path, std::ios::binary);
     if (!ifs) {
-        errOut = "Cannot open MIDI file: " + path.string();
+        errOut = "Cannot open MIDI file: " + core::dsp::pathToUtf8(path);
         return false;
     }
     std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
     if (bytes.size() < 14 || std::memcmp(bytes.data(), "MThd", 4) != 0) {
-        errOut = "Invalid SMF MIDI header: " + path.string();
+        errOut = "Invalid SMF MIDI header: " + core::dsp::pathToUtf8(path);
         return false;
     }
     const uint32_t hdrLen = readU32BE(bytes.data() + 4);
     const uint16_t numTracks = readU16BE(bytes.data() + 10);
     const uint16_t division = readU16BE(bytes.data() + 12);
+    if ((division & 0x8000u) != 0u) {
+        errOut = "SMPTE time-code SMF MIDI division is not supported (PPQN required).";
+        return false;
+    }
     const double ppqn = std::max(1.0, static_cast<double>(division & 0x7FFFu));
-    const double secPerTick = (60.0 / std::max(20.0, bpm)) / ppqn;
+    const double defaultUsPerQuarter = 60000000.0 / std::max(20.0, defaultBpm);
 
+    std::vector<RawTickMidi> rawEvents;
+    uint32_t seq = 0;
     size_t pos = 8u + hdrLen;
     for (uint16_t tr = 0; tr < numTracks && pos + 8 <= bytes.size(); ++tr) {
         if (std::memcmp(bytes.data() + pos, "MTrk", 4) != 0)
@@ -83,8 +99,15 @@ bool loadMidiEvents(const std::filesystem::path& path, double sr, double bpm,
             }
             if (st == 0xFFu) {
                 if (pos >= trkEnd) break;
-                ++pos; // meta type
+                const uint8_t metaType = bytes[pos++];
                 const uint32_t mLen = readVarLen(bytes.data(), trkEnd, pos);
+                if (metaType == 0x51u && mLen == 3u && pos + 3u <= trkEnd) {
+                    const uint32_t us = (static_cast<uint32_t>(bytes[pos]) << 16)
+                                      | (static_cast<uint32_t>(bytes[pos + 1]) << 8)
+                                      | static_cast<uint32_t>(bytes[pos + 2]);
+                    if (us > 0)
+                        rawEvents.push_back(RawTickMidi{ticks, seq++, true, us, {}});
+                }
                 pos = std::min(trkEnd, pos + mLen);
             } else if (st == 0xF0u || st == 0xF7u) {
                 const uint32_t sLen = readVarLen(bytes.data(), trkEnd, pos);
@@ -93,15 +116,34 @@ bool loadMidiEvents(const std::filesystem::path& path, double sr, double bpm,
                 const uint8_t kind = st & 0xF0u;
                 const uint8_t d1 = (pos < trkEnd) ? bytes[pos++] : 0;
                 const uint8_t d2 = (kind != 0xC0u && kind != 0xD0u && pos < trkEnd) ? bytes[pos++] : 0;
-                const uint64_t smp = static_cast<uint64_t>(std::llround(static_cast<double>(ticks) * secPerTick * sr));
-                out.push_back(StampedMidi{smp, core::MidiEvent{st, d1, d2, 0u}});
+                rawEvents.push_back(RawTickMidi{ticks, seq++, false, 0u, core::MidiEvent{st, d1, d2, 0u}});
             }
         }
         pos = trkEnd;
     }
-    std::sort(out.begin(), out.end(), [](const StampedMidi& a, const StampedMidi& b) {
-        return a.sampleIndex < b.sampleIndex;
+
+    std::stable_sort(rawEvents.begin(), rawEvents.end(), [](const RawTickMidi& a, const RawTickMidi& b) {
+        if (a.tick != b.tick) return a.tick < b.tick;
+        if (a.isTempo != b.isTempo) return a.isTempo; // process tempo changes at exact tick first
+        return a.seq < b.seq;
     });
+
+    double curUsPerQuarter = defaultUsPerQuarter;
+    uint64_t lastTick = 0;
+    double elapsedSec = 0.0;
+    for (const auto& re : rawEvents) {
+        if (re.tick > lastTick) {
+            const double deltaTicks = static_cast<double>(re.tick - lastTick);
+            elapsedSec += (deltaTicks / ppqn) * (curUsPerQuarter * 1.0e-6);
+            lastTick = re.tick;
+        }
+        if (re.isTempo) {
+            curUsPerQuarter = static_cast<double>(std::max<uint32_t>(60000u, re.usPerQuarter));
+        } else {
+            const uint64_t smp = static_cast<uint64_t>(std::llround(elapsedSec * sr));
+            out.push_back(StampedMidi{smp, re.ev});
+        }
+    }
     return true;
 }
 
@@ -120,12 +162,16 @@ OfflineRenderResult OfflinePatchRenderer::renderDocument(
     const OfflineRenderConfig& cfg)
 {
     OfflineRenderResult res;
+    if (cfg.bitDepth != 16 && cfg.bitDepth != 24 && cfg.bitDepth != 32) {
+        res.errorMessage = "Unsupported bit depth (expected 16, 24, or 32).";
+        return res;
+    }
     const double sr = std::clamp(cfg.sampleRate, 8000.0, 384000.0);
     const double bodySec = std::clamp(cfg.seconds, 0.01, 600.0);
     const double tailSec = std::clamp(cfg.tailSeconds, 0.0, 120.0);
     const uint64_t activeFrames = static_cast<uint64_t>(std::llround(bodySec * sr));
     const uint64_t totalFrames = activeFrames + static_cast<uint64_t>(std::llround(tailSec * sr));
-    const int bitDepth = (cfg.bitDepth == 16 || cfg.bitDepth == 32) ? cfg.bitDepth : 24;
+    const int bitDepth = cfg.bitDepth;
 
     if (cfg.outWav.empty()) {
         res.errorMessage = "Missing --out WAV path.";
@@ -147,11 +193,24 @@ OfflineRenderResult OfflinePatchRenderer::renderDocument(
         res.errorMessage = compiled.errorMessage.empty() ? "Graph compilation failed." : compiled.errorMessage;
         return res;
     }
+    auto waitGraph = [](auto& self, const std::vector<model::NodeModel>& nodes) -> void {
+        for (const auto& nm : nodes) {
+            if (nm.processor)
+                (void)nm.processor->waitForPendingWork(4000);
+            if (nm.subgraph != nullptr)
+                self(self, nm.subgraph->nodes());
+        }
+    };
+    waitGraph(waitGraph, doc.nodes());
+
     auto& tape = *compiled.tape;
     for (const auto& step : tape.steps) {
         if (step.kind == core::ExecutionStepKind::ProcessNode && step.processor != nullptr)
             step.processor->reset();
     }
+
+    core::BusBank globalBusBank;
+    globalBusBank.reset();
 
     nodes::WavStreamWriter writer;
     if (!writer.open(cfg.outWav, sr, 2, toWriterFormat(bitDepth), &res.errorMessage))
@@ -173,6 +232,7 @@ OfflineRenderResult OfflinePatchRenderer::renderDocument(
         inR.fill(0.0f);
         outL.fill(0.0f);
         outR.fill(0.0f);
+        globalBusBank.beginSubBlock();
 
         size_t subMidiCount = 0;
         while (midiCursor < midiTimeline.size()
@@ -180,8 +240,10 @@ OfflineRenderResult OfflinePatchRenderer::renderDocument(
                && subMidiCount < subMidi.size())
         {
             auto ev = midiTimeline[midiCursor].ev;
-            ev.sampleOffset = static_cast<uint32_t>(
-                std::clamp<uint64_t>(midiTimeline[midiCursor].sampleIndex - sampleIdx, 0ull, n - 1u));
+            const uint64_t evSample = midiTimeline[midiCursor].sampleIndex;
+            ev.sampleOffset = (evSample <= sampleIdx)
+                ? 0u
+                : static_cast<uint32_t>(std::min<uint64_t>(evSample - sampleIdx, n - 1u));
             subMidi[subMidiCount++] = ev;
             ++midiCursor;
         }
@@ -194,6 +256,7 @@ OfflineRenderResult OfflinePatchRenderer::renderDocument(
         ctx.bpm = std::max(20.0, cfg.bpm);
         ctx.ppqPosition = (static_cast<double>(sampleIdx) / sr) * (ctx.bpm / 60.0);
         ctx.hasHostPpq = true;
+        ctx.globalBusBank = &globalBusBank;
         ctx.deterministicSeed = cfg.seed;
         ctx.hostAudioInLeft = inL.data();
         ctx.hostAudioInRight = inR.data();
@@ -223,7 +286,10 @@ OfflineRenderResult OfflinePatchRenderer::renderDocument(
             return res;
         }
     }
-    writer.close();
+    if (!writer.close()) {
+        res.errorMessage = writer.error().empty() ? "Failed finalizing WAV output." : writer.error();
+        return res;
+    }
     const auto tEnd = std::chrono::steady_clock::now();
 
     res.success = true;

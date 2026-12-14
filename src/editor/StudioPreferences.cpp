@@ -293,6 +293,8 @@ void StudioPreferences::load()
         phase7.renderCli = j.value("phase7.renderCli", true);
         phase7.updateCheck = j.value("phase7.updateCheck", false);
         phase7.crashReporter = j.value("phase7.crashReporter", false);
+        updateCheckUrl = j.value("updateCheckUrl", std::string{});
+        crashDumpDir = j.value("crashDumpDir", std::string{});
         vst3SearchFolders.clear();
         if (j.contains("vst3SearchFolders") && j["vst3SearchFolders"].is_array()) {
             for (const auto& vf : j["vst3SearchFolders"]) {
@@ -483,6 +485,8 @@ void StudioPreferences::save() const
         {"phase7.renderCli", phase7.renderCli},
         {"phase7.updateCheck", phase7.updateCheck},
         {"phase7.crashReporter", phase7.crashReporter},
+        {"updateCheckUrl", updateCheckUrl},
+        {"crashDumpDir", crashDumpDir},
         {"themeColors", jTheme},
         {"customSwatches", jSwatches},
         {"customShortcuts", customShortcuts},

@@ -45,7 +45,14 @@ public:
             return true;
 
         auto hasSysSeg = [&](std::string_view seg) -> bool {
-            return lower.find(seg) != std::string::npos;
+            size_t pos = lower.find(seg);
+            while (pos != std::string::npos) {
+                const size_t endPos = pos + seg.size();
+                if (endPos == lower.size() || lower[endPos] == '/')
+                    return true;
+                pos = lower.find(seg, endPos);
+            }
+            return false;
         };
         if (hasSysSeg(":/windows") || hasSysSeg(":/program files")
             || hasSysSeg(":/programdata") || hasSysSeg(":/system32"))
@@ -61,22 +68,22 @@ public:
     {
         if (rawPath.empty())
             return {};
-        const std::filesystem::path p{std::string(rawPath)};
+        const std::filesystem::path p = utf8ToPath(rawPath);
         if (p.is_absolute())
-            return p.lexically_normal().string();
+            return pathToUtf8(p.lexically_normal());
 
         std::error_code ec;
         if (std::filesystem::exists(p, ec))
-            return std::filesystem::weakly_canonical(p, ec).string();
+            return pathToUtf8(std::filesystem::weakly_canonical(p, ec));
 
         auto cur = std::filesystem::current_path(ec);
         for (int up = 0; up < 6 && !cur.empty(); ++up) {
             const auto candidate = cur / p;
             if (std::filesystem::exists(candidate, ec))
-                return std::filesystem::weakly_canonical(candidate, ec).string();
+                return pathToUtf8(std::filesystem::weakly_canonical(candidate, ec));
             cur = cur.parent_path();
         }
-        return p.lexically_normal().string();
+        return pathToUtf8(p.lexically_normal());
     }
 
     // Validates path safety. When `allowedRoots` is non-empty, the canonical path
@@ -114,22 +121,25 @@ public:
         if (!allowedRoots.empty()) {
             std::error_code ec;
             auto normLower = [](const std::filesystem::path& pt) {
-                std::string s = pt.lexically_normal().generic_string();
+                const auto u8 = pt.lexically_normal().generic_u8string();
+                std::string s(reinterpret_cast<const char*>(u8.data()), u8.size());
                 for (auto& ch : s)
                     ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
                 while (s.size() > 3 && s.back() == '/')
                     s.pop_back();
                 return s;
             };
-            const std::filesystem::path tgt = std::filesystem::weakly_canonical(resolved, ec);
-            const std::string tgtStr = normLower(ec ? std::filesystem::path(resolved) : tgt);
+            const std::filesystem::path resolvedPath = utf8ToPath(resolved);
+            const std::filesystem::path tgt = std::filesystem::weakly_canonical(resolvedPath, ec);
+            const std::string tgtStr = normLower(ec ? resolvedPath : tgt);
 
             bool matched = false;
             for (const auto& root : allowedRoots) {
                 if (root.empty())
                     continue;
-                const std::filesystem::path rp = std::filesystem::weakly_canonical(root, ec);
-                const std::string rootStr = normLower(ec ? std::filesystem::path(root) : rp);
+                const std::filesystem::path rootPath = utf8ToPath(root);
+                const std::filesystem::path rp = std::filesystem::weakly_canonical(rootPath, ec);
+                const std::string rootStr = normLower(ec ? rootPath : rp);
                 if (tgtStr == rootStr
                     || (tgtStr.size() > rootStr.size()
                         && tgtStr.compare(0, rootStr.size(), rootStr) == 0
@@ -151,9 +161,9 @@ public:
     static std::string plugitUserDataDir()
     {
         if (const char* appData = std::getenv("APPDATA"); appData && *appData)
-            return (std::filesystem::path(appData) / "Plugit").string();
+            return pathToUtf8(std::filesystem::path(appData) / "Plugit");
         if (const char* home = std::getenv("HOME"); home && *home)
-            return (std::filesystem::path(home) / ".plugit").string();
+            return pathToUtf8(std::filesystem::path(home) / ".plugit");
         return {};
     }
 };
@@ -202,7 +212,7 @@ public:
             }
             meta.exists = true;
             meta.valid = true;
-            meta.name = std::filesystem::path(resolved).filename().string();
+            meta.name = pathToUtf8(utf8ToPath(resolved).filename());
             meta.extension = lowerExt(meta.name);
             meta.sizeBytes = bytes.size();
             meta.sizeMb = static_cast<double>(bytes.size()) / (1024.0 * 1024.0);
@@ -211,7 +221,7 @@ public:
         }
 
         std::error_code ec;
-        const std::filesystem::path p(resolved);
+        const std::filesystem::path p = utf8ToPath(resolved);
         const auto st = std::filesystem::status(p, ec);
         if (ec || !std::filesystem::exists(st)) {
             if (ec == std::errc::permission_denied) {
@@ -237,8 +247,8 @@ public:
 
         meta.exists = true;
         meta.valid = true;
-        meta.name = p.filename().string();
-        meta.extension = lowerExt(p.extension().string());
+        meta.name = pathToUtf8(p.filename());
+        meta.extension = lowerExt(pathToUtf8(p.extension()));
 
         const auto fsize = std::filesystem::file_size(p, ec);
         if (!ec) {
@@ -252,14 +262,9 @@ public:
             meta.modifiedEpochSec = static_cast<double>(sysTp.time_since_epoch().count());
         }
 
-        std::array<uint8_t, 512> hdr{};
-        ifs.read(reinterpret_cast<char*>(hdr.data()), static_cast<std::streamsize>(hdr.size()));
-        const auto got = static_cast<size_t>(std::max<std::streamsize>(0, ifs.gcount()));
-        if (!probeAudioHeaderBytes(std::span<const uint8_t>(hdr.data(), got), meta)) {
-            // Fallback through AudioClipCache only for known audio formats when header chunk exceeds 512 bytes.
-            if (meta.extension == ".wav" || meta.extension == ".aif"
-                || meta.extension == ".aiff" || meta.extension == ".flac"
-                || meta.extension == ".ogg") {
+        if (!probeStreamHeaders(ifs, meta)) {
+            // Fall back to cached decode only for compressed codecs (e.g. OGG/MP3) when header-only probe didn't match.
+            if (meta.extension == ".flac" || meta.extension == ".ogg" || meta.extension == ".mp3") {
                 std::string decErr;
                 if (auto clip = AudioClipCache::loadOrGet(resolved, decErr); clip && clip->valid) {
                     meta.sampleRate = clip->sampleRate;
@@ -277,6 +282,109 @@ private:
         for (auto& c : s)
             c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
         return s;
+    }
+
+    static bool probeStreamHeaders(std::ifstream& ifs, AudioFileMetadata& out)
+    {
+        std::array<uint8_t, 12> sig{};
+        ifs.read(reinterpret_cast<char*>(sig.data()), 12);
+        if (ifs.gcount() < 12)
+            return false;
+
+        // RIFF / RF64 WAV streaming chunk walker (handles arbitrary metadata/bext/JUNK chunks without RAM decode).
+        if ((std::memcmp(sig.data(), "RIFF", 4) == 0 || std::memcmp(sig.data(), "RF64", 4) == 0)
+            && std::memcmp(sig.data() + 8, "WAVE", 4) == 0)
+        {
+            uint16_t ch = 0, bits = 0;
+            uint32_t sr = 0;
+            uint64_t ds64Data = 0, dataBytes = 0;
+            bool hasFmt = false, hasData = false;
+            for (int iter = 0; iter < 512 && ifs; ++iter) {
+                uint8_t chdr[8]{};
+                ifs.read(reinterpret_cast<char*>(chdr), 8);
+                if (ifs.gcount() < 8)
+                    break;
+                const uint32_t csz = audio_decode_detail::rdU32LE(chdr + 4);
+                const auto chunkBodyPos = ifs.tellg();
+                if (std::memcmp(chdr, "ds64", 4) == 0 && csz >= 16) {
+                    uint8_t ds[16]{};
+                    ifs.read(reinterpret_cast<char*>(ds), 16);
+                    if (ifs.gcount() == 16)
+                        ds64Data = audio_decode_detail::rdU64LE(ds + 8);
+                } else if (std::memcmp(chdr, "fmt ", 4) == 0 && csz >= 16) {
+                    uint8_t fmt[16]{};
+                    ifs.read(reinterpret_cast<char*>(fmt), 16);
+                    if (ifs.gcount() == 16) {
+                        ch = audio_decode_detail::rdU16LE(fmt + 2);
+                        sr = audio_decode_detail::rdU32LE(fmt + 4);
+                        bits = audio_decode_detail::rdU16LE(fmt + 14);
+                        hasFmt = true;
+                    }
+                } else if (std::memcmp(chdr, "data", 4) == 0) {
+                    dataBytes = (csz == 0xFFFFFFFFu && ds64Data > 0) ? ds64Data : static_cast<uint64_t>(csz);
+                    hasData = true;
+                    break;
+                }
+                if (chunkBodyPos == std::ifstream::pos_type(-1))
+                    break;
+                const std::streamoff skipTo = static_cast<std::streamoff>(chunkBodyPos)
+                    + static_cast<std::streamoff>(static_cast<uint64_t>(csz) + (csz & 1u));
+                ifs.seekg(skipTo, std::ios::beg);
+            }
+            if (hasFmt && hasData && ch > 0 && sr > 0 && bits >= 8) {
+                const uint64_t frames = dataBytes / (static_cast<uint64_t>(ch) * (bits / 8u));
+                out.channels = ch;
+                out.sampleRate = sr;
+                out.lengthSec = static_cast<double>(frames) / static_cast<double>(sr);
+                return true;
+            }
+            return false;
+        }
+
+        // AIFF / AIFC FORM COMM streaming chunk walker (zero RAM decode).
+        if (std::memcmp(sig.data(), "FORM", 4) == 0
+            && (std::memcmp(sig.data() + 8, "AIFF", 4) == 0 || std::memcmp(sig.data() + 8, "AIFC", 4) == 0))
+        {
+            for (int iter = 0; iter < 512 && ifs; ++iter) {
+                uint8_t chdr[8]{};
+                ifs.read(reinterpret_cast<char*>(chdr), 8);
+                if (ifs.gcount() < 8)
+                    break;
+                const uint32_t csz = audio_decode_detail::rdU32BE(chdr + 4);
+                const auto chunkBodyPos = ifs.tellg();
+                if (std::memcmp(chdr, "COMM", 4) == 0 && csz >= 18) {
+                    uint8_t comm[18]{};
+                    ifs.read(reinterpret_cast<char*>(comm), 18);
+                    if (ifs.gcount() == 18) {
+                        const uint16_t ch = audio_decode_detail::rdU16BE(comm);
+                        const uint32_t frames = audio_decode_detail::rdU32BE(comm + 2);
+                        const uint32_t sr = static_cast<uint32_t>(std::round(
+                            std::max(1.0, audio_decode_detail::decodeIeee80BE(comm + 8))));
+                        if (ch > 0 && sr > 0) {
+                            out.channels = ch;
+                            out.sampleRate = sr;
+                            out.lengthSec = static_cast<double>(frames) / static_cast<double>(sr);
+                            return true;
+                        }
+                    }
+                    return false;
+                }
+                if (chunkBodyPos == std::ifstream::pos_type(-1))
+                    break;
+                const std::streamoff skipTo = static_cast<std::streamoff>(chunkBodyPos)
+                    + static_cast<std::streamoff>(static_cast<uint64_t>(csz) + (csz & 1u));
+                ifs.seekg(skipTo, std::ios::beg);
+            }
+            return false;
+        }
+
+        // Fallback to first 512 bytes for FLAC STREAMINFO
+        ifs.clear();
+        ifs.seekg(0, std::ios::beg);
+        std::array<uint8_t, 512> hdr{};
+        ifs.read(reinterpret_cast<char*>(hdr.data()), static_cast<std::streamsize>(hdr.size()));
+        const auto got = static_cast<size_t>(std::max<std::streamsize>(0, ifs.gcount()));
+        return probeAudioHeaderBytes(std::span<const uint8_t>(hdr.data(), got), out);
     }
 
     static bool probeAudioHeaderBytes(std::span<const uint8_t> hdr, AudioFileMetadata& out) noexcept

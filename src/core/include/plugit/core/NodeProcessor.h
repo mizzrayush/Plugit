@@ -7,6 +7,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace plugit::core {
 
@@ -17,6 +18,9 @@ class SharedDataBank;
 struct PortView;
 class BusBank;
 struct PolyVoiceSummary;
+struct UmpPacket;
+
+inline constexpr size_t kMaxAuxOutputBuses = 15;
 
 struct SubgraphIoBridge {
     std::span<const PortView> inputs{};
@@ -41,6 +45,10 @@ struct ProcessContext {
     float* hostAudioOutLeft = nullptr;
     float* hostAudioOutRight = nullptr;
     float* hostAudioOut[8] = {nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr};
+    float* hostAuxOutLeft[kMaxAuxOutputBuses] = {};
+    float* hostAuxOutRight[kMaxAuxOutputBuses] = {};
+    uint32_t hostAuxOutBusCount = 0;
+    uint16_t hostAuxOutEnabledMask = 0;
     uint32_t hostNumAudioInChannels = 2;
     uint32_t hostNumAudioOutChannels = 2;
     std::span<const MidiEvent> hostMidiIn{};
@@ -54,6 +62,7 @@ struct ProcessContext {
     float voiceVelocity = 0.0f;
     float voiceGate = 0.0f;
     float voiceAftertouch = 0.0f;
+    float voiceSlide = 0.0f;
     float voicePitchBendCv = 0.0f;
     float voiceModWheel = 0.0f;
     bool voiceTriggerDip = false;
@@ -68,6 +77,9 @@ struct ProcessContext {
     uint32_t graphLatencySamples = 0;
     uint32_t deterministicSeed = 0;
     bool hostNegotiatesMidi2 = false;
+    UmpPacket* hostUmpOutBuffer = nullptr;
+    uint32_t* hostUmpOutCount = nullptr;
+    uint32_t hostUmpOutCapacity = 0;
 };
 
 struct ParameterDescriptor {
@@ -181,6 +193,12 @@ public:
     // Reported algorithmic processing latency in samples (e.g. STFT lookahead / `latency` directive).
     // Queried on Message Thread during GraphCompiler::compile() for automatic parallel-path PDC.
     [[nodiscard]] virtual uint32_t getLatencySamples() const noexcept { return 0; }
+
+    // Wait for any background load/scan initiated before audio starts (Exported/Offline prepare path).
+    virtual bool waitForPendingWork(int timeoutMs = 2000) { (void)timeoutMs; return true; }
+
+    // Configure allowed filesystem root boundaries (sandbox enforcement for exported/bundled plugins).
+    virtual void setAllowedSandboxRoots(std::vector<std::string> roots) { (void)roots; }
 };
 
 } // namespace plugit::core

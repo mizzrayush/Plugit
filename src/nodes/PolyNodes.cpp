@@ -36,6 +36,8 @@ std::span<const ParameterDescriptor> PolyContainerNode::getParameters() const no
         {"voices", "Voices", 1.0f, static_cast<float>(kMaxPolyVoices), 16.0f, 1.0f, "", "", 1.0f},
         {"stealMode", "Steal Mode", 0.0f, 2.0f, 0.0f, 1.0f, "", "Oldest|Quietest|Newest", 1.0f},
         {"gain", "Poly Gain", 0.0f, 2.0f, 0.7f, 1.0f, ""},
+        {"mpeMode", "MPE Mode", 0.0f, 2.0f, 0.0f, 1.0f, "", "Off|Lower Zone|Upper Zone", 1.0f},
+        {"mpeBendRange", "MPE Bend", 1.0f, 96.0f, 48.0f, 1.0f, "st", "", 1.0f},
     };
     return kParams;
 }
@@ -58,6 +60,10 @@ void PolyContainerNode::setParameter(uint32_t idx, float value) noexcept
         stealModeParam_.store(static_cast<int>(std::clamp(std::round(value), 0.0f, 2.0f)), std::memory_order_relaxed);
     else if (idx == 2)
         gainParam_.store(std::clamp(value, 0.0f, 2.0f), std::memory_order_relaxed);
+    else if (idx == 3)
+        mpeModeParam_.store(static_cast<int>(std::clamp(std::round(value), 0.0f, 2.0f)), std::memory_order_relaxed);
+    else if (idx == 4)
+        mpeBendRangeParam_.store(std::clamp(value, 1.0f, 96.0f), std::memory_order_relaxed);
 }
 
 std::unique_ptr<RetiredResource> PolyContainerNode::swapSnapshot(std::unique_ptr<PolyVoiceSnapshot> next)
@@ -82,6 +88,8 @@ void PolyContainerNode::processSubBlock(
     const size_t vCount = std::min(static_cast<size_t>(voiceCountParam_.load(std::memory_order_relaxed)), snap->voiceCount);
     allocator_.setNumVoices(vCount);
     allocator_.setStealMode(static_cast<VoiceStealMode>(stealModeParam_.load(std::memory_order_relaxed)));
+    const int mpeMode = mpeModeParam_.load(std::memory_order_relaxed);
+    allocator_.setMpeConfig(mpeMode > 0, mpeMode == 2 ? 15u : 0u, mpeBendRangeParam_.load(std::memory_order_relaxed));
 
     const size_t mCount = (inputs[0].midiCount != nullptr) ? *inputs[0].midiCount : 0;
     allocator_.processSubBlockMidi(std::span<const MidiEvent>(inputs[0].midiEvents.data(), mCount),
@@ -114,6 +122,7 @@ void PolyContainerNode::processSubBlock(
         vCtx.voiceVelocity = vs.velocity;
         vCtx.voiceGate = vs.gate ? 1.0f : 0.0f;
         vCtx.voiceAftertouch = vs.aftertouch;
+        vCtx.voiceSlide = vs.slide;
         vCtx.voicePitchBendCv = allocator_.voicePitchBendSemitones(v) / 12.0f;
         vCtx.voiceModWheel = allocator_.modWheel();
         vCtx.voiceTriggerDip = allocator_.consumeRetrigger(v);
@@ -379,6 +388,7 @@ public:
             {"voiceIdxCv", SignalType::CV, true},
             {"randomCv", SignalType::CV, true},
             {"bendModCv", SignalType::CV, true},
+            {"slideCv", SignalType::CV, true},
         };
         return kPorts;
     }
@@ -398,6 +408,7 @@ public:
         std::fill_n(outputs[3].audioOrCv.data(), n, idxNorm);
         std::fill_n(outputs[4].audioOrCv.data(), n, vRand);
         std::fill_n(outputs[5].audioOrCv.data(), n, ctx.voiceAftertouch);
+        std::fill_n(outputs[6].audioOrCv.data(), n, ctx.voiceSlide);
     }
 };
 

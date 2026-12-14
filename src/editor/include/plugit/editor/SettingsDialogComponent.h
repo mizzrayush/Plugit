@@ -6,8 +6,10 @@
 #include "plugit/editor/StudioTheme.h"
 #include "plugit/runtime/PlugitAudioProcessor.h"
 #include <array>
+#include <atomic>
 #include <functional>
 #include <memory>
+#include <thread>
 
 namespace plugit::editor {
 
@@ -82,8 +84,15 @@ private:
     juce::ToggleButton highContrastToggle_{"High-Contrast Accessibility Mode (WCAG AAA)"};
     juce::ToggleButton reducedMotionToggle_{"Reduce Motion & Visual Pulse Effects"};
     juce::ToggleButton screenReaderToggle_{"Screen Reader & Live Focus Announcements"};
+    juce::ToggleButton optInUpdatesToggle_{"Enable manual update check (opt-in, no telemetry)"};
+    juce::Label updateFeedLbl_{"", "Update Feed URL"};
+    juce::TextEditor updateFeedEdit_;
+    juce::ToggleButton optInCrashDumpsToggle_{"Write local crash minidumps on Windows (never uploaded)"};
+    juce::TextButton checkUpdatesBtn_{"Check for Updates..."};
     juce::TextButton revealCrashReportsBtn_{"Crash Reports Folder"};
     juce::TextButton revealLogsBtn_{"Plugin Logs Folder"};
+    std::thread updateThread_;
+    std::atomic<bool> updateCheckInFlight_{false};
 
     // Tab 1: Graph
     juce::ToggleButton snapToggle_{"Snap canvas nodes to grid"};

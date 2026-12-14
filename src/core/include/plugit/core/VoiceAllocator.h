@@ -66,6 +66,9 @@ public:
         sustainPedal_ = false;
         pitchBendSemis_ = 0.0f;
         modWheel_ = 0.0f;
+        pendingChanSlide_.fill(0.5f);
+        pendingChanBend_.fill(0.0f);
+        pendingChanPressure_.fill(0.0f);
         ageSeq_ = 1;
         roundRobinCursor_ = 0;
     }
@@ -150,7 +153,10 @@ public:
                     }
                 }
                 for (size_t v = 0; v < numVoices_; ++v) {
-                    if (voices_[v].allocated && voices_[v].gate && voices_[v].note == static_cast<int>(ev.data1)) {
+                    if (voices_[v].allocated && voices_[v].gate
+                        && voices_[v].note == static_cast<int>(ev.data1)
+                        && (!mpeMode_ || voices_[v].channel == ch))
+                    {
                         if (sustainPedal_) {
                             voices_[v].sustained = true;
                         } else {
@@ -178,9 +184,11 @@ public:
                 } else if (ev.data1 == 1) {
                     modWheel_ = static_cast<float>(ev.data2) / 127.0f;
                 } else if (ev.data1 == 74) {
+                    const float slideVal = static_cast<float>(ev.data2) / 127.0f;
+                    pendingChanSlide_[ch] = slideVal;
                     for (size_t v = 0; v < numVoices_; ++v) {
                         if (voices_[v].allocated && voices_[v].channel == ch)
-                            voices_[v].slide = static_cast<float>(ev.data2) / 127.0f;
+                            voices_[v].slide = slideVal;
                     }
                 } else if (ev.data1 == 123 || ev.data1 == 120) { // All notes / sound off
                     heldCount_ = 0;
@@ -198,6 +206,7 @@ public:
                 const bool isMember = (mpeMode_ && ch != mpeMasterChannel_) || (!mpeMode_ && ch != 0);
                 if (isMember) {
                     const float semis = norm * (mpeMode_ ? mpeBendRangeSemis_ : 2.0f);
+                    pendingChanBend_[ch] = semis;
                     bool matched = false;
                     for (size_t v = 0; v < numVoices_; ++v) {
                         if (voices_[v].allocated && voices_[v].channel == ch) {
@@ -214,6 +223,7 @@ public:
                 const float at = static_cast<float>(ev.data1) / 127.0f;
                 const bool isMember = (mpeMode_ && ch != mpeMasterChannel_) || (!mpeMode_ && ch != 0);
                 if (isMember) {
+                    pendingChanPressure_[ch] = at;
                     bool matched = false;
                     for (size_t v = 0; v < numVoices_; ++v) {
                         if (voices_[v].allocated && voices_[v].channel == ch) {
@@ -369,9 +379,12 @@ private:
 
     size_t allocateVoice(uint8_t note, uint8_t ch, uint8_t vel) noexcept
     {
-        // 1. Retrigger existing voice playing the exact same note
+        // 1. Retrigger existing voice playing the same note (and same channel when MPE is enabled)
         for (size_t i = 0; i < numVoices_; ++i) {
-            if (voices_[i].allocated && voices_[i].note == static_cast<int>(note)) {
+            if (voices_[i].allocated
+                && voices_[i].note == static_cast<int>(note)
+                && (!mpeMode_ || voices_[i].channel == ch))
+            {
                 assignVoice(i, note, ch, vel);
                 return i;
             }
@@ -427,9 +440,10 @@ private:
         v.note = static_cast<int>(note);
         v.channel = ch;
         v.velocity = static_cast<float>(vel) / 127.0f;
-        v.aftertouch = 0.0f;
-        v.slide = 0.5f;
-        v.pitchBendSemis = 0.0f;
+        const bool isMpeMember = mpeMode_ && (ch != mpeMasterChannel_);
+        v.aftertouch = isMpeMember ? pendingChanPressure_[ch] : 0.0f;
+        v.slide = isMpeMember ? pendingChanSlide_[ch] : 0.5f;
+        v.pitchBendSemis = isMpeMember ? pendingChanBend_[ch] : 0.0f;
         v.ageCounter = ageSeq_++;
         v.silentBlocks = 0;
     }
@@ -456,6 +470,9 @@ private:
     float mpeBendRangeSemis_ = 48.0f;
     float pitchBendSemis_ = 0.0f;
     float modWheel_ = 0.0f;
+    std::array<float, 16> pendingChanSlide_{0.5f,0.5f,0.5f,0.5f,0.5f,0.5f,0.5f,0.5f,0.5f,0.5f,0.5f,0.5f,0.5f,0.5f,0.5f,0.5f};
+    std::array<float, 16> pendingChanBend_{};
+    std::array<float, 16> pendingChanPressure_{};
     uint64_t ageSeq_ = 1;
     size_t roundRobinCursor_ = 0;
 };

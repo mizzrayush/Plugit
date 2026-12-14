@@ -96,6 +96,9 @@ public:
         allowedRoots_ = std::move(roots);
     }
 
+    void setAllowedSandboxRoots(std::vector<std::string> roots) override { setAllowedRoots(std::move(roots)); }
+    bool waitForPendingWork(int timeoutMs = 2000) override { return waitForProbe(timeoutMs); }
+
     bool waitForProbe(int timeoutMs = 4000) const
     {
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
@@ -112,7 +115,7 @@ public:
                          std::span<const core::PortView>,
                          std::span<core::PortView> outputs) noexcept override
     {
-        const uint64_t enterEpoch = audioEpoch_.fetch_add(1u, std::memory_order_acq_rel);
+        const uint64_t enterEpoch = audioEpoch_.fetch_add(1u, std::memory_order_seq_cst);
         struct EpochGuard {
             std::atomic<uint64_t>& e;
             uint64_t base;
@@ -230,15 +233,20 @@ private:
 
     void publishSnapshot(std::shared_ptr<const InfoSnapshot> next)
     {
-        const uint64_t retiredEpoch = audioEpoch_.load(std::memory_order_acquire);
         std::lock_guard<std::mutex> lock(snapshotMutex_);
         if (ownedSnapshot_)
-            retiredSnapshots_.push_back({retiredEpoch, std::move(ownedSnapshot_)});
+            retiredSnapshots_.push_back({0u, std::move(ownedSnapshot_), false});
         ownedSnapshot_ = std::move(next);
-        activeSnapshot_.store(ownedSnapshot_.get(), std::memory_order_release);
+        activeSnapshot_.store(ownedSnapshot_.get(), std::memory_order_seq_cst);
         snapshotSeq_.fetch_add(1u, std::memory_order_release);
 
-        const uint64_t nowEpoch = audioEpoch_.load(std::memory_order_acquire);
+        const uint64_t nowEpoch = audioEpoch_.load(std::memory_order_seq_cst);
+        for (auto& r : retiredSnapshots_) {
+            if (!r.epochAssigned) {
+                r.epoch = nowEpoch;
+                r.epochAssigned = true;
+            }
+        }
         const bool idle = (nowEpoch & 1u) == 0u;
         while (!retiredSnapshots_.empty()) {
             const auto& front = retiredSnapshots_.front();
@@ -254,7 +262,7 @@ private:
     std::atomic<uint64_t> snapshotSeq_{0};
     uint64_t lastPublishedSeq_ = 0;
 
-    struct RetiredSnap { uint64_t epoch = 0; std::shared_ptr<const InfoSnapshot> snap; };
+    struct RetiredSnap { uint64_t epoch = 0; std::shared_ptr<const InfoSnapshot> snap; bool epochAssigned = false; };
     mutable std::mutex snapshotMutex_;
     std::shared_ptr<const InfoSnapshot> ownedSnapshot_;
     std::deque<RetiredSnap> retiredSnapshots_;

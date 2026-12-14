@@ -151,7 +151,7 @@ public:
         return kParams;
     }
     void prepare(double, size_t) override { reset(); }
-    void reset() noexcept override { b0_ = b1_ = b2_ = 0.0f; }
+    void reset() noexcept override { b0_ = b1_ = b2_ = 0.0f; appliedSeed_ = 0; }
     void setParameter(uint32_t idx, float value) noexcept override
     {
         if (idx == 0) color_.store(std::clamp(value, 0.0f, 1.0f), std::memory_order_relaxed);
@@ -160,6 +160,10 @@ public:
 
     void processSubBlock(const ProcessContext& ctx, std::span<const PortView>, std::span<PortView> outputs) noexcept override
     {
+        if (ctx.deterministicSeed != 0 && ctx.deterministicSeed != appliedSeed_) {
+            appliedSeed_ = ctx.deterministicSeed;
+            rng_.state = (ctx.deterministicSeed ^ 0x9E3779B9u) | 1u;
+        }
         const float c = color_.load(std::memory_order_relaxed);
         const float lvl = level_.load(std::memory_order_relaxed);
         const size_t n = std::min(ctx.numSamples, kSubBlockSize);
@@ -175,6 +179,7 @@ public:
 
 private:
     dsp::FastRng rng_;
+    uint32_t appliedSeed_ = 0;
     float b0_ = 0.0f, b1_ = 0.0f, b2_ = 0.0f;
     std::atomic<float> color_{0.0f};
     std::atomic<float> level_{0.5f};

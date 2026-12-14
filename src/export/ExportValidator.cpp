@@ -141,10 +141,19 @@ ExportValidationReport ExportValidator::validate(
     bool hasMidiOut = false;
     bool hasMpeOut = false;
     bool hasScript = false;
+    int maxAuxBusNeeded = std::clamp(report.resolvedConfig.auxOutputBusCount, 0, 15);
 
     auto scanIoNodes = [&](auto& self, const model::PatchDocument& d) -> void {
         for (const auto& n : d.nodes()) {
             if (n.typeId == "core.audio_out") hasAudioOut = true;
+            else if (n.typeId == "core.audio_out_bus") {
+                int bIdx = 2;
+                if (const auto it = n.params.find("busIndex"); it != n.params.end())
+                    bIdx = std::clamp(static_cast<int>(std::round(it->second)), 1, 16);
+                if (bIdx == 1)
+                    hasAudioOut = true;
+                maxAuxBusNeeded = std::max(maxAuxBusNeeded, bIdx - 1);
+            }
             else if (n.typeId == "core.audio_in" || n.typeId == "core.sidechain_in") hasAudioIn = true;
             else if (n.typeId == "core.midi_in" || n.typeId == "core.midi_cc_in") hasMidiIn = true;
             else if (n.typeId == "core.midi_out") hasMidiOut = true;
@@ -155,6 +164,7 @@ ExportValidationReport ExportValidator::validate(
         }
     };
     scanIoNodes(scanIoNodes, doc);
+    report.resolvedConfig.auxOutputBusCount = std::clamp(maxAuxBusNeeded, 0, 15);
 
     if (hasMidiOut || hasScript)
         report.resolvedConfig.needsMidiOutput = true;

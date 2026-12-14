@@ -346,11 +346,15 @@ public:
         static constexpr PortDescriptor kP[] = {{"trig", SignalType::Data, false}, {"cvOut", SignalType::CV, true}};
         return kP;
     }
-    void prepare(double, size_t) override { val_ = 0.0f; rng_ = 0x51A7u; }
-    void reset() noexcept override { val_ = 0.0f; }
+    void prepare(double, size_t) override { val_ = 0.0f; rng_ = 0x51A7u; appliedSeed_ = 0; }
+    void reset() noexcept override { val_ = 0.0f; appliedSeed_ = 0; }
     void setParameter(uint32_t, float) noexcept override {}
     void processSubBlock(const ProcessContext& ctx, std::span<const PortView> inputs, std::span<PortView> outputs) noexcept override
     {
+        if (ctx.deterministicSeed != 0 && ctx.deterministicSeed != appliedSeed_) {
+            appliedSeed_ = ctx.deterministicSeed;
+            rng_ = (ctx.deterministicSeed ^ 0xA5A55A5Au) | 1u;
+        }
         if (inputs[0].dataCount && *inputs[0].dataCount > 0) {
             rng_ ^= rng_ << 13; rng_ ^= rng_ >> 17; rng_ ^= rng_ << 5;
             val_ = static_cast<float>(rng_ & 0xFFFFu) / 65535.0f;
@@ -360,6 +364,7 @@ public:
 private:
     float val_ = 0.0f;
     uint32_t rng_ = 0x51A7u;
+    uint32_t appliedSeed_ = 0;
 };
 
 class DataBangDelayNode final : public NodeProcessor {

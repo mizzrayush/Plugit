@@ -48,10 +48,13 @@ ExposedParameterCollection collectExposedParameterBindings(const PatchDocument& 
 
         bool foundParam = false;
         float nodeStep = 0.0f;
+        std::string nodeChoiceLabels;
         for (const auto& pd : targetNode->processor->getParameters()) {
             if (b.targetParamName == pd.id) {
                 foundParam = true;
                 nodeStep = pd.step;
+                if (pd.choiceLabels != nullptr)
+                    nodeChoiceLabels = pd.choiceLabels;
                 break;
             }
         }
@@ -62,6 +65,8 @@ ExposedParameterCollection collectExposedParameterBindings(const PatchDocument& 
             b.maxValue = b.minValue + 1.0f;
         if (b.step <= 0.0f && nodeStep > 0.0f)
             b.step = nodeStep;
+        if (b.choiceLabels.empty() && !nodeChoiceLabels.empty())
+            b.choiceLabels = std::move(nodeChoiceLabels);
         b.step = std::max(0.0f, b.step);
         b.defaultValue = std::clamp(b.defaultValue, b.minValue, b.maxValue);
         if (b.label.empty())

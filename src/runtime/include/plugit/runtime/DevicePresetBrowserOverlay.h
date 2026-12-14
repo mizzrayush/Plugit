@@ -30,6 +30,7 @@ public:
 
     struct CatalogEntry {
         bool isFactoryPatch = false;
+        bool isUserPreset = false;
         std::string idOrPath;
         std::string name;
         std::string category{"Custom"};
@@ -64,9 +65,11 @@ public:
     bool loadSelected();
     bool toggleFavoriteSelected();
     bool saveCurrentPanelAsPreset(const std::string& presetName, const std::string& category, std::string* errOut = nullptr);
+    bool saveCurrentAsUserPreset(const std::string& presetName, const std::string& category, const std::string& tags = "", std::string* errOut = nullptr);
     bool duplicateSelected(const std::string& newName, std::string* errOut = nullptr);
     bool renameSelected(const std::string& newName, std::string* errOut = nullptr);
     bool deleteSelected(std::string* errOut = nullptr);
+    bool revealUserPresetFolder() const;
 
     void paint(juce::Graphics& g) override;
     void resized() override;
@@ -122,6 +125,7 @@ private:
     juce::TextButton dupBtn_{"Duplicate"};
     juce::TextButton renameBtn_{"Rename"};
     juce::TextButton delBtn_{"Delete"};
+    juce::TextButton revealBtn_{"Reveal"};
     juce::TextButton importBtn_{"Import..."};
     juce::TextButton exportBtn_{"Export..."};
 

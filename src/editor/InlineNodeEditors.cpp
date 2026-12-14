@@ -162,7 +162,9 @@ float inlineHeightForNode(std::string_view tid) noexcept
 bool nodeHasAssetPicker(std::string_view tid) noexcept
 {
     return tid == "osc.wavetable_user" || tid == "gen.sampler"
-        || tid == "math.scala_quantize" || tid == "util.audio_player";
+        || tid == "math.scala_quantize" || tid == "util.audio_player"
+        || tid == "util.folder_list" || tid == "util.file_info"
+        || tid == "fx.convolver" || tid == "fx.ir_loader";
 }
 
 void InlineNodePainter::paintInlineWidget(

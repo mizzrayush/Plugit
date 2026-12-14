@@ -1,4 +1,5 @@
 #include "EmbeddedAudioCodegen.h"
+#include "plugit/core/dsp/AudioFileDecoder.h"
 #include <algorithm>
 #include <cctype>
 #include <fstream>
@@ -38,7 +39,7 @@ std::string escapeCppLiteral(const std::string& s)
 std::filesystem::path resolveReadableAssetPath(const std::string& raw, const std::filesystem::path& sdkRootDir)
 {
     std::error_code ec;
-    const std::filesystem::path p(raw);
+    const std::filesystem::path p = core::dsp::utf8ToPath(raw);
     if (std::filesystem::is_regular_file(p, ec))
         return p;
     if (!sdkRootDir.empty() && p.is_relative()) {
@@ -47,6 +48,15 @@ std::filesystem::path resolveReadableAssetPath(const std::string& raw, const std
             return rel;
     }
     return {};
+}
+
+bool isEmbeddableAudioNodeType(std::string_view tid) noexcept
+{
+    return tid == "util.audio_player"
+        || tid == "fx.convolver"
+        || tid == "fx.ir_loader"
+        || tid == "gen.sampler"
+        || tid == "osc.wavetable_user";
 }
 
 } // namespace
@@ -68,7 +78,8 @@ bool collectEmbeddedAudioAssets(
         if (!obj.is_object() || !obj.contains("nodes") || !obj["nodes"].is_array())
             return true;
         for (auto& jn : obj["nodes"]) {
-            if (jn.value("typeId", "") == "util.audio_player"
+            const std::string tid = jn.value("typeId", "");
+            if (isEmbeddableAudioNodeType(tid)
                 && jn.contains("state") && jn["state"].is_object())
             {
                 std::string rawPath;
@@ -80,12 +91,13 @@ bool collectEmbeddedAudioAssets(
                 if (!rawPath.empty() && rawPath.rfind("embedded://", 0) != 0) {
                     const auto resolved = resolveReadableAssetPath(rawPath, sdkRootDir);
                     if (resolved.empty()) {
-                        errOut = "Cannot embed audio for util.audio_player; file not found: " + rawPath;
+                        errOut = "Cannot embed audio for " + tid + "; file not found: " + rawPath;
                         return false;
                     }
                     std::error_code ec;
-                    const auto canon = std::filesystem::weakly_canonical(resolved, ec).string();
-                    const std::string key = canon.empty() ? resolved.string() : canon;
+                    const auto canon = core::dsp::pathToUtf8(std::filesystem::weakly_canonical(resolved, ec));
+                    const std::string resolvedUtf8 = core::dsp::pathToUtf8(resolved);
+                    const std::string key = canon.empty() ? resolvedUtf8 : canon;
                     auto it = dedup.find(key);
                     std::string uri;
                     if (it != dedup.end()) {
@@ -93,13 +105,13 @@ bool collectEmbeddedAudioAssets(
                     } else {
                         std::ifstream ifs(resolved, std::ios::binary);
                         if (!ifs) {
-                            errOut = "Cannot read audio asset for export: " + resolved.string();
+                            errOut = "Cannot read audio asset for export: " + resolvedUtf8;
                             return false;
                         }
                         std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(ifs)),
                                                    std::istreambuf_iterator<char>());
                         if (bytes.empty()) {
-                            errOut = "Audio asset is empty: " + resolved.string();
+                            errOut = "Audio asset is empty: " + resolvedUtf8;
                             return false;
                         }
                         if (totalBytes + bytes.size() > kMaxEmbeddedAudioAssetTotalBytes) {
@@ -107,8 +119,11 @@ bool collectEmbeddedAudioAssets(
                             return false;
                         }
                         totalBytes += bytes.size();
-                        uri = "embedded://audio_player/" + std::to_string(outAssets.size()) + "/"
-                            + sanitizeAssetSegment(resolved.filename().string());
+                        const std::string uriPrefix = (tid == "util.audio_player")
+                            ? "embedded://audio_player/"
+                            : "embedded://audio_asset/";
+                        uri = uriPrefix + std::to_string(outAssets.size()) + "/"
+                            + sanitizeAssetSegment(core::dsp::pathToUtf8(resolved.filename()));
                         dedup.emplace(key, uri);
                         outAssets.push_back(EmbeddedAudioAsset{uri, std::move(bytes)});
                     }

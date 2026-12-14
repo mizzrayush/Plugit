@@ -303,3 +303,108 @@ TEST_CASE("Phase 7 F: Poly MPE per-voice bend, host passthrough, ExportValidator
     }
     REQUIRE(peak > 0.05f);
 }
+
+TEST_CASE("Phase 7 F Hardening: UMP min-center-max bit precision, stealPolicy, pre-Note-On MPE & voice slideCv",
+          "[phase7][mpe]")
+{
+    // 1. Exact MIDI 2.0 Section 4.3 bit-replication upscaling & exact 0x80000000 center
+    REQUIRE(UmpCodec::upscale7To16(0) == 0u);
+    REQUIRE(UmpCodec::upscale7To16(64) == 0x8000u);
+    REQUIRE(UmpCodec::upscale7To16(127) == 0xFFFFu);
+    REQUIRE(UmpCodec::upscale7To32(0) == 0u);
+    REQUIRE(UmpCodec::upscale7To32(64) == 0x80000000u);
+    REQUIRE(UmpCodec::upscale7To32(127) == 0xFFFFFFFFu);
+    REQUIRE(UmpCodec::upscale14To32(0) == 0u);
+    REQUIRE(UmpCodec::upscale14To32(8192) == 0x80000000u);
+    REQUIRE(UmpCodec::upscale14To32(16383) == 0xFFFFFFFFu);
+
+    const UmpPacket pbCenter = UmpCodec::makePerNotePitchBend(1, 60, 0.0, 0);
+    REQUIRE(pbCenter.word1 == 0x80000000u);
+    MidiEvent pbDec{};
+    REQUIRE(UmpCodec::decodeToMidi1(pbCenter, pbDec));
+    REQUIRE((((static_cast<uint16_t>(pbDec.data2) << 7) | pbDec.data1)) == 8192u);
+
+    // 2. MpeOutNode writes only to outputs[0] (never double-writing ctx.hostMidiOutBuffer)
+    //    and honors stealPolicy Oldest (0) vs ReleaseFirst (1)
+    for (int policy = 0; policy <= 1; ++policy) {
+        MpeOutNode mpe;
+        mpe.prepare(48000.0, kSubBlockSize);
+        mpe.setParameter(1, 3.0f); // 3 member channels: 1, 2, 3
+        mpe.setParameter(3, static_cast<float>(policy));
+
+        std::array<MidiEvent, 32> hostOut{};
+        uint32_t hostOutCount = 0;
+        MpeRunBuf run;
+        ProcessContext ctx{};
+        ctx.sampleRate = 48000.0;
+        ctx.numSamples = kSubBlockSize;
+        ctx.hostMidiOutBuffer = hostOut.data();
+        ctx.hostMidiOutCount = &hostOutCount;
+        ctx.hostMidiOutCapacity = static_cast<uint32_t>(hostOut.size());
+
+        // Fill all 3 slots (notes 60, 62, 64), then release middle note 62
+        run.inMidi[0] = MidiEvent{0x90, 60, 100, 0};
+        run.inMidi[1] = MidiEvent{0x90, 62, 100, 1};
+        run.inMidi[2] = MidiEvent{0x90, 64, 100, 2};
+        run.inMidi[3] = MidiEvent{0x80, 62, 0, 3};
+        run.inCount = 4;
+        mpe.processSubBlock(ctx, run.ins, run.outs);
+        REQUIRE(hostOutCount == 0u); // zero direct host leak!
+
+        // Steal with note 67: Oldest (0) steals oldest slot 0 (ch 1, note 60);
+        // ReleaseFirst (1) steals released slot 1 (ch 2, note 62) with only NoteOn (no NoteOff needed since !gate).
+        run.inMidi[0] = MidiEvent{0x90, 67, 100, 0};
+        run.inCount = 1;
+        mpe.processSubBlock(ctx, run.ins, run.outs);
+        if (policy == 0) {
+            REQUIRE(run.outCount == 2);
+            REQUIRE((run.outMidi[0].status & 0xF0u) == 0x80u);
+            REQUIRE(run.outMidi[0].data1 == 60u);
+            REQUIRE((run.outMidi[1].status & 0x0Fu) == 1u);
+        } else {
+            REQUIRE(run.outCount == 1);
+            REQUIRE((run.outMidi[0].status & 0x0Fu) == 2u);
+        }
+    }
+
+    // 3. MpeOutNode RPN 00 06 / 00 00 emission & VoiceAllocator pre-Note-On MPE + same-pitch multi-channel
+    VoiceAllocator va;
+    va.setNumVoices(4);
+    va.setMpeConfig(true, 0, 48.0f);
+    std::array<std::array<MidiEvent, 32>, kMaxPolyVoices> pvEvents{};
+    std::array<size_t, kMaxPolyVoices> pvCounts{};
+    // Standard MPE pre-Note-On CC74 + PitchBend on ch 1 and ch 2 for SAME note 60!
+    std::vector<MidiEvent> preStream = {
+        MidiEvent{0xB1, 74, 127, 0},
+        MidiEvent{0xE1, 0x00, 0x60, 0},
+        MidiEvent{0x91, 60, 100, 0},
+        MidiEvent{0xB2, 74, 0, 1},
+        MidiEvent{0x92, 60, 100, 1},
+    };
+    va.processSubBlockMidi(preStream, pvEvents, pvCounts);
+    REQUIRE(va.activeVoiceCount() == 2u);
+    float s1 = -1.0f, s2 = -1.0f;
+    for (size_t v = 0; v < 4; ++v) {
+        if (!va.voice(v).allocated) continue;
+        if (va.voice(v).channel == 1) s1 = va.voice(v).slide;
+        if (va.voice(v).channel == 2) s2 = va.voice(v).slide;
+    }
+    REQUIRE(s1 == Catch::Approx(1.0f).margin(0.01f));
+    REQUIRE(s2 == Catch::Approx(0.0f).margin(0.01f));
+    // Releasing note 60 on ch 1 leaves note 60 on ch 2 gated!
+    std::vector<MidiEvent> relCh1 = {MidiEvent{0x81, 60, 0, 0}};
+    va.processSubBlockMidi(relCh1, pvEvents, pvCounts);
+    for (size_t v = 0; v < 4; ++v) {
+        if (!va.voice(v).allocated) continue;
+        if (va.voice(v).channel == 1) REQUIRE_FALSE(va.voice(v).gate);
+        if (va.voice(v).channel == 2) REQUIRE(va.voice(v).gate);
+    }
+
+    // 4. poly.voice_info exposes slideCv at port 6
+    NodeRegistry reg;
+    registerAllBuiltinNodes(reg);
+    auto vinfo = reg.create("poly.voice_info");
+    REQUIRE(vinfo != nullptr);
+    REQUIRE(vinfo->getPorts().size() == 7u);
+    REQUIRE(std::string(vinfo->getPorts()[6].name) == "slideCv");
+}

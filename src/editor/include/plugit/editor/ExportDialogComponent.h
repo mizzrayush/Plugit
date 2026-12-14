@@ -74,6 +74,9 @@ private:
     juce::ToggleButton synthToggle_{"Is Synth"};
     juce::ToggleButton midiInToggle_{"MIDI Input"};
     juce::ToggleButton midiOutToggle_{"MIDI Output"};
+    juce::ToggleButton supportsMidi2Toggle_{"MIDI 2.0 / UMP"};
+    juce::Label auxBusesLbl_{"", "Stereo Buses"};
+    juce::ComboBox auxBusesBox_;
 
     juce::ToggleButton fmtStandalone_{"Standalone"};
     juce::ToggleButton fmtVst3_{"VST3"};

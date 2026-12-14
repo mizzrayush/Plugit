@@ -62,15 +62,42 @@ public:
         return true;
     }
 
+    static constexpr uint16_t upscale7To16(uint8_t v) noexcept
+    {
+        const uint8_t d = v & 0x7Fu;
+        if (d <= 64u)
+            return static_cast<uint16_t>(static_cast<uint16_t>(d) << 9);
+        const uint16_t rep = static_cast<uint16_t>(d & 0x3Fu);
+        return static_cast<uint16_t>((static_cast<uint16_t>(d) << 9) | (rep << 3) | (rep >> 3));
+    }
+
+    static constexpr uint32_t upscale7To32(uint8_t v) noexcept
+    {
+        const uint8_t d = v & 0x7Fu;
+        if (d <= 64u)
+            return static_cast<uint32_t>(d) << 25;
+        const uint32_t rep = static_cast<uint32_t>(d & 0x3Fu);
+        return (static_cast<uint32_t>(d) << 25)
+             | (rep << 19) | (rep << 13) | (rep << 7) | (rep << 1) | (rep >> 5);
+    }
+
+    static constexpr uint32_t upscale14To32(uint16_t v) noexcept
+    {
+        const uint16_t d = v & 0x3FFFu;
+        if (d <= 8192u)
+            return static_cast<uint32_t>(d) << 18;
+        const uint32_t rep = static_cast<uint32_t>(d & 0x1FFFu);
+        return (static_cast<uint32_t>(d) << 18) | (rep << 5) | (rep >> 8);
+    }
+
     // Encodes standard MIDI 1.0 channel voice messages into 64-bit MIDI 2.0 UMP (MT 0x4)
-    // using top-bit-aligned upscaling so 7-bit and 14-bit values round-trip bit-exactly.
+    // using MIDI 2.0 Section 4.3 min-center-max upscaling (center=0x8000..., max=0xFFFF...).
     static constexpr UmpPacket encodeMidi2FromMidi1(const MidiEvent& ev, uint8_t group = 0) noexcept
     {
         UmpPacket p;
         p.wordCount = 2;
         p.sampleOffset = ev.sampleOffset;
         const uint8_t st = ev.status & 0xF0u;
-        const uint8_t ch = ev.status & 0x0Fu;
         const uint8_t d1 = ev.data1 & 0x7Fu;
         const uint8_t d2 = ev.data2 & 0x7Fu;
 
@@ -82,25 +109,23 @@ public:
         case 0x80u:
         case 0x90u: {
             p.word0 |= (static_cast<uint32_t>(d1) << 8); // attributeType = 0
-            const uint32_t vel16 = (static_cast<uint32_t>(d2) << 9)
-                                 | (d2 > 64u ? (static_cast<uint32_t>(d2 & 0x3Fu) << 3) : 0u);
-            p.word1 = (vel16 << 16);
+            p.word1 = static_cast<uint32_t>(upscale7To16(d2)) << 16;
             break;
         }
         case 0xA0u: // Poly Pressure
         case 0xB0u: // Control Change
             p.word0 |= (static_cast<uint32_t>(d1) << 8);
-            p.word1 = static_cast<uint32_t>(d2) << 25;
+            p.word1 = upscale7To32(d2);
             break;
         case 0xC0u: // Program Change (bank invalid, low word stores program MSB)
             p.word1 = static_cast<uint32_t>(d1) << 24;
             break;
         case 0xD0u: // Channel Pressure
-            p.word1 = static_cast<uint32_t>(d1) << 25;
+            p.word1 = upscale7To32(d1);
             break;
         case 0xE0u: { // 14-bit Pitch Bend -> 32-bit unsigned (MSB in data2, LSB in data1)
-            const uint32_t val14 = (static_cast<uint32_t>(d2) << 7) | static_cast<uint32_t>(d1);
-            p.word1 = val14 << 18;
+            const uint16_t val14 = static_cast<uint16_t>((static_cast<uint16_t>(d2) << 7) | static_cast<uint16_t>(d1));
+            p.word1 = upscale14To32(val14);
             break;
         }
         default:
@@ -172,8 +197,14 @@ public:
                                                     uint8_t group = 0) noexcept
     {
         const double clamped = std::clamp(normalizedMinus1To1, -1.0, 1.0);
-        const uint64_t val32 = static_cast<uint64_t>(
-            std::clamp((clamped * 0.5 + 0.5) * 4294967295.0, 0.0, 4294967295.0));
+        uint32_t val32 = 0x80000000u;
+        if (clamped < 0.0) {
+            const double scaled = (1.0 + clamped) * 2147483648.0 + 0.5;
+            val32 = static_cast<uint32_t>(std::clamp(scaled, 0.0, 2147483648.0));
+        } else if (clamped > 0.0) {
+            const double scaled = 2147483648.0 + clamped * 2147483647.0 + 0.5;
+            val32 = static_cast<uint32_t>(std::clamp(scaled, 2147483648.0, 4294967295.0));
+        }
         UmpPacket p;
         p.wordCount = 2;
         p.sampleOffset = sampleOffset;
@@ -182,7 +213,7 @@ public:
                 | (0x60u << 16)
                 | (static_cast<uint32_t>(channel & 0x0Fu) << 16)
                 | (static_cast<uint32_t>(note & 0x7Fu) << 8);
-        p.word1 = static_cast<uint32_t>(val32);
+        p.word1 = val32;
         return p;
     }
 

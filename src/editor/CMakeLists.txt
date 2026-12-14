@@ -2,6 +2,8 @@ add_library(plugit_editor STATIC
     StudioProcessor.cpp
     StudioEditor.cpp
     StudioPreferences.cpp
+    UpdateChecker.cpp
+    CrashReporter.cpp
     StudioNodePresetStore.cpp
     ShortcutManager.cpp
     PlugitLookAndFeel.cpp
@@ -99,4 +101,9 @@ target_link_libraries(plugit_editor
     PUBLIC
         plugit_runtime
         plugit_export
+)
+
+target_compile_definitions(plugit_editor
+    PRIVATE
+        PLUGIT_APP_VERSION="${PROJECT_VERSION}"
 )

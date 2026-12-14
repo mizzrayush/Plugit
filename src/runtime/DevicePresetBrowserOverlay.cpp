@@ -1,4 +1,5 @@
 #include "plugit/runtime/DevicePresetBrowserOverlay.h"
+#include "plugit/runtime/UserPresetStore.h"
 #include <nlohmann/json.hpp>
 #include <algorithm>
 #include <fstream>
@@ -114,31 +115,39 @@ DevicePresetBrowserOverlay::DevicePresetBrowserOverlay(
     loadBtn_.onClick = [this]() { loadSelected(); };
     addAndMakeVisible(loadBtn_);
 
-    configureFocusButton(saveAsBtn_, "Save As Device Preset", "Save current Perform panel controls as a .plugdevpreset file");
+    configureFocusButton(saveAsBtn_,
+        processor_.runtimeConfig().useStudio128Slots ? "Save As Device Preset" : "Save As User Preset",
+        processor_.runtimeConfig().useStudio128Slots
+            ? "Save current Perform panel controls as a .plugdevpreset file"
+            : "Save current controls as a user .plugpreset file");
     saveAsBtn_.onClick = [this]() { promptSaveAsDialog(); };
     addAndMakeVisible(saveAsBtn_);
 
-    configureFocusButton(dupBtn_, "Duplicate Preset", "Clone the selected user device preset");
+    configureFocusButton(dupBtn_, "Duplicate Preset", "Clone the selected user preset");
     dupBtn_.onClick = [this]() {
         if (const auto* sel = selectedEntry())
             duplicateSelected(sel->name + " Copy");
     };
     addAndMakeVisible(dupBtn_);
 
-    configureFocusButton(renameBtn_, "Rename Preset", "Rename the selected user device preset");
+    configureFocusButton(renameBtn_, "Rename Preset", "Rename the selected user preset");
     renameBtn_.onClick = [this]() { promptRenameDialog(); };
     addAndMakeVisible(renameBtn_);
 
-    configureFocusButton(delBtn_, "Delete Preset", "Delete the selected user device preset from disk");
+    configureFocusButton(delBtn_, "Delete Preset", "Delete the selected user preset from disk");
     delBtn_.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff7f1d1du));
     delBtn_.onClick = [this]() { deleteSelected(); };
     addAndMakeVisible(delBtn_);
 
-    configureFocusButton(importBtn_, "Import Device Preset", "Import a .plugdevpreset file into the current device library");
+    configureFocusButton(revealBtn_, "Reveal Presets Folder", "Open user presets folder in Windows Explorer");
+    revealBtn_.onClick = [this]() { revealUserPresetFolder(); };
+    addAndMakeVisible(revealBtn_);
+
+    configureFocusButton(importBtn_, "Import Preset", "Import a .plugpreset or .plugdevpreset file into the browser");
     importBtn_.onClick = [this]() { triggerImportDialog(); };
     addAndMakeVisible(importBtn_);
 
-    configureFocusButton(exportBtn_, "Export Device Preset", "Export the selected .plugdevpreset file to another location");
+    configureFocusButton(exportBtn_, "Export Preset", "Export the selected user preset to another location");
     exportBtn_.onClick = [this]() { triggerExportDialog(); };
     addAndMakeVisible(exportBtn_);
 
@@ -196,28 +205,7 @@ void DevicePresetBrowserOverlay::refreshCatalog()
         devId = doc.scene().deviceId.empty() ? doc.name() : doc.scene().deviceId;
     }
 
-    const auto diskPaths = model::ModulePackager::scanDevicePresets(libraryRoot_, devId);
-    for (const auto& p : diskPaths) {
-        model::DevicePresetArchive arc;
-        if (model::ModulePackager::loadDevicePreset(p, arc)) {
-            CatalogEntry e;
-            e.isFactoryPatch = false;
-            e.idOrPath = p.string();
-            e.name = arc.presetName;
-            e.category = arc.category.empty() ? "Custom" : arc.category;
-            e.author = arc.author.empty() ? "Plugit User" : arc.author;
-            e.deviceId = arc.deviceId;
-            e.paramCount = arc.controlValues.size();
-            e.cableCount = arc.panelWires.size();
-            e.favoriteKey = "dev:" + arc.deviceId + ":" + arc.presetName;
-            e.isFavorite = arc.isFavorite || favoriteKeys_.count(e.favoriteKey) > 0;
-            e.tagsSummary = arc.isFactory ? "Factory Device" : "User Device (.plugdevpreset)";
-            allEntries_.push_back(std::move(e));
-        }
-    }
-
-    // Phase 7 (7.38 / 7.43): an exported plugin lists its compiled bank and
-    // never scans the disk again. Studio builds keep the built-in patches.
+    // Phase 7 (7.38 / 7.43): an exported plugin lists its compiled bank first.
     const auto compiledPresets = processor_.runtimeFactoryPresets();
     if (!compiledPresets.empty()) {
         for (const auto& fp : compiledPresets) {
@@ -245,6 +233,44 @@ void DevicePresetBrowserOverlay::refreshCatalog()
             e.favoriteKey = "fac:" + fp.id;
             e.isFavorite = favoriteKeys_.count(e.favoriteKey) > 0;
             e.tagsSummary = "Curated Factory Patch";
+            allEntries_.push_back(std::move(e));
+        }
+    }
+
+    // Section I (7.145-7.147): per-vendor user presets (.plugpreset)
+    const UserPresetStore userStore(processor_.resolvedUserPresetDir());
+    for (const auto& up : userStore.list()) {
+        CatalogEntry e;
+        e.isFactoryPatch = false;
+        e.isUserPreset = true;
+        e.idOrPath = up.filePath.string();
+        e.name = up.name;
+        e.category = up.category.empty() ? "User" : up.category;
+        e.author = up.author.empty() ? "User" : up.author;
+        e.deviceId = devId;
+        e.paramCount = up.params.size();
+        e.favoriteKey = "usr:" + up.name;
+        e.isFavorite = up.favorite || favoriteKeys_.count(e.favoriteKey) > 0;
+        e.tagsSummary = up.tags.empty() ? "User Preset (.plugpreset)" : ("User Preset " + up.tags);
+        allEntries_.push_back(std::move(e));
+    }
+
+    const auto diskPaths = model::ModulePackager::scanDevicePresets(libraryRoot_, devId);
+    for (const auto& p : diskPaths) {
+        model::DevicePresetArchive arc;
+        if (model::ModulePackager::loadDevicePreset(p, arc)) {
+            CatalogEntry e;
+            e.isFactoryPatch = false;
+            e.idOrPath = p.string();
+            e.name = arc.presetName;
+            e.category = arc.category.empty() ? "Custom" : arc.category;
+            e.author = arc.author.empty() ? "Plugit User" : arc.author;
+            e.deviceId = arc.deviceId;
+            e.paramCount = arc.controlValues.size();
+            e.cableCount = arc.panelWires.size();
+            e.favoriteKey = "dev:" + arc.deviceId + ":" + arc.presetName;
+            e.isFavorite = arc.isFavorite || favoriteKeys_.count(e.favoriteKey) > 0;
+            e.tagsSummary = arc.isFactory ? "Factory Device" : "User Device (.plugdevpreset)";
             allEntries_.push_back(std::move(e));
         }
     }
@@ -401,6 +427,12 @@ bool DevicePresetBrowserOverlay::loadSelected()
             processor_.patchDocument().loadFactoryPreset(sel->idOrPath, processor_.registry());
         }
         processor_.recompileGraph();
+    } else if (sel->isUserPreset) {
+        UserPresetStore store(processor_.resolvedUserPresetDir());
+        UserPresetEntry up;
+        if (!store.load(std::filesystem::path(sel->idOrPath), up)
+            || !UserPresetStore::applyToProcessor(processor_, up))
+            return false;
     } else {
         model::DevicePresetArchive arc;
         if (!model::ModulePackager::loadDevicePreset(std::filesystem::path(sel->idOrPath), arc))
@@ -427,15 +459,53 @@ bool DevicePresetBrowserOverlay::toggleFavoriteSelected()
     saveFavoritesToDisk();
 
     if (!sel->isFactoryPatch) {
-        model::DevicePresetArchive arc;
-        const std::filesystem::path p(sel->idOrPath);
-        if (model::ModulePackager::loadDevicePreset(p, arc)) {
-            arc.isFavorite = nextFav;
-            (void)model::ModulePackager::saveDevicePreset(arc, p);
+        if (sel->isUserPreset) {
+            const UserPresetStore store(processor_.resolvedUserPresetDir());
+            (void)store.setFavorite(std::filesystem::path(sel->idOrPath), nextFav);
+        } else {
+            model::DevicePresetArchive arc;
+            const std::filesystem::path p(sel->idOrPath);
+            if (model::ModulePackager::loadDevicePreset(p, arc)) {
+                arc.isFavorite = nextFav;
+                (void)model::ModulePackager::saveDevicePreset(arc, p);
+            }
         }
     }
     refreshCatalog();
     return true;
+}
+
+bool DevicePresetBrowserOverlay::saveCurrentAsUserPreset(
+    const std::string& presetName,
+    const std::string& category,
+    const std::string& tags,
+    std::string* errOut)
+{
+    const UserPresetStore store(processor_.resolvedUserPresetDir());
+    auto entry = UserPresetStore::captureFromProcessor(processor_, presetName, category, tags);
+    std::filesystem::path savedPath;
+    if (!store.save(entry, &savedPath, errOut))
+        return false;
+    {
+        std::lock_guard<std::mutex> lock(processor_.modelMutex());
+        processor_.patchDocument().scene().activeDevicePresetName = entry.name;
+        processor_.patchDocument().scene().activeDevicePresetCategory = entry.category;
+    }
+    refreshCatalog();
+    for (int i = 0; i < static_cast<int>(filtered_.size()); ++i) {
+        if (filtered_[static_cast<size_t>(i)].isUserPreset
+            && filtered_[static_cast<size_t>(i)].name == entry.name) {
+            selectRow(i);
+            break;
+        }
+    }
+    return true;
+}
+
+bool DevicePresetBrowserOverlay::revealUserPresetFolder() const
+{
+    const UserPresetStore store(processor_.resolvedUserPresetDir());
+    return store.revealFolder();
 }
 
 bool DevicePresetBrowserOverlay::saveCurrentPanelAsPreset(
@@ -443,6 +513,8 @@ bool DevicePresetBrowserOverlay::saveCurrentPanelAsPreset(
     const std::string& category,
     std::string* errOut)
 {
+    if (!processor_.runtimeConfig().useStudio128Slots)
+        return saveCurrentAsUserPreset(presetName, category, "", errOut);
     if (presetName.empty()) {
         if (errOut) *errOut = "Preset name cannot be empty";
         return false;
@@ -476,8 +548,19 @@ bool DevicePresetBrowserOverlay::duplicateSelected(const std::string& newName, s
 {
     const auto* sel = selectedEntry();
     if (!sel || sel->isFactoryPatch || newName.empty()) {
-        if (errOut) *errOut = "Select a user device preset to duplicate";
+        if (errOut) *errOut = "Select a user preset to duplicate";
         return false;
+    }
+    if (sel->isUserPreset) {
+        const UserPresetStore store(processor_.resolvedUserPresetDir());
+        UserPresetEntry up;
+        if (!store.load(std::filesystem::path(sel->idOrPath), up, errOut))
+            return false;
+        up.name = newName;
+        if (!store.save(up, nullptr, errOut))
+            return false;
+        refreshCatalog();
+        return true;
     }
     model::DevicePresetArchive arc;
     if (!model::ModulePackager::loadDevicePreset(std::filesystem::path(sel->idOrPath), arc, errOut))
@@ -497,6 +580,13 @@ bool DevicePresetBrowserOverlay::renameSelected(const std::string& newName, std:
     if (!sel || sel->isFactoryPatch || newName.empty()) {
         if (errOut) *errOut = "Select a user device preset to rename";
         return false;
+    }
+    if (sel->isUserPreset) {
+        const UserPresetStore store(processor_.resolvedUserPresetDir());
+        if (!store.rename(std::filesystem::path(sel->idOrPath), newName, nullptr, errOut))
+            return false;
+        refreshCatalog();
+        return true;
     }
     const std::filesystem::path oldPath(sel->idOrPath);
     model::DevicePresetArchive arc;
@@ -522,6 +612,12 @@ bool DevicePresetBrowserOverlay::deleteSelected(std::string* errOut)
         if (errOut) *errOut = "Cannot delete a factory patch";
         return false;
     }
+    if (sel->isUserPreset) {
+        const UserPresetStore store(processor_.resolvedUserPresetDir());
+        const bool ok = store.remove(std::filesystem::path(sel->idOrPath), errOut);
+        refreshCatalog();
+        return ok;
+    }
     std::error_code ec;
     const bool removed = std::filesystem::remove(std::filesystem::path(sel->idOrPath), ec);
     if (!removed && ec && errOut)
@@ -532,21 +628,30 @@ bool DevicePresetBrowserOverlay::deleteSelected(std::string* errOut)
 
 void DevicePresetBrowserOverlay::promptSaveAsDialog()
 {
+    const bool saveAsUserPreset = !processor_.runtimeConfig().useStudio128Slots || (activeTab_ == FilterTab::User);
     auto* aw = new juce::AlertWindow(
-        "Save Device Preset (.plugdevpreset)",
-        "Saves Front Panel control values and rack cables:",
+        saveAsUserPreset ? "Save User Preset (.plugpreset)" : "Save Device Preset (.plugdevpreset)",
+        saveAsUserPreset ? "Saves plugin parameter state into your per-vendor user preset library:"
+                         : "Saves Front Panel control values and rack cables:",
         juce::AlertWindow::NoIcon);
-    aw->addTextEditor("name", "Custom Panel", "Preset Name:");
-    aw->addTextEditor("cat", "Custom", "Category:");
+    aw->addTextEditor("name", saveAsUserPreset ? "Custom Preset" : "Custom Panel", "Preset Name:");
+    aw->addTextEditor("cat", saveAsUserPreset ? "User" : "Custom", "Category:");
+    if (saveAsUserPreset)
+        aw->addTextEditor("tags", "", "Tags (comma-separated):");
     aw->addButton("Save", 1, juce::KeyPress(juce::KeyPress::returnKey));
     aw->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
     juce::Component::SafePointer<DevicePresetBrowserOverlay> safeThis(this);
-    aw->enterModalState(true, juce::ModalCallbackFunction::create([safeThis, aw](int r) {
+    aw->enterModalState(true, juce::ModalCallbackFunction::create([safeThis, aw, saveAsUserPreset](int r) {
         std::unique_ptr<juce::AlertWindow> cleanup(aw);
         if (r != 1 || !safeThis) return;
-        safeThis->saveCurrentPanelAsPreset(
-            aw->getTextEditorContents("name").toStdString(),
-            aw->getTextEditorContents("cat").toStdString());
+        const std::string nm = aw->getTextEditorContents("name").toStdString();
+        const std::string cat = aw->getTextEditorContents("cat").toStdString();
+        if (saveAsUserPreset) {
+            const std::string tags = aw->getTextEditorContents("tags").toStdString();
+            (void)safeThis->saveCurrentAsUserPreset(nm, cat, tags);
+        } else {
+            (void)safeThis->saveCurrentPanelAsPreset(nm, cat);
+        }
     }));
 }
 
@@ -554,7 +659,7 @@ void DevicePresetBrowserOverlay::promptRenameDialog()
 {
     const auto* sel = selectedEntry();
     if (!sel || sel->isFactoryPatch) return;
-    auto* aw = new juce::AlertWindow("Rename Device Preset", "Enter the new preset name:", juce::AlertWindow::NoIcon);
+    auto* aw = new juce::AlertWindow("Rename Preset", "Enter the new preset name:", juce::AlertWindow::NoIcon);
     aw->addTextEditor("name", sel->name, "New Name:");
     aw->addButton("Rename", 1, juce::KeyPress(juce::KeyPress::returnKey));
     aw->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
@@ -569,17 +674,27 @@ void DevicePresetBrowserOverlay::promptRenameDialog()
 void DevicePresetBrowserOverlay::triggerImportDialog()
 {
     activeChooser_ = std::make_unique<juce::FileChooser>(
-        "Import Device Preset (.plugdevpreset)",
+        "Import Preset (.plugpreset / .plugdevpreset)",
         juce::File(libraryRoot_.string()),
-        "*.plugdevpreset");
+        "*.plugpreset;*.plugdevpreset");
     juce::Component::SafePointer<DevicePresetBrowserOverlay> safeThis(this);
     activeChooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
         [safeThis](const juce::FileChooser& fc) {
             if (!safeThis) return;
             const auto f = fc.getResult();
             if (!f.existsAsFile()) return;
+            const auto srcPath = std::filesystem::path(f.getFullPathName().toStdString());
+            if (f.getFileExtension().toLowerCase() == ".plugpreset") {
+                const UserPresetStore store(safeThis->processor_.resolvedUserPresetDir());
+                UserPresetEntry up;
+                if (store.load(srcPath, up)) {
+                    (void)store.save(up);
+                    safeThis->refreshCatalog();
+                }
+                return;
+            }
             model::DevicePresetArchive arc;
-            if (model::ModulePackager::loadDevicePreset(std::filesystem::path(f.getFullPathName().toStdString()), arc)) {
+            if (model::ModulePackager::loadDevicePreset(srcPath, arc)) {
                 const auto dest = model::ModulePackager::resolveDevicePresetPath(
                     safeThis->libraryRoot_, arc.deviceId, arc.category, arc.presetName);
                 (void)model::ModulePackager::saveDevicePreset(arc, dest);
@@ -593,17 +708,28 @@ void DevicePresetBrowserOverlay::triggerExportDialog()
     const auto* sel = selectedEntry();
     if (!sel || sel->isFactoryPatch) return;
     const std::string srcPath = sel->idOrPath;
+    const bool isUser = sel->isUserPreset;
+    const juce::String ext = isUser ? ".plugpreset" : ".plugdevpreset";
     activeChooser_ = std::make_unique<juce::FileChooser>(
-        "Export Device Preset (.plugdevpreset)",
+        isUser ? "Export User Preset (.plugpreset)" : "Export Device Preset (.plugdevpreset)",
         juce::File::getSpecialLocation(juce::File::userDocumentsDirectory)
-            .getChildFile(juce::String(sel->name) + ".plugdevpreset"),
-        "*.plugdevpreset");
+            .getChildFile(juce::String(sel->name) + ext),
+        "*" + ext);
     juce::Component::SafePointer<DevicePresetBrowserOverlay> safeThis(this);
     activeChooser_->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles,
-        [safeThis, srcPath](const juce::FileChooser& fc) {
+        [safeThis, srcPath, isUser](const juce::FileChooser& fc) {
             if (!safeThis) return;
             const auto dst = fc.getResult();
             if (dst == juce::File{}) return;
+            if (isUser) {
+                std::error_code ec;
+                std::filesystem::copy_file(
+                    std::filesystem::path(srcPath),
+                    std::filesystem::path(dst.getFullPathName().toStdString()),
+                    std::filesystem::copy_options::overwrite_existing,
+                    ec);
+                return;
+            }
             model::DevicePresetArchive arc;
             if (model::ModulePackager::loadDevicePreset(std::filesystem::path(srcPath), arc))
                 (void)model::ModulePackager::saveDevicePreset(arc, std::filesystem::path(dst.getFullPathName().toStdString()));
@@ -631,12 +757,15 @@ void DevicePresetBrowserOverlay::paintListBoxItem(
     g.setFont(juce::Font(juce::FontOptions(12.0f)));
     g.drawText(e.isFavorite ? "*" : "-", 6, 0, 14, height, juce::Justification::centred);
 
-    const auto badgeCol = e.isFactoryPatch ? juce::Colour(0xff22d3eeu) : juce::Colour(0xff34d399u);
+    const auto badgeCol = e.isFactoryPatch
+        ? juce::Colour(0xff22d3eeu)
+        : (e.isUserPreset ? juce::Colour(0xffa78bfau) : juce::Colour(0xff34d399u));
     g.setColour(badgeCol.withAlpha(0.18f));
     g.fillRoundedRectangle(24.0f, 5.0f, 52.0f, static_cast<float>(height - 10), 4.0f);
     g.setColour(badgeCol);
     g.setFont(juce::Font(juce::FontOptions(9.5f, juce::Font::bold)));
-    g.drawText(e.isFactoryPatch ? "FACTORY" : "DEVICE", 24, 5, 52, height - 10, juce::Justification::centred);
+    g.drawText(e.isFactoryPatch ? "FACTORY" : (e.isUserPreset ? "USER" : "DEVICE"),
+               24, 5, 52, height - 10, juce::Justification::centred);
 
     g.setColour(rowIsSelected ? juce::Colours::white : juce::Colour(0xffe2e8f0u));
     g.setFont(juce::Font(juce::FontOptions(12.0f, juce::Font::bold)));
@@ -725,7 +854,7 @@ void DevicePresetBrowserOverlay::resized()
     placeBtnRow(saveAsBtn_, &favBtn_);
     placeBtnRow(dupBtn_, &renameBtn_);
     placeBtnRow(importBtn_, &exportBtn_);
-    placeBtnRow(delBtn_);
+    placeBtnRow(delBtn_, &revealBtn_);
 }
 
 bool DevicePresetBrowserOverlay::keyPressed(const juce::KeyPress& key)

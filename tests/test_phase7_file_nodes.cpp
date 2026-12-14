@@ -496,3 +496,159 @@ TEST_CASE("Phase 7 E: No audio-thread I/O guard and export user_supplied asset p
     }
     REQUIRE(pk > 0.05f);
 }
+
+TEST_CASE("Phase 7 E Hardening: UTF-8 paths, sandbox segment boundaries, streaming probes, SR resample, and empty ComboBox clear",
+          "[phase7][files]")
+{
+    registerJuceAudioCodecs();
+    TempDir tmp("hardening");
+
+    // 1. PathSandbox segment boundary: D:\windows_samples\ir.wav is allowed; C:\Windows\System32\cmd.exe is blocked
+    std::string resolvedOut, sbErr;
+    REQUIRE(PathSandbox::validatePath("D:/windows_samples/ir.wav", resolvedOut, sbErr));
+    REQUIRE_FALSE(PathSandbox::validatePath("C:\\Windows\\System32\\cmd.exe", resolvedOut, sbErr));
+
+    // 2. UTF-8 non-ASCII filename round-trip across PathSandbox + FolderListNode + AudioFileMetaProbe
+    const std::string utf8Name = reinterpret_cast<const char*>(u8"é_日本語_tone.wav");
+    const std::filesystem::path utf8Dir = tmp.dir / utf8ToPath(reinterpret_cast<const char*>(u8"sub_café"));
+    std::filesystem::create_directories(utf8Dir);
+    const std::filesystem::path utf8File = utf8Dir / utf8ToPath(utf8Name);
+    writePcmWav(utf8File, 44100, 2, 22050, 440.0f);
+
+    FolderListNode fl;
+    fl.setFilter("wav");
+    REQUIRE(fl.setFolder(pathToUtf8(utf8Dir)));
+    REQUIRE(fl.waitForScan(4000));
+    REQUIRE(fl.itemCount() == 1);
+    REQUIRE(fl.readTextOutput(2) == utf8Name);
+
+    const auto utf8Meta = AudioFileMetaProbe::probe(pathToUtf8(utf8File));
+    REQUIRE(utf8Meta.valid);
+    REQUIRE(utf8Meta.sampleRate == 44100u);
+    REQUIRE(utf8Meta.channels == 2u);
+    REQUIRE(utf8Meta.lengthSec == Catch::Approx(0.5).margin(0.02));
+
+    // 3. Large >2KB JUNK chunk WAV header probes accurately without full RAM decode
+    const auto bigHdrWav = tmp.dir / "big_junk_hdr.wav";
+    {
+        std::ofstream ofs(bigHdrWav, std::ios::binary | std::ios::trunc);
+        const std::vector<uint8_t> junk(2048, 0u);
+        const uint32_t dataBytes = 48000u * 2u * 2u;
+        const uint32_t riffSize = 4u + 8u + 2048u + 8u + 16u + 8u + dataBytes;
+        auto wr32 = [&](uint32_t v) { ofs.write(reinterpret_cast<const char*>(&v), 4); };
+        auto wr16 = [&](uint16_t v) { ofs.write(reinterpret_cast<const char*>(&v), 2); };
+        ofs.write("RIFF", 4); wr32(riffSize); ofs.write("WAVE", 4);
+        ofs.write("JUNK", 4); wr32(2048u); ofs.write(reinterpret_cast<const char*>(junk.data()), 2048);
+        ofs.write("fmt ", 4); wr32(16); wr16(1); wr16(2); wr32(48000u);
+        wr32(48000u * 4u); wr16(4); wr16(16);
+        ofs.write("data", 4); wr32(dataBytes);
+        const std::vector<uint8_t> zeros(64, 0u);
+        ofs.write(reinterpret_cast<const char*>(zeros.data()), 64); // truncated payload: would fail AudioClipCache, proves header walker ran!
+    }
+    const auto junkMeta = AudioFileMetaProbe::probe(pathToUtf8(bigHdrWav));
+    REQUIRE(junkMeta.valid);
+    REQUIRE(junkMeta.sampleRate == 48000u);
+    REQUIRE(junkMeta.channels == 2u);
+    REQUIRE(junkMeta.lengthSec == Catch::Approx(1.0).margin(0.02));
+
+    // 4. Empty folder clears stale ComboBox itemsList / tabLabels on syncRuntimeFileLinks
+    PlugitAudioProcessor proc;
+    registerAllBuiltinNodes(proc.registry());
+    const auto emptySub = tmp.dir / "empty_folder";
+    std::filesystem::create_directories(emptySub);
+    uint64_t flId = 0, comboId = 101;
+    {
+        std::lock_guard<std::mutex> lock(proc.modelMutex());
+        auto& doc = proc.patchDocument();
+        doc.clear(false);
+        flId = doc.addNode(proc.registry(), "util.folder_list", 100, 100, false);
+        if (auto* nm = doc.findNodeRecursive(flId))
+            nm->processor->setProgramSource(pathToUtf8(utf8Dir));
+        SceneWidgetModel combo;
+        combo.id = comboId;
+        combo.kind = SceneWidgetKind::ComboBox;
+        combo.itemsList = "stale.wav";
+        combo.tabLabels = "stale.wav";
+        combo.binding = ParameterBindingModel{comboId, flId, "index", "idx", "Index", 0, 0.0f, 15.0f, 0.0f, 1.0f, "", "", "", 1.0f};
+        doc.scene().widgets.push_back(combo);
+    }
+    proc.prepareToPlay(48000.0, 64);
+    {
+        std::lock_guard<std::mutex> lock(proc.modelMutex());
+        proc.patchDocument().findNodeRecursive(flId)->processor->waitForPendingWork(4000);
+    }
+    proc.syncRuntimeFileLinks();
+    {
+        std::lock_guard<std::mutex> lock(proc.modelMutex());
+        REQUIRE(proc.patchDocument().scene().widgets[0].itemsList == utf8Name);
+        REQUIRE(proc.patchDocument().findNodeRecursive(flId)->processor->setProgramSource(pathToUtf8(emptySub)));
+        proc.patchDocument().findNodeRecursive(flId)->processor->waitForPendingWork(4000);
+    }
+    proc.syncRuntimeFileLinks();
+    {
+        std::lock_guard<std::mutex> lock(proc.modelMutex());
+        REQUIRE(proc.patchDocument().scene().widgets[0].itemsList.empty());
+        REQUIRE(proc.patchDocument().scene().widgets[0].tabLabels.empty());
+    }
+
+    // 5. osc.wavetable_user & gen.sampler epoch-safe swap under ScopedNoAllocs
+    NodeRegistry reg;
+    registerAllBuiltinNodes(reg);
+    auto wt = reg.create("osc.wavetable_user");
+    REQUIRE(wt != nullptr);
+    wt->prepare(48000.0, kSubBlockSize);
+    REQUIRE(wt->setProgramSource(pathToUtf8(utf8File)));
+    std::array<float, kSubBlockSize> wtP{}, wtM{}, wtOut{};
+    std::array<PortView, 2> wtIn{PortView{SignalType::CV, wtP}, PortView{SignalType::CV, wtM}};
+    std::array<PortView, 1> wtOutV{PortView{SignalType::Audio, wtOut}};
+    ProcessContext ctx{};
+    ctx.sampleRate = 48000.0;
+    ctx.numSamples = kSubBlockSize;
+    {
+        plugit::testing::ScopedNoAllocs guard;
+        wt->processSubBlock(ctx, wtIn, wtOutV);
+        REQUIRE(guard.count() == 0);
+    }
+
+    // 6. EmbeddedAudioCodegen embeds fx.convolver IRs too & help patches are wired
+    PatchDocument convDoc;
+    const uint64_t convId = convDoc.addNode(reg, "fx.convolver", 100, 100, false);
+    if (auto* cm = convDoc.findNodeRecursive(convId)) {
+        cm->state["source"] = pathToUtf8(utf8File);
+        cm->state["assetPath"] = pathToUtf8(utf8File);
+    }
+    const uint64_t outId = convDoc.addNode(reg, "core.audio_out", 300, 100, false);
+    convDoc.addCable(SignalType::Audio, convId, 0, outId, 0, false);
+    convDoc.addCable(SignalType::Audio, convId, 1, outId, 1, false);
+    convDoc.exportConfig().runtimeAssetPolicy = "embed";
+    TempDir embOut("conv_emb");
+    ExportRequest ereq;
+    ereq.outputDir = embOut.dir;
+    ereq.sdkRootDir = std::filesystem::path(PLUGIT_REPO_ROOT);
+    ereq.formats = {ExportFormat::VST3};
+    const auto erep = ExportValidator::validate(convDoc, ereq);
+    REQUIRE(erep.valid);
+    const auto ecg = ManifestCodegen::generate(convDoc, erep, ereq);
+    REQUIRE(ecg.success);
+    std::ifstream edfs(ecg.patchDataPath, std::ios::binary);
+    const std::string epatch((std::istreambuf_iterator<char>(edfs)), std::istreambuf_iterator<char>());
+    REQUIRE(epatch.find("kEmbeddedAudioAsset_0") != std::string::npos);
+
+    const std::filesystem::path repoRoot(PLUGIT_REPO_ROOT);
+    {
+        std::ifstream fFl(repoRoot / "assets/help/util.folder_list.plugit");
+        const auto j = nlohmann::json::parse(fFl);
+        bool hasDataWire = false;
+        for (const auto& c : j["graph"]["cables"])
+            if (c.value("signalType", "") == "Data") hasDataWire = true;
+        REQUIRE(hasDataWire);
+    }
+    {
+        std::ifstream fFi(repoRoot / "assets/help/util.file_info.plugit");
+        const auto j = nlohmann::json::parse(fFi);
+        bool hasDropWidget = false;
+        for (const auto& w : j["scene"]["widgets"])
+            if (w.value("kind", "") == "FileDrop") hasDropWidget = true;
+        REQUIRE(hasDropWidget);
+    }
+}

@@ -1,6 +1,6 @@
-# 04 — Node Taxonomy, Port Contracts & Complete `604`-Node Catalog Specification
+# 04 — Node Taxonomy, Port Contracts & Complete `605`-Node Catalog Specification
 
-Plugit has **`604` verified built-in nodes** (see the count note before §4) and targets a **complete commercial workstation catalog** — matching every node across MNodes' documented 503-node ecosystem *plus* Plugit-exclusive Direct Export, Datit VM, Jolt Physics, and hardware UI capabilities.
+Plugit has **`605` verified built-in nodes** (see the count note before §4) and targets a **complete commercial workstation catalog** — matching every node across MNodes' documented 503-node ecosystem *plus* Plugit-exclusive Direct Export, Datit VM, Jolt Physics, and hardware UI capabilities.
 
 ---
 
@@ -23,7 +23,7 @@ Plugit has **`604` verified built-in nodes** (see the count note before §4) and
 
 ---
 
-## 2. Verified Current Baseline Inventory (`604` Implemented Nodes)
+## 2. Verified Current Baseline Inventory (`605` Implemented Nodes)
 
 | Layer / Origin | Count | Verified `typeId` Prefixes |
 |---|---:|---|
@@ -318,7 +318,7 @@ All `[PHASE 5D]` executing natively inside `plugit_runtime` (preserved identical
 | `util.folder_list` `[DONE]` | `7.103`–`7.118` | Params `Sort` (`Name|Date|Size`), `Recursive`, `Max Items` (`1..1024`), `Index`, `Watch Dir` + `Folder` & `Filter` via state/program source; in `Rescan`, `Index`; out `Items`, `Count`, `Selected Name`, `Selected Path`. Worker-thread sandboxed scan behind an atomic snapshot, feeds `ui.widget_combobox` |
 | `util.file_info` `[DONE]` | `7.107`–`7.118` | In `Path`; out `Name`, `Path Out`, `Size MB`, `Modified`, `Length`, `Channels`, `Sample Rate`. Read-only metadata probe via `AudioFileMetaProbe` on a worker thread, zero audio-thread I/O or mutation |
 | `midi.mpe_out` `[DONE]` | `7.119`–`7.132` | In `MIDI In`, `Note`, `Gate`, `Velocity`, `Pitch Bend`, `Pressure`, `Timbre`; out `MIDI Out`; params `Zone` (`Lower|Upper`), `Member Ch` (`1..15`), `Bend Range` (`1..96`), `Steal Policy`, `Retrigger Ch`. Per-note channel allocator, MIDI 2.0 UMP when negotiated, MIDI 1.0 fallback |
-| `core.audio_out_bus` | `7.158`–`7.163` | In `In L`, `In R`; params `Bus Index` (`1..16`), `Gain`, `Mute`. Routes audio zero-alloc to `ExportConfig::auxOutputBusCount` stereo DAW buses with optional fallback sum to Main Out `1–2` |
+| `core.audio_out_bus` `[DONE]` | `7.158`–`7.163` | In `In L`, `In R`; params `Bus Index` (`1..16`), `Gain`, `Mute`. Routes audio zero-alloc to `ExportConfig::auxOutputBusCount` stereo DAW buses with optional fallback sum to Main Out `1–2` |
 | `flt.linear_phase_eq` | `7.168`–`7.171` | In `In L`, `In R`; out `Out L`, `Out R`; params 8 EQ bands (`Freq`, `Gain`, `Q`, `Type`), `Mode` (`Zero-Latency\|Natural\|Linear-Phase`). Zero-ringing partitioned FFT FIR linear-phase EQ with automatic PDC |
 | `fx.stretch_pitch` | `7.173`–`7.178` | In `In L`, `In R`, `Pitch CV`, `Formant CV`; out `Out L`, `Out R`; params `Semitones` (`-24..+24`), `Cents`, `Formant Shift`, `Formant Lock`, `Scale`, `Root`, `Retune Speed`, `Mix`. Pre-allocated MIT Signalsmith Stretch engine + `YinPitchTracker` auto-tune mode with PDC |
 | `fx.neural_amp` | `7.181`–`7.187` | In `In L`, `In R`; out `Out L`, `Out R`; params `Input Gain`, `Output Level`, `Tone`, `Mix`, `Auto-Resample`, `Model Path`. BSD RTNeural inference for `.nam` (WaveNet/LSTM/Conv1D), AIDA-X, and Keras JSON models with worker-thread compile and lock-free epoch swap |
@@ -326,9 +326,9 @@ All `[PHASE 5D]` executing natively inside `plugit_runtime` (preserved identical
 
 ---
 
-> **Verified count (`2026-12-13`):** `src/nodes/include/plugit/nodes/SelectiveNodes.h` declares **`604`** `register_*` functions (`util.recorder` in `7.49`, `util.audio_player` in `7.87`, `util.folder_list` in `7.103`, `util.file_info` in `7.107`, `midi.mpe_out` in `7.120`), and that is the current catalog size. The `238` / `~265` / `~325` rows below are historical stage snapshots, not the present number. `7.7` adds a test that fails when the declared count and the documented count differ.
+> **Verified count (`2026-12-14`):** `src/nodes/include/plugit/nodes/SelectiveNodes.h` declares **`605`** `register_*` functions (`util.recorder` in `7.49`, `util.audio_player` in `7.87`, `util.folder_list` in `7.103`, `util.file_info` in `7.107`, `midi.mpe_out` in `7.120`, `core.audio_out_bus` in `7.158`), and that is the current catalog size. The `238` / `~265` / `~325` rows below are historical stage snapshots, not the present number. `7.7` adds a test that fails when the declared count and the documented count differ.
 
-## 4. Node Count Summary Toward Commercial Parity (`604` Verified Catalog)
+## 4. Node Count Summary Toward Commercial Parity (`605` Verified Catalog)
 
 | Milestone Stage | Verified Node Count | Key Addition |
 |---|---:|---|

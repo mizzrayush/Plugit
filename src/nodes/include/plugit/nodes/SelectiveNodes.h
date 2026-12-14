@@ -689,6 +689,9 @@ void register_util_folder_list(NodeRegistry&);
 void register_util_file_info(NodeRegistry&);
 void register_midi_mpe_out(NodeRegistry&);
 
+// Phase 7 Section J: multi-output stereo aux bus node (7.158)
+void register_core_audio_out_bus(NodeRegistry&);
+
 [[nodiscard]] inline std::string typeIdToRegisterSymbol(std::string_view typeId)
 {
     std::string fn = "register_";

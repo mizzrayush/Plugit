@@ -30,6 +30,10 @@ public:
     static constexpr size_t kTableLen = 1024;
     static constexpr size_t kNumFrames = 8;
 
+    struct WavetableSnapshot {
+        std::array<float, kNumFrames * kTableLen> frames{};
+    };
+
     const char* getTypeId() const noexcept override { return "osc.wavetable_user"; }
     std::span<const PortDescriptor> getPorts() const noexcept override
     {
@@ -52,19 +56,21 @@ public:
     {
         sr_ = std::max(8000.0, sr);
         phase_ = 0.0;
-        frames_.resize(kNumFrames * kTableLen);
-        for (size_t f = 0; f < kNumFrames; ++f) {
-            const double harmCount = 1.0 + static_cast<double>(f) * 3.0;
-            for (size_t i = 0; i < kTableLen; ++i) {
-                const double ph = static_cast<double>(i) / static_cast<double>(kTableLen);
-                double sum = 0.0;
-                const int maxH = static_cast<int>(harmCount);
-                for (int h = 1; h <= maxH; ++h)
-                    sum += std::sin(dsp::kTwoPi * ph * static_cast<double>(h)) / static_cast<double>(h);
-                frames_[f * kTableLen + i] = static_cast<float>(sum * 0.65);
+        if (activeSnap_.load(std::memory_order_acquire) == nullptr) {
+            auto next = std::make_shared<WavetableSnapshot>();
+            for (size_t f = 0; f < kNumFrames; ++f) {
+                const double harmCount = 1.0 + static_cast<double>(f) * 3.0;
+                for (size_t i = 0; i < kTableLen; ++i) {
+                    const double ph = static_cast<double>(i) / static_cast<double>(kTableLen);
+                    double sum = 0.0;
+                    const int maxH = static_cast<int>(harmCount);
+                    for (int h = 1; h <= maxH; ++h)
+                        sum += std::sin(dsp::kTwoPi * ph * static_cast<double>(h)) / static_cast<double>(h);
+                    next->frames[f * kTableLen + i] = static_cast<float>(sum * 0.65);
+                }
             }
+            publishSnap(std::move(next));
         }
-        rebuildThumb();
     }
     void reset() noexcept override { phase_ = 0.0; }
     void setParameter(uint32_t idx, float v) noexcept override
@@ -76,30 +82,69 @@ public:
         }
         if (idx == 2) fold_.store(std::clamp(v, 0.0f, 1.0f), std::memory_order_relaxed);
     }
-    bool setProgramSource(std::string_view wavPath, std::string*) override
+    void setAllowedSandboxRoots(std::vector<std::string> roots) override
     {
-        const auto decoded = dsp::WavLoader::loadFromFile(std::string(wavPath));
-        if (!decoded.valid || decoded.left.size() < 64) return false;
-        sourcePath_ = std::string(wavPath);
-        if (frames_.size() != kNumFrames * kTableLen) frames_.resize(kNumFrames * kTableLen, 0.0f);
+        std::lock_guard<std::mutex> lock(pathMutex_);
+        allowedRoots_ = std::move(roots);
+    }
+    bool setProgramSource(std::string_view wavPath, std::string* errOut = nullptr) override
+    {
+        std::string resolved;
+        std::vector<std::string> roots;
+        {
+            std::lock_guard<std::mutex> lock(pathMutex_);
+            roots = allowedRoots_;
+        }
+        std::string sbErr;
+        if (!dsp::PathSandbox::validatePath(wavPath, resolved, sbErr, roots)) {
+            if (errOut) *errOut = sbErr;
+            return false;
+        }
+        std::string decErr;
+        auto clip = dsp::AudioClipCache::loadOrGet(resolved, decErr);
+        if (!clip || !clip->valid || clip->left.size() < 64) {
+            if (errOut) *errOut = decErr.empty() ? "Invalid wavetable audio file" : decErr;
+            return false;
+        }
+        {
+            std::lock_guard<std::mutex> lock(pathMutex_);
+            sourcePath_ = std::string(wavPath);
+        }
+        auto next = std::make_shared<WavetableSnapshot>();
         for (size_t f = 0; f < kNumFrames; ++f) {
-            const size_t srcStart = (f * decoded.left.size()) / kNumFrames;
+            const size_t srcStart = (f * clip->left.size()) / kNumFrames;
             for (size_t i = 0; i < kTableLen; ++i) {
-                const size_t sIdx = (srcStart + i) % decoded.left.size();
-                frames_[f * kTableLen + i] = decoded.left[sIdx];
+                const size_t sIdx = (srcStart + i) % clip->left.size();
+                next->frames[f * kTableLen + i] = clip->left[sIdx];
             }
         }
-        rebuildThumb();
+        publishSnap(std::move(next));
         return true;
     }
-    std::string_view getProgramSource() const noexcept override { return sourcePath_; }
+    std::string_view getProgramSource() const noexcept override
+    {
+        std::lock_guard<std::mutex> lock(pathMutex_);
+        cachedPathView_ = sourcePath_;
+        return cachedPathView_;
+    }
     void processSubBlock(const ProcessContext& ctx, std::span<const PortView> inputs, std::span<PortView> outputs) noexcept override
     {
+        const uint64_t enterEpoch = audioEpoch_.fetch_add(1u, std::memory_order_seq_cst);
+        struct EpochGuard {
+            std::atomic<uint64_t>& e;
+            uint64_t base;
+            ~EpochGuard() { e.store(base + 2u, std::memory_order_release); }
+        } guard{audioEpoch_, enterEpoch};
+
         const float baseHz = freq_.load(std::memory_order_relaxed);
         const float mBase = morph_.load(std::memory_order_relaxed);
         const float fld = fold_.load(std::memory_order_relaxed);
         const size_t n = std::min(ctx.numSamples, kSubBlockSize);
-        if (frames_.size() < kNumFrames * kTableLen) return;
+        const auto* snap = activeSnap_.load(std::memory_order_acquire);
+        if (!snap) {
+            std::fill_n(outputs[0].audioOrCv.data(), n, 0.0f);
+            return;
+        }
 
         float peak = 0.0f;
         for (size_t i = 0; i < n; ++i) {
@@ -114,8 +159,8 @@ public:
             const size_t i1 = (i0 + 1) % kTableLen;
             const float sFrac = static_cast<float>(pos - std::floor(pos));
 
-            const float a = frames_[f0 * kTableLen + i0] * (1.0f - sFrac) + frames_[f0 * kTableLen + i1] * sFrac;
-            const float b = frames_[f1 * kTableLen + i0] * (1.0f - sFrac) + frames_[f1 * kTableLen + i1] * sFrac;
+            const float a = snap->frames[f0 * kTableLen + i0] * (1.0f - sFrac) + snap->frames[f0 * kTableLen + i1] * sFrac;
+            const float b = snap->frames[f1 * kTableLen + i0] * (1.0f - sFrac) + snap->frames[f1 * kTableLen + i1] * sFrac;
             float y = a * (1.0f - fFrac) + b * fFrac;
             if (fld > 0.01f) y = std::sin(y * (1.0f + fld * 4.0f));
             outputs[0].audioOrCv[i] = y;
@@ -142,18 +187,55 @@ public:
         return n;
     }
 private:
+    void publishSnap(std::shared_ptr<const WavetableSnapshot> next)
+    {
+        std::lock_guard<std::mutex> lock(snapLifetimeMutex_);
+        if (ownedSnap_)
+            retiredSnaps_.push_back({0u, std::move(ownedSnap_), false});
+        ownedSnap_ = std::move(next);
+        activeSnap_.store(ownedSnap_.get(), std::memory_order_seq_cst);
+        const uint64_t nowEpoch = audioEpoch_.load(std::memory_order_seq_cst);
+        for (auto& r : retiredSnaps_) {
+            if (!r.epochAssigned) {
+                r.epoch = nowEpoch;
+                r.epochAssigned = true;
+            }
+        }
+        const bool idle = (nowEpoch & 1u) == 0u;
+        while (!retiredSnaps_.empty()) {
+            const auto& front = retiredSnaps_.front();
+            if ((idle && nowEpoch >= front.epoch) || ((nowEpoch >> 1) > (front.epoch >> 1)))
+                retiredSnaps_.pop_front();
+            else
+                break;
+        }
+        rebuildThumbLocked();
+    }
     void rebuildThumb() noexcept
     {
-        if (frames_.size() < kNumFrames * kTableLen) return;
+        std::lock_guard<std::mutex> lock(snapLifetimeMutex_);
+        rebuildThumbLocked();
+    }
+    void rebuildThumbLocked() noexcept
+    {
+        if (!ownedSnap_) return;
         const size_t frameIdx = std::min<size_t>(kNumFrames - 1, static_cast<size_t>(morph_.load(std::memory_order_relaxed) * static_cast<float>(kNumFrames - 1)));
         for (size_t i = 0; i < thumb_.size(); ++i) {
             const size_t src = (i * kTableLen) / thumb_.size();
-            thumb_[i].store(frames_[frameIdx * kTableLen + src], std::memory_order_relaxed);
+            thumb_[i].store(ownedSnap_->frames[frameIdx * kTableLen + src], std::memory_order_relaxed);
         }
     }
     double sr_ = 48000.0, phase_ = 0.0;
-    std::vector<float> frames_;
+    std::atomic<const WavetableSnapshot*> activeSnap_{nullptr};
+    std::atomic<uint64_t> audioEpoch_{0};
+    struct RetiredSnap { uint64_t epoch = 0; std::shared_ptr<const WavetableSnapshot> snap; bool epochAssigned = false; };
+    mutable std::mutex snapLifetimeMutex_;
+    std::shared_ptr<const WavetableSnapshot> ownedSnap_;
+    std::deque<RetiredSnap> retiredSnaps_;
+    mutable std::mutex pathMutex_;
     std::string sourcePath_;
+    mutable std::string cachedPathView_;
+    std::vector<std::string> allowedRoots_;
     std::array<std::atomic<float>, 48> thumb_{};
     std::atomic<float> freq_{220.0f}, morph_{0.25f}, fold_{0.0f};
     std::atomic<float> lastPhase_{0.0f}, lastPeak_{0.0f};
@@ -170,6 +252,7 @@ public:
     {
         static constexpr PortDescriptor kPorts[] = {
             {"gateCv", SignalType::CV, false}, {"pitchCv", SignalType::CV, false},
+            {"pathData", SignalType::Data, false},
             {"outL", SignalType::Audio, true}, {"outR", SignalType::Audio, true},
         };
         return kPorts;
@@ -218,17 +301,38 @@ public:
         if (idx == 2) rev_.store(v >= 0.5f ? 1 : 0, std::memory_order_relaxed);
         if (idx == 3) tune_.store(std::clamp(v, -24.0f, 24.0f), std::memory_order_relaxed);
     }
+    void setAllowedSandboxRoots(std::vector<std::string> roots) override
+    {
+        std::lock_guard<std::mutex> lock(pathMutex_);
+        allowedRoots_ = std::move(roots);
+    }
+    bool waitForPendingWork(int timeoutMs = 2000) override
+    {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
+        while (!loadComplete_.load(std::memory_order_acquire)) {
+            if (std::chrono::steady_clock::now() > deadline)
+                return false;
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        return true;
+    }
     bool setProgramSource(std::string_view wavPath, std::string* errOut = nullptr) override
     {
         std::string resolved;
         if (!wavPath.empty()) {
+            std::vector<std::string> roots;
+            {
+                std::lock_guard<std::mutex> lock(pathMutex_);
+                roots = allowedRoots_;
+            }
             std::string sbErr;
-            if (!dsp::PathSandbox::validatePath(wavPath, resolved, sbErr)) {
+            if (!dsp::PathSandbox::validatePath(wavPath, resolved, sbErr, roots)) {
                 {
                     std::lock_guard<std::mutex> lock(pathMutex_);
                     sourcePath_ = std::string(wavPath);
                 }
                 loadState_.store(2, std::memory_order_release);
+                loadComplete_.store(true, std::memory_order_release);
                 if (errOut) *errOut = sbErr;
                 return false;
             }
@@ -240,10 +344,12 @@ public:
         if (wavPath.empty()) {
             publishClip(nullptr);
             loadState_.store(0, std::memory_order_release);
+            loadComplete_.store(true, std::memory_order_release);
             return true;
         }
         const uint64_t nextGen = ++loadGen_;
         loadState_.store(3, std::memory_order_release);
+        loadComplete_.store(false, std::memory_order_release);
         {
             std::lock_guard<std::mutex> lock(workerMutex_);
             queuedPath_ = resolved;
@@ -256,11 +362,12 @@ public:
     std::string_view getProgramSource() const noexcept override
     {
         std::lock_guard<std::mutex> lock(pathMutex_);
-        return sourcePath_;
+        cachedPathView_ = sourcePath_;
+        return cachedPathView_;
     }
     void processSubBlock(const ProcessContext& ctx, std::span<const PortView> inputs, std::span<PortView> outputs) noexcept override
     {
-        const uint64_t enterEpoch = audioEpoch_.fetch_add(1u, std::memory_order_acq_rel);
+        const uint64_t enterEpoch = audioEpoch_.fetch_add(1u, std::memory_order_seq_cst);
         struct EpochGuard {
             std::atomic<uint64_t>& e;
             uint64_t base;
@@ -268,17 +375,24 @@ public:
         } guard{audioEpoch_, enterEpoch};
 
         const auto* clip = activeClip_.load(std::memory_order_acquire);
+        const auto* prevClip = fadingClip_.load(std::memory_order_acquire);
         const size_t len = (clip && clip->valid) ? clip->numFrames() : 0u;
+        const size_t prevLen = (prevClip && prevClip->valid) ? prevClip->numFrames() : 0u;
         const float st = start_.load(std::memory_order_relaxed);
         const bool lp = loop_.load(std::memory_order_relaxed) != 0;
         const bool rv = rev_.load(std::memory_order_relaxed) != 0;
         const float tune = tune_.load(std::memory_order_relaxed);
+        const double hostSr = std::max(8000.0, ctx.sampleRate > 0.0 ? ctx.sampleRate : sr_);
+        const double clipSrRatio = (clip && clip->sampleRate > 0) ? (static_cast<double>(clip->sampleRate) / hostSr) : 1.0;
+        const double prevSrRatio = (prevClip && prevClip->sampleRate > 0) ? (static_cast<double>(prevClip->sampleRate) / hostSr) : 1.0;
         const size_t n = std::min(ctx.numSamples, kSubBlockSize);
 
         const uint32_t seq = swapSeq_.load(std::memory_order_acquire);
         if (seq != lastSwapSeq_) {
             lastSwapSeq_ = seq;
-            fadeTotal_ = std::max<size_t>(128u, static_cast<size_t>(std::round(0.010 * sr_)));
+            prevPlaying_ = playing_;
+            prevCursor_ = cursor_;
+            fadeTotal_ = std::max<size_t>(128u, static_cast<size_t>(std::round(0.010 * hostSr)));
             fadePos_ = 0u;
             if (cursor_ >= static_cast<double>(len > 1 ? len - 1 : 0))
                 cursor_ = 0.0;
@@ -289,25 +403,42 @@ public:
             if (gate && !prevGate_ && len > 2) {
                 playing_ = true;
                 cursor_ = rv ? static_cast<double>(len - 2) : static_cast<double>(st) * static_cast<double>(len - 2);
+                prevPlaying_ = false;
                 fadePos_ = 0u;
-                fadeTotal_ = std::max<size_t>(64u, static_cast<size_t>(std::round(0.005 * sr_)));
+                fadeTotal_ = std::max<size_t>(64u, static_cast<size_t>(std::round(0.005 * hostSr)));
             }
             prevGate_ = gate;
 
             float oL = 0.0f, oR = 0.0f;
+            const double pitchRatio = std::pow(2.0, (static_cast<double>(tune) + inputs[1].audioOrCv[i] * 12.0) / 12.0);
             if (playing_ && len > 2) {
                 const size_t idx0 = static_cast<size_t>(std::clamp(cursor_, 0.0, static_cast<double>(len - 2)));
                 const float frac = static_cast<float>(cursor_ - static_cast<double>(idx0));
                 oL = clip->left[idx0] * (1.0f - frac) + clip->left[idx0 + 1] * frac;
                 oR = clip->right[idx0] * (1.0f - frac) + clip->right[idx0 + 1] * frac;
                 if (fadePos_ < fadeTotal_) {
-                    const float g = static_cast<float>(fadePos_) / static_cast<float>(std::max<size_t>(1, fadeTotal_));
-                    oL *= g;
-                    oR *= g;
+                    const float t = static_cast<float>(fadePos_) / static_cast<float>(std::max<size_t>(1, fadeTotal_));
+                    constexpr float kHalfPi = 1.5707963267948966f;
+                    const float gNew = prevPlaying_ ? std::sin(t * kHalfPi) : t;
+                    oL *= gNew;
+                    oR *= gNew;
+                    if (prevPlaying_ && prevClip && prevLen > 2 && prevCursor_ >= 0.0 && prevCursor_ < static_cast<double>(prevLen - 1)) {
+                        const size_t p0 = static_cast<size_t>(std::clamp(prevCursor_, 0.0, static_cast<double>(prevLen - 2)));
+                        const float pFrac = static_cast<float>(prevCursor_ - static_cast<double>(p0));
+                        const float pL = prevClip->left[p0] * (1.0f - pFrac) + prevClip->left[p0 + 1] * pFrac;
+                        const float pR = prevClip->right[p0] * (1.0f - pFrac) + prevClip->right[p0 + 1] * pFrac;
+                        const float gOld = std::cos(t * kHalfPi);
+                        oL += pL * gOld;
+                        oR += pR * gOld;
+                        const double pStep = pitchRatio * prevSrRatio;
+                        prevCursor_ += rv ? -pStep : pStep;
+                    }
                     ++fadePos_;
+                    if (fadePos_ >= fadeTotal_)
+                        prevPlaying_ = false;
                 }
 
-                const double rate = std::pow(2.0, (static_cast<double>(tune) + inputs[1].audioOrCv[i] * 12.0) / 12.0);
+                const double rate = pitchRatio * clipSrRatio;
                 cursor_ += rv ? -rate : rate;
                 if (cursor_ < 0.0 || cursor_ >= static_cast<double>(len - 1)) {
                     if (lp) cursor_ = rv ? static_cast<double>(len - 2) : 0.0;
@@ -329,8 +460,10 @@ public:
     }
     size_t readWaveformThumb(std::span<float> dst) const noexcept override
     {
-        const auto* clip = activeClip_.load(std::memory_order_acquire);
-        if (!clip || dst.empty()) return 0;
+        if (dst.empty()) return 0;
+        std::lock_guard<std::mutex> lock(clipLifetimeMutex_);
+        const auto* clip = ownedClip_ ? ownedClip_.get() : defaultClip_.get();
+        if (!clip) return 0;
         const size_t n = std::min(dst.size(), clip->waveformThumb.size());
         std::copy_n(clip->waveformThumb.data(), n, dst.data());
         return n;
@@ -338,16 +471,27 @@ public:
 private:
     void publishClip(std::shared_ptr<const dsp::DecodedAudioClip> next)
     {
-        const uint64_t retiredEpoch = audioEpoch_.load(std::memory_order_acquire);
         std::lock_guard<std::mutex> lock(clipLifetimeMutex_);
-        if (ownedClip_)
-            retiredClips_.push_back({retiredEpoch, std::move(ownedClip_)});
+        if (ownedClip_) {
+            if (fadingOwner_)
+                retiredClips_.push_back({0u, std::move(fadingOwner_), false});
+            fadingOwner_ = std::move(ownedClip_);
+            fadingClip_.store(fadingOwner_.get(), std::memory_order_seq_cst);
+        } else {
+            fadingClip_.store(nullptr, std::memory_order_seq_cst);
+        }
         ownedClip_ = std::move(next);
         const dsp::DecodedAudioClip* ptr = ownedClip_ ? ownedClip_.get() : defaultClip_.get();
-        activeClip_.store(ptr, std::memory_order_release);
+        activeClip_.store(ptr, std::memory_order_seq_cst);
         swapSeq_.fetch_add(1u, std::memory_order_release);
 
-        const uint64_t nowEpoch = audioEpoch_.load(std::memory_order_acquire);
+        const uint64_t nowEpoch = audioEpoch_.load(std::memory_order_seq_cst);
+        for (auto& r : retiredClips_) {
+            if (!r.epochAssigned) {
+                r.epoch = nowEpoch;
+                r.epochAssigned = true;
+            }
+        }
         const bool idle = (nowEpoch & 1u) == 0u;
         while (!retiredClips_.empty()) {
             const auto& front = retiredClips_.front();
@@ -394,28 +538,35 @@ private:
                 continue;
             if (!clip || !clip->valid || clip->left.empty()) {
                 loadState_.store(2, std::memory_order_release);
+                loadComplete_.store(true, std::memory_order_release);
                 continue;
             }
             publishClip(std::move(clip));
             loadState_.store(1, std::memory_order_release);
+            loadComplete_.store(true, std::memory_order_release);
         }
     }
-    double sr_ = 48000.0, cursor_ = 0.0;
-    bool playing_ = false, prevGate_ = false;
+    double sr_ = 48000.0, cursor_ = 0.0, prevCursor_ = 0.0;
+    bool playing_ = false, prevPlaying_ = false, prevGate_ = false;
     std::shared_ptr<dsp::DecodedAudioClip> defaultClip_;
     std::atomic<const dsp::DecodedAudioClip*> activeClip_{nullptr};
+    std::atomic<const dsp::DecodedAudioClip*> fadingClip_{nullptr};
     std::atomic<uint64_t> audioEpoch_{0};
-    struct RetiredClip { uint64_t epoch = 0; std::shared_ptr<const dsp::DecodedAudioClip> clip; };
-    std::mutex clipLifetimeMutex_;
+    struct RetiredClip { uint64_t epoch = 0; std::shared_ptr<const dsp::DecodedAudioClip> clip; bool epochAssigned = false; };
+    mutable std::mutex clipLifetimeMutex_;
     std::shared_ptr<const dsp::DecodedAudioClip> ownedClip_;
+    std::shared_ptr<const dsp::DecodedAudioClip> fadingOwner_;
     std::deque<RetiredClip> retiredClips_;
     std::atomic<uint32_t> swapSeq_{0};
     uint32_t lastSwapSeq_ = 0;
     size_t fadePos_ = 0, fadeTotal_ = 0;
     mutable std::mutex pathMutex_;
     std::string sourcePath_;
+    mutable std::string cachedPathView_;
+    std::vector<std::string> allowedRoots_;
     std::atomic<float> start_{0.0f}, tune_{0.0f}, lastPosNorm_{0.0f};
     std::atomic<int> loop_{0}, rev_{0}, isPlayingAtom_{0}, loadState_{0};
+    std::atomic<bool> loadComplete_{true};
     std::atomic<uint64_t> loadGen_{0};
     std::mutex workerMutex_;
     std::condition_variable workerCv_;

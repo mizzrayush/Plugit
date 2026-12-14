@@ -1,6 +1,7 @@
 add_library(plugit_nodes STATIC
     NodeRegistry.cpp
     IoNodes.cpp
+    AudioOutBusNode.cpp
     OscillatorNodes.cpp
     OscillatorNodes2.cpp
     FilterNodes.cpp

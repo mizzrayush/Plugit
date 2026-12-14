@@ -1,5 +1,7 @@
 #include "plugit/runtime/PlugitAudioProcessor.h"
 #include "plugit/runtime/JuceAudioCodecBridge.h"
+#include "plugit/runtime/UserPresetStore.h"
+#include "plugit/core/dsp/PathSandbox.h"
 #include "plugit/nodes/FileInfoNode.h"
 #include "plugit/nodes/FolderListNode.h"
 #include "plugit/runtime/PlugitPerformEditor.h"
@@ -76,13 +78,20 @@ PlugitAudioProcessor::BusesProperties PlugitAudioProcessor::makeBusesProperties(
             .withInput("Input", juce::AudioChannelSet::stereo(), false)
             .withOutput("Output", juce::AudioChannelSet::stereo(), false);
     }
-    return BusesProperties()
+    auto bp = BusesProperties()
         .withInput("Input", juce::AudioChannelSet::stereo(), true)
         .withInput("Sidechain 1", juce::AudioChannelSet::stereo(), false)
         .withInput("Sidechain 2", juce::AudioChannelSet::stereo(), false)
         .withInput("Sidechain 3", juce::AudioChannelSet::stereo(), false)
         .withInput("Sidechain 4", juce::AudioChannelSet::stereo(), false)
         .withOutput("Output", juce::AudioChannelSet::stereo(), true);
+    const int auxCount = std::clamp(cfg.auxOutputBusCount, 0, static_cast<int>(core::kMaxAuxOutputBuses));
+    for (int b = 0; b < auxCount; ++b) {
+        const int chLo = 3 + b * 2;
+        const int chHi = chLo + 1;
+        bp.addBus(false, "Out " + juce::String(chLo) + "-" + juce::String(chHi), juce::AudioChannelSet::stereo(), false);
+    }
+    return bp;
 }
 
 PlugitAudioProcessor::PlugitAudioProcessor(RuntimeConfig config)
@@ -236,6 +245,16 @@ bool PlugitAudioProcessor::isBusesLayoutSupported(const BusesLayout& layouts) co
             return false;
     }
 
+    // Section J (7.157): Aux output buses (1..N) must be disabled or stereo (2..32 total ch)
+    const int maxOutBuses = 1 + auxOutputBusCount();
+    if (layouts.outputBuses.size() > maxOutBuses)
+        return false;
+    for (int busIdx = 1; busIdx < layouts.outputBuses.size(); ++busIdx) {
+        const auto& cs = layouts.outputBuses.getReference(busIdx);
+        if (!cs.isDisabled() && cs != juce::AudioChannelSet::stereo())
+            return false;
+    }
+
     return true;
 }
 
@@ -370,64 +389,96 @@ int PlugitAudioProcessor::pushPreviewAudio(const float* left, const float* right
 void PlugitAudioProcessor::syncRuntimeFileLinks()
 {
     std::lock_guard<std::mutex> lock(modelMutex_);
-    auto& nodes = patchDoc_.nodes();
 
-    for (auto& nm : nodes) {
-        if (nm.typeId == "util.folder_list") {
-            if (auto* fl = dynamic_cast<nodes::FolderListNode*>(nm.processor.get())) {
-                if (nm.state.contains("filter") && nm.state["filter"].is_string()) {
-                    const auto f = nm.state["filter"].get<std::string>();
-                    if (!f.empty() && f != fl->filter())
-                        fl->setFilter(f);
-                }
-                fl->pollMessageThread();
-            }
-        }
+    std::vector<std::string> sandboxRoots;
+    if (!config_.useStudio128Slots && config_.runtimeAssetPolicy == "embed") {
+        const auto exeDir = juce::File::getSpecialLocation(juce::File::currentExecutableFile)
+                                .getParentDirectory().getFullPathName().toStdString();
+        if (!exeDir.empty())
+            sandboxRoots.push_back(exeDir);
+        const auto plugData = defaultUserPresetDir().parent_path();
+        const auto u8 = plugData.u8string();
+        if (!u8.empty())
+            sandboxRoots.emplace_back(reinterpret_cast<const char*>(u8.data()), u8.size());
+        const auto userDir = core::dsp::PathSandbox::plugitUserDataDir();
+        if (!userDir.empty())
+            sandboxRoots.push_back(userDir);
     }
+
+    auto visitNodes = [&](auto& self, const std::vector<model::NodeModel>& nodes) -> void {
+        for (const auto& nm : nodes) {
+            if (nm.processor && !sandboxRoots.empty())
+                nm.processor->setAllowedSandboxRoots(sandboxRoots);
+            if (nm.typeId == "util.folder_list") {
+                if (auto* fl = dynamic_cast<nodes::FolderListNode*>(nm.processor.get())) {
+                    if (nm.state.contains("filter") && nm.state["filter"].is_string()) {
+                        const auto f = nm.state["filter"].get<std::string>();
+                        if (!f.empty() && f != fl->filter())
+                            fl->setFilter(f);
+                    }
+                    fl->pollMessageThread();
+                }
+            }
+            if (nm.subgraph != nullptr)
+                self(self, nm.subgraph->nodes());
+        }
+    };
+    visitNodes(visitNodes, patchDoc_.nodes());
 
     for (auto& w : patchDoc_.scene().widgets) {
         if (w.kind == model::SceneWidgetKind::ComboBox && w.binding.targetNodeId != 0) {
             if (const auto* src = patchDoc_.findNodeRecursive(w.binding.targetNodeId)) {
                 if (src->typeId == "util.folder_list" && src->processor) {
                     const std::string items = src->processor->readTextOutput(0);
-                    if (!items.empty()) {
-                        w.itemsList = items;
-                        w.tabLabels = items;
-                    }
+                    w.itemsList = items;
+                    w.tabLabels = items;
                 }
             }
         }
     }
 
-    for (const auto& cable : patchDoc_.cables()) {
-        if (cable.signalType != core::SignalType::Data)
-            continue;
-        auto* src = patchDoc_.findNodeRecursive(cable.srcNodeId);
-        auto* dst = patchDoc_.findNodeRecursive(cable.dstNodeId);
-        if (!src || !dst || !src->processor || !dst->processor)
-            continue;
-        if (src->typeId == "util.folder_list" && (cable.srcPort == 2 || cable.srcPort == 3)) {
-            const std::string txt = src->processor->readTextOutput(cable.srcPort);
-            if (!txt.empty() && dst->processor->getProgramSource() != txt) {
-                dst->state["source"] = txt;
-                dst->state["assetPath"] = txt;
-                dst->processor->setTextInput(cable.dstPort, txt);
-            }
-        } else if (src->typeId == "util.file_info" && cable.srcPort == 1) {
-            const std::string txt = src->processor->readTextOutput(1);
-            if (!txt.empty() && dst->processor->getProgramSource() != txt) {
-                dst->state["source"] = txt;
-                dst->state["assetPath"] = txt;
-                dst->processor->setTextInput(cable.dstPort, txt);
+    auto syncCables = [&](auto& self, const std::vector<model::CableModel>& cables) -> void {
+        for (const auto& cable : cables) {
+            if (cable.signalType != core::SignalType::Data)
+                continue;
+            auto* src = patchDoc_.findNodeRecursive(cable.srcNodeId);
+            auto* dst = patchDoc_.findNodeRecursive(cable.dstNodeId);
+            if (!src || !dst || !src->processor || !dst->processor)
+                continue;
+            if (src->typeId == "util.folder_list" && (cable.srcPort == 2 || cable.srcPort == 3)) {
+                const std::string txt = src->processor->readTextOutput(cable.srcPort);
+                if (!txt.empty() && dst->processor->getProgramSource() != txt) {
+                    dst->state["source"] = txt;
+                    dst->state["assetPath"] = txt;
+                    dst->processor->setTextInput(cable.dstPort, txt);
+                }
+            } else if (src->typeId == "util.file_info" && cable.srcPort == 1) {
+                const std::string txt = src->processor->readTextOutput(1);
+                if (!txt.empty() && dst->processor->getProgramSource() != txt) {
+                    dst->state["source"] = txt;
+                    dst->state["assetPath"] = txt;
+                    dst->processor->setTextInput(cable.dstPort, txt);
+                }
             }
         }
-    }
+    };
+    syncCables(syncCables, patchDoc_.cables());
+    auto syncSubCables = [&](auto& self, const std::vector<model::NodeModel>& nodes) -> void {
+        for (const auto& nm : nodes) {
+            if (nm.subgraph != nullptr) {
+                syncCables(syncCables, nm.subgraph->cables());
+                self(self, nm.subgraph->nodes());
+            }
+        }
+    };
+    syncSubCables(syncSubCables, patchDoc_.nodes());
 }
 
 void PlugitAudioProcessor::timerCallback()
 {
     reclaimer_.reclaim();
     syncRuntimeFileLinks();
+    pollMidiLearnUpdates();
     spatialAudioEngine_.tick30Hz(1.0f / 30.0f, &physicsWorld_);
     if (vst3Supervisor_) {
         {
@@ -574,11 +625,31 @@ void PlugitAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
         }
     }
 
+    const int auxCount = auxOutputBusCount();
+    const int outBusCount = getBusCount(false);
+    uint16_t auxEnabledMask = 0;
+    float* auxHostL[core::kMaxAuxOutputBuses] = {};
+    float* auxHostR[core::kMaxAuxOutputBuses] = {};
+    for (int b = 0; b < auxCount; ++b) {
+        const int busIdx = b + 1;
+        if (busIdx < outBusCount && getBus(false, busIdx)->isEnabled()) {
+            auto auxBuf = getBusBuffer(buffer, false, busIdx);
+            if (auxBuf.getNumChannels() >= 2) {
+                auxEnabledMask |= static_cast<uint16_t>(1u << b);
+                auxHostL[b] = auxBuf.getWritePointer(0);
+                auxHostR[b] = auxBuf.getWritePointer(1);
+            }
+        }
+    }
+    std::array<float, core::kMaxAuxOutputBuses> auxBlockPeaksL{};
+    std::array<float, core::kMaxAuxOutputBuses> auxBlockPeaksR{};
+
     int offset = 0;
     bool drainedEditorMidi = false;
     float blockPeakL = 0.0f;
     float blockPeakR = 0.0f;
     blockMidiOutCount_ = 0;
+    blockUmpCount_ = 0;
 
     while (offset < numSamples) {
         const size_t sliceLen = std::min(core::kSubBlockSize, static_cast<size_t>(numSamples - offset));
@@ -603,11 +674,35 @@ void PlugitAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
             }
         }
 
+        // Section I (7.150): lock-free zero-alloc MIDI CC Learn dispatch on audio thread
+        for (const auto& ev : subBlockMidiScratch_) {
+            midiLearn_.processMidiCcAudio(ev.status, ev.data1, ev.data2, [&](int32_t slot, float mappedNorm) noexcept {
+                if (slot < 0 || static_cast<size_t>(slot) >= registeredParams_.size())
+                    return;
+                for (const auto& pb : tape->paramBindings) {
+                    if (static_cast<int32_t>(pb.dawSlot) != slot)
+                        continue;
+                    const float plain = normToPlain(mappedNorm, pb.minValue, pb.maxValue, pb.skew);
+                    for (size_t i = 0; i < pb.targetCount; ++i) {
+                        if (auto* target = tape->paramTargetNodes[pb.targetStart + i])
+                            target->setParameter(pb.targetParamIndex, plain);
+                    }
+                }
+                if (static_cast<size_t>(slot) < lastAppliedSlotValues_.size())
+                    lastAppliedSlotValues_[static_cast<size_t>(slot)] = mappedNorm;
+            });
+        }
+
         subBlockAudioOutL_.fill(0.0f);
         subBlockAudioOutR_.fill(0.0f);
         for (auto& extraCh : subBlockAudioOutExtra_)
             extraCh.fill(0.0f);
+        for (int b = 0; b < auxCount; ++b) {
+            subBlockAuxOutL_[static_cast<size_t>(b)].fill(0.0f);
+            subBlockAuxOutR_[static_cast<size_t>(b)].fill(0.0f);
+        }
         subBlockMidiOutCount_ = 0;
+        subBlockUmpCount_ = 0;
 
         for (const auto& ev : subBlockMidiScratch_) {
             const uint8_t kind = ev.status & 0xF0u;
@@ -659,10 +754,20 @@ void PlugitAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
         ctx.hostAudioOut[1] = subBlockAudioOutR_.data();
         for (size_t ch = 2; ch < 8; ++ch)
             ctx.hostAudioOut[ch] = subBlockAudioOutExtra_[ch - 2].data();
+        ctx.hostAuxOutBusCount = static_cast<uint32_t>(auxCount);
+        ctx.hostAuxOutEnabledMask = auxEnabledMask;
+        for (int b = 0; b < auxCount; ++b) {
+            ctx.hostAuxOutLeft[b] = subBlockAuxOutL_[static_cast<size_t>(b)].data();
+            ctx.hostAuxOutRight[b] = subBlockAuxOutR_[static_cast<size_t>(b)].data();
+        }
         ctx.hostMidiIn = subBlockMidiScratch_;
         ctx.hostMidiOutBuffer = subBlockMidiOutScratch_.data();
         ctx.hostMidiOutCount = &subBlockMidiOutCount_;
         ctx.hostMidiOutCapacity = static_cast<uint32_t>(subBlockMidiOutScratch_.size());
+        ctx.hostNegotiatesMidi2 = config_.supportsMidi2;
+        ctx.hostUmpOutBuffer = subBlockUmpScratch_.data();
+        ctx.hostUmpOutCount = &subBlockUmpCount_;
+        ctx.hostUmpOutCapacity = static_cast<uint32_t>(subBlockUmpScratch_.size());
         ctx.hostCpuPercent = audioCpuPercent_.load(std::memory_order_relaxed);
         ctx.graphLatencySamples = tape->totalLatencySamples;
 
@@ -682,6 +787,14 @@ void PlugitAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
                 blockMidiOutScratch_[blockMidiOutCount_++] = ev;
             }
         }
+        if (config_.producesMidi && config_.supportsMidi2 && subBlockUmpCount_ > 0) {
+            const uint32_t emitUmpN = std::min<uint32_t>(subBlockUmpCount_, static_cast<uint32_t>(subBlockUmpScratch_.size()));
+            for (uint32_t i = 0; i < emitUmpN && blockUmpCount_ < blockUmpScratch_.size(); ++i) {
+                auto pkt = subBlockUmpScratch_[i];
+                pkt.sampleOffset += static_cast<uint32_t>(offset);
+                blockUmpScratch_[blockUmpCount_++] = pkt;
+            }
+        }
 
         const float masterGain = masterVolume_.load(std::memory_order_relaxed);
         if (masterGain != 1.0f) {
@@ -690,7 +803,41 @@ void PlugitAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
                 subBlockAudioOutR_[s] *= masterGain;
                 for (int ch = 2; ch < mainOutChCount; ++ch)
                     subBlockAudioOutExtra_[static_cast<size_t>(ch - 2)][s] *= masterGain;
+                for (int b = 0; b < auxCount; ++b) {
+                    subBlockAuxOutL_[static_cast<size_t>(b)][s] *= masterGain;
+                    subBlockAuxOutR_[static_cast<size_t>(b)][s] *= masterGain;
+                }
             }
+        }
+
+        // Section J (7.159): sum disabled aux buses into Main Out 1-2 when fallback enabled;
+        // write active aux buses into their isolated DAW stereo output buffers.
+        for (int b = 0; b < auxCount; ++b) {
+            const bool isAuxEnabled = (auxEnabledMask & static_cast<uint16_t>(1u << b)) != 0;
+            const auto& auxL = subBlockAuxOutL_[static_cast<size_t>(b)];
+            const auto& auxR = subBlockAuxOutR_[static_cast<size_t>(b)];
+            float pL = 0.0f, pR = 0.0f;
+            if (isAuxEnabled && auxHostL[b] != nullptr && auxHostR[b] != nullptr) {
+                for (size_t s = 0; s < sliceLen; ++s) {
+                    const float vl = core::dsp::sanitizeSample(auxL[s]);
+                    const float vr = core::dsp::sanitizeSample(auxR[s]);
+                    auxHostL[b][offset + static_cast<int>(s)] = vl;
+                    auxHostR[b][offset + static_cast<int>(s)] = vr;
+                    pL = std::max(pL, std::abs(vl));
+                    pR = std::max(pR, std::abs(vr));
+                }
+            } else if (config_.auxOutputStereoFallback) {
+                for (size_t s = 0; s < sliceLen; ++s) {
+                    const float vl = core::dsp::sanitizeSample(auxL[s]);
+                    const float vr = core::dsp::sanitizeSample(auxR[s]);
+                    subBlockAudioOutL_[s] += vl;
+                    subBlockAudioOutR_[s] += vr;
+                    pL = std::max(pL, std::abs(vl));
+                    pR = std::max(pR, std::abs(vr));
+                }
+            }
+            auxBlockPeaksL[static_cast<size_t>(b)] = std::max(auxBlockPeaksL[static_cast<size_t>(b)], pL);
+            auxBlockPeaksR[static_cast<size_t>(b)] = std::max(auxBlockPeaksR[static_cast<size_t>(b)], pR);
         }
 
         previewAudioFifo_.mixInto(
@@ -739,15 +886,28 @@ void PlugitAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
         offset += static_cast<int>(sliceLen);
     }
 
-    for (int ch = mainOutChCount; ch < numOutCh; ++ch)
-        buffer.clear(ch, 0, numSamples);
+    for (int busIdx = 1; busIdx < outBusCount; ++busIdx) {
+        if (!getBus(false, busIdx)->isEnabled())
+            getBusBuffer(buffer, false, busIdx).clear();
+    }
+    for (int b = 0; b < auxCount; ++b) {
+        const size_t bi = static_cast<size_t>(b);
+        const float prevAuxL = auxBusPeakL_[bi].load(std::memory_order_relaxed);
+        const float prevAuxR = auxBusPeakR_[bi].load(std::memory_order_relaxed);
+        auxBusPeakL_[bi].store(std::max(auxBlockPeaksL[bi], prevAuxL * 0.85f), std::memory_order_relaxed);
+        auxBusPeakR_[bi].store(std::max(auxBlockPeaksR[bi], prevAuxR * 0.85f), std::memory_order_relaxed);
+    }
+    (void)numOutCh;
 
     if (config_.producesMidi && (tape->hasMidiOutput || config_.isMidiEffect || blockMidiOutCount_ > 0)) {
         midiOutSwap_.clear();
         for (size_t i = 0; i < blockMidiOutCount_; ++i) {
             const auto& ev = blockMidiOutScratch_[i];
+            const uint8_t kind = ev.status & 0xF0u;
+            const int byteLen = (ev.status >= 0xF8u) ? 1
+                : ((kind == 0xC0u || kind == 0xD0u) ? 2 : 3);
             const uint8_t bytes[3] = {ev.status, ev.data1, ev.data2};
-            midiOutSwap_.addEvent(bytes, 3, static_cast<int>(ev.sampleOffset));
+            midiOutSwap_.addEvent(bytes, byteLen, static_cast<int>(ev.sampleOffset));
         }
         midiMessages.swapWith(midiOutSwap_);
     }
@@ -870,7 +1030,23 @@ void PlugitAudioProcessor::getStateInformation(juce::MemoryBlock& destData)
         if (vst3Supervisor_) {
             vst3Supervisor_->captureAllStateChunks(patchDoc_);
         }
-        jsonStr = patchDoc_.toJson().dump();
+        auto j = patchDoc_.toJson();
+        const auto ccMaps = midiLearn_.snapshot();
+        if (!ccMaps.empty()) {
+            nlohmann::json jCc = nlohmann::json::array();
+            for (const auto& m : ccMaps) {
+                jCc.push_back({
+                    {"cc", m.cc},
+                    {"channel", m.channel},
+                    {"invert", m.invert},
+                    {"paramSlot", m.paramSlot},
+                    {"minNorm", m.minNorm},
+                    {"maxNorm", m.maxNorm},
+                });
+            }
+            j["midiLearn"] = std::move(jCc);
+        }
+        jsonStr = j.dump();
     }
     juce::MemoryOutputStream stream(destData, true);
     stream.writeString(jsonStr);
@@ -893,8 +1069,23 @@ void PlugitAudioProcessor::setStateInformation(const void* data, int sizeInBytes
         {
             std::lock_guard<std::mutex> lock(modelMutex_);
             loaded = patchDoc_.fromJson(j, registry_);
-            if (loaded)
+            if (loaded) {
+                midiLearn_.clearAll();
+                if (j.contains("midiLearn") && j["midiLearn"].is_array()) {
+                    for (const auto& jm : j["midiLearn"]) {
+                        MidiCcMapping m;
+                        m.active = true;
+                        m.cc = static_cast<uint8_t>(std::clamp(jm.value("cc", 0), 0, 127));
+                        m.channel = static_cast<int8_t>(std::clamp(jm.value("channel", -1), -1, 15));
+                        m.invert = jm.value("invert", false);
+                        m.paramSlot = jm.value("paramSlot", -1);
+                        m.minNorm = jm.value("minNorm", 0.0f);
+                        m.maxNorm = jm.value("maxNorm", 1.0f);
+                        (void)midiLearn_.addOrReplaceMapping(m);
+                    }
+                }
                 cb = onPatchReloaded;
+            }
         }
         if (loaded) {
             {
@@ -909,6 +1100,216 @@ void PlugitAudioProcessor::setStateInformation(const void* data, int sizeInBytes
     } catch (...) {
         // Ignore malformed host state blocks safely
     }
+}
+
+std::filesystem::path PlugitAudioProcessor::defaultUserPresetDir() const
+{
+    const std::string vendor = config_.companyName.isNotEmpty() ? config_.companyName.toStdString() : std::string("Plugit");
+    const std::string plugin = config_.pluginName.isNotEmpty() ? config_.pluginName.toStdString() : std::string("PlugitPlugin");
+    return UserPresetStore::defaultPresetDirectory(vendor, plugin);
+}
+
+std::filesystem::path PlugitAudioProcessor::resolvedUserPresetDir() const
+{
+    return userPresetDirOverride_.empty() ? defaultUserPresetDir() : userPresetDirOverride_;
+}
+
+std::vector<PlugitAudioProcessor::UnifiedPresetRef> PlugitAudioProcessor::listUnifiedPresets() const
+{
+    std::vector<UnifiedPresetRef> out;
+    const auto compiled = runtimeFactoryPresets();
+    if (!compiled.empty()) {
+        for (const auto& fp : compiled)
+            out.push_back({true, fp.id, fp.name, fp.category.empty() ? "Factory" : fp.category, false});
+    } else if (config_.useStudio128Slots) {
+        for (const auto& fp : model::PatchDocument::factoryPresets())
+            out.push_back({true, fp.id, fp.name, fp.category.empty() ? "Factory" : fp.category, false});
+    }
+
+    const UserPresetStore store(resolvedUserPresetDir());
+    for (const auto& up : store.list()) {
+        out.push_back({false, up.filePath.string(), up.name, up.category, up.favorite});
+    }
+    return out;
+}
+
+bool PlugitAudioProcessor::applyUnifiedPreset(const UnifiedPresetRef& ref)
+{
+    if (ref.isFactory) {
+        if (applyRuntimeFactoryPreset(ref.idOrPath))
+            return true;
+        {
+            std::lock_guard<std::mutex> lock(modelMutex_);
+            if (!patchDoc_.loadFactoryPreset(ref.idOrPath, registry_))
+                return false;
+        }
+        recompileGraph();
+        if (onPatchReloaded)
+            onPatchReloaded();
+        return true;
+    }
+
+    UserPresetStore store(resolvedUserPresetDir());
+    UserPresetEntry entry;
+    if (!store.load(std::filesystem::path(ref.idOrPath), entry))
+        return false;
+    return UserPresetStore::applyToProcessor(*this, entry);
+}
+
+bool PlugitAudioProcessor::stepUnifiedPreset(int delta)
+{
+    const auto list = listUnifiedPresets();
+    if (list.empty())
+        return false;
+
+    std::string curName, curId;
+    const std::string liveName = activeFactoryPresetName();
+    {
+        std::lock_guard<std::mutex> lock(modelMutex_);
+        curName = patchDoc_.scene().activeDevicePresetName.empty()
+            ? patchDoc_.name()
+            : patchDoc_.scene().activeDevicePresetName;
+        curId = patchDoc_.meta().patchId;
+    }
+
+    int curIdx = 0;
+    for (size_t i = 0; i < list.size(); ++i) {
+        if ((!liveName.empty() && list[i].name == liveName)
+            || (!curId.empty() && list[i].idOrPath == curId)
+            || list[i].name == curName) {
+            curIdx = static_cast<int>(i);
+            break;
+        }
+    }
+    const int n = static_cast<int>(list.size());
+    const int nextIdx = ((curIdx + delta) % n + n) % n;
+    return applyUnifiedPreset(list[static_cast<size_t>(nextIdx)]);
+}
+
+RuntimeControlSnapshot PlugitAudioProcessor::captureRuntimeSnapshot()
+{
+    RuntimeControlSnapshot snap;
+    snap.valid = true;
+    snap.slotNorms.reserve(registeredParams_.size());
+    for (const auto* p : registeredParams_)
+        snap.slotNorms.push_back(p ? p->convertTo0to1(p->get()) : 0.0f);
+
+    std::lock_guard<std::mutex> lock(modelMutex_);
+    for (const auto& w : patchDoc_.scene().widgets) {
+        auto capAxis = [&](const model::ParameterBindingModel& b) {
+            if (b.targetNodeId == 0 || b.targetParamName.empty())
+                return;
+            if (const auto* nm = patchDoc_.findNodeRecursive(b.targetNodeId)) {
+                if (const auto it = nm->params.find(b.targetParamName); it != nm->params.end())
+                    snap.nodeParams.push_back({b.targetNodeId, b.targetParamName, it->second});
+            }
+        };
+        capAxis(w.binding);
+        if (w.kind == model::SceneWidgetKind::XYPad || w.kind == model::SceneWidgetKind::ShaderOrb
+            || w.kind == model::SceneWidgetKind::RangeSlider)
+            capAxis(w.bindingY);
+        if (w.kind == model::SceneWidgetKind::TextInput)
+            snap.widgetTexts.push_back({w.id, w.label});
+    }
+    return snap;
+}
+
+void PlugitAudioProcessor::applyRuntimeSnapshot(const RuntimeControlSnapshot& snap, const char*)
+{
+    if (!snap.valid)
+        return;
+    const size_t n = std::min(snap.slotNorms.size(), registeredParams_.size());
+    for (size_t i = 0; i < n; ++i) {
+        if (auto* p = registeredParams_[i]) {
+            const float targetNorm = std::clamp(snap.slotNorms[i], 0.0f, 1.0f);
+            if (std::abs(p->convertTo0to1(p->get()) - targetNorm) > 1.0e-5f) {
+                p->beginChangeGesture();
+                p->setValueNotifyingHost(targetNorm);
+                p->endChangeGesture();
+            }
+        }
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(modelMutex_);
+        for (const auto& np : snap.nodeParams)
+            patchDoc_.setNodeParam(np.nodeId, np.paramName, np.plainValue, false);
+        for (const auto& wt : snap.widgetTexts) {
+            if (auto* w = patchDoc_.scene().findWidget(wt.widgetId))
+                w->label = wt.label;
+        }
+    }
+    triggerParamResync();
+}
+
+void PlugitAudioProcessor::toggleABCompare()
+{
+    const int cur = std::clamp(activeCompareSlot_, 0, 1);
+    const int next = 1 - cur;
+    abCompareSlots_[static_cast<size_t>(cur)] = captureRuntimeSnapshot();
+    activeCompareSlot_ = next;
+    if (!abCompareSlots_[static_cast<size_t>(next)].valid)
+        abCompareSlots_[static_cast<size_t>(next)] = abCompareSlots_[static_cast<size_t>(cur)];
+    applyRuntimeSnapshot(abCompareSlots_[static_cast<size_t>(next)]);
+}
+
+void PlugitAudioProcessor::copyActiveCompareToOther()
+{
+    const int cur = std::clamp(activeCompareSlot_, 0, 1);
+    const int other = 1 - cur;
+    abCompareSlots_[static_cast<size_t>(cur)] = captureRuntimeSnapshot();
+    abCompareSlots_[static_cast<size_t>(other)] = abCompareSlots_[static_cast<size_t>(cur)];
+}
+
+bool PlugitAudioProcessor::undoRuntimeParam()
+{
+    const auto* snap = paramUndoStack_.stepUndo();
+    if (!snap)
+        return false;
+    applyRuntimeSnapshot(*snap);
+    return true;
+}
+
+bool PlugitAudioProcessor::redoRuntimeParam()
+{
+    const auto* snap = paramUndoStack_.stepRedo();
+    if (!snap)
+        return false;
+    applyRuntimeSnapshot(*snap);
+    return true;
+}
+
+void PlugitAudioProcessor::pollMidiLearnUpdates()
+{
+    if (midiLearnTargetSlot_ >= 0) {
+        uint8_t cc = 0;
+        int8_t ch = -1;
+        if (midiLearn_.consumeCapturedLearn(midiLearnTargetSlot_, cc, ch))
+            midiLearnTargetSlot_ = -1;
+    }
+
+    const size_t n = std::min(MidiLearnTable::kMaxHostNotifySlots, registeredParams_.size());
+    for (size_t i = 0; i < n; ++i) {
+        const int32_t q16 = midiLearn_.takePendingNotifyQ16(i);
+        if (q16 >= 0 && registeredParams_[i] != nullptr) {
+            const float norm = std::clamp(static_cast<float>(q16) / 65535.0f, 0.0f, 1.0f);
+            registeredParams_[i]->setValueNotifyingHost(norm);
+        }
+    }
+}
+
+float PlugitAudioProcessor::auxBusPeakLeft(size_t auxIdx) const noexcept
+{
+    if (auxIdx >= core::kMaxAuxOutputBuses)
+        return 0.0f;
+    return auxBusPeakL_[auxIdx].load(std::memory_order_relaxed);
+}
+
+float PlugitAudioProcessor::auxBusPeakRight(size_t auxIdx) const noexcept
+{
+    if (auxIdx >= core::kMaxAuxOutputBuses)
+        return 0.0f;
+    return auxBusPeakR_[auxIdx].load(std::memory_order_relaxed);
 }
 
 } // namespace plugit::runtime

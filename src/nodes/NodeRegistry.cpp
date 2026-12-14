@@ -131,6 +131,7 @@ void registerAllBuiltinNodes(NodeRegistry& registry)
     register_util_folder_list(registry);
     register_util_file_info(registry);
     register_midi_mpe_out(registry);
+    register_core_audio_out_bus(registry);
 }
 
 bool registerNodeById(NodeRegistry& registry, std::string_view typeId)

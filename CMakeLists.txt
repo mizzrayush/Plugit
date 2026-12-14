@@ -9,6 +9,7 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 option(PLUGIT_BUILD_TESTS "Build Catch2 unit tests" ON)
 option(PLUGIT_BUILD_STUDIO "Build PlugitStudio plugin & standalone app" ON)
+option(PLUGIT_CUSTOM_LICENSING "Enable custom maker licensing hooks in exported plugins" OFF)
 
 include(FetchContent)
 

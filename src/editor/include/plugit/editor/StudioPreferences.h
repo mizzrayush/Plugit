@@ -154,8 +154,10 @@ public:
     std::string assistByokApiKey;
     bool mcpLiveSyncEnabled = true;
 
-    // Phase 7 feature flags (all default off until their owning task closes)
+    // Phase 7 feature flags (opt-in defaults: updateCheck & crashReporter stay OFF unless enabled)
     Phase7FeatureFlags phase7{};
+    std::string updateCheckUrl;
+    std::string crashDumpDir;
 
     // 22 Appearance Colour Tokens + 14 Custom Swatches
     std::array<uint32_t, kThemeTokenCount> themeColors{};

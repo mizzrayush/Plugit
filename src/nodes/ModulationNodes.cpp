@@ -170,6 +170,10 @@ public:
 
     void processSubBlock(const ProcessContext& ctx, std::span<const PortView> inputs, std::span<PortView> outputs) noexcept override
     {
+        if (ctx.deterministicSeed != 0 && ctx.deterministicSeed != appliedSeed_) {
+            appliedSeed_ = ctx.deterministicSeed;
+            rng_.state = (ctx.deterministicSeed ^ 0x51A7BEEFu) | 1u;
+        }
         const int shp = shape_.load(std::memory_order_relaxed);
         const float rate = rateHz_.load(std::memory_order_relaxed);
         const float depth = depth_.load(std::memory_order_relaxed);
@@ -213,6 +217,7 @@ private:
     bool prevReset_ = false;
     float held_ = 0.0f;
     dsp::FastRng rng_;
+    uint32_t appliedSeed_ = 0;
     std::atomic<int> shape_{0};
     std::atomic<float> rateHz_{2.0f};
     std::atomic<float> depth_{1.0f};

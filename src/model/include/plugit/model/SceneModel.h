@@ -102,6 +102,7 @@ struct ParameterBindingModel {
     std::string prefix;
     std::string suffix;
     float step = 0.0f;
+    std::string choiceLabels;
 };
 
 struct SceneLayerGroup {

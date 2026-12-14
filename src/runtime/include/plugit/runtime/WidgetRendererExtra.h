@@ -141,7 +141,11 @@ inline void paintExtraSceneWidget(
         juce::StringArray opts;
         opts.addTokens(w.tabLabels.empty() ? "Option A|Option B|Option C" : juce::String(w.tabLabels), "|", "");
         const int n = std::max(1, opts.size());
-        const int sel = std::clamp(static_cast<int>(std::round(resolvedNorm * static_cast<float>(n - 1))), 0, n - 1);
+        const float span = std::max(1.0e-6f, w.binding.maxValue - w.binding.minValue);
+        const bool isDiscreteStep = (w.binding.step >= 0.99f && span > 0.5f);
+        const int sel = isDiscreteStep
+            ? std::clamp(static_cast<int>(std::lround(std::pow(std::clamp(resolvedNorm, 0.0f, 1.0f), 1.0f / std::max(0.05f, w.binding.skew)) * span)), 0, n - 1)
+            : std::clamp(static_cast<int>(std::round(resolvedNorm * static_cast<float>(n - 1))), 0, n - 1);
         g.setColour(txt);
         g.setFont(w.fontSize);
         g.drawText(opts[sel], r.reduced(10.0f, 0.0f).withTrimmedRight(18.0f), juce::Justification::centredLeft, true);
@@ -226,16 +230,21 @@ inline void paintExtraSceneWidget(
         juce::PathStrokeType(1.4f).createDashedStroke(borderP, borderP, dashes, 2);
         g.setColour(accent.withAlpha(0.65f));
         g.fillPath(borderP);
-        std::string shownPath = w.imagePath;
-        if (shownPath.empty()) {
-            if (const auto* nm = ctx.doc.findNodeRecursive(w.scopeNodeId ? w.scopeNodeId : w.binding.targetNodeId)) {
-                if (nm->state.is_object())
-                    shownPath = nm->state.value("assetPath", nm->state.value("filePath", std::string{}));
+        std::string shownPath;
+        if (const auto* nm = ctx.doc.findNodeRecursive(w.scopeNodeId ? w.scopeNodeId : w.binding.targetNodeId)) {
+            if (nm->state.is_object()) {
+                shownPath = nm->state.value("source", std::string{});
+                if (shownPath.empty())
+                    shownPath = nm->state.value("assetPath", std::string{});
+                if (shownPath.empty())
+                    shownPath = nm->state.value("filePath", std::string{});
             }
         }
+        if (shownPath.empty())
+            shownPath = w.imagePath;
         const juce::String shown = shownPath.empty()
-            ? (w.label.empty() ? juce::String("Drop .wav / .scl / .png") : juce::String(w.label))
-            : juce::File(shownPath).getFileName();
+            ? (w.label.empty() ? juce::String("Click or Drop File / Folder") : juce::String(w.label))
+            : juce::File(juce::String::fromUTF8(shownPath.c_str())).getFileName();
         g.setColour(shownPath.empty() ? txt.withAlpha(0.82f) : accent);
         g.setFont(11.5f);
         g.drawText(shown, r.reduced(8.0f), juce::Justification::centred, true);
