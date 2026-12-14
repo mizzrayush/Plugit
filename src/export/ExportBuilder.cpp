@@ -1,5 +1,6 @@
 #include "plugit/export/ExportBuilder.h"
 #include "plugit/export/ExportValidator.h"
+#include "plugit/export/InstallerCodegen.h"
 #include "plugit/export/ManifestCodegen.h"
 #include <algorithm>
 #include <cctype>
@@ -418,6 +419,69 @@ ExportBuildResult ExportBuilder::build(
         result.errorMessage = "Build succeeded but no plugin artifacts were found under " + artefactsRoot.string();
         emit(progressState.progress, "Failed", result.errorMessage);
         return result;
+    }
+
+    const auto& ic = result.report.resolvedConfig.installerConfig;
+    const auto& sc = result.report.resolvedConfig.signingConfig;
+
+    auto signTargetArtifact = [&](const std::filesystem::path& artPath) {
+        std::filesystem::path signTarget = artPath;
+        if (artPath.extension() == ".vst3" && std::filesystem::is_directory(artPath, ec)) {
+            const auto inner = artPath / "Contents" / "x86_64-win" / artPath.filename();
+            if (std::filesystem::is_regular_file(inner, ec))
+                signTarget = inner;
+        }
+        const auto signRes = InstallerCodegen::runAuthenticodeSign(
+            sc, signTarget, request.signingPfxPassword, request.signToolOverridePath);
+        if (!signRes.redactedLog.empty()) {
+            result.buildLog += "\n" + signRes.redactedLog;
+            emit(0.95f, "Signing", signRes.message);
+        }
+        if (!signRes.success && !signRes.message.empty())
+            result.packagingNotices.push_back(signRes.message);
+    };
+
+    if (sc.enabled) {
+        emit(0.93f, "Signing", "Running Authenticode signing on artifacts...");
+        for (const auto& art : result.artifactPaths)
+            signTargetArtifact(art);
+    }
+
+    if (ic.generateIss || ic.buildSetupExe) {
+        InstallerRenderInput ir;
+        ir.report = result.report;
+        ir.formats = request.formats;
+        ir.artefactsDir = artefactsRoot;
+        ir.outputInstallerDir = artefactsRoot;
+        const std::string ver = result.report.resolvedConfig.version.empty()
+            ? "1.0.0" : result.report.resolvedConfig.version;
+        const auto issOut = result.buildDir / (result.report.pluginSlug + "-" + ver + ".iss");
+        std::string issErr;
+        if (InstallerCodegen::writeIssScript(ir, issOut, &issErr)) {
+            result.issScriptPath = issOut;
+            result.packagingNotices.push_back("Generated Inno Setup script: " + issOut.string());
+        } else if (!issErr.empty()) {
+            result.packagingNotices.push_back(issErr);
+        }
+
+        if (ic.buildSetupExe && !result.issScriptPath.empty()) {
+            emit(0.96f, "Packaging", "Compiling Windows Setup.exe (ISCC.exe)...");
+            const auto isccRes = InstallerCodegen::runIsccCompiler(
+                result.issScriptPath, request.isccOverridePath);
+            if (!isccRes.redactedLog.empty())
+                result.buildLog += "\n" + isccRes.redactedLog;
+            if (!isccRes.message.empty())
+                result.packagingNotices.push_back(isccRes.message);
+            if (isccRes.success) {
+                const auto setupExe = artefactsRoot / (result.report.pluginSlug + "-" + ver + "-Setup.exe");
+                if (std::filesystem::is_regular_file(setupExe, ec)) {
+                    result.setupExePath = setupExe;
+                    result.artifactPaths.push_back(setupExe);
+                    if (sc.enabled)
+                        signTargetArtifact(setupExe);
+                }
+            }
+        }
     }
 
     emit(1.0f, "Complete", "Built " + std::to_string(result.artifactPaths.size()) + " artifact(s)");

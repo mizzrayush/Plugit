@@ -187,6 +187,52 @@ ExportDialogComponent::ExportDialogComponent(runtime::PlugitAudioProcessor& proc
                                          "Detach all custom C++ node sources from this patch");
     refreshCustomNodesRow();
 
+    packagingExpandBtn_.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff161b22));
+    packagingExpandBtn_.onClick = [this]() { setPackagingPanelExpanded(!packagingPanelExpanded_); };
+    addAndMakeVisible(packagingExpandBtn_);
+    StudioAccessibility::configureButton(packagingExpandBtn_, "Windows Installer & Signing",
+                                         "Expand or collapse Windows Inno Setup (.iss / Setup.exe) and Authenticode signing options");
+
+    auto setupPackagingToggle = [this](juce::ToggleButton& tb, const char* title, const char* desc) {
+        tb.setToggleState(false, juce::dontSendNotification);
+        tb.setColour(juce::ToggleButton::textColourId, juce::Colour(0xffc9d1d9));
+        tb.onClick = [this]() {
+            if (buildSetupExeToggle_.getToggleState())
+                generateIssToggle_.setToggleState(true, juce::dontSendNotification);
+            saveConfigToDocument();
+            updatePackagingSummaryLabel();
+            refreshValidation();
+        };
+        StudioAccessibility::configureButton(tb, title, desc);
+        addChildComponent(tb);
+    };
+    setupPackagingToggle(generateIssToggle_, "Generate Inno Setup Script", "Emit per-plugin Windows Inno Setup .iss script");
+    setupPackagingToggle(buildSetupExeToggle_, "Compile Setup.exe", "Run ISCC.exe to build Windows installer when available");
+    setupPackagingToggle(signBinariesToggle_, "Sign Binaries (Maker Cert)", "Opt-in Windows Authenticode code signing (off by default)");
+
+    auto setupPackagingEdit = [this](juce::Label& lbl, juce::TextEditor& ed, const char* title, const char* desc, const char* emptyHint) {
+        lbl.setColour(juce::Label::textColourId, theme::live(ThemeToken::SecondaryText));
+        lbl.setFont(juce::FontOptions(12.0f));
+        addChildComponent(lbl);
+        ed.setColour(juce::TextEditor::backgroundColourId, theme::live(ThemeToken::Background));
+        ed.setColour(juce::TextEditor::textColourId, theme::live(ThemeToken::InterfaceText));
+        ed.setColour(juce::TextEditor::outlineColourId, theme::live(ThemeToken::Borders));
+        ed.setTextToShowWhenEmpty(emptyHint, theme::live(ThemeToken::SecondaryText).withAlpha(0.55f));
+        ed.onTextChange = [this]() {
+            saveConfigToDocument();
+            refreshValidation();
+        };
+        StudioAccessibility::configureControlMetadata(ed, title, desc, true);
+        addChildComponent(ed);
+    };
+    setupPackagingEdit(signCertLbl_, signCertEdit_, "Signing Certificate",
+                       "Windows certificate SHA1 thumbprint or .pfx path (password never stored)",
+                       "SHA1 thumbprint or path/to/cert.pfx");
+    setupPackagingEdit(signTimestampLbl_, signTimestampEdit_, "RFC3161 Timestamp URL",
+                       "Authenticode RFC3161 timestamp server URL",
+                       "http://timestamp.digicert.com");
+    updatePackagingSummaryLabel();
+
     diagnosticsBox_.setMultiLine(true);
     diagnosticsBox_.setReadOnly(true);
     diagnosticsBox_.setScrollbarsShown(true);
@@ -290,6 +336,16 @@ void ExportDialogComponent::loadFromDocument()
     const auto defaultOut = juce::File::getSpecialLocation(juce::File::userDocumentsDirectory)
                                 .getChildFile("PlugitExports");
     outputDirEdit_.setText(defaultOut.getFullPathName(), juce::dontSendNotification);
+
+    generateIssToggle_.setToggleState(cfg.installerConfig.generateIss, juce::dontSendNotification);
+    buildSetupExeToggle_.setToggleState(cfg.installerConfig.buildSetupExe, juce::dontSendNotification);
+    signBinariesToggle_.setToggleState(cfg.signingConfig.enabled, juce::dontSendNotification);
+    signCertEdit_.setText(!cfg.signingConfig.certThumbprint.empty()
+                              ? cfg.signingConfig.certThumbprint
+                              : cfg.signingConfig.pfxPath,
+                          juce::dontSendNotification);
+    signTimestampEdit_.setText(cfg.signingConfig.timestampUrl, juce::dontSendNotification);
+    updatePackagingSummaryLabel();
     refreshCustomNodesRow();
 }
 
@@ -319,6 +375,27 @@ void ExportDialogComponent::saveConfigToDocument()
     cfg.realtimeOversampling = osChoice;
     cfg.offlineOversampling = osChoice;
     cfg.exposeHqOversamplingHeader = exposeHqHeaderToggle_.getToggleState();
+    cfg.installerConfig.generateIss = generateIssToggle_.getToggleState() || buildSetupExeToggle_.getToggleState();
+    cfg.installerConfig.buildSetupExe = buildSetupExeToggle_.getToggleState();
+    cfg.signingConfig.enabled = signBinariesToggle_.getToggleState();
+    {
+        const std::string certText = signCertEdit_.getText().trim().toStdString();
+        std::string lower = certText;
+        std::transform(lower.begin(), lower.end(), lower.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        if (lower.find(".pfx") != std::string::npos
+            || lower.find(".p12") != std::string::npos
+            || certText.find('\\') != std::string::npos
+            || certText.find('/') != std::string::npos) {
+            cfg.signingConfig.pfxPath = certText;
+            cfg.signingConfig.certThumbprint.clear();
+        } else {
+            cfg.signingConfig.certThumbprint = certText;
+            cfg.signingConfig.pfxPath.clear();
+        }
+        const std::string tsText = signTimestampEdit_.getText().trim().toStdString();
+        cfg.signingConfig.timestampUrl = tsText.empty() ? "http://timestamp.digicert.com" : tsText;
+    }
     if (cfg.exportFormats.empty())
         cfg.exportFormats = {"Standalone", "VST3", "CLAP"};
 }
@@ -584,6 +661,51 @@ void ExportDialogComponent::clearCustomNodeCpps()
     }
     refreshCustomNodesRow();
     refreshValidation();
+}
+
+void ExportDialogComponent::updatePackagingSummaryLabel()
+{
+    const bool anyOn = generateIssToggle_.getToggleState()
+                    || buildSetupExeToggle_.getToggleState()
+                    || signBinariesToggle_.getToggleState();
+    const juce::String arrow = packagingPanelExpanded_ ? "v " : "> ";
+    const juce::String state = anyOn ? " (Active)" : " (OFF)";
+    packagingExpandBtn_.setButtonText(arrow + "Windows Installer & Signing" + state);
+}
+
+void ExportDialogComponent::setPackagingPanelExpanded(bool expanded)
+{
+    packagingPanelExpanded_ = expanded;
+    generateIssToggle_.setVisible(expanded);
+    buildSetupExeToggle_.setVisible(expanded);
+    signBinariesToggle_.setVisible(expanded);
+    signCertLbl_.setVisible(expanded);
+    signCertEdit_.setVisible(expanded);
+    signTimestampLbl_.setVisible(expanded);
+    signTimestampEdit_.setVisible(expanded);
+    updatePackagingSummaryLabel();
+    resized();
+    repaint();
+}
+
+bool ExportDialogComponent::hasVisibleChildOverlap() const noexcept
+{
+    const int n = getNumChildComponents();
+    for (int i = 0; i < n; ++i) {
+        const auto* a = getChildComponent(i);
+        if (a == nullptr || !a->isVisible() || a->getBounds().isEmpty())
+            continue;
+        for (int j = i + 1; j < n; ++j) {
+            const auto* b = getChildComponent(j);
+            if (b == nullptr || !b->isVisible() || b->getBounds().isEmpty())
+                continue;
+            if ((a == &buildBtn_ && b == &cancelBtn_) || (a == &cancelBtn_ && b == &buildBtn_))
+                continue;
+            if (a->getBounds().intersects(b->getBounds()))
+                return true;
+        }
+    }
+    return false;
 }
 
 void ExportDialogComponent::runGenerateOnly()
@@ -864,6 +986,12 @@ void ExportDialogComponent::setControlsEnabled(bool enabled)
     addCustomNodeBtn_.setEnabled(enabled);
     scaffoldCustomNodeBtn_.setEnabled(enabled);
     clearCustomNodesBtn_.setEnabled(enabled && !processor_.patchDocument().customCppNodes().empty());
+    packagingExpandBtn_.setEnabled(enabled);
+    generateIssToggle_.setEnabled(enabled);
+    buildSetupExeToggle_.setEnabled(enabled);
+    signBinariesToggle_.setEnabled(enabled);
+    signCertEdit_.setEnabled(enabled);
+    signTimestampEdit_.setEnabled(enabled);
     validateBtn_.setEnabled(enabled);
     generateBtn_.setEnabled(enabled);
     buildBtn_.setEnabled(enabled);
@@ -1054,6 +1182,30 @@ void ExportDialogComponent::resized()
         scaffoldCustomNodeBtn_.setBounds(customRow.removeFromLeft(std::min(88, customRow.getWidth())));
         customRow.removeFromLeft(std::min(6, customRow.getWidth()));
         clearCustomNodesBtn_.setBounds(customRow.removeFromLeft(std::min(62, customRow.getWidth())));
+        card.removeFromTop(6);
+    }
+
+    {
+        auto pkgHdr = card.removeFromTop(22);
+        packagingExpandBtn_.setBounds(pkgHdr.removeFromLeft(std::min(270, pkgHdr.getWidth())));
+        card.removeFromTop(4);
+    }
+    if (packagingPanelExpanded_) {
+        auto pkgRow1 = card.removeFromTop(24);
+        generateIssToggle_.setBounds(pkgRow1.removeFromLeft(std::min(126, pkgRow1.getWidth())));
+        pkgRow1.removeFromLeft(std::min(6, pkgRow1.getWidth()));
+        buildSetupExeToggle_.setBounds(pkgRow1.removeFromLeft(std::min(140, pkgRow1.getWidth())));
+        pkgRow1.removeFromLeft(std::min(6, pkgRow1.getWidth()));
+        signBinariesToggle_.setBounds(pkgRow1.removeFromLeft(std::min(220, pkgRow1.getWidth())));
+        card.removeFromTop(4);
+
+        auto pkgRow2 = card.removeFromTop(24);
+        auto leftP = pkgRow2.removeFromLeft(pkgRow2.getWidth() / 2 - 6);
+        pkgRow2.removeFromLeft(12);
+        signCertLbl_.setBounds(leftP.removeFromLeft(std::min(82, leftP.getWidth())));
+        signCertEdit_.setBounds(leftP);
+        signTimestampLbl_.setBounds(pkgRow2.removeFromLeft(std::min(78, pkgRow2.getWidth())));
+        signTimestampEdit_.setBounds(pkgRow2);
         card.removeFromTop(6);
     }
 

@@ -1,5 +1,6 @@
 #include "plugit/export/ManifestCodegen.h"
 #include "EmbeddedAudioCodegen.h"
+#include "plugit/export/InstallerCodegen.h"
 #include "plugit/core/datit/DatitCppTranspiler.h"
 #include "plugit/nodes/SelectiveNodes.h"
 #include <algorithm>
@@ -651,6 +652,18 @@ GeneratedExportProject ManifestCodegen::generate(
             out.ciWorkflowPath = wfDir / "build_plugin.yml";
             if (!writeTextFile(out.ciWorkflowPath, renderCiWorkflow(report), out.errorMessage)) return out;
         }
+    }
+
+    if (report.resolvedConfig.installerConfig.generateIss || report.resolvedConfig.installerConfig.buildSetupExe) {
+        InstallerRenderInput ir;
+        ir.report = report;
+        ir.formats = request.formats;
+        ir.artefactsDir = out.stagingDir / "build" / (report.pluginSlug + "_artefacts") / request.buildType;
+        ir.outputInstallerDir = out.stagingDir / "installer";
+        const auto ver = report.resolvedConfig.version.empty() ? std::string("1.0.0") : report.resolvedConfig.version;
+        out.issScriptPath = out.stagingDir / (report.pluginSlug + "-" + ver + ".iss");
+        if (!InstallerCodegen::writeIssScript(ir, out.issScriptPath, &out.errorMessage))
+            return out;
     }
 
     out.success = true;

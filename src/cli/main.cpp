@@ -59,7 +59,9 @@ void printUsage()
               << "             [--seconds N] [--tail N] [--sr HZ] [--bits 16|24|32] [--bpm BPM] [--midi <file.mid>] [--seed N]\n"
               << "  plugit-cli export (--preset <id> | --patch <file.plugit>) --out <dir>\n"
               << "             [--formats Standalone,VST3,CLAP] [--name MyPlugin] [--company MyCo]\n"
-              << "             [--sdk <dir>] [--deps <dir>] [--build-type RelWithDebInfo|Release] [--codegen-only]\n";
+              << "             [--sdk <dir>] [--deps <dir>] [--build-type RelWithDebInfo|Release] [--codegen-only]\n"
+              << "             [--installer] [--build-installer] [--eula <file.txt>] [--icon <icon.ico>] [--publisher-url <url>]\n"
+              << "             [--sign-thumbprint <sha1> | --sign-pfx <cert.pfx>] [--sign-timestamp-url <url>]\n";
 }
 
 } // namespace
@@ -584,6 +586,14 @@ int main(int argc, char** argv)
     std::string depsDir;
     std::string buildType = "RelWithDebInfo";
     bool codegenOnly = false;
+    bool cliInstaller = false;
+    bool cliBuildInstaller = false;
+    std::string signThumbprint;
+    std::string signPfx;
+    std::string signTimestampUrl;
+    std::string eulaPath;
+    std::string iconPath;
+    std::string publisherUrl;
 
     for (int i = 2; i < argc; ++i) {
         const std::string arg = argv[i];
@@ -592,7 +602,11 @@ int main(int argc, char** argv)
             dst = argv[++i];
             return true;
         };
-        if (arg == "--preset") nextVal(presetId);
+        if (arg == "--help" || arg == "-h") {
+            printUsage();
+            return 0;
+        }
+        else if (arg == "--preset") nextVal(presetId);
         else if (arg == "--patch") nextVal(patchPath);
         else if (arg == "--out") nextVal(outDir);
         else if (arg == "--formats") nextVal(formatsCsv);
@@ -602,6 +616,14 @@ int main(int argc, char** argv)
         else if (arg == "--deps") nextVal(depsDir);
         else if (arg == "--build-type") nextVal(buildType);
         else if (arg == "--codegen-only") codegenOnly = true;
+        else if (arg == "--installer") cliInstaller = true;
+        else if (arg == "--build-installer") { cliInstaller = true; cliBuildInstaller = true; }
+        else if (arg == "--sign-thumbprint") nextVal(signThumbprint);
+        else if (arg == "--sign-pfx") nextVal(signPfx);
+        else if (arg == "--sign-timestamp-url") nextVal(signTimestampUrl);
+        else if (arg == "--eula") nextVal(eulaPath);
+        else if (arg == "--icon") nextVal(iconPath);
+        else if (arg == "--publisher-url") nextVal(publisherUrl);
     }
 
     nodes::NodeRegistry reg;
@@ -630,10 +652,35 @@ int main(int argc, char** argv)
     req.depsCacheDir = depsDir;
     req.formats = parseFormats(formatsCsv);
     req.buildType = buildType;
-    if (!pluginName.empty() || !companyName.empty()) {
+    if (const char* pfxEnv = std::getenv("PLUGIT_SIGN_PFX_PASSWORD"))
+        req.signingPfxPassword = pfxEnv;
+
+    const bool hasPackagingFlags = cliInstaller || cliBuildInstaller
+        || !signThumbprint.empty() || !signPfx.empty() || !signTimestampUrl.empty()
+        || !eulaPath.empty() || !iconPath.empty() || !publisherUrl.empty();
+
+    if (!pluginName.empty() || !companyName.empty() || hasPackagingFlags) {
         auto cfg = doc.exportConfig();
         if (!pluginName.empty()) cfg.pluginName = pluginName;
         if (!companyName.empty()) cfg.companyName = companyName;
+        if (cliInstaller) cfg.installerConfig.generateIss = true;
+        if (cliBuildInstaller) {
+            cfg.installerConfig.generateIss = true;
+            cfg.installerConfig.buildSetupExe = true;
+        }
+        if (!eulaPath.empty()) cfg.installerConfig.eulaPath = eulaPath;
+        if (!iconPath.empty()) cfg.installerConfig.iconPath = iconPath;
+        if (!publisherUrl.empty()) cfg.installerConfig.publisherUrl = publisherUrl;
+        if (!signThumbprint.empty()) {
+            cfg.signingConfig.enabled = true;
+            cfg.signingConfig.certThumbprint = signThumbprint;
+        }
+        if (!signPfx.empty()) {
+            cfg.signingConfig.enabled = true;
+            cfg.signingConfig.pfxPath = signPfx;
+        }
+        if (!signTimestampUrl.empty())
+            cfg.signingConfig.timestampUrl = signTimestampUrl;
         req.overrideConfig = cfg;
     }
 
@@ -663,6 +710,8 @@ int main(int argc, char** argv)
                 return 4;
             }
             std::cout << "Generated project at: " << gen.stagingDir.string() << "\n";
+            if (!gen.issScriptPath.empty())
+                std::cout << "Generated Inno Setup script: " << gen.issScriptPath.string() << "\n";
             return 0;
         }
 

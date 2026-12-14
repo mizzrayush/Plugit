@@ -5,6 +5,7 @@ add_library(plugit_export STATIC
     ManifestCodegen.cpp
     OfflineRenderer.cpp
     ExportBuilder.cpp
+    InstallerCodegen.cpp
 )
 
 target_include_directories(plugit_export

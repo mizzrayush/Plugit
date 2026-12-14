@@ -271,6 +271,50 @@ nlohmann::json PatchDocument::toJson() const
         });
     }
 
+    nlohmann::json jExportCfg = {
+        {"pluginName", exportConfig_.pluginName},
+        {"companyName", exportConfig_.companyName},
+        {"bundleId", exportConfig_.bundleId},
+        {"manufacturerCode", exportConfig_.manufacturerCode},
+        {"pluginCode", exportConfig_.pluginCode},
+        {"version", exportConfig_.version},
+        {"isSynth", exportConfig_.isSynth},
+        {"needsMidiInput", exportConfig_.needsMidiInput},
+        {"needsMidiOutput", exportConfig_.needsMidiOutput},
+        {"isMidiEffect", exportConfig_.isMidiEffect},
+        {"supportsMidi2", exportConfig_.supportsMidi2},
+        {"runtimeAssetPolicy", exportConfig_.runtimeAssetPolicy},
+        {"auxOutputBusCount", exportConfig_.auxOutputBusCount},
+        {"auxOutputStereoFallback", exportConfig_.auxOutputStereoFallback},
+        {"realtimeOversampling", exportConfig_.realtimeOversampling},
+        {"offlineOversampling", exportConfig_.offlineOversampling},
+        {"exposeHqOversamplingHeader", exportConfig_.exposeHqOversamplingHeader},
+        {"formats", exportConfig_.exportFormats},
+    };
+    if (!exportConfig_.installerConfig.isDefault()) {
+        const auto& ic = exportConfig_.installerConfig;
+        jExportCfg["installerConfig"] = {
+            {"generateIss", ic.generateIss},
+            {"buildSetupExe", ic.buildSetupExe},
+            {"publisherUrl", ic.publisherUrl},
+            {"eulaPath", ic.eulaPath},
+            {"iconPath", ic.iconPath},
+            {"vst3InstallDir", ic.vst3InstallDir},
+            {"clapInstallDir", ic.clapInstallDir},
+            {"standaloneInstallDir", ic.standaloneInstallDir},
+            {"samplePackPath", ic.samplePackPath},
+        };
+    }
+    if (!exportConfig_.signingConfig.isDefault()) {
+        const auto& sc = exportConfig_.signingConfig;
+        jExportCfg["signingConfig"] = {
+            {"enabled", sc.enabled},
+            {"certThumbprint", sc.certThumbprint},
+            {"pfxPath", sc.pfxPath},
+            {"timestampUrl", sc.timestampUrl},
+        };
+    }
+
     auto root = nlohmann::json{
         {"schemaVersion", kCurrentPatchSchemaVersion},
         {"meta", {
@@ -280,26 +324,7 @@ nlohmann::json PatchDocument::toJson() const
             {"category", meta_.category},
             {"pluginRole", meta_.pluginRole},
         }},
-        {"exportConfig", {
-            {"pluginName", exportConfig_.pluginName},
-            {"companyName", exportConfig_.companyName},
-            {"bundleId", exportConfig_.bundleId},
-            {"manufacturerCode", exportConfig_.manufacturerCode},
-            {"pluginCode", exportConfig_.pluginCode},
-            {"version", exportConfig_.version},
-            {"isSynth", exportConfig_.isSynth},
-            {"needsMidiInput", exportConfig_.needsMidiInput},
-            {"needsMidiOutput", exportConfig_.needsMidiOutput},
-            {"isMidiEffect", exportConfig_.isMidiEffect},
-            {"supportsMidi2", exportConfig_.supportsMidi2},
-            {"runtimeAssetPolicy", exportConfig_.runtimeAssetPolicy},
-            {"auxOutputBusCount", exportConfig_.auxOutputBusCount},
-            {"auxOutputStereoFallback", exportConfig_.auxOutputStereoFallback},
-            {"realtimeOversampling", exportConfig_.realtimeOversampling},
-            {"offlineOversampling", exportConfig_.offlineOversampling},
-            {"exposeHqOversamplingHeader", exportConfig_.exposeHqOversamplingHeader},
-            {"formats", exportConfig_.exportFormats},
-        }},
+        {"exportConfig", std::move(jExportCfg)},
         {"exportFactoryBank", [&]() -> nlohmann::json {
             // Absent for patches that never authored a bank, so older files stay
             // byte-identical. The embedded export patch strips this key again
@@ -498,6 +523,29 @@ bool PatchDocument::fromJson(const nlohmann::json& j, const nodes::NodeRegistry&
         }
         if (exportConfig_.exportFormats.empty())
             exportConfig_.exportFormats = {"Standalone", "VST3", "CLAP"};
+
+        exportConfig_.installerConfig = WindowsInstallerConfig{};
+        if (e.contains("installerConfig") && e["installerConfig"].is_object()) {
+            const auto& ic = e["installerConfig"];
+            exportConfig_.installerConfig.generateIss = ic.value("generateIss", false);
+            exportConfig_.installerConfig.buildSetupExe = ic.value("buildSetupExe", false);
+            exportConfig_.installerConfig.publisherUrl = ic.value("publisherUrl", std::string{});
+            exportConfig_.installerConfig.eulaPath = ic.value("eulaPath", std::string{});
+            exportConfig_.installerConfig.iconPath = ic.value("iconPath", std::string{});
+            exportConfig_.installerConfig.vst3InstallDir = ic.value("vst3InstallDir", std::string("{commoncf64}\\VST3"));
+            exportConfig_.installerConfig.clapInstallDir = ic.value("clapInstallDir", std::string("{commoncf64}\\CLAP"));
+            exportConfig_.installerConfig.standaloneInstallDir = ic.value("standaloneInstallDir", std::string("{autopf64}\\Plugit"));
+            exportConfig_.installerConfig.samplePackPath = ic.value("samplePackPath", std::string{});
+        }
+
+        exportConfig_.signingConfig = CodeSigningConfig{};
+        if (e.contains("signingConfig") && e["signingConfig"].is_object()) {
+            const auto& sc = e["signingConfig"];
+            exportConfig_.signingConfig.enabled = sc.value("enabled", false);
+            exportConfig_.signingConfig.certThumbprint = sc.value("certThumbprint", std::string{});
+            exportConfig_.signingConfig.pfxPath = sc.value("pfxPath", std::string{});
+            exportConfig_.signingConfig.timestampUrl = sc.value("timestampUrl", std::string("http://timestamp.digicert.com"));
+        }
     }
 
     exportFactoryBank_.clear();

@@ -51,6 +51,7 @@ private:
     void browseAddCustomNodeCpp();
     void scaffoldCustomNodeCpp();
     void clearCustomNodeCpps();
+    void updatePackagingSummaryLabel();
 
     runtime::PlugitAudioProcessor& processor_;
     const StudioPreferences* prefs_ = nullptr;
@@ -106,6 +107,17 @@ private:
     juce::TextButton clearCustomNodesBtn_{"Clear"};
     std::unique_ptr<juce::FileChooser> customNodeChooser_;
 
+    // Phase 7 Section Q (7.219): collapsible Windows Installer & Signing controls.
+    juce::TextButton packagingExpandBtn_{"> Windows Installer & Signing (OFF)"};
+    juce::ToggleButton generateIssToggle_{"Generate .iss"};
+    juce::ToggleButton buildSetupExeToggle_{"Build Setup.exe"};
+    juce::ToggleButton signBinariesToggle_{"Sign Binaries (Maker Cert)"};
+    juce::Label signCertLbl_{"", "Thumb/.pfx"};
+    juce::TextEditor signCertEdit_;
+    juce::Label signTimestampLbl_{"", "Timestamp"};
+    juce::TextEditor signTimestampEdit_;
+    bool packagingPanelExpanded_ = false;
+
     juce::TextEditor diagnosticsBox_;
     juce::Label statusLabel_;
 
@@ -118,6 +130,9 @@ private:
     std::unique_ptr<juce::FileChooser> folderChooser_;
 public:
     [[nodiscard]] juce::String customNodesSummaryText() const { return customNodesLbl_.getText(); }
+    void setPackagingPanelExpanded(bool expanded);
+    [[nodiscard]] bool isPackagingPanelExpanded() const noexcept { return packagingPanelExpanded_; }
+    [[nodiscard]] bool hasVisibleChildOverlap() const noexcept;
 private:
     std::atomic<bool> building_{false};
     std::atomic<bool> cancelRequested_{false};

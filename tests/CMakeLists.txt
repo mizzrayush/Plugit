@@ -159,6 +159,7 @@ add_executable(plugit_runtime_tests
     test_phase7_multisampler.cpp
     test_phase7_clap_polymod.cpp
     test_phase7_cpp_node_sdk.cpp
+    test_phase7_installer_packaging.cpp
     ${CMAKE_SOURCE_DIR}/sdk/examples/CustomSaturatorNode.cpp
     ${CMAKE_SOURCE_DIR}/sdk/examples/CustomFilterNode.cpp
 )

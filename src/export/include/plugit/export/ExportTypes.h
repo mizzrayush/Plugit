@@ -131,6 +131,10 @@ struct ExportRequest {
     bool generateCiWorkflow = true;
     bool runPluginval = false;
     std::optional<model::ExportConfig> overrideConfig;
+    // Phase 7 Section Q (7.217, 7.218): runtime-only credentials/tool overrides (never persisted in .plugit)
+    std::string signingPfxPassword;
+    std::filesystem::path isccOverridePath;
+    std::filesystem::path signToolOverridePath;
 };
 
 struct ExportValidationIssue {
@@ -186,6 +190,7 @@ struct GeneratedExportProject {
     std::filesystem::path transpiledDatitPath;
     std::filesystem::path cmakeListsPath;
     std::filesystem::path ciWorkflowPath;
+    std::filesystem::path issScriptPath;
     std::vector<std::filesystem::path> customNodePaths;
 };
 

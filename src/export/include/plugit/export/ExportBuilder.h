@@ -29,6 +29,9 @@ struct ExportBuildResult {
     GeneratedExportProject generated;
     std::filesystem::path buildDir;
     std::vector<std::filesystem::path> artifactPaths;
+    std::filesystem::path issScriptPath;
+    std::filesystem::path setupExePath;
+    std::vector<std::string> packagingNotices;
 };
 
 class ExportBuilder {

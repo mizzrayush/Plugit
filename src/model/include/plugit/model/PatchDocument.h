@@ -40,6 +40,43 @@ struct AssistHistoryItem {
     double elapsedMs = 0.0;
 };
 
+// Phase 7 Section Q (7.215): Per-export Windows Inno Setup installer metadata (defaults OFF).
+struct WindowsInstallerConfig {
+    bool generateIss = false;
+    bool buildSetupExe = false;
+    std::string publisherUrl;
+    std::string eulaPath;
+    std::string iconPath;
+    std::string vst3InstallDir{"{commoncf64}\\VST3"};
+    std::string clapInstallDir{"{commoncf64}\\CLAP"};
+    std::string standaloneInstallDir{"{autopf64}\\Plugit"};
+    std::string samplePackPath;
+
+    [[nodiscard]] bool isDefault() const noexcept
+    {
+        return !generateIss && !buildSetupExe
+            && publisherUrl.empty() && eulaPath.empty() && iconPath.empty()
+            && vst3InstallDir == "{commoncf64}\\VST3"
+            && clapInstallDir == "{commoncf64}\\CLAP"
+            && standaloneInstallDir == "{autopf64}\\Plugit"
+            && samplePackPath.empty();
+    }
+};
+
+// Phase 7 Section Q (7.215): Opt-in Authenticode code-signing config (strictly OFF by default, ZERO secret storage).
+struct CodeSigningConfig {
+    bool enabled = false;
+    std::string certThumbprint;
+    std::string pfxPath;
+    std::string timestampUrl{"http://timestamp.digicert.com"};
+
+    [[nodiscard]] bool isDefault() const noexcept
+    {
+        return !enabled && certThumbprint.empty() && pfxPath.empty()
+            && timestampUrl == "http://timestamp.digicert.com";
+    }
+};
+
 struct ExportConfig {
     std::string pluginName{"PlugitPatch"};
     std::string companyName{"Plugit"};
@@ -61,6 +98,8 @@ struct ExportConfig {
     // ADR-013: only Standalone, VST3 and CLAP are exported. Older project files
     // may list AU/AAX/AUv3/VST2; the export dialog drops those entries.
     std::vector<std::string> exportFormats{"Standalone", "VST3", "CLAP"};
+    WindowsInstallerConfig installerConfig{};
+    CodeSigningConfig signingConfig{};
 };
 
 // Phase 7 Section P (7.209): User-authored C++ node attached to a patch for static linking into exports.
