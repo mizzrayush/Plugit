@@ -348,6 +348,60 @@ void NodeCanvasComponent::syncInlineNodeComponents()
             ptr->setVisible(vis);
     }
 
+    auto syncTypedViews = [&](std::string_view typeId, float minW, float minH, auto& viewMap, auto&& factoryFn) {
+        std::vector<TargetSlot> slots;
+        {
+            std::lock_guard<std::mutex> lock(processor_.modelMutex());
+            const auto& doc = activeDocument();
+            for (const auto& node : doc.nodes()) {
+                if (node.typeId != typeId || node.viewMode == model::NodeViewMode::Compact)
+                    continue;
+                const auto layout = computeVisualNodeLayout(node, &doc, false);
+                const auto wb = layout.inlineEditorBounds;
+                if (wb.getWidth() < minW || wb.getHeight() < minH)
+                    continue;
+                const int sx = static_cast<int>(std::lround(wb.getX() * zoom_ + panOffset_.x));
+                const int sy = static_cast<int>(std::lround(wb.getY() * zoom_ + panOffset_.y));
+                const int sw = std::max(1, static_cast<int>(std::lround(wb.getWidth() * zoom_)));
+                const int sh = std::max(1, static_cast<int>(std::lround(wb.getHeight() * zoom_)));
+                slots.push_back({node.id, juce::Rectangle<int>(sx, sy, sw, sh)});
+            }
+        }
+        std::unordered_set<uint64_t> keepIds;
+        for (const auto& t : slots) keepIds.insert(t.nodeId);
+        for (auto it = viewMap.begin(); it != viewMap.end();) {
+            if (!keepIds.contains(it->first)) {
+                removeChildComponent(it->second.get());
+                it = viewMap.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        for (const auto& t : slots) {
+            auto& ptr = viewMap[t.nodeId];
+            if (!ptr) {
+                ptr = factoryFn(t.nodeId);
+                addChildComponent(*ptr);
+            }
+            if (ptr->getBounds() != t.screenBounds)
+                ptr->setBounds(t.screenBounds);
+            const bool vis = zoomAllows && !t.screenBounds.isEmpty();
+            if (ptr->isVisible() != vis)
+                ptr->setVisible(vis);
+        }
+    };
+
+    syncTypedViews("flt.linear_phase_eq", 160.0f, 80.0f, inlineEqViews_,
+                   [this](uint64_t nid) { return std::make_unique<InlineLinearPhaseEqView>(processor_, nid); });
+    syncTypedViews("fx.stretch_pitch", 140.0f, 50.0f, inlineStretchViews_,
+                   [this](uint64_t nid) { return std::make_unique<InlineStretchNodeView>(processor_, nid); });
+    syncTypedViews("fx.neural_amp", 140.0f, 60.0f, inlineNeuralViews_,
+                   [this](uint64_t nid) {
+                       auto v = std::make_unique<InlineNeuralNodeView>(processor_, nid);
+                       v->onRequestLoadModel = [this](uint64_t id) { openAssetPickerForNode(id); };
+                       return v;
+                   });
+
     for (auto it = inlineDatitViews_.begin(); it != inlineDatitViews_.end();) {
         if (!keep.contains(it->first)) {
             removeChildComponent(it->second.get());

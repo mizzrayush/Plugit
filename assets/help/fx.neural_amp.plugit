@@ -1,0 +1,79 @@
+{
+  "schemaVersion": 1,
+  "meta": {
+    "name": "Help — Neural Amp (.nam / AIDA-X / RTNeural)",
+    "category": "Effects",
+    "author": "Plugit",
+    "pluginRole": "effect"
+  },
+  "exportConfig": {
+    "pluginName": "PlugitNeuralAmpHelp",
+    "companyName": "Plugit",
+    "bundleId": "com.plugit.help.neural_amp",
+    "manufacturerCode": "Plgt",
+    "pluginCode": "Nrmp",
+    "version": "1.0.0",
+    "isSynth": true,
+    "needsMidiInput": true,
+    "needsMidiOutput": false,
+    "isMidiEffect": false,
+    "runtimeAssetPolicy": "user_supplied",
+    "formats": ["Standalone", "VST3", "CLAP"]
+  },
+  "graph": {
+    "masterAudioOutNodeId": 5,
+    "nodes": [
+      { "id": 1, "typeId": "core.midi_in", "label": "MIDI In", "pos": { "x": 40, "y": 140 }, "params": {} },
+      { "id": 2, "typeId": "osc.basic", "label": "Guitar DI Test", "pos": { "x": 200, "y": 140 }, "params": { "waveform": 2.0, "freqHz": 110.0, "level": 0.35 } },
+      { "id": 3, "typeId": "fx.neural_amp", "label": "Neural Amp", "pos": { "x": 380, "y": 110 }, "params": {
+          "inputGainDb": 6.0, "outputLevelDb": -3.0, "tone": 0.15, "mix": 1.0, "autoResample": 1.0
+        }
+      },
+      { "id": 4, "typeId": "fx.convolver", "label": "Cab IR", "pos": { "x": 620, "y": 140 }, "params": { "mix": 0.35, "irPreset": 2.0 } },
+      { "id": 5, "typeId": "core.audio_out", "label": "Audio Out", "pos": { "x": 820, "y": 140 }, "params": { "gain": 0.75 } }
+    ],
+    "cables": [
+      { "id": 1, "signalType": "Audio", "srcNodeId": 2, "srcPort": 0, "dstNodeId": 3, "dstPort": 0 },
+      { "id": 2, "signalType": "Audio", "srcNodeId": 2, "srcPort": 0, "dstNodeId": 3, "dstPort": 1 },
+      { "id": 3, "signalType": "Audio", "srcNodeId": 3, "srcPort": 0, "dstNodeId": 4, "dstPort": 0 },
+      { "id": 4, "signalType": "Audio", "srcNodeId": 3, "srcPort": 1, "dstNodeId": 4, "dstPort": 1 },
+      { "id": 5, "signalType": "Audio", "srcNodeId": 4, "srcPort": 0, "dstNodeId": 5, "dstPort": 0 },
+      { "id": 6, "signalType": "Audio", "srcNodeId": 4, "srcPort": 1, "dstNodeId": 5, "dstPort": 1 }
+    ]
+  },
+  "scene": {
+    "width": 920,
+    "height": 520,
+    "skin": "ObsidianCyan",
+    "panelTitle": "NEURAL AMP — RTNeural .nam / AIDA-X Inference + Cab IR",
+    "widgets": [
+      {
+        "id": 1, "kind": "RotaryKnob", "label": "Input Drive",
+        "bounds": { "x": 36, "y": 88, "w": 120, "h": 126 },
+        "binding": { "targetNodeId": 3, "targetParamName": "inputGainDb", "label": "Input Gain", "min": -24.0, "max": 24.0, "default": 6.0, "unit": "dB", "dawSlot": 0 }
+      },
+      {
+        "id": 2, "kind": "RotaryKnob", "label": "Tone",
+        "bounds": { "x": 176, "y": 88, "w": 120, "h": 126 },
+        "binding": { "targetNodeId": 3, "targetParamName": "tone", "label": "Tone", "min": -1.0, "max": 1.0, "default": 0.15, "dawSlot": 1 }
+      },
+      {
+        "id": 3, "kind": "RotaryKnob", "label": "Output",
+        "bounds": { "x": 316, "y": 88, "w": 120, "h": 126 },
+        "binding": { "targetNodeId": 3, "targetParamName": "outputLevelDb", "label": "Output Level", "min": -24.0, "max": 24.0, "default": -3.0, "unit": "dB", "dawSlot": 2 }
+      },
+      {
+        "id": 4, "kind": "FileDrop", "label": "Load .nam / .aidax",
+        "bounds": { "x": 462, "y": 96, "w": 220, "h": 92 }, "scopeNodeId": 3
+      },
+      {
+        "id": 5, "kind": "SpectrumAnalyzer", "label": "AMP + CAB SPECTRUM",
+        "bounds": { "x": 700, "y": 76, "w": 196, "h": 148 }
+      },
+      {
+        "id": 6, "kind": "Keyboard", "label": "Keys",
+        "bounds": { "x": 36, "y": 332, "w": 860, "h": 110 }
+      }
+    ]
+  }
+}

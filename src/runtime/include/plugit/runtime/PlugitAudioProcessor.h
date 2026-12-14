@@ -5,6 +5,7 @@
 #include "plugit/core/SignalTypes.h"
 #include "plugit/core/UmpCodec.h"
 #include "plugit/core/VisualTelemetry.h"
+#include "plugit/core/dsp/Oversampler.h"
 #include "plugit/model/PatchDocument.h"
 #include "plugit/nodes/NodeRegistry.h"
 #include "plugit/runtime/JoltPhysicsWorld.h"
@@ -34,6 +35,9 @@ struct RuntimeConfig {
     bool auxOutputStereoFallback{true};
     bool supportsMidi2{false};
     std::string runtimeAssetPolicy{"embed"};
+    int realtimeOversampling{1};
+    int offlineOversampling{1};
+    bool exposeHqOversamplingHeader{false};
 };
 
 // Lock-free SPSC ring buffer for injecting UI keyboard MIDI into processBlock().
@@ -322,6 +326,22 @@ public:
             pendingDspReset_.store(true, std::memory_order_release);
     }
     [[nodiscard]] bool audioProcessingEnabled() const noexcept { return audioProcessingEnabled_.load(std::memory_order_acquire); }
+
+    // Section K (7.165 / 7.167): Graph-level 1x/2x/4x/8x HQ oversampling + IIR/FIR modes
+    static int clampOversampleFactor(int factor) noexcept
+    {
+        return static_cast<int>(core::dsp::StereoOversampler::clampFactor(factor));
+    }
+    void setRealtimeOversampling(int factor);
+    [[nodiscard]] int realtimeOversampling() const noexcept { return realtimeOsFactor_.load(std::memory_order_relaxed); }
+    void setOfflineOversampling(int factor);
+    [[nodiscard]] int offlineOversampling() const noexcept { return offlineOsFactor_.load(std::memory_order_relaxed); }
+    void setOversampleFilterMode(core::dsp::OversampleFilterMode mode);
+    [[nodiscard]] core::dsp::OversampleFilterMode oversampleFilterMode() const noexcept
+    {
+        return osFilterMode_.load(std::memory_order_acquire);
+    }
+    [[nodiscard]] int effectiveOversamplingFactor() const noexcept;
     [[nodiscard]] uint32_t reportedLatencySamples() const noexcept { return reportedLatencySamples_.load(std::memory_order_relaxed); }
     [[nodiscard]] bool findNodeLatency(uint64_t nodeId, core::CompiledExecutionTape::NodeLatencyInfo& out) const;
 
@@ -399,6 +419,15 @@ private:
     juce::MidiBuffer midiOutSwap_;
     std::array<float, core::kSubBlockSize> subBlockAudioOutL_{};
     std::array<float, core::kSubBlockSize> subBlockAudioOutR_{};
+    std::array<float, core::kSubBlockSize> osInL_{};
+    std::array<float, core::kSubBlockSize> osInR_{};
+    std::array<float, core::kSubBlockSize> osChunkOutL_{};
+    std::array<float, core::kSubBlockSize> osChunkOutR_{};
+    std::vector<core::MidiEvent> osMidiScratch_;
+    core::dsp::StereoOversampler graphOversampler_;
+    std::atomic<int> realtimeOsFactor_{1};
+    std::atomic<int> offlineOsFactor_{1};
+    std::atomic<core::dsp::OversampleFilterMode> osFilterMode_{core::dsp::OversampleFilterMode::MinimumPhaseIIR};
     std::array<std::array<float, core::kSubBlockSize>, 6> subBlockAudioOutExtra_{};
     std::array<std::array<float, core::kSubBlockSize>, core::kMaxAuxOutputBuses> subBlockAuxOutL_{};
     std::array<std::array<float, core::kSubBlockSize>, core::kMaxAuxOutputBuses> subBlockAuxOutR_{};

@@ -293,6 +293,9 @@ nlohmann::json PatchDocument::toJson() const
             {"runtimeAssetPolicy", exportConfig_.runtimeAssetPolicy},
             {"auxOutputBusCount", exportConfig_.auxOutputBusCount},
             {"auxOutputStereoFallback", exportConfig_.auxOutputStereoFallback},
+            {"realtimeOversampling", exportConfig_.realtimeOversampling},
+            {"offlineOversampling", exportConfig_.offlineOversampling},
+            {"exposeHqOversamplingHeader", exportConfig_.exposeHqOversamplingHeader},
             {"formats", exportConfig_.exportFormats},
         }},
         {"exportFactoryBank", [&]() -> nlohmann::json {
@@ -462,6 +465,15 @@ bool PatchDocument::fromJson(const nlohmann::json& j, const nodes::NodeRegistry&
             exportConfig_.runtimeAssetPolicy = "embed";
         exportConfig_.auxOutputBusCount = std::clamp(e.value("auxOutputBusCount", 0), 0, 15);
         exportConfig_.auxOutputStereoFallback = e.value("auxOutputStereoFallback", true);
+        auto clampOs = [](int v) -> int {
+            if (v >= 8) return 8;
+            if (v >= 4) return 4;
+            if (v >= 2) return 2;
+            return 1;
+        };
+        exportConfig_.realtimeOversampling = clampOs(e.value("realtimeOversampling", 1));
+        exportConfig_.offlineOversampling = clampOs(e.value("offlineOversampling", 1));
+        exportConfig_.exposeHqOversamplingHeader = e.value("exposeHqOversamplingHeader", false);
         exportConfig_.exportFormats.clear();
         if (e.contains("formats") && e["formats"].is_array()) {
             for (const auto& f : e["formats"])

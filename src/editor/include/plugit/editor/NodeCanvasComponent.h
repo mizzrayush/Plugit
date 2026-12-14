@@ -4,7 +4,10 @@
 #include "plugit/editor/CanvasHudComponents.h"
 #include "plugit/editor/InlineDatitNodeView.h"
 #include "plugit/editor/InlineAudioPlayerNodeView.h"
+#include "plugit/editor/InlineLinearPhaseEqView.h"
+#include "plugit/editor/InlineNeuralNodeView.h"
 #include "plugit/editor/InlineRecorderNodeView.h"
+#include "plugit/editor/InlineStretchNodeView.h"
 #include "plugit/runtime/PlugitAudioProcessor.h"
 #include <functional>
 #include <memory>
@@ -290,6 +293,9 @@ private:
     std::unordered_map<uint64_t, std::unique_ptr<InlineDatitNodeView>> inlineDatitViews_;
     std::unordered_map<uint64_t, std::unique_ptr<InlineRecorderNodeView>> inlineRecorderViews_;
     std::unordered_map<uint64_t, std::unique_ptr<InlineAudioPlayerNodeView>> inlineAudioPlayerViews_;
+    std::unordered_map<uint64_t, std::unique_ptr<InlineLinearPhaseEqView>> inlineEqViews_;
+    std::unordered_map<uint64_t, std::unique_ptr<InlineStretchNodeView>> inlineStretchViews_;
+    std::unordered_map<uint64_t, std::unique_ptr<InlineNeuralNodeView>> inlineNeuralViews_;
 };
 
 } // namespace plugit::editor

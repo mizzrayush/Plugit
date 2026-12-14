@@ -89,6 +89,7 @@ struct CompiledExecutionTape {
 
     // Per-node and total graph PDC telemetry
     uint32_t totalLatencySamples = 0;
+    uint32_t oversamplingFactor = 1;
     struct NodeLatencyInfo {
         uint64_t nodeId = 0;
         uint32_t addsSamples = 0;

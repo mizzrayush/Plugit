@@ -255,10 +255,16 @@ private:
 
     void openPicker()
     {
+        bool isNeural = false;
+        {
+            std::lock_guard<std::mutex> lock(processor_.modelMutex());
+            if (const auto* nm = processor_.patchDocument().findNodeRecursive(nodeId_))
+                isNeural = (nm->typeId == "fx.neural_amp");
+        }
         chooser_ = std::make_unique<juce::FileChooser>(
-            "Load Audio File (.wav, .aif, .flac, .ogg, .mp3)",
+            isNeural ? "Load Neural Model (.nam, .aidax, .json)" : "Load Audio File (.wav, .aif, .flac, .ogg, .mp3)",
             juce::File::getSpecialLocation(juce::File::userDocumentsDirectory),
-            "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3");
+            isNeural ? "*.nam;*.aidax;*.json" : "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3");
         juce::Component::SafePointer<AudioPlayerFileRowComponent> safeThis(this);
         chooser_->launchAsync(
             juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,

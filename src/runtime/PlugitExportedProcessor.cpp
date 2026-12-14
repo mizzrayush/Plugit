@@ -19,6 +19,9 @@ PlugitExportedProcessor::PlugitExportedProcessor(ExportedPluginSpec spec)
           .auxOutputStereoFallback = spec.auxOutputStereoFallback,
           .supportsMidi2 = spec.supportsMidi2,
           .runtimeAssetPolicy = spec.runtimeAssetPolicy ? spec.runtimeAssetPolicy : "embed",
+          .realtimeOversampling = spec.realtimeOversampling,
+          .offlineOversampling = spec.offlineOversampling,
+          .exposeHqOversamplingHeader = spec.exposeHqOversamplingHeader,
       })
     , spec_(std::move(spec))
 {

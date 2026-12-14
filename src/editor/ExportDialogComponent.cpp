@@ -121,6 +121,27 @@ ExportDialogComponent::ExportDialogComponent(runtime::PlugitAudioProcessor& proc
         true);
     addAndMakeVisible(runtimeAssetPolicyBox_);
 
+    hqOversampleLbl_.setColour(juce::Label::textColourId, theme::live(ThemeToken::SecondaryText));
+    hqOversampleLbl_.setFont(juce::FontOptions(12.0f));
+    addAndMakeVisible(hqOversampleLbl_);
+    hqOversampleBox_.addItem("1x", 1);
+    hqOversampleBox_.addItem("2x", 2);
+    hqOversampleBox_.addItem("4x", 4);
+    hqOversampleBox_.addItem("8x", 8);
+    hqOversampleBox_.setSelectedId(1, juce::dontSendNotification);
+    hqOversampleBox_.onChange = [this]() { saveConfigToDocument(); refreshValidation(); };
+    StudioAccessibility::configureControlMetadata(
+        hqOversampleBox_,
+        "HQ Oversampling",
+        "Baked oversampling factor (1x, 2x, 4x, or 8x) for exported binaries",
+        true);
+    addAndMakeVisible(hqOversampleBox_);
+    setupToggle(exposeHqHeaderToggle_, false);
+    StudioAccessibility::configureButton(
+        exposeHqHeaderToggle_,
+        "Expose HQ Oversampling Header",
+        "Show live HQ oversampling selector in exported plugin Perform header");
+
     factoryPresetsLbl_.setColour(juce::Label::textColourId, theme::live(ThemeToken::SecondaryText));
     factoryPresetsLbl_.setFont(juce::FontOptions(12.0f));
     addAndMakeVisible(factoryPresetsLbl_);
@@ -233,6 +254,8 @@ void ExportDialogComponent::loadFromDocument()
     auxBusesBox_.setSelectedId(chosenId, juce::dontSendNotification);
     runtimeAssetPolicyBox_.setSelectedId(cfg.runtimeAssetPolicy == "user_supplied" ? 2 : 1,
                                          juce::dontSendNotification);
+    hqOversampleBox_.setSelectedId(std::clamp(cfg.realtimeOversampling, 1, 8), juce::dontSendNotification);
+    exposeHqHeaderToggle_.setToggleState(cfg.exposeHqOversamplingHeader, juce::dontSendNotification);
     legacyFormatNotice_.clear();
     if (!selection.dropped.empty()) {
         legacyFormatNotice_ = "Legacy export config: dropped unsupported format(s): ";
@@ -270,6 +293,10 @@ void ExportDialogComponent::saveConfigToDocument()
     const int totalStereo = std::max(1, auxBusesBox_.getSelectedId());
     cfg.auxOutputBusCount = std::clamp(totalStereo - 1, 0, 15);
     cfg.runtimeAssetPolicy = (runtimeAssetPolicyBox_.getSelectedId() == 2) ? "user_supplied" : "embed";
+    const int osChoice = std::max(1, hqOversampleBox_.getSelectedId());
+    cfg.realtimeOversampling = osChoice;
+    cfg.offlineOversampling = osChoice;
+    cfg.exposeHqOversamplingHeader = exposeHqHeaderToggle_.getToggleState();
     if (cfg.exportFormats.empty())
         cfg.exportFormats = {"Standalone", "VST3", "CLAP"};
 }
@@ -663,6 +690,8 @@ void ExportDialogComponent::setControlsEnabled(bool enabled)
     midiOutToggle_.setEnabled(enabled);
     supportsMidi2Toggle_.setEnabled(enabled);
     auxBusesBox_.setEnabled(enabled);
+    hqOversampleBox_.setEnabled(enabled);
+    exposeHqHeaderToggle_.setEnabled(enabled);
     fmtStandalone_.setEnabled(enabled);
     fmtVst3_.setEnabled(enabled);
     fmtClap_.setEnabled(enabled);
@@ -821,12 +850,17 @@ void ExportDialogComponent::resized()
     card.removeFromTop(4);
 
     auto toggleRow2 = card.removeFromTop(24);
-    fmtStandalone_.setBounds(toggleRow2.removeFromLeft(115));
-    fmtVst3_.setBounds(toggleRow2.removeFromLeft(80));
-    fmtClap_.setBounds(toggleRow2.removeFromLeft(80));
-    toggleRow2.removeFromLeft(16);
-    runtimeAssetPolicyLbl_.setBounds(toggleRow2.removeFromLeft(96));
-    runtimeAssetPolicyBox_.setBounds(toggleRow2.removeFromLeft(140));
+    fmtStandalone_.setBounds(toggleRow2.removeFromLeft(105));
+    fmtVst3_.setBounds(toggleRow2.removeFromLeft(66));
+    fmtClap_.setBounds(toggleRow2.removeFromLeft(66));
+    toggleRow2.removeFromLeft(8);
+    runtimeAssetPolicyLbl_.setBounds(toggleRow2.removeFromLeft(88));
+    runtimeAssetPolicyBox_.setBounds(toggleRow2.removeFromLeft(116));
+    toggleRow2.removeFromLeft(8);
+    hqOversampleLbl_.setBounds(toggleRow2.removeFromLeft(86));
+    hqOversampleBox_.setBounds(toggleRow2.removeFromLeft(56));
+    toggleRow2.removeFromLeft(6);
+    exposeHqHeaderToggle_.setBounds(toggleRow2.removeFromLeft(std::min(96, toggleRow2.getWidth())));
     card.removeFromTop(6);
 
     const bool showFactoryRow = (prefs_ == nullptr) || prefs_->phase7.factoryPresetBank;

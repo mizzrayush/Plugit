@@ -3,11 +3,17 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <span>
 
 namespace plugit::core::dsp {
 
-// Zero-allocation HIIR-style polyphase half-band IIR oversampler (1x / 2x / 4x).
+enum class OversampleFilterMode : uint8_t {
+    MinimumPhaseIIR = 0,
+    LinearPhaseFIR  = 1,
+};
+
+// Zero-allocation HIIR-style polyphase half-band IIR oversampler (1x / 2x / 4x / 8x).
 // Provides >90 dB stopband rejection per stage with zero heap allocation on audio thread.
 class PolyphaseHalfBandStage {
 public:
@@ -41,10 +47,10 @@ public:
     }
 
 private:
-    static constexpr std::array<float, 4> kCoeffsA = {0.036681502163648017f, 0.2746317593794541f,
-                                                       0.5610986978791948f, 0.7697418338632270f};
-    static constexpr std::array<float, 4> kCoeffsB = {0.13654762463195771f, 0.42313861743656667f,
-                                                       0.6775400499741616f, 0.8887518534824938f};
+    static constexpr std::array<float, 4> kCoeffsA = {0.0292248479f, 0.2303456968f,
+                                                       0.5132320321f, 0.7897876920f};
+    static constexpr std::array<float, 4> kCoeffsB = {0.1110063302f, 0.3693459951f,
+                                                       0.6537278572f, 0.9271638358f};
 
     static inline float processAllpassChain(float x, const std::array<float, 4>& c, std::array<float, 4>& z) noexcept
     {
@@ -65,34 +71,140 @@ private:
     float downDelay_ = 0.0f;
 };
 
-// Stereo 1x / 2x / 4x zero-allocation oversampler for kSubBlockSize buffers.
+// Zero-allocation 63-tap Kaiser (beta=9.0) symmetric linear-phase halfband FIR stage.
+// Provides >94 dB stopband attenuation and exact integer roundtrip group delay of 32 input samples
+// (when cascaded up -> down across 2x/4x/8x stages, roundtrip latencies are exactly 32 / 48 / 56 samples).
+class FirHalfBandStage {
+public:
+    static constexpr size_t kHalfPairs = 16;
+    static constexpr size_t kUpRingSize = 32;
+    static constexpr size_t kDownRingSize = 33;
+
+    void reset() noexcept
+    {
+        upHist_.fill(0.0f);
+        downEvenHist_.fill(0.0f);
+        downOddHist_.fill(0.0f);
+        upWr_ = 0;
+        downWr_ = 0;
+    }
+
+    inline void processUp2(float in, float& out0, float& out1) noexcept
+    {
+        upHist_[upWr_] = in;
+
+        float acc = 0.0f;
+        for (size_t j = 0; j < kHalfPairs; ++j) {
+            const size_t idxA = (upWr_ + kUpRingSize - (15u - j)) & 31u;
+            const size_t idxB = (upWr_ + kUpRingSize - (16u + j)) & 31u;
+            acc += kHalfBandPairs[j] * (upHist_[idxA] + upHist_[idxB]);
+        }
+        out0 = 2.0f * acc;
+        out1 = upHist_[(upWr_ + kUpRingSize - 15u) & 31u];
+        upWr_ = (upWr_ + 1u) & 31u;
+    }
+
+    inline float processDown2(float in0, float in1) noexcept
+    {
+        downEvenHist_[downWr_] = in0;
+        downOddHist_[downWr_] = in1;
+
+        float acc = 0.0f;
+        for (size_t j = 0; j < kHalfPairs; ++j) {
+            const size_t idxA = (downWr_ + kDownRingSize - (16u - j)) % kDownRingSize;
+            const size_t idxB = (downWr_ + kDownRingSize - (17u + j)) % kDownRingSize;
+            acc += kHalfBandPairs[j] * (downEvenHist_[idxA] + downEvenHist_[idxB]);
+        }
+        const float center = 0.5f * downOddHist_[(downWr_ + kDownRingSize - 17u) % kDownRingSize];
+        downWr_ = (downWr_ + 1u) % kDownRingSize;
+        return acc + center;
+    }
+
+private:
+    static constexpr std::array<float, kHalfPairs> kHalfBandPairs = {
+        0.31690689798593075f,
+        -0.10196148881866066f,
+        0.056971316252498128f,
+        -0.036531174570313067f,
+        0.024554242336781797f,
+        -0.016680226481742066f,
+        0.011228384473108132f,
+        -0.0073904716214952164f,
+        0.00470394337127974f,
+        -0.0028635174313489009f,
+        0.001645846551686076f,
+        -0.00087787092095691814f,
+        0.00042322866901646462f,
+        -0.00017597211797689902f,
+        5.6757171546194715e-05f,
+        -9.3893100074124437e-06f,
+    };
+
+    std::array<float, kUpRingSize> upHist_{};
+    std::array<float, kDownRingSize> downEvenHist_{};
+    std::array<float, kDownRingSize> downOddHist_{};
+    size_t upWr_ = 0;
+    size_t downWr_ = 0;
+};
+
+// Stereo 1x / 2x / 4x / 8x zero-allocation oversampler for kSubBlockSize buffers.
+// Supports selectable minimum-phase HIIR IIR or linear-phase Kaiser FIR halfband stages.
 class StereoOversampler {
 public:
-    static constexpr size_t kMaxFactor = 4;
+    static constexpr size_t kMaxFactor = 8;
+
+    void setFilterMode(OversampleFilterMode mode) noexcept
+    {
+        if (filterMode_ != mode) {
+            filterMode_ = mode;
+            reset();
+        }
+    }
+
+    [[nodiscard]] OversampleFilterMode filterMode() const noexcept { return filterMode_; }
 
     void reset() noexcept
     {
         for (auto& s : stageL_) s.reset();
         for (auto& s : stageR_) s.reset();
+        for (auto& s : firL_) s.reset();
+        for (auto& s : firR_) s.reset();
         bufL1_.fill(0.0f);
         bufR1_.fill(0.0f);
         bufL2_.fill(0.0f);
         bufR2_.fill(0.0f);
+        bufL3_.fill(0.0f);
+        bufR3_.fill(0.0f);
     }
 
     [[nodiscard]] static constexpr size_t clampFactor(int factor) noexcept
     {
+        if (factor >= 8) return 8;
         if (factor >= 4) return 4;
         if (factor >= 2) return 2;
         return 1;
     }
 
-    [[nodiscard]] static constexpr size_t latencySamples(int factor) noexcept
+    [[nodiscard]] static constexpr size_t latencySamples(
+        int factor,
+        OversampleFilterMode mode = OversampleFilterMode::MinimumPhaseIIR) noexcept
     {
         const size_t f = clampFactor(factor);
+        if (mode == OversampleFilterMode::LinearPhaseFIR) {
+            if (f == 8) return 56;
+            if (f == 4) return 48;
+            if (f == 2) return 32;
+            return 0;
+        }
+        if (f == 8) return 7;
         if (f == 4) return 3;
         if (f == 2) return 1;
         return 0;
+    }
+
+    [[nodiscard]] size_t latencyForFactor(int factor) const noexcept
+    {
+        return latencySamples(factor, filterMode_);
     }
 
     // Fn signature: void(size_t oversampledCount, float* bufL, float* bufR)
@@ -112,46 +224,99 @@ public:
             return;
         }
 
-        if (factor == 2) {
-            for (size_t i = 0; i < count; ++i) {
-                stageL_[0].processUp2(inL[i], bufL1_[2 * i], bufL1_[2 * i + 1]);
-                stageR_[0].processUp2(inR[i], bufR1_[2 * i], bufR1_[2 * i + 1]);
-            }
-            fn(count * 2, bufL1_.data(), bufR1_.data());
-            for (size_t i = 0; i < count; ++i) {
-                outL[i] = stageL_[0].processDown2(bufL1_[2 * i], bufL1_[2 * i + 1]);
-                outR[i] = stageR_[0].processDown2(bufR1_[2 * i], bufR1_[2 * i + 1]);
-            }
-            return;
-        }
-
-        // 4x: 2x stage 0 -> 2x stage 1
-        for (size_t i = 0; i < count; ++i) {
-            stageL_[0].processUp2(inL[i], bufL1_[2 * i], bufL1_[2 * i + 1]);
-            stageR_[0].processUp2(inR[i], bufR1_[2 * i], bufR1_[2 * i + 1]);
-        }
-        for (size_t i = 0; i < count * 2; ++i) {
-            stageL_[1].processUp2(bufL1_[i], bufL2_[2 * i], bufL2_[2 * i + 1]);
-            stageR_[1].processUp2(bufR1_[i], bufR2_[2 * i], bufR2_[2 * i + 1]);
-        }
-        fn(count * 4, bufL2_.data(), bufR2_.data());
-        for (size_t i = 0; i < count * 2; ++i) {
-            bufL1_[i] = stageL_[1].processDown2(bufL2_[2 * i], bufL2_[2 * i + 1]);
-            bufR1_[i] = stageR_[1].processDown2(bufR2_[2 * i], bufR2_[2 * i + 1]);
-        }
-        for (size_t i = 0; i < count; ++i) {
-            outL[i] = stageL_[0].processDown2(bufL1_[2 * i], bufL1_[2 * i + 1]);
-            outR[i] = stageR_[0].processDown2(bufR1_[2 * i], bufR1_[2 * i + 1]);
+        if (filterMode_ == OversampleFilterMode::LinearPhaseFIR) {
+            processWithStages(firL_, firR_, factor, count, inL, inR, outL, outR, std::forward<Fn>(fn));
+        } else {
+            processWithStages(stageL_, stageR_, factor, count, inL, inR, outL, outR, std::forward<Fn>(fn));
         }
     }
 
 private:
-    std::array<PolyphaseHalfBandStage, 2> stageL_{};
-    std::array<PolyphaseHalfBandStage, 2> stageR_{};
+    template <typename StageT, typename Fn>
+    void processWithStages(
+        std::array<StageT, 3>& sL,
+        std::array<StageT, 3>& sR,
+        size_t factor,
+        size_t count,
+        const float* inL,
+        const float* inR,
+        float* outL,
+        float* outR,
+        Fn&& fn) noexcept
+    {
+        if (factor == 2) {
+            for (size_t i = 0; i < count; ++i) {
+                sL[0].processUp2(inL[i], bufL1_[2 * i], bufL1_[2 * i + 1]);
+                sR[0].processUp2(inR[i], bufR1_[2 * i], bufR1_[2 * i + 1]);
+            }
+            fn(count * 2, bufL1_.data(), bufR1_.data());
+            for (size_t i = 0; i < count; ++i) {
+                outL[i] = sL[0].processDown2(bufL1_[2 * i], bufL1_[2 * i + 1]);
+                outR[i] = sR[0].processDown2(bufR1_[2 * i], bufR1_[2 * i + 1]);
+            }
+            return;
+        }
+
+        if (factor == 4) {
+            for (size_t i = 0; i < count; ++i) {
+                sL[0].processUp2(inL[i], bufL1_[2 * i], bufL1_[2 * i + 1]);
+                sR[0].processUp2(inR[i], bufR1_[2 * i], bufR1_[2 * i + 1]);
+            }
+            for (size_t i = 0; i < count * 2; ++i) {
+                sL[1].processUp2(bufL1_[i], bufL2_[2 * i], bufL2_[2 * i + 1]);
+                sR[1].processUp2(bufR1_[i], bufR2_[2 * i], bufR2_[2 * i + 1]);
+            }
+            fn(count * 4, bufL2_.data(), bufR2_.data());
+            for (size_t i = 0; i < count * 2; ++i) {
+                bufL1_[i] = sL[1].processDown2(bufL2_[2 * i], bufL2_[2 * i + 1]);
+                bufR1_[i] = sR[1].processDown2(bufR2_[2 * i], bufR2_[2 * i + 1]);
+            }
+            for (size_t i = 0; i < count; ++i) {
+                outL[i] = sL[0].processDown2(bufL1_[2 * i], bufL1_[2 * i + 1]);
+                outR[i] = sR[0].processDown2(bufR1_[2 * i], bufR1_[2 * i + 1]);
+            }
+            return;
+        }
+
+        // 8x: stage 0 (2x) -> stage 1 (4x) -> stage 2 (8x)
+        for (size_t i = 0; i < count; ++i) {
+            sL[0].processUp2(inL[i], bufL1_[2 * i], bufL1_[2 * i + 1]);
+            sR[0].processUp2(inR[i], bufR1_[2 * i], bufR1_[2 * i + 1]);
+        }
+        for (size_t i = 0; i < count * 2; ++i) {
+            sL[1].processUp2(bufL1_[i], bufL2_[2 * i], bufL2_[2 * i + 1]);
+            sR[1].processUp2(bufR1_[i], bufR2_[2 * i], bufR2_[2 * i + 1]);
+        }
+        for (size_t i = 0; i < count * 4; ++i) {
+            sL[2].processUp2(bufL2_[i], bufL3_[2 * i], bufL3_[2 * i + 1]);
+            sR[2].processUp2(bufR2_[i], bufR3_[2 * i], bufR3_[2 * i + 1]);
+        }
+        fn(count * 8, bufL3_.data(), bufR3_.data());
+        for (size_t i = 0; i < count * 4; ++i) {
+            bufL2_[i] = sL[2].processDown2(bufL3_[2 * i], bufL3_[2 * i + 1]);
+            bufR2_[i] = sR[2].processDown2(bufR3_[2 * i], bufR3_[2 * i + 1]);
+        }
+        for (size_t i = 0; i < count * 2; ++i) {
+            bufL1_[i] = sL[1].processDown2(bufL2_[2 * i], bufL2_[2 * i + 1]);
+            bufR1_[i] = sR[1].processDown2(bufR2_[2 * i], bufR2_[2 * i + 1]);
+        }
+        for (size_t i = 0; i < count; ++i) {
+            outL[i] = sL[0].processDown2(bufL1_[2 * i], bufL1_[2 * i + 1]);
+            outR[i] = sR[0].processDown2(bufR1_[2 * i], bufR1_[2 * i + 1]);
+        }
+    }
+
+    OversampleFilterMode filterMode_ = OversampleFilterMode::MinimumPhaseIIR;
+    std::array<PolyphaseHalfBandStage, 3> stageL_{};
+    std::array<PolyphaseHalfBandStage, 3> stageR_{};
+    std::array<FirHalfBandStage, 3> firL_{};
+    std::array<FirHalfBandStage, 3> firR_{};
     std::array<float, kSubBlockSize * 2> bufL1_{};
     std::array<float, kSubBlockSize * 2> bufR1_{};
     std::array<float, kSubBlockSize * 4> bufL2_{};
     std::array<float, kSubBlockSize * 4> bufR2_{};
+    std::array<float, kSubBlockSize * 8> bufL3_{};
+    std::array<float, kSubBlockSize * 8> bufR3_{};
 };
 
 } // namespace plugit::core::dsp

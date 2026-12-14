@@ -437,7 +437,10 @@ void PatchDocument::compileNestedSubgraphs(double sampleRate, size_t maxSubBlock
         if (it == node.params.end())
             return 1;
         const int choice = static_cast<int>(std::round(it->second));
-        return (choice == 2) ? 4 : (choice == 1 ? 2 : 1);
+        if (choice >= 3) return 8;
+        if (choice == 2) return 4;
+        if (choice == 1) return 2;
+        return 1;
     };
 
     auto retireVoiceEntry = [&](SubgraphVoiceEntry& entry, auto& selfRetire) -> void {
@@ -467,7 +470,7 @@ void PatchDocument::compileNestedSubgraphs(double sampleRate, size_t maxSubBlock
             subCables.push_back(core::GraphCableDesc{c.srcNodeId, c.srcPort, c.dstNodeId, c.dstPort});
 
         const bool isPool6B = (containerNode.typeId == "mod.poly_module" || containerNode.typeId == "mod.parallel_module");
-        const int osFactor = isPool6B ? readOversampleFactor(containerNode) : 1;
+        const int osFactor = readOversampleFactor(containerNode);
         const double effectiveSr = hostSr * static_cast<double>(osFactor);
 
         auto snap = isPool6B ? nullptr : std::make_unique<nodes::PolyVoiceSnapshot>();
@@ -561,6 +564,11 @@ void PatchDocument::compileNestedSubgraphs(double sampleRate, size_t maxSubBlock
                                     if (!nmMod->hasDynamicPorts())
                                         nestedOs = readOversampleFactor(sn);
                                 }
+                            } else if (sn.typeId == "core.macro_group") {
+                                if (auto* nmMac = dynamic_cast<const nodes::MacroGroupNode*>(sn.processor.get())) {
+                                    if (!nmMac->hasDynamicPorts())
+                                        nestedOs = readOversampleFactor(sn);
+                                }
                             }
                             const double nestedSr = effectiveSr * static_cast<double>(nestedOs);
                             std::vector<core::GraphNodeDesc> childDescs;
@@ -652,6 +660,13 @@ void PatchDocument::compileNestedSubgraphs(double sampleRate, size_t maxSubBlock
                 if (!nmMod->hasDynamicPorts())
                     containerOs = readOversampleFactor(n);
             }
+        } else if (n.typeId == "core.macro_group") {
+            if (auto* nmMac = dynamic_cast<const nodes::MacroGroupNode*>(n.processor.get())) {
+                if (!nmMac->hasDynamicPorts())
+                    containerOs = readOversampleFactor(n);
+            }
+        } else if (n.typeId == "core.poly_container" || n.typeId == "mod.poly_module" || n.typeId == "mod.parallel_module") {
+            containerOs = readOversampleFactor(n);
         }
         const double containerSr = sampleRate * static_cast<double>(containerOs);
 

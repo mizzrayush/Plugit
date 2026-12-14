@@ -136,8 +136,12 @@ InlineNodeKind classifyInlineNode(std::string_view tid) noexcept
 
 float inlineHeightForNode(std::string_view tid) noexcept
 {
-    if (tid == "util.audio_player")
+    if (tid == "util.audio_player" || tid == "flt.linear_phase_eq")
         return 140.0f;
+    if (tid == "fx.stretch_pitch")
+        return 78.0f;
+    if (tid == "fx.neural_amp")
+        return 96.0f;
     if (const float h6b = InlineNodeEditors6B::inlineHeight(tid); h6b > 0.0f)
         return h6b;
     switch (classifyInlineNode(tid)) {
@@ -164,7 +168,7 @@ bool nodeHasAssetPicker(std::string_view tid) noexcept
     return tid == "osc.wavetable_user" || tid == "gen.sampler"
         || tid == "math.scala_quantize" || tid == "util.audio_player"
         || tid == "util.folder_list" || tid == "util.file_info"
-        || tid == "fx.convolver" || tid == "fx.ir_loader";
+        || tid == "fx.convolver" || tid == "fx.ir_loader" || tid == "fx.neural_amp";
 }
 
 void InlineNodePainter::paintInlineWidget(

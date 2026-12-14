@@ -98,7 +98,10 @@ std::string ManifestCodegen::renderManifestHeader(const ExportValidationReport& 
        << "inline constexpr bool kSupportsMidi2 = " << (cfg.supportsMidi2 ? "true" : "false") << ";\n"
        << "inline constexpr const char* kRuntimeAssetPolicy = \"" << escapeCppString(cfg.runtimeAssetPolicy) << "\";\n"
        << "inline constexpr int kAuxOutputBusCount = " << std::clamp(cfg.auxOutputBusCount, 0, 15) << ";\n"
-       << "inline constexpr bool kAuxOutputStereoFallback = " << (cfg.auxOutputStereoFallback ? "true" : "false") << ";\n\n"
+       << "inline constexpr bool kAuxOutputStereoFallback = " << (cfg.auxOutputStereoFallback ? "true" : "false") << ";\n"
+       << "inline constexpr int kRealtimeOversampling = " << cfg.realtimeOversampling << ";\n"
+       << "inline constexpr int kOfflineOversampling = " << cfg.offlineOversampling << ";\n"
+       << "inline constexpr bool kExposeHqOversamplingHeader = " << (cfg.exposeHqOversamplingHeader ? "true" : "false") << ";\n\n"
        << "struct ExposedParamSpec {\n"
        << "    const char* id;\n"
        << "    const char* displayName;\n"
@@ -313,6 +316,9 @@ juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
     spec.auxOutputStereoFallback = plugit::generated::kAuxOutputStereoFallback;
     spec.supportsMidi2 = plugit::generated::kSupportsMidi2;
     spec.runtimeAssetPolicy = plugit::generated::kRuntimeAssetPolicy;
+    spec.realtimeOversampling = plugit::generated::kRealtimeOversampling;
+    spec.offlineOversampling = plugit::generated::kOfflineOversampling;
+    spec.exposeHqOversamplingHeader = plugit::generated::kExposeHqOversamplingHeader;
     spec.patchJson = plugit::generated::getEmbeddedPatchJson();
     spec.registerNodesFn = &plugit::generated::registerUsedPlugitNodes;
     for (const auto& p : plugit::generated::getExposedParameters()) {
@@ -386,6 +392,16 @@ std::string ManifestCodegen::renderCMakeLists(const ExportValidationReport& repo
         }
         if (std::filesystem::exists(cache / "quickjs-src", ec)) {
             os << "set(FETCHCONTENT_SOURCE_DIR_QUICKJS \"" << cmakePath(cache / "quickjs-src") << "\" CACHE PATH \"\" FORCE)\n";
+        }
+        if (std::filesystem::exists(cache / "signalsmith_linear-src", ec)) {
+            os << "set(FETCHCONTENT_SOURCE_DIR_SIGNALSMITH_LINEAR \"" << cmakePath(cache / "signalsmith_linear-src") << "\" CACHE PATH \"\" FORCE)\n";
+            os << "set(FETCHCONTENT_SOURCE_DIR_SIGNALSMITH-LINEAR \"" << cmakePath(cache / "signalsmith_linear-src") << "\" CACHE PATH \"\" FORCE)\n";
+        }
+        if (std::filesystem::exists(cache / "signalsmith_stretch-src", ec)) {
+            os << "set(FETCHCONTENT_SOURCE_DIR_SIGNALSMITH_STRETCH \"" << cmakePath(cache / "signalsmith_stretch-src") << "\" CACHE PATH \"\" FORCE)\n";
+        }
+        if (std::filesystem::exists(cache / "rtneural-src", ec)) {
+            os << "set(FETCHCONTENT_SOURCE_DIR_RTNEURAL \"" << cmakePath(cache / "rtneural-src") << "\" CACHE PATH \"\" FORCE)\n";
         }
         os << "\n";
     }

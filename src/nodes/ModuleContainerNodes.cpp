@@ -12,6 +12,14 @@ using namespace plugit::core;
 
 namespace {
 
+inline int oversampleChoiceToFactor(int choice) noexcept
+{
+    if (choice >= 3) return 8;
+    if (choice == 2) return 4;
+    if (choice == 1) return 2;
+    return 1;
+}
+
 inline void redirectContainerAudioBuffers(
     ProcessContext& c,
     const float* inL,
@@ -60,7 +68,7 @@ std::span<const ParameterDescriptor> ModuleContainerNode::getParameters() const 
         {"gain", "Output Gain", 0.0f, 2.0f, 1.0f, 1.0f, ""},
         {"dryWet", "Dry/Wet", 0.0f, 1.0f, 1.0f, 1.0f, ""},
         {"enable", "Enable", 0.0f, 1.0f, 1.0f, 1.0f, "", "Off|On", 1.0f},
-        {"oversample", "Oversample", 0.0f, 2.0f, 0.0f, 1.0f, "", "1x|2x|4x", 1.0f},
+        {"oversample", "Oversample", 0.0f, 3.0f, 0.0f, 1.0f, "", "1x|2x|4x|8x", 1.0f},
         {"showPanel", "Show Panel", 0.0f, 1.0f, 0.0f, 1.0f, "", "Hide|Show", 1.0f},
     };
     return kParams;
@@ -103,7 +111,7 @@ void ModuleContainerNode::setParameter(uint32_t idx, float value) noexcept
     else if (idx == 1) dryWetParam_.store(std::clamp(value, 0.0f, 1.0f), std::memory_order_relaxed);
     else if (idx == 2) enableParam_.store(value >= 0.5f ? 1.0f : 0.0f, std::memory_order_relaxed);
     else if (idx == 3) {
-        oversampleParam_.store(static_cast<int>(std::clamp(std::round(value), 0.0f, 2.0f)), std::memory_order_relaxed);
+        oversampleParam_.store(static_cast<int>(std::clamp(std::round(value), 0.0f, 3.0f)), std::memory_order_relaxed);
         updateLatencyCache();
     }
     else if (idx == 4) showPanelParam_.store(value >= 0.5f ? 1 : 0, std::memory_order_relaxed);
@@ -113,10 +121,11 @@ void ModuleContainerNode::updateLatencyCache() noexcept
 {
     uint32_t lat = ownedSnapshot_ && ownedSnapshot_->tape ? ownedSnapshot_->tape->totalLatencySamples : 0u;
     if (dynamicPorts_.empty()) {
-        const int osChoice = oversampleParam_.load(std::memory_order_relaxed);
-        const int osFactor = (osChoice == 2) ? 4 : (osChoice == 1 ? 2 : 1);
-        if (osFactor > 1)
-            lat += static_cast<uint32_t>(dsp::StereoOversampler::latencySamples(osFactor));
+        const int osFactor = oversampleChoiceToFactor(oversampleParam_.load(std::memory_order_relaxed));
+        if (osFactor > 1) {
+            const uint32_t f = static_cast<uint32_t>(osFactor);
+            lat = ((lat + f - 1u) / f) + static_cast<uint32_t>(dsp::StereoOversampler::latencySamples(osFactor));
+        }
     }
     cachedLatencySamples_.store(lat, std::memory_order_relaxed);
 }
@@ -210,8 +219,7 @@ void ModuleContainerNode::processSubBlock(
     mCtx.subgraphBridge = &bridge;
     mCtx.localBusBank = localBusBank_.get();
 
-    const int osChoice = oversampleParam_.load(std::memory_order_relaxed);
-    const int osFactor = (osChoice == 2) ? 4 : (osChoice == 1 ? 2 : 1);
+    const int osFactor = oversampleChoiceToFactor(oversampleParam_.load(std::memory_order_relaxed));
     if (osFactor == 1) {
         snap->tape->executeSubBlock(mCtx);
     } else {
@@ -413,7 +421,7 @@ std::span<const ParameterDescriptor> PolyModuleNode::getParameters() const noexc
         {"stealMode", "Steal Mode", 0.0f, 2.0f, 0.0f, 1.0f, "", "Oldest|Quietest|Newest", 1.0f},
         {"monoPriority", "Mono Priority", 0.0f, 4.0f, 0.0f, 1.0f, "", "Last|Lowest|Highest|Stack|Legato", 1.0f},
         {"gain", "Poly Gain", 0.0f, 2.0f, 0.75f, 1.0f, ""},
-        {"oversample", "Oversample", 0.0f, 2.0f, 0.0f, 1.0f, "", "1x|2x|4x", 1.0f},
+        {"oversample", "Oversample", 0.0f, 3.0f, 0.0f, 1.0f, "", "1x|2x|4x|8x", 1.0f},
         {"spread", "Voice Spread", 0.0f, 1.0f, 0.0f, 1.0f, ""},
         {"panic", "MIDI Panic", 0.0f, 1.0f, 0.0f, 1.0f, "", "Ready|Panic", 1.0f},
         {"showPanel", "Show Panel", 0.0f, 1.0f, 0.0f, 1.0f, "", "Hide|Show", 1.0f},
@@ -448,7 +456,7 @@ void PolyModuleNode::setParameter(uint32_t idx, float value) noexcept
     case 2: monoPriorityParam_.store(static_cast<int>(std::clamp(std::round(value), 0.0f, 4.0f)), std::memory_order_relaxed); break;
     case 3: gainParam_.store(std::clamp(value, 0.0f, 2.0f), std::memory_order_relaxed); break;
     case 4:
-        oversampleParam_.store(static_cast<int>(std::clamp(std::round(value), 0.0f, 2.0f)), std::memory_order_relaxed);
+        oversampleParam_.store(static_cast<int>(std::clamp(std::round(value), 0.0f, 3.0f)), std::memory_order_relaxed);
         updateLatencyCache();
         break;
     case 5: unisonSpreadParam_.store(std::clamp(value, 0.0f, 1.0f), std::memory_order_relaxed); break;
@@ -467,10 +475,11 @@ void PolyModuleNode::updateLatencyCache() noexcept
                 innerMax = std::max(innerMax, ownedSnapshot_->voiceTapes[v]->totalLatencySamples);
         }
     }
-    const int osChoice = oversampleParam_.load(std::memory_order_relaxed);
-    const int osFactor = (osChoice == 2) ? 4 : (osChoice == 1 ? 2 : 1);
-    if (osFactor > 1)
-        innerMax += static_cast<uint32_t>(dsp::StereoOversampler::latencySamples(osFactor));
+    const int osFactor = oversampleChoiceToFactor(oversampleParam_.load(std::memory_order_relaxed));
+    if (osFactor > 1) {
+        const uint32_t f = static_cast<uint32_t>(osFactor);
+        innerMax = ((innerMax + f - 1u) / f) + static_cast<uint32_t>(dsp::StereoOversampler::latencySamples(osFactor));
+    }
     cachedLatencySamples_.store(innerMax, std::memory_order_relaxed);
 }
 
@@ -526,8 +535,7 @@ void PolyModuleNode::processSubBlock(
 
     const float polyGain = gainParam_.load(std::memory_order_relaxed);
     const float spread = unisonSpreadParam_.load(std::memory_order_relaxed);
-    const int osChoice = oversampleParam_.load(std::memory_order_relaxed);
-    const int osFactor = (osChoice == 2) ? 4 : (osChoice == 1 ? 2 : 1);
+    const int osFactor = oversampleChoiceToFactor(oversampleParam_.load(std::memory_order_relaxed));
 
     auto renderVoicesSlice = [&](size_t sliceSamples, const float* sliceInL, const float* sliceInR,
                                  float* sliceOutL, float* sliceOutR, double sliceSr, bool sendMidi) noexcept {
@@ -636,7 +644,7 @@ std::span<const ParameterDescriptor> ParallelModuleNode::getParameters() const n
         {"gain", "Output Gain", 0.0f, 2.0f, 1.0f, 1.0f, ""},
         {"dryWet", "Dry/Wet", 0.0f, 1.0f, 1.0f, 1.0f, ""},
         {"enable", "Enable", 0.0f, 1.0f, 1.0f, 1.0f, "", "Off|On", 1.0f},
-        {"oversample", "Oversample", 0.0f, 2.0f, 0.0f, 1.0f, "", "1x|2x|4x", 1.0f},
+        {"oversample", "Oversample", 0.0f, 3.0f, 0.0f, 1.0f, "", "1x|2x|4x|8x", 1.0f},
         {"showPanel", "Show Panel", 0.0f, 1.0f, 0.0f, 1.0f, "", "Hide|Show", 1.0f},
     };
     return kParams;
@@ -671,7 +679,7 @@ void ParallelModuleNode::setParameter(uint32_t idx, float value) noexcept
     case 4: dryWetParam_.store(std::clamp(value, 0.0f, 1.0f), std::memory_order_relaxed); break;
     case 5: enableParam_.store(value >= 0.5f ? 1.0f : 0.0f, std::memory_order_relaxed); break;
     case 6:
-        oversampleParam_.store(static_cast<int>(std::clamp(std::round(value), 0.0f, 2.0f)), std::memory_order_relaxed);
+        oversampleParam_.store(static_cast<int>(std::clamp(std::round(value), 0.0f, 3.0f)), std::memory_order_relaxed);
         updateLatencyCache();
         break;
     case 7: showPanelParam_.store(value >= 0.5f ? 1 : 0, std::memory_order_relaxed); break;
@@ -688,10 +696,11 @@ void ParallelModuleNode::updateLatencyCache() noexcept
                 innerMax = std::max(innerMax, ownedSnapshot_->voiceTapes[c]->totalLatencySamples);
         }
     }
-    const int osChoice = oversampleParam_.load(std::memory_order_relaxed);
-    const int osFactor = (osChoice == 2) ? 4 : (osChoice == 1 ? 2 : 1);
-    if (osFactor > 1)
-        innerMax += static_cast<uint32_t>(dsp::StereoOversampler::latencySamples(osFactor));
+    const int osFactor = oversampleChoiceToFactor(oversampleParam_.load(std::memory_order_relaxed));
+    if (osFactor > 1) {
+        const uint32_t f = static_cast<uint32_t>(osFactor);
+        innerMax = ((innerMax + f - 1u) / f) + static_cast<uint32_t>(dsp::StereoOversampler::latencySamples(osFactor));
+    }
     cachedLatencySamples_.store(innerMax, std::memory_order_relaxed);
 }
 
@@ -749,8 +758,7 @@ void ParallelModuleNode::processSubBlock(
     sum.gatedVoices = static_cast<uint32_t>(copies);
     std::array<float, kMaxPolyVoices> copyPeaks{};
     const SubgraphIoBridge bridge{inputs, outputs};
-    const int osChoice = oversampleParam_.load(std::memory_order_relaxed);
-    const int osFactor = (osChoice == 2) ? 4 : (osChoice == 1 ? 2 : 1);
+    const int osFactor = oversampleChoiceToFactor(oversampleParam_.load(std::memory_order_relaxed));
 
     auto renderCopiesSlice = [&](size_t sliceSamples, const float* sliceInL, const float* sliceInR,
                                  float* sliceOutL, float* sliceOutR, double sliceSr, bool sendMidi) noexcept {

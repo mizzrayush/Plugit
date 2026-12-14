@@ -70,8 +70,38 @@ FetchContent_Declare(
     GIT_SHALLOW    TRUE
 )
 
-FetchContent_MakeAvailable(JUCE nlohmann_json JoltPhysics quickjs)
-FetchContent_MakeAvailable(clap_juce_extensions)
+# Signalsmith Stretch v1.4.0 + Linear v0.6.4 (MIT, header-only C++20 for fx.stretch_pitch)
+FetchContent_Declare(
+    signalsmith_linear
+    GIT_REPOSITORY https://github.com/Signalsmith-Audio/linear.git
+    GIT_TAG        0.6.4
+    GIT_SHALLOW    TRUE
+)
+
+FetchContent_Declare(
+    signalsmith_stretch
+    GIT_REPOSITORY https://github.com/Signalsmith-Audio/signalsmith-stretch.git
+    GIT_TAG        1.4.0
+    GIT_SHALLOW    TRUE
+)
+
+# RTNeural (BSD-3-Clause, AVX2/SSE2 via xsimd for fx.neural_amp)
+set(RTNEURAL_XSIMD ON CACHE BOOL "" FORCE)
+set(RTNEURAL_EIGEN OFF CACHE BOOL "" FORCE)
+set(RTNEURAL_STL OFF CACHE BOOL "" FORCE)
+set(RTNEURAL_USE_AVX ON CACHE BOOL "" FORCE)
+set(BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(BUILD_BENCH OFF CACHE BOOL "" FORCE)
+set(BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(
+    RTNeural
+    GIT_REPOSITORY https://github.com/jatinchowdhury18/RTNeural.git
+    GIT_TAG        c74c295cf3701df121fe940e6d5071248fe2bb92
+    GIT_SUBMODULES "modules/xsimd"
+)
+
+FetchContent_MakeAvailable(JUCE nlohmann_json JoltPhysics quickjs signalsmith_linear)
+FetchContent_MakeAvailable(clap_juce_extensions signalsmith_stretch RTNeural)
 
 # ------------------------------------------------------------------------------
 # 6-Layer Strict DAG Libraries (Lower layers NEVER depend on higher layers)

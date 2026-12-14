@@ -55,6 +55,9 @@ struct ExportConfig {
     std::string runtimeAssetPolicy{"embed"}; // "embed" | "user_supplied"
     int auxOutputBusCount = 0;               // 0..15 aux stereo pairs (2..32 out channels total)
     bool auxOutputStereoFallback = true;
+    int realtimeOversampling = 1;            // 1 | 2 | 4 | 8
+    int offlineOversampling = 1;             // 1 | 2 | 4 | 8
+    bool exposeHqOversamplingHeader = false; // Show compact HQ selector in exported plugin header
     // ADR-013: only Standalone, VST3 and CLAP are exported. Older project files
     // may list AU/AAX/AUv3/VST2; the export dialog drops those entries.
     std::vector<std::string> exportFormats{"Standalone", "VST3", "CLAP"};

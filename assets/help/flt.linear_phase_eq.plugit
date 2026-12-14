@@ -1,0 +1,82 @@
+{
+  "schemaVersion": 1,
+  "meta": {
+    "name": "Help — Linear-Phase Mastering EQ",
+    "category": "Filters & EQ",
+    "author": "Plugit",
+    "pluginRole": "effect"
+  },
+  "exportConfig": {
+    "pluginName": "PlugitLinearPhaseEqHelp",
+    "companyName": "Plugit",
+    "bundleId": "com.plugit.help.linear_phase_eq",
+    "manufacturerCode": "Plgt",
+    "pluginCode": "LpEq",
+    "version": "1.0.0",
+    "isSynth": true,
+    "needsMidiInput": true,
+    "needsMidiOutput": false,
+    "isMidiEffect": false,
+    "realtimeOversampling": 1,
+    "offlineOversampling": 1,
+    "formats": ["Standalone", "VST3", "CLAP"]
+  },
+  "graph": {
+    "masterAudioOutNodeId": 4,
+    "nodes": [
+      { "id": 1, "typeId": "core.midi_in", "label": "MIDI In", "pos": { "x": 60, "y": 140 }, "params": {} },
+      { "id": 2, "typeId": "osc.basic", "label": "Rich Saw", "pos": { "x": 240, "y": 140 }, "params": { "waveform": 2.0, "freqHz": 110.0, "level": 0.45 } },
+      { "id": 3, "typeId": "flt.linear_phase_eq", "label": "Linear-Phase EQ", "pos": { "x": 450, "y": 110 }, "params": {
+          "b1_en": 1.0, "b1_freq": 90.0, "b1_gain": 3.5,
+          "b3_en": 1.0, "b3_freq": 800.0, "b3_gain": -4.0,
+          "b6_en": 1.0, "b6_freq": 9500.0, "b6_gain": 4.0,
+          "mode": 2.0, "mix": 1.0
+        }
+      },
+      { "id": 4, "typeId": "core.audio_out", "label": "Audio Out", "pos": { "x": 740, "y": 140 }, "params": { "gain": 0.8 } }
+    ],
+    "cables": [
+      { "id": 1, "signalType": "Audio", "srcNodeId": 2, "srcPort": 0, "dstNodeId": 3, "dstPort": 0 },
+      { "id": 2, "signalType": "Audio", "srcNodeId": 2, "srcPort": 0, "dstNodeId": 3, "dstPort": 1 },
+      { "id": 3, "signalType": "Audio", "srcNodeId": 3, "srcPort": 0, "dstNodeId": 4, "dstPort": 0 },
+      { "id": 4, "signalType": "Audio", "srcNodeId": 3, "srcPort": 1, "dstNodeId": 4, "dstPort": 1 }
+    ]
+  },
+  "scene": {
+    "width": 920,
+    "height": 520,
+    "skin": "ObsidianCyan",
+    "panelTitle": "LINEAR-PHASE EQ — Zero-Latency / Natural / FIR Mastering EQ",
+    "widgets": [
+      {
+        "id": 1, "kind": "SpectrumAnalyzer", "label": "EQ & SPECTRUM",
+        "bounds": { "x": 28, "y": 64, "w": 520, "h": 240 }, "scopeNodeId": 3,
+        "binding": { "targetNodeId": 3, "targetParamName": "mode", "label": "Phase Mode", "min": 0.0, "max": 2.0, "default": 2.0, "step": 1.0, "choiceLabels": "Zero-Latency|Natural|Linear-Phase", "dawSlot": 0 }
+      },
+      {
+        "id": 2, "kind": "ComboBox", "label": "Phase Mode",
+        "bounds": { "x": 572, "y": 72, "w": 160, "h": 34 }, "tabLabels": "Zero-Latency|Natural|Linear-Phase",
+        "binding": { "targetNodeId": 3, "targetParamName": "mode", "label": "Phase Mode", "min": 0.0, "max": 2.0, "default": 2.0, "step": 1.0, "choiceLabels": "Zero-Latency|Natural|Linear-Phase", "dawSlot": 0 }
+      },
+      {
+        "id": 3, "kind": "RotaryKnob", "label": "Low Gain",
+        "bounds": { "x": 572, "y": 124, "w": 100, "h": 110 },
+        "binding": { "targetNodeId": 3, "targetParamName": "b1_gain", "label": "Low Gain", "min": -24.0, "max": 24.0, "default": 3.5, "unit": "dB", "dawSlot": 1 }
+      },
+      {
+        "id": 4, "kind": "RotaryKnob", "label": "Mid Cut",
+        "bounds": { "x": 684, "y": 124, "w": 100, "h": 110 },
+        "binding": { "targetNodeId": 3, "targetParamName": "b3_gain", "label": "Mid Gain", "min": -24.0, "max": 24.0, "default": -4.0, "unit": "dB", "dawSlot": 2 }
+      },
+      {
+        "id": 5, "kind": "RotaryKnob", "label": "Air Shelf",
+        "bounds": { "x": 796, "y": 124, "w": 100, "h": 110 },
+        "binding": { "targetNodeId": 3, "targetParamName": "b6_gain", "label": "Air Gain", "min": -24.0, "max": 24.0, "default": 4.0, "unit": "dB", "dawSlot": 3 }
+      },
+      {
+        "id": 6, "kind": "Keyboard", "label": "Keys",
+        "bounds": { "x": 28, "y": 332, "w": 864, "h": 110 }
+      }
+    ]
+  }
+}

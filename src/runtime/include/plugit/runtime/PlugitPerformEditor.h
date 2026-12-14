@@ -21,6 +21,9 @@ public:
     // Section I (7.154): UI scale (75%..200%) & persisted window geometry per plugin
     bool setUiScalePercent(int pct);
     [[nodiscard]] int uiScalePercent() const noexcept { return uiScalePct_; }
+    [[nodiscard]] bool isHqSelectorVisible() const noexcept { return hqBox_.isVisible(); }
+    [[nodiscard]] int selectedHqOversampling() const noexcept { return hqBox_.getSelectedId(); }
+    void selectHqOversamplingForTest(int factor);
     [[nodiscard]] ScenePerformComponent& performView() noexcept { return performView_; }
 
     void setUiStateFilePath(std::filesystem::path p);
@@ -44,6 +47,7 @@ private:
     juce::TextButton abCopyBtn_{"Copy"};
     juce::TextButton undoBtn_{"Undo"};
     juce::TextButton redoBtn_{"Redo"};
+    juce::ComboBox hqBox_;
     juce::ComboBox scaleBox_;
 
     int uiScalePct_ = 100;

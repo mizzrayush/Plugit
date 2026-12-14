@@ -56,7 +56,8 @@ bool isEmbeddableAudioNodeType(std::string_view tid) noexcept
         || tid == "fx.convolver"
         || tid == "fx.ir_loader"
         || tid == "gen.sampler"
-        || tid == "osc.wavetable_user";
+        || tid == "osc.wavetable_user"
+        || tid == "fx.neural_amp";
 }
 
 } // namespace
@@ -121,7 +122,7 @@ bool collectEmbeddedAudioAssets(
                         totalBytes += bytes.size();
                         const std::string uriPrefix = (tid == "util.audio_player")
                             ? "embedded://audio_player/"
-                            : "embedded://audio_asset/";
+                            : ((tid == "fx.neural_amp") ? "embedded://neural_amp/" : "embedded://audio_asset/");
                         uri = uriPrefix + std::to_string(outAssets.size()) + "/"
                             + sanitizeAssetSegment(core::dsp::pathToUtf8(resolved.filename()));
                         dedup.emplace(key, uri);

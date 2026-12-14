@@ -16,6 +16,7 @@ bool ScenePerformComponent::isInterestedInFileDrag(const juce::StringArray& file
         const auto ext = jf.getFileExtension().toLowerCase();
         if (ext == ".wav" || ext == ".aiff" || ext == ".aif" || ext == ".flac"
             || ext == ".ogg" || ext == ".mp3"
+            || ext == ".nam" || ext == ".aidax" || ext == ".json"
             || ext == ".scl" || ext == ".png" || ext == ".jpg" || ext == ".jpeg"
             || ext == ".plugdevpreset")
             return true;
@@ -82,7 +83,8 @@ void ScenePerformComponent::filesDropped(const juce::StringArray& files, int x, 
                             nm->processor->setProgramSource(it->imagePath);
                         if (nm->typeId != "util.audio_player" && nm->typeId != "util.folder_list"
                             && nm->typeId != "util.file_info" && nm->typeId != "fx.convolver"
-                            && nm->typeId != "fx.ir_loader" && nm->typeId != "gen.sampler")
+                            && nm->typeId != "fx.ir_loader" && nm->typeId != "gen.sampler"
+                            && nm->typeId != "fx.neural_amp")
                             recompile = true;
                     }
                 }

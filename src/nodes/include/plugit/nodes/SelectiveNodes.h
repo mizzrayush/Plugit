@@ -692,6 +692,11 @@ void register_midi_mpe_out(NodeRegistry&);
 // Phase 7 Section J: multi-output stereo aux bus node (7.158)
 void register_core_audio_out_bus(NodeRegistry&);
 
+// Phase 7 Wave 3 (Sections K, L, M): Linear-Phase EQ, Stretch & Pitch, Neural Amp
+void register_flt_linear_phase_eq(NodeRegistry&);
+void register_fx_stretch_pitch(NodeRegistry&);
+void register_fx_neural_amp(NodeRegistry&);
+
 [[nodiscard]] inline std::string typeIdToRegisterSymbol(std::string_view typeId)
 {
     std::string fn = "register_";

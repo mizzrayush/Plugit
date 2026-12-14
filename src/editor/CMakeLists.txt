@@ -24,6 +24,9 @@ add_library(plugit_editor STATIC
     InlineDatitNodeView.cpp
     InlineRecorderNodeView.cpp
     InlineAudioPlayerNodeView.cpp
+    InlineLinearPhaseEqView.cpp
+    InlineStretchNodeView.cpp
+    InlineNeuralNodeView.cpp
     InlineWaveformEditors.cpp
     NodePaletteComponent.cpp
     SceneEditComponent.cpp

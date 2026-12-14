@@ -153,6 +153,9 @@ add_executable(plugit_runtime_tests
     test_phase7_licensing_stub.cpp
     test_phase7_exported_ux_parity.cpp
     test_phase7_multi_out.cpp
+    test_phase7_oversampling_linphase.cpp
+    test_phase7_stretch_pitch.cpp
+    test_phase7_neural_amp.cpp
 )
 
 target_include_directories(plugit_runtime_tests

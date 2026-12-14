@@ -132,6 +132,9 @@ void registerAllBuiltinNodes(NodeRegistry& registry)
     register_util_file_info(registry);
     register_midi_mpe_out(registry);
     register_core_audio_out_bus(registry);
+    register_flt_linear_phase_eq(registry);
+    register_fx_stretch_pitch(registry);
+    register_fx_neural_amp(registry);
 }
 
 bool registerNodeById(NodeRegistry& registry, std::string_view typeId)

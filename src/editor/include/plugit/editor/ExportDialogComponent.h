@@ -83,6 +83,9 @@ private:
     juce::ToggleButton fmtClap_{"CLAP"};
     juce::Label runtimeAssetPolicyLbl_{"", "Runtime Assets"};
     juce::ComboBox runtimeAssetPolicyBox_;
+    juce::Label hqOversampleLbl_{"", "HQ Oversample"};
+    juce::ComboBox hqOversampleBox_;
+    juce::ToggleButton exposeHqHeaderToggle_{"HQ Header"};
 
     // Phase 7 (7.30): factory preset bank row.
     juce::Label factoryPresetsLbl_{"", "Factory Presets"};

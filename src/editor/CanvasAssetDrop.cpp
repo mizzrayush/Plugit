@@ -16,6 +16,7 @@ bool NodeCanvasComponent::isInterestedInFileDrag(const juce::StringArray& files)
         const auto ext = jf.getFileExtension().toLowerCase();
         if (ext == ".wav" || ext == ".aif" || ext == ".aiff" || ext == ".flac"
             || ext == ".ogg" || ext == ".mp3"
+            || ext == ".nam" || ext == ".aidax" || ext == ".json"
             || ext == ".scl" || ext == ".plugsubgraph"
             || ext == ".pluglook" || ext == ".plugit" || ext == ".plugitbundle"
             || ext == ".plugmod" || ext == ".plugmodpack" || ext == ".plugmprst")
@@ -207,7 +208,8 @@ void NodeCanvasComponent::filesDropped(const juce::StringArray& files, int x, in
 
     const bool isAudioAsset = (ext == ".wav" || ext == ".aif" || ext == ".aiff" || ext == ".flac"
                                || ext == ".ogg" || ext == ".mp3");
-    if (!isAudioAsset && ext != ".scl") return;
+    const bool isNeuralAsset = (ext == ".nam" || ext == ".aidax" || ext == ".json");
+    if (!isAudioAsset && !isNeuralAsset && ext != ".scl") return;
     const std::string pathStr = file.getFullPathName().toStdString();
     bool applied = false;
 
@@ -238,6 +240,7 @@ void NodeCanvasComponent::filesDropped(const juce::StringArray& files, int x, in
                                   || it->typeId == "fx.convolver"
                                   || it->typeId == "fx.ir_loader"
                                   || it->typeId == "util.file_info"))
+                || (isNeuralAsset && it->typeId == "fx.neural_amp")
                 || (ext == ".scl" && it->typeId == "math.scala_quantize"))
             {
                 if (auto* nm = doc.findNode(it->id); nm && nm->processor) {
@@ -255,7 +258,7 @@ void NodeCanvasComponent::filesDropped(const juce::StringArray& files, int x, in
         if (!applied) {
             const std::string spawnType = isAudioAsset
                 ? ((ext == ".wav") ? "gen.sampler" : "util.audio_player")
-                : "math.scala_quantize";
+                : (isNeuralAsset ? "fx.neural_amp" : "math.scala_quantize");
             const uint64_t nid = doc.addNode(processor_.registry(), spawnType, worldPos.x - 107.0f, worldPos.y - 40.0f, true);
             if (auto* nm = doc.findNode(nid); nm && nm->processor) {
                 if (nm->processor->setProgramSource(pathStr)) {
@@ -287,11 +290,15 @@ void NodeCanvasComponent::openAssetPickerForNode(uint64_t nodeId)
     }
     const bool isScala = (typeId == "math.scala_quantize" || typeId == "midi.scala_tune");
     const bool isPlayer = (typeId == "util.audio_player");
+    const bool isNeural = (typeId == "fx.neural_amp");
     assetChooser_ = std::make_unique<juce::FileChooser>(
         isScala ? "Load Scala Tuning (.scl)"
-                : (isPlayer ? "Load Audio File (.wav, .aif, .flac)" : "Load Audio Sample / Wavetable (.wav)"),
+                : (isNeural ? "Load Neural Model (.nam, .aidax, .json)"
+                            : (isPlayer ? "Load Audio File (.wav, .aif, .flac)" : "Load Audio Sample / Wavetable (.wav)")),
         juce::File::getSpecialLocation(juce::File::userDocumentsDirectory),
-        isScala ? "*.scl" : (isPlayer ? "*.wav;*.aif;*.aiff;*.flac" : "*.wav"));
+        isScala ? "*.scl"
+                : (isNeural ? "*.nam;*.aidax;*.json"
+                            : (isPlayer ? "*.wav;*.aif;*.aiff;*.flac" : "*.wav")));
 
     juce::Component::SafePointer<NodeCanvasComponent> safeThis(this);
     assetChooser_->launchAsync(

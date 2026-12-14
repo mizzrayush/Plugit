@@ -73,6 +73,9 @@ add_library(plugit_nodes STATIC
     SystemUtilAudioPlayerNode.cpp
     SystemUtilFolderListNode.cpp
     SystemUtilFileInfoNode.cpp
+    LinearPhaseEqNode.cpp
+    StretchPitchNode.cpp
+    NeuralAmpNode.cpp
     FlagshipParityNodes6B.cpp
     FlagshipParityNodes6B_Part2.cpp
 )

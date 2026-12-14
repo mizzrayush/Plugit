@@ -1,0 +1,77 @@
+{
+  "schemaVersion": 1,
+  "meta": {
+    "name": "Help — Stretch & Pitch / Vocal Tuner",
+    "category": "Effects",
+    "author": "Plugit",
+    "pluginRole": "effect"
+  },
+  "exportConfig": {
+    "pluginName": "PlugitStretchPitchHelp",
+    "companyName": "Plugit",
+    "bundleId": "com.plugit.help.stretch_pitch",
+    "manufacturerCode": "Plgt",
+    "pluginCode": "StPt",
+    "version": "1.0.0",
+    "isSynth": true,
+    "needsMidiInput": true,
+    "needsMidiOutput": false,
+    "isMidiEffect": false,
+    "formats": ["Standalone", "VST3", "CLAP"]
+  },
+  "graph": {
+    "masterAudioOutNodeId": 4,
+    "nodes": [
+      { "id": 1, "typeId": "core.midi_in", "label": "MIDI In", "pos": { "x": 60, "y": 140 }, "params": {} },
+      { "id": 2, "typeId": "osc.basic", "label": "Vocal Test Osc", "pos": { "x": 240, "y": 140 }, "params": { "waveform": 0.0, "freqHz": 225.0, "level": 0.45 } },
+      { "id": 3, "typeId": "fx.stretch_pitch", "label": "Stretch & Pitch", "pos": { "x": 450, "y": 110 }, "params": {
+          "semitones": 0.0, "formantShift": 0.0, "formantLock": 1.0,
+          "autoTune": 1.0, "scale": 1.0, "root": 0.0, "retuneSpeed": 5.0, "mix": 1.0
+        }
+      },
+      { "id": 4, "typeId": "core.audio_out", "label": "Audio Out", "pos": { "x": 740, "y": 140 }, "params": { "gain": 0.8 } }
+    ],
+    "cables": [
+      { "id": 1, "signalType": "Audio", "srcNodeId": 2, "srcPort": 0, "dstNodeId": 3, "dstPort": 0 },
+      { "id": 2, "signalType": "Audio", "srcNodeId": 2, "srcPort": 0, "dstNodeId": 3, "dstPort": 1 },
+      { "id": 3, "signalType": "Audio", "srcNodeId": 3, "srcPort": 0, "dstNodeId": 4, "dstPort": 0 },
+      { "id": 4, "signalType": "Audio", "srcNodeId": 3, "srcPort": 1, "dstNodeId": 4, "dstPort": 1 }
+    ]
+  },
+  "scene": {
+    "width": 920,
+    "height": 520,
+    "skin": "ObsidianCyan",
+    "panelTitle": "STRETCH & PITCH — Formant-Preserving Shifter & Scale-Lock Tuner",
+    "widgets": [
+      {
+        "id": 1, "kind": "RotaryKnob", "label": "Semitones",
+        "bounds": { "x": 44, "y": 90, "w": 120, "h": 126 },
+        "binding": { "targetNodeId": 3, "targetParamName": "semitones", "label": "Semitones", "min": -24.0, "max": 24.0, "default": 0.0, "unit": "st", "step": 1.0, "dawSlot": 0 }
+      },
+      {
+        "id": 2, "kind": "RotaryKnob", "label": "Formant",
+        "bounds": { "x": 188, "y": 90, "w": 120, "h": 126 },
+        "binding": { "targetNodeId": 3, "targetParamName": "formantShift", "label": "Formant", "min": -12.0, "max": 12.0, "default": 0.0, "unit": "st", "dawSlot": 1 }
+      },
+      {
+        "id": 3, "kind": "Toggle", "label": "Auto-Tune",
+        "bounds": { "x": 332, "y": 116, "w": 130, "h": 54 },
+        "binding": { "targetNodeId": 3, "targetParamName": "autoTune", "label": "Auto-Tune", "min": 0.0, "max": 1.0, "default": 1.0, "step": 1.0, "dawSlot": 2 }
+      },
+      {
+        "id": 4, "kind": "RotaryKnob", "label": "Retune",
+        "bounds": { "x": 486, "y": 90, "w": 120, "h": 126 },
+        "binding": { "targetNodeId": 3, "targetParamName": "retuneSpeed", "label": "Retune", "min": 0.0, "max": 100.0, "default": 5.0, "unit": "ms", "dawSlot": 3 }
+      },
+      {
+        "id": 5, "kind": "SpectrumAnalyzer", "label": "OUTPUT SPECTRUM",
+        "bounds": { "x": 632, "y": 72, "w": 260, "h": 160 }
+      },
+      {
+        "id": 6, "kind": "Keyboard", "label": "Keys",
+        "bounds": { "x": 44, "y": 332, "w": 848, "h": 110 }
+      }
+    ]
+  }
+}

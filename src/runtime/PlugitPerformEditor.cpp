@@ -89,6 +89,24 @@ PlugitPerformEditor::PlugitPerformEditor(PlugitAudioProcessor& processor)
         syncToolbarLabels();
     };
 
+    hqBox_.addItem("HQ 1x", 1);
+    hqBox_.addItem("HQ 2x", 2);
+    hqBox_.addItem("HQ 4x", 4);
+    hqBox_.addItem("HQ 8x", 8);
+    hqBox_.setSelectedId(PlugitAudioProcessor::clampOversampleFactor(processor_.realtimeOversampling()),
+                       juce::dontSendNotification);
+    setA11y(hqBox_, "HQ Oversampling", "Select global graph oversampling factor (1x to 8x)");
+    hqBox_.onChange = [this]() {
+        const int f = hqBox_.getSelectedId();
+        if (f >= 1)
+            processor_.setRealtimeOversampling(f);
+    };
+    const bool showHq = processor_.runtimeConfig().exposeHqOversamplingHeader
+                     || processor_.runtimeConfig().useStudio128Slots;
+    addChildComponent(hqBox_);
+    if (showHq)
+        hqBox_.setVisible(true);
+
     scaleBox_.addItem("75%", 75);
     scaleBox_.addItem("100%", 100);
     scaleBox_.addItem("125%", 125);
@@ -122,6 +140,12 @@ PlugitPerformEditor::~PlugitPerformEditor()
 void PlugitPerformEditor::setUiStateFilePath(std::filesystem::path p)
 {
     uiStatePath_ = std::move(p);
+}
+
+void PlugitPerformEditor::selectHqOversamplingForTest(int factor)
+{
+    const int c = PlugitAudioProcessor::clampOversampleFactor(factor);
+    hqBox_.setSelectedId(c, juce::sendNotificationSync);
 }
 
 bool PlugitPerformEditor::setUiScalePercent(int pct)
@@ -213,6 +237,9 @@ void PlugitPerformEditor::syncToolbarLabels()
     abCopyBtn_.setButtonText(slot == 0 ? "A->B" : "B->A");
     undoBtn_.setEnabled(processor_.paramUndoStack().canUndo());
     redoBtn_.setEnabled(processor_.paramUndoStack().canRedo());
+    const int osCur = PlugitAudioProcessor::clampOversampleFactor(processor_.realtimeOversampling());
+    if (hqBox_.getSelectedId() != osCur)
+        hqBox_.setSelectedId(osCur, juce::dontSendNotification);
 }
 
 void PlugitPerformEditor::paint(juce::Graphics& g)
@@ -246,6 +273,10 @@ void PlugitPerformEditor::resized()
     redoBtn_.setBounds(bar.removeFromLeft(44));
 
     scaleBox_.setBounds(bar.removeFromRight(76));
+    if (hqBox_.isVisible()) {
+        bar.removeFromRight(6);
+        hqBox_.setBounds(bar.removeFromRight(76));
+    }
     performView_.setBounds(area);
 
     if (uiStateLoaded_)

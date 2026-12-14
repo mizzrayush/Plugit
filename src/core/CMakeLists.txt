@@ -2,6 +2,7 @@ add_library(plugit_core STATIC
     CoreVersion.cpp
     ExecutionTape.cpp
     GraphCompiler.cpp
+    NeuralEngine.cpp
     datit/DatitLexer.cpp
     datit/DatitType.cpp
     datit/DatitAst.cpp
@@ -43,8 +44,11 @@ target_include_directories(plugit_core
 )
 
 target_link_libraries(plugit_core
-    PRIVATE
+    PUBLIC
+        signalsmith-stretch
+        RTNeural
         nlohmann_json::nlohmann_json
+    PRIVATE
         qjs
 )
 

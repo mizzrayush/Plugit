@@ -62,6 +62,9 @@ struct ExportedPluginSpec {
     bool auxOutputStereoFallback = true;
     bool supportsMidi2 = false;
     const char* runtimeAssetPolicy = "embed";
+    int realtimeOversampling = 1;
+    int offlineOversampling = 1;
+    bool exposeHqOversamplingHeader = false;
 };
 
 // AudioProcessor hosting a self-contained exported Plugit patch with exact DAW parameters

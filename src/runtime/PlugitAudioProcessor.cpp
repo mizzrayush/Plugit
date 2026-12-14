@@ -100,6 +100,9 @@ PlugitAudioProcessor::PlugitAudioProcessor(RuntimeConfig config)
 {
     registerJuceAudioCodecs();
     subBlockMidiScratch_.reserve(core::kMaxEventsPerSubBlock);
+    osMidiScratch_.reserve(core::kMaxEventsPerSubBlock);
+    realtimeOsFactor_.store(clampOversampleFactor(config_.realtimeOversampling), std::memory_order_relaxed);
+    offlineOsFactor_.store(clampOversampleFactor(config_.offlineOversampling), std::memory_order_relaxed);
     midiOutSwap_.ensureSize(4096);
 
     if (config_.useStudio128Slots) {
@@ -208,11 +211,42 @@ void PlugitAudioProcessor::prepareToPlay(double sampleRate, int)
     currentSampleRate_ = std::max(8000.0, sampleRate);
     totalSamplesProcessed_ = 0;
     midiOutSwap_.ensureSize(4096);
+    graphOversampler_.setFilterMode(osFilterMode_.load(std::memory_order_acquire));
+    graphOversampler_.reset();
     if (globalBusBank_)
         globalBusBank_->reset();
     visualTelemetry_.prepare(currentSampleRate_);
     spatialAudioEngine_.setSampleRate(currentSampleRate_);
     recompileGraph();
+}
+
+void PlugitAudioProcessor::setRealtimeOversampling(int factor)
+{
+    const int clamped = clampOversampleFactor(factor);
+    if (realtimeOsFactor_.exchange(clamped, std::memory_order_relaxed) != clamped)
+        recompileGraph();
+}
+
+void PlugitAudioProcessor::setOfflineOversampling(int factor)
+{
+    const int clamped = clampOversampleFactor(factor);
+    if (offlineOsFactor_.exchange(clamped, std::memory_order_relaxed) != clamped && isNonRealtime())
+        recompileGraph();
+}
+
+void PlugitAudioProcessor::setOversampleFilterMode(core::dsp::OversampleFilterMode mode)
+{
+    if (osFilterMode_.exchange(mode, std::memory_order_release) != mode) {
+        graphOversampler_.setFilterMode(mode);
+        recompileGraph();
+    }
+}
+
+int PlugitAudioProcessor::effectiveOversamplingFactor() const noexcept
+{
+    return clampOversampleFactor(isNonRealtime()
+        ? offlineOsFactor_.load(std::memory_order_relaxed)
+        : realtimeOsFactor_.load(std::memory_order_relaxed));
 }
 
 void PlugitAudioProcessor::releaseResources()
@@ -278,14 +312,22 @@ void PlugitAudioProcessor::recompileGraph()
             }
         }
 
+        const int osFactor = effectiveOversamplingFactor();
+        const double compileSr = currentSampleRate_ * static_cast<double>(osFactor);
         if (vst3Supervisor_) {
-            vst3Supervisor_->syncWithPatchDocument(patchDoc_, currentSampleRate_, static_cast<int>(core::kSubBlockSize));
+            vst3Supervisor_->syncWithPatchDocument(patchDoc_, compileSr, static_cast<int>(core::kSubBlockSize));
         }
 
-        auto res = patchDoc_.compile(currentSampleRate_, core::kSubBlockSize, registry_);
+        auto res = patchDoc_.compile(compileSr, core::kSubBlockSize, registry_);
         if (res.success && res.tape) {
             appendCustomTapeBindings(*res.tape);
-            const uint32_t totalLat = res.tape->totalLatencySamples;
+            res.tape->oversamplingFactor = static_cast<uint32_t>(osFactor);
+            const auto osMode = osFilterMode_.load(std::memory_order_acquire);
+            const uint32_t scaledInnerLat = (osFactor > 1)
+                ? ((res.tape->totalLatencySamples + static_cast<uint32_t>(osFactor) - 1u) / static_cast<uint32_t>(osFactor))
+                : res.tape->totalLatencySamples;
+            const uint32_t totalLat = scaledInnerLat
+                + static_cast<uint32_t>(core::dsp::StereoOversampler::latencySamples(osFactor, osMode));
             {
                 std::lock_guard<std::mutex> lLock(latencySnapshotMutex_);
                 nodeLatencySnapshot_ = res.tape->nodeLatencies;
@@ -777,7 +819,59 @@ void PlugitAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
                 capturedMidiRing_.push(ev.status, ev.data1, ev.data2, totalSamplesProcessed_ + ev.sampleOffset);
         }
 
-        tape->executeSubBlock(ctx);
+        const uint32_t tapeOs = std::max<uint32_t>(1u, static_cast<uint32_t>(
+            core::dsp::StereoOversampler::clampFactor(static_cast<int>(tape->oversamplingFactor))));
+        if (tapeOs == 1u) {
+            tape->executeSubBlock(ctx);
+        } else {
+            const auto osMode = osFilterMode_.load(std::memory_order_acquire);
+            if (graphOversampler_.filterMode() != osMode)
+                graphOversampler_.setFilterMode(osMode);
+            if (ctx.hostAudioInLeft)
+                std::copy_n(ctx.hostAudioInLeft, sliceLen, osInL_.data());
+            else
+                osInL_.fill(0.0f);
+            if (ctx.hostAudioInRight)
+                std::copy_n(ctx.hostAudioInRight, sliceLen, osInR_.data());
+            else
+                osInR_.fill(0.0f);
+
+            const double osSr = currentSampleRate_ * static_cast<double>(tapeOs);
+            graphOversampler_.processStereo(
+                static_cast<int>(tapeOs), sliceLen, osInL_.data(), osInR_.data(),
+                subBlockAudioOutL_.data(), subBlockAudioOutR_.data(),
+                [&](size_t totalOs, float* bL, float* bR) noexcept {
+                    for (size_t osOff = 0; osOff < totalOs; osOff += core::kSubBlockSize) {
+                        const size_t chunk = std::min(core::kSubBlockSize, totalOs - osOff);
+                        osMidiScratch_.clear();
+                        for (const auto& ev : subBlockMidiScratch_) {
+                            const size_t scaledPos = static_cast<size_t>(ev.sampleOffset) * tapeOs;
+                            if (scaledPos >= osOff && scaledPos < osOff + chunk && osMidiScratch_.size() < core::kMaxEventsPerSubBlock) {
+                                auto shifted = ev;
+                                shifted.sampleOffset = static_cast<uint32_t>(scaledPos - osOff);
+                                osMidiScratch_.push_back(shifted);
+                            }
+                        }
+                        osChunkOutL_.fill(0.0f);
+                        osChunkOutR_.fill(0.0f);
+                        core::ProcessContext oCtx = ctx;
+                        oCtx.sampleRate = osSr;
+                        oCtx.numSamples = chunk;
+                        oCtx.hostAudioInLeft = bL + osOff;
+                        oCtx.hostAudioInRight = bR + osOff;
+                        oCtx.hostAudioIn[0] = bL + osOff;
+                        oCtx.hostAudioIn[1] = bR + osOff;
+                        oCtx.hostAudioOutLeft = osChunkOutL_.data();
+                        oCtx.hostAudioOutRight = osChunkOutR_.data();
+                        oCtx.hostAudioOut[0] = osChunkOutL_.data();
+                        oCtx.hostAudioOut[1] = osChunkOutR_.data();
+                        oCtx.hostMidiIn = osMidiScratch_;
+                        tape->executeSubBlock(oCtx);
+                        std::memcpy(bL + osOff, osChunkOutL_.data(), chunk * sizeof(float));
+                        std::memcpy(bR + osOff, osChunkOutR_.data(), chunk * sizeof(float));
+                    }
+                });
+        }
 
         if (config_.producesMidi && subBlockMidiOutCount_ > 0) {
             const uint32_t emitN = std::min<uint32_t>(subBlockMidiOutCount_, static_cast<uint32_t>(subBlockMidiOutScratch_.size()));
@@ -1046,6 +1140,8 @@ void PlugitAudioProcessor::getStateInformation(juce::MemoryBlock& destData)
             }
             j["midiLearn"] = std::move(jCc);
         }
+        j["hqOversampling"] = realtimeOsFactor_.load(std::memory_order_relaxed);
+        j["hqOversampleFilter"] = static_cast<int>(osFilterMode_.load(std::memory_order_acquire));
         jsonStr = j.dump();
     }
     juce::MemoryOutputStream stream(destData, true);
@@ -1085,6 +1181,14 @@ void PlugitAudioProcessor::setStateInformation(const void* data, int sizeInBytes
                     }
                 }
                 cb = onPatchReloaded;
+                if (j.contains("hqOversampling") && j["hqOversampling"].is_number())
+                    realtimeOsFactor_.store(clampOversampleFactor(j["hqOversampling"].get<int>()), std::memory_order_relaxed);
+                if (j.contains("hqOversampleFilter") && j["hqOversampleFilter"].is_number()) {
+                    const int fm = j["hqOversampleFilter"].get<int>();
+                    osFilterMode_.store(fm == 1 ? core::dsp::OversampleFilterMode::LinearPhaseFIR
+                                                : core::dsp::OversampleFilterMode::MinimumPhaseIIR,
+                                        std::memory_order_release);
+                }
             }
         }
         if (loaded) {

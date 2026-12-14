@@ -1,6 +1,7 @@
 #pragma once
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "plugit/core/VisualTelemetry.h"
+#include "plugit/core/dsp/LinearPhaseEqKernel.h"
 #include "plugit/model/SceneModel.h"
 #include "plugit/runtime/HardwareSkinRenderer.h"
 #include "plugit/runtime/BoutiqueWidgetStyles.h"
@@ -625,6 +626,45 @@ inline void paintSceneWidget(juce::Graphics& g, const model::SceneWidgetModel& w
         const core::VisualTelemetryFrame emptyTele{};
         const auto& tele = ctx.telemetry ? *ctx.telemetry : emptyTele;
         HardwareSkinRenderer::paintSpectrumAnalyzerWidget(g, r, accent, tele, w.label);
+        const uint64_t eqNid = (w.scopeNodeId != 0) ? w.scopeNodeId : w.binding.targetNodeId;
+        if (const auto* eqNode = ctx.doc.findNodeRecursive(eqNid)) {
+            if (eqNode->typeId == "flt.linear_phase_eq") {
+                const auto defs = core::dsp::LinearPhaseEqKernel::defaultBands();
+                std::array<core::dsp::EqBandSpec, core::dsp::LinearPhaseEqKernel::kNumBands> specs{};
+                auto rp = [&](const char* k, float fb) noexcept {
+                    const auto it = eqNode->params.find(k);
+                    return it != eqNode->params.end() ? it->second : fb;
+                };
+                for (size_t b = 0; b < core::dsp::LinearPhaseEqKernel::kNumBands; ++b) {
+                    char idEn[16]{}, idTp[16]{}, idFr[16]{}, idGn[16]{}, idQ[16]{};
+                    std::snprintf(idEn, sizeof(idEn), "b%zu_en", b);
+                    std::snprintf(idTp, sizeof(idTp), "b%zu_type", b);
+                    std::snprintf(idFr, sizeof(idFr), "b%zu_freq", b);
+                    std::snprintf(idGn, sizeof(idGn), "b%zu_gain", b);
+                    std::snprintf(idQ, sizeof(idQ), "b%zu_q", b);
+                    specs[b].enabled = rp(idEn, defs[b].enabled ? 1.0f : 0.0f) >= 0.5f;
+                    specs[b].type = static_cast<core::dsp::EqFilterType>(
+                        std::clamp(static_cast<int>(std::round(rp(idTp, static_cast<float>(defs[b].type)))), 0, 4));
+                    specs[b].freqHz = std::clamp(rp(idFr, defs[b].freqHz), 20.0f, 20000.0f);
+                    specs[b].gainDb = std::clamp(rp(idGn, defs[b].gainDb), -24.0f, 24.0f);
+                    specs[b].q = std::clamp(rp(idQ, defs[b].q), 0.2f, 12.0f);
+                }
+                const auto plot = r.reduced(8.0f, 8.0f).withTrimmedTop(14.0f);
+                const double sr = std::max(8000.0, ctx.processor.currentSampleRateHz());
+                juce::Path eqCurve;
+                for (int i = 0; i <= 72; ++i) {
+                    const float t = static_cast<float>(i) / 72.0f;
+                    const float hz = 20.0f * std::pow(10.0f, t * 3.0f);
+                    const float db = core::dsp::LinearPhaseEqKernel::evaluateMagnitudeDb(specs, sr, hz);
+                    const float x = plot.getX() + t * plot.getWidth();
+                    const float y = plot.getY() + ((24.0f - std::clamp(db, -24.0f, 24.0f)) / 48.0f) * plot.getHeight();
+                    if (i == 0) eqCurve.startNewSubPath(x, y);
+                    else eqCurve.lineTo(x, y);
+                }
+                g.setColour(juce::Colour(0xfffbbf24));
+                g.strokePath(eqCurve, juce::PathStrokeType(2.0f));
+            }
+        }
         break;
     }
     case model::SceneWidgetKind::TabRack: {

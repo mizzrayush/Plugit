@@ -1,6 +1,6 @@
-# 04 — Node Taxonomy, Port Contracts & Complete `605`-Node Catalog Specification
+# 04 — Node Taxonomy, Port Contracts & Complete `608`-Node Catalog Specification
 
-Plugit has **`605` verified built-in nodes** (see the count note before §4) and targets a **complete commercial workstation catalog** — matching every node across MNodes' documented 503-node ecosystem *plus* Plugit-exclusive Direct Export, Datit VM, Jolt Physics, and hardware UI capabilities.
+Plugit has **`608` verified built-in nodes** (see the count note before §4) and targets a **complete commercial workstation catalog** — matching every node across MNodes' documented 503-node ecosystem *plus* Plugit-exclusive Direct Export, Datit VM, Jolt Physics, and hardware UI capabilities.
 
 ---
 
@@ -23,7 +23,7 @@ Plugit has **`605` verified built-in nodes** (see the count note before §4) and
 
 ---
 
-## 2. Verified Current Baseline Inventory (`605` Implemented Nodes)
+## 2. Verified Current Baseline Inventory (`608` Implemented Nodes)
 
 | Layer / Origin | Count | Verified `typeId` Prefixes |
 |---|---:|---|
@@ -301,15 +301,15 @@ All `[PHASE 5D]` executing natively inside `plugit_runtime` (preserved identical
 
 ### Category 15: Utilities, System & Front Panel Widgets (`41` Nodes)
 - **Utilities & System (documented list corrected `2026-12-13`):** **Implemented** — `util.audio_player` (`7.87`–`7.102`, `[DONE]`), `util.folder_list` (`7.103`–`7.118`, `[DONE]`), `util.file_info` (`7.107`, `[DONE]`), `util.recorder` (`7.49`–`7.78`, `[DONE]`), `midi.mpe_out` (`7.120`–`7.132`, `[DONE]`), `util.gamepad` (`1..4` controllers, `[5D]`), `util.keyboard` & `util.keyboard_key` (`[5D]`), `util.gain`, `util.meter_rms`, `util.mixer4`, `util.mute_solo`, `util.pan`, `util.scope_tap`, `util.stereo_balance`, `util.stereo_split_merge`, `util.switch2`, `util.unit_delay`, `util.xfade`, `datit.slapback_dly`, `datit.polar_invert`, `datit.sr_divider` (`[DONE]`).
-  **Not in `src/nodes` today — `[PHASE 7]`, see [`05_MASTER_ROADMAP.md`](05_MASTER_ROADMAP.md):** `core.audio_out_bus` (`7.158`), `flt.linear_phase_eq` (`7.168`), `fx.stretch_pitch` (`7.173`), `fx.neural_amp` (`7.181`), `gen.multisampler` (`7.191`), `util.host_info`, `util.app`, `util.open_url`, `util.frame` (the frame drawing lives in `ui.*`). Do not mark these `[DONE]` until their `register_*` function exists and their `[phase7]` test passes.
+  **Not in `src/nodes` today — `[PHASE 7]`, see [`05_MASTER_ROADMAP.md`](05_MASTER_ROADMAP.md):** `gen.multisampler` (`7.191`), `util.host_info`, `util.app`, `util.open_url`, `util.frame` (the frame drawing lives in `ui.*`). Do not mark these `[DONE]` until their `register_*` function exists and their `[phase7]` test passes.
   **MPE Input vs Output Audit (`7.119`, verified `2026-12-13`):** Prior MPE coverage handled *input* parsing and channel rotation only — `midi.mpe_split` (`midiIn` -> `slideCv`, `pressCv`, `bendCv`), `midi.mpe_router` (`midiIn` -> `midiOut`, `auxOut`, `cvOut`), and `midi.micro_tune_mpe` (`midiIn` -> `midiOut`) — with no zone-configurable CV-to-MPE allocator or UMP encoder until `midi.mpe_out` (`7.120`–`7.132`, `[DONE]`).
 - **Front Panel Widgets & Styling (`28`):**
   - Implemented `[DONE]` (`10`): `ui.widget_knob`, `ui.widget_button`, `ui.widget_toggle`, `ui.widget_text`, `ui.widget_slider`, `ui.widget_mse`, `ui.colour`, `ui.appearance_changer`, `ui.shape`, `ui.box_shadow`.
   - Phase `5.26–5.31` & `6B` (`18`): `ui.jack_in`, `ui.jack_out`, `ui.widget_slider_thumb`, `ui.widget_range_slider`, `ui.widget_xy_pad`, `ui.widget_combobox`, `ui.widget_radio_group`, `ui.widget_midi_keyboard`, `ui.widget_text_input`, `ui.widget_image`, `ui.widget_film_strip`, `ui.widget_file_drop`, `ui.widget_sample_view`, `ui.widget_sampler`, `ui.widget_midi_drag_export`, `ui.widget_states`, `ui.widget_state_morpher`, `ui.widget_preset_manager`, `ui.widget_loop_ring`, `ui.widget_envelope_view`, `ui.widget_polygon_shadow`, `ui.widget_shader_orb`, `ui.widget_spectrum`, `ui.widget_tab_rack`.
 
-### Category 16: Phase 7 Runtime, Output & Commercial Expansion Nodes (`10` planned — `5 [DONE]`, `5 [PHASE 7]`)
+### Category 16: Phase 7 Runtime, Output & Commercial Expansion Nodes (`10` planned — `9 [DONE]`, `1 [PHASE 7]`)
 
-`util.recorder` (`7.49`–`7.86`), `util.audio_player` (`7.87`–`7.102`), `util.folder_list` (`7.103`–`7.118`), `util.file_info` (`7.107`), and `midi.mpe_out` (`7.119`–`7.132`) are `[DONE]`; the remaining 5 nodes land in Waves 2–4 (`Sections J–N`). Product scope for this category is fixed in [`ADR-013`](adr/ADR-013-phase7-windows-only-product-scope.md) and [`ADR-015`](adr/ADR-015-phase7-option-b-commercial-vst-expansion.md).
+`util.recorder`, `util.audio_player`, `util.folder_list`, `util.file_info`, `midi.mpe_out`, `core.audio_out_bus`, `flt.linear_phase_eq`, `fx.stretch_pitch`, and `fx.neural_amp` are `[DONE]`; `gen.multisampler` lands in Wave 4 (`Section N`). Product scope for this category is fixed in [`ADR-013`](adr/ADR-013-phase7-windows-only-product-scope.md) and [`ADR-015`](adr/ADR-015-phase7-option-b-commercial-vst-expansion.md).
 
 | Node (`typeId`) | Task | Pin & Functional Contract |
 |---|---|---|
@@ -319,16 +319,16 @@ All `[PHASE 5D]` executing natively inside `plugit_runtime` (preserved identical
 | `util.file_info` `[DONE]` | `7.107`–`7.118` | In `Path`; out `Name`, `Path Out`, `Size MB`, `Modified`, `Length`, `Channels`, `Sample Rate`. Read-only metadata probe via `AudioFileMetaProbe` on a worker thread, zero audio-thread I/O or mutation |
 | `midi.mpe_out` `[DONE]` | `7.119`–`7.132` | In `MIDI In`, `Note`, `Gate`, `Velocity`, `Pitch Bend`, `Pressure`, `Timbre`; out `MIDI Out`; params `Zone` (`Lower|Upper`), `Member Ch` (`1..15`), `Bend Range` (`1..96`), `Steal Policy`, `Retrigger Ch`. Per-note channel allocator, MIDI 2.0 UMP when negotiated, MIDI 1.0 fallback |
 | `core.audio_out_bus` `[DONE]` | `7.158`–`7.163` | In `In L`, `In R`; params `Bus Index` (`1..16`), `Gain`, `Mute`. Routes audio zero-alloc to `ExportConfig::auxOutputBusCount` stereo DAW buses with optional fallback sum to Main Out `1–2` |
-| `flt.linear_phase_eq` | `7.168`–`7.171` | In `In L`, `In R`; out `Out L`, `Out R`; params 8 EQ bands (`Freq`, `Gain`, `Q`, `Type`), `Mode` (`Zero-Latency\|Natural\|Linear-Phase`). Zero-ringing partitioned FFT FIR linear-phase EQ with automatic PDC |
-| `fx.stretch_pitch` | `7.173`–`7.178` | In `In L`, `In R`, `Pitch CV`, `Formant CV`; out `Out L`, `Out R`; params `Semitones` (`-24..+24`), `Cents`, `Formant Shift`, `Formant Lock`, `Scale`, `Root`, `Retune Speed`, `Mix`. Pre-allocated MIT Signalsmith Stretch engine + `YinPitchTracker` auto-tune mode with PDC |
-| `fx.neural_amp` | `7.181`–`7.187` | In `In L`, `In R`; out `Out L`, `Out R`; params `Input Gain`, `Output Level`, `Tone`, `Mix`, `Auto-Resample`, `Model Path`. BSD RTNeural inference for `.nam` (WaveNet/LSTM/Conv1D), AIDA-X, and Keras JSON models with worker-thread compile and lock-free epoch swap |
+| `flt.linear_phase_eq` `[DONE]` | `7.168`–`7.171` | In `In L`, `In R`; out `Out L`, `Out R`; params 8 EQ bands (`Freq`, `Gain`, `Q`, `Type`), `Mode` (`Zero-Latency\|Natural\|Linear-Phase`). Zero-ringing 513-tap partitioned FFT FIR linear-phase EQ with automatic `256`-sample PDC |
+| `fx.stretch_pitch` `[DONE]` | `7.173`–`7.178` | In `In L`, `In R`, `Pitch CV`, `Formant CV`; out `Out L`, `Out R`, `Detected Pitch CV`, `Correction Cents`; params `Semitones` (`-24..+24`), `Cents`, `Formant Shift`, `Formant Lock`, `Scale`, `Root`, `Retune Speed`, `Mix`. Pre-allocated MIT Signalsmith Stretch engine + `YinPitchTracker` auto-tune mode with PDC |
+| `fx.neural_amp` `[DONE]` | `7.181`–`7.187` | In `In L`, `In R`, `pathData`; out `Out L`, `Out R`; params `Input Gain`, `Output Level`, `Tone`, `Mix`, `Auto-Resample`, `Model Path`. BSD RTNeural inference for `.nam` (WaveNet/LSTM/Conv1D), AIDA-X, and Keras JSON models with worker-thread compile and lock-free epoch swap |
 | `gen.multisampler` | `7.191`–`7.200` | In `Midi`, `Pitch Bend`, `Velocity CV`, `Kit Folder`; out `Out L`, `Out R` (+ optional per-group aux bus); params `SFZ/Kit`, `Voices` (`1..64`), `Velocity XF`, `Preload KB`, `Amp AHDSR`. Pure C++20 SFZ parser + RAM attack-head preload + DFD lock-free SPSC disk streaming |
 
 ---
 
-> **Verified count (`2026-12-14`):** `src/nodes/include/plugit/nodes/SelectiveNodes.h` declares **`605`** `register_*` functions (`util.recorder` in `7.49`, `util.audio_player` in `7.87`, `util.folder_list` in `7.103`, `util.file_info` in `7.107`, `midi.mpe_out` in `7.120`, `core.audio_out_bus` in `7.158`), and that is the current catalog size. The `238` / `~265` / `~325` rows below are historical stage snapshots, not the present number. `7.7` adds a test that fails when the declared count and the documented count differ.
+> **Verified count (`2026-12-14`):** `src/nodes/include/plugit/nodes/SelectiveNodes.h` declares **`608`** `register_*` functions (`util.recorder` in `7.49`, `util.audio_player` in `7.87`, `util.folder_list` in `7.103`, `util.file_info` in `7.107`, `midi.mpe_out` in `7.120`, `core.audio_out_bus` in `7.158`, `flt.linear_phase_eq` in `7.168`, `fx.stretch_pitch` in `7.173`, `fx.neural_amp` in `7.181`), and that is the current catalog size. The `238` / `~265` / `~325` rows below are historical stage snapshots, not the present number. `7.7` adds a test that fails when the declared count and the documented count differ.
 
-## 4. Node Count Summary Toward Commercial Parity (`605` Verified Catalog)
+## 4. Node Count Summary Toward Commercial Parity (`608` Verified Catalog)
 
 | Milestone Stage | Verified Node Count | Key Addition |
 |---|---:|---|

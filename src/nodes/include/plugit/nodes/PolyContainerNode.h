@@ -3,6 +3,7 @@
 #include "plugit/core/ExecutionTape.h"
 #include "plugit/core/NodeProcessor.h"
 #include "plugit/core/VoiceAllocator.h"
+#include "plugit/core/dsp/Oversampler.h"
 #include <array>
 #include <atomic>
 #include <memory>
@@ -32,8 +33,7 @@ public:
     void setParameter(uint32_t idx, float value) noexcept override;
     [[nodiscard]] uint32_t getLatencySamples() const noexcept override
     {
-        const auto* snap = activeSnapshot_.load(std::memory_order_acquire);
-        return (snap && snap->voiceTapes[0]) ? snap->voiceTapes[0]->totalLatencySamples : 0u;
+        return cachedLatencySamples_.load(std::memory_order_relaxed);
     }
     void processSubBlock(const core::ProcessContext& ctx,
                          std::span<const core::PortView> inputs,
@@ -44,6 +44,7 @@ public:
     [[nodiscard]] size_t activeVoices() const noexcept { return lastActiveVoices_.load(std::memory_order_relaxed); }
 
 private:
+    void updateLatencyCache() noexcept;
     core::VoiceAllocator allocator_;
     std::atomic<PolyVoiceSnapshot*> activeSnapshot_{nullptr};
     std::unique_ptr<PolyVoiceSnapshot> ownedSnapshot_;
@@ -53,7 +54,10 @@ private:
     std::atomic<float> gainParam_{0.7f};
     std::atomic<int> mpeModeParam_{0};
     std::atomic<float> mpeBendRangeParam_{48.0f};
+    std::atomic<int> oversampleParam_{0}; // 0=1x, 1=2x, 2=4x, 3=8x
+    std::atomic<uint32_t> cachedLatencySamples_{0};
     std::atomic<size_t> lastActiveVoices_{0};
+    core::dsp::StereoOversampler oversampler_;
 
     // Pre-allocated scratch buffers (never allocated on audio thread)
     std::array<std::array<core::MidiEvent, 32>, core::kMaxPolyVoices> perVoiceMidi_{};
@@ -75,8 +79,7 @@ public:
     void setParameter(uint32_t idx, float value) noexcept override;
     [[nodiscard]] uint32_t getLatencySamples() const noexcept override
     {
-        const auto* snap = activeSnapshot_.load(std::memory_order_acquire);
-        return (snap && snap->tape) ? snap->tape->totalLatencySamples : 0u;
+        return cachedLatencySamples_.load(std::memory_order_relaxed);
     }
     void processSubBlock(const core::ProcessContext& ctx,
                          std::span<const core::PortView> inputs,
@@ -85,13 +88,18 @@ public:
     [[nodiscard]] std::unique_ptr<core::RetiredResource> swapSnapshot(std::unique_ptr<MacroSnapshot> next);
     void setDynamicPorts(std::vector<core::PortDescriptor> ports, std::vector<std::string> names);
     void clearDynamicPorts();
+    [[nodiscard]] bool hasDynamicPorts() const noexcept { return !dynamicPorts_.empty(); }
 
 private:
+    void updateLatencyCache() noexcept;
     std::atomic<MacroSnapshot*> activeSnapshot_{nullptr};
     std::unique_ptr<MacroSnapshot> ownedSnapshot_;
     std::vector<std::string> dynamicPortNames_;
     std::vector<core::PortDescriptor> dynamicPorts_;
     std::atomic<float> gainParam_{1.0f};
+    std::atomic<int> oversampleParam_{0}; // 0=1x, 1=2x, 2=4x, 3=8x
+    std::atomic<uint32_t> cachedLatencySamples_{0};
+    core::dsp::StereoOversampler oversampler_;
     std::array<float, core::kSubBlockSize * 2> parentCvScratch_{};
     std::array<float, core::kSubBlockSize> outL_{};
     std::array<float, core::kSubBlockSize> outR_{};

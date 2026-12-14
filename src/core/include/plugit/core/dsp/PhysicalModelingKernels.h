@@ -278,7 +278,7 @@ private:
         float refinedTau = static_cast<float>(bestTau);
         if (bestTau > 1 && bestTau + 1 < kHalf) {
             const float s0 = diff_[bestTau - 1], s1 = diff_[bestTau], s2 = diff_[bestTau + 1];
-            const float denom = 2.0f * (2.0f * s1 - s2 - s0);
+            const float denom = 2.0f * (s0 - 2.0f * s1 + s2);
             if (std::abs(denom) > 1.0e-5f)
                 refinedTau += std::clamp((s0 - s2) / denom, -0.5f, 0.5f);
         }
