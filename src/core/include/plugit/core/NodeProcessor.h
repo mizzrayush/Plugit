@@ -17,6 +17,7 @@ class SharedDataBank;
 
 struct PortView;
 class BusBank;
+class ClapPolyModTable;
 struct PolyVoiceSummary;
 struct UmpPacket;
 
@@ -80,6 +81,16 @@ struct ProcessContext {
     UmpPacket* hostUmpOutBuffer = nullptr;
     uint32_t* hostUmpOutCount = nullptr;
     uint32_t hostUmpOutCapacity = 0;
+
+    // Phase 7 Section O (7.201-7.203): CLAP Polyphonic Modulation & Note Expressions
+    ClapPolyModTable* polyModTable = nullptr;
+    int32_t voiceNoteId = -1;
+    float voiceExprTuningSemis = 0.0f;
+    float voiceExprVolume = 1.0f;
+    float voiceExprPan = 0.0f;
+    float voiceExprBrightness = 0.0f;
+    float voiceExprPressure = 0.0f;
+    float voiceExprVibrato = 0.0f;
 };
 
 struct ParameterDescriptor {

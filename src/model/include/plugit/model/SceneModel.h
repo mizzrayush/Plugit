@@ -103,6 +103,7 @@ struct ParameterBindingModel {
     std::string suffix;
     float step = 0.0f;
     std::string choiceLabels;
+    bool polyModulatable = false;
 };
 
 struct SceneLayerGroup {

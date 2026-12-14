@@ -1,6 +1,8 @@
 #pragma once
 #include <juce_audio_processors/juce_audio_processors.h>
+#include <clap-juce-extensions/clap-juce-extensions.h>
 #include "plugit/core/BusBank.h"
+#include "plugit/core/ClapPolyModState.h"
 #include "plugit/core/EpochReclaimer.h"
 #include "plugit/core/SignalTypes.h"
 #include "plugit/core/UmpCodec.h"
@@ -189,6 +191,7 @@ private:
 };
 
 class PlugitAudioProcessor : public juce::AudioProcessor,
+                             public clap_juce_extensions::clap_juce_audio_processor_capabilities,
                              private juce::Timer {
 public:
     explicit PlugitAudioProcessor(RuntimeConfig config = {});
@@ -216,6 +219,19 @@ public:
 
     void getStateInformation(juce::MemoryBlock& destData) override;
     void setStateInformation(const void* data, int sizeInBytes) override;
+
+    // Phase 7 Section O (7.201-7.205): CLAP Voice Info, Note Expressions & Poly-Mod Hooks
+    bool supportsVoiceInfo() override;
+    bool voiceInfoGet(clap_voice_info* info) override;
+    bool supportsNoteExpressions() override { return config_.isSynth; }
+    bool supportsDirectEvent(uint16_t space_id, uint16_t type) override;
+    void handleDirectEvent(const clap_event_header_t* event, int sampleOffset) override;
+    bool supportsOutboundEvents() override { return config_.isSynth || config_.producesMidi; }
+    void addOutboundEventsToQueue(const clap_output_events* out_events,
+                                  const juce::MidiBuffer& midiBuffer,
+                                  int sampleOffset) override;
+    [[nodiscard]] core::ClapPolyModTable& clapPolyModTable() noexcept { return polyModTable_; }
+    [[nodiscard]] const core::ClapPolyModTable& clapPolyModTable() const noexcept { return polyModTable_; }
 
     // Thread-safe model access & live graph recompilation (non-audio threads)
     [[nodiscard]] nodes::NodeRegistry& registry() noexcept { return registry_; }
@@ -469,6 +485,9 @@ private:
     std::atomic<int> probeEventCount_{0};
     core::VisualTelemetryBridge visualTelemetry_;
     std::array<float, 16> cvTelemetryScratch_{};
+    core::ClapPolyModTable polyModTable_;
+    std::array<core::MidiEvent, 128> clapDirectMidiScratch_{};
+    size_t clapDirectMidiCount_ = 0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(PlugitAudioProcessor)
 };

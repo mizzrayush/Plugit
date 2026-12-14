@@ -156,6 +156,11 @@ add_executable(plugit_runtime_tests
     test_phase7_oversampling_linphase.cpp
     test_phase7_stretch_pitch.cpp
     test_phase7_neural_amp.cpp
+    test_phase7_multisampler.cpp
+    test_phase7_clap_polymod.cpp
+    test_phase7_cpp_node_sdk.cpp
+    ${CMAKE_SOURCE_DIR}/sdk/examples/CustomSaturatorNode.cpp
+    ${CMAKE_SOURCE_DIR}/sdk/examples/CustomFilterNode.cpp
 )
 
 target_include_directories(plugit_runtime_tests

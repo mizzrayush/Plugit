@@ -6,6 +6,51 @@
 
 namespace plugit::runtime {
 
+namespace {
+
+class ClapExportedFloatParameter final : public juce::AudioParameterFloat,
+                                       public clap_juce_extensions::clap_juce_parameter_capabilities {
+public:
+    ClapExportedFloatParameter(PlugitAudioProcessor& owner,
+                               uint32_t slotIdx,
+                               bool polyModulatable,
+                               const juce::ParameterID& pid,
+                               const juce::String& name,
+                               const juce::NormalisableRange<float>& range,
+                               float defaultVal,
+                               const juce::AudioParameterFloatAttributes& attrs)
+        : juce::AudioParameterFloat(pid, name, range, defaultVal, attrs)
+        , owner_(owner)
+        , slotIdx_(slotIdx)
+        , polyModulatable_(polyModulatable)
+    {}
+
+    bool supportsMonophonicModulation() override { return true; }
+    bool supportsPolyphonicModulation() override { return polyModulatable_; }
+
+    void applyMonophonicModulation(double amount) override
+    {
+        owner_.clapPolyModTable().setMonoModOffset(slotIdx_, static_cast<float>(amount));
+    }
+
+    void applyPolyphonicModulation(int32_t note_id,
+                                   int16_t port_index,
+                                   int16_t channel,
+                                   int16_t key,
+                                   double amount) override
+    {
+        owner_.clapPolyModTable().setPolyModOffset(
+            note_id, port_index, channel, key, slotIdx_, static_cast<float>(amount));
+    }
+
+private:
+    PlugitAudioProcessor& owner_;
+    uint32_t slotIdx_ = 0;
+    bool polyModulatable_ = false;
+};
+
+} // namespace
+
 PlugitExportedProcessor::PlugitExportedProcessor(ExportedPluginSpec spec)
     : PlugitAudioProcessor(RuntimeConfig{
           .pluginName = spec.pluginName,
@@ -64,7 +109,11 @@ PlugitExportedProcessor::PlugitExportedProcessor(ExportedPluginSpec spec)
                 return fmtSpec.defaultValue;
             });
 
-        auto* param = new juce::AudioParameterFloat(
+        const uint32_t slotIdx = static_cast<uint32_t>(registeredParams_.size());
+        auto* param = new ClapExportedFloatParameter(
+            *this,
+            slotIdx,
+            p.polyModulatable,
             juce::ParameterID{juce::String(p.id), 1},
             juce::String(p.displayName),
             juce::NormalisableRange<float>(minV, maxV, interval, skew),

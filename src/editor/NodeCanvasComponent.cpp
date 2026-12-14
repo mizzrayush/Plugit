@@ -401,6 +401,13 @@ void NodeCanvasComponent::syncInlineNodeComponents()
                        v->onRequestLoadModel = [this](uint64_t id) { openAssetPickerForNode(id); };
                        return v;
                    });
+    syncTypedViews("gen.multisampler", 160.0f, 60.0f, inlineMultisamplerViews_,
+                   [this](uint64_t nid) {
+                       auto v = std::make_unique<InlineMultisamplerNodeView>(processor_, nid);
+                       v->onRequestLoadLibrary = [this](uint64_t id) { openAssetPickerForNode(id); };
+                       v->onRequestOpenZoneEditor = [this](uint64_t id) { openZoneEditorForNode(id); };
+                       return v;
+                   });
 
     for (auto it = inlineDatitViews_.begin(); it != inlineDatitViews_.end();) {
         if (!keep.contains(it->first)) {

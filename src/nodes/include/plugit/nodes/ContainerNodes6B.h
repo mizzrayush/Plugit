@@ -1,5 +1,6 @@
 #pragma once
 #include "plugit/core/BusBank.h"
+#include "plugit/core/ClapPolyModState.h"
 #include "plugit/core/CoreVersion.h"
 #include "plugit/core/EpochReclaimer.h"
 #include "plugit/core/ExecutionTape.h"
@@ -17,6 +18,7 @@ namespace plugit::nodes {
 struct PolyVoiceSnapshot6B : public core::RetiredResource {
     std::array<std::unique_ptr<core::CompiledExecutionTape>, core::kMaxPolyVoices> voiceTapes;
     size_t voiceCount = core::kMaxPolyVoices;
+    std::vector<core::PolyVoiceParamModBinding> polyModBindings;
 };
 
 struct MacroSnapshot6B : public core::RetiredResource {
@@ -173,6 +175,7 @@ private:
     std::array<float, core::kSubBlockSize> drySumR_{};
     std::array<float, core::kSubBlockSize> wetL_{};
     std::array<float, core::kSubBlockSize> wetR_{};
+    std::array<uint64_t, core::kMaxPolyVoices> activePolyModMask_{};
 
     // Double-buffered lock-free snapshot for UI Inspector 32-voice telemetry matrix
     std::array<core::PolyVoiceSummary, 2> telemBufs_{};

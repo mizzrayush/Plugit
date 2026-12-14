@@ -1,4 +1,5 @@
 #pragma once
+#include "plugit/core/ClapPolyModState.h"
 #include "plugit/core/EpochReclaimer.h"
 #include "plugit/core/ExecutionTape.h"
 #include "plugit/core/NodeProcessor.h"
@@ -15,6 +16,7 @@ namespace plugit::nodes {
 struct PolyVoiceSnapshot final : public core::RetiredResource {
     std::array<std::unique_ptr<core::CompiledExecutionTape>, core::kMaxPolyVoices> voiceTapes;
     size_t voiceCount = core::kMaxPolyVoices;
+    std::vector<core::PolyVoiceParamModBinding> polyModBindings;
 };
 
 struct MacroSnapshot final : public core::RetiredResource {
@@ -65,6 +67,7 @@ private:
     std::array<float, core::kSubBlockSize * 2> parentCvScratch_{};
     std::array<float, core::kSubBlockSize> voiceOutL_{};
     std::array<float, core::kSubBlockSize> voiceOutR_{};
+    std::array<uint64_t, core::kMaxPolyVoices> activePolyModMask_{};
 };
 
 // Single-voice reusable subgraph macro container.

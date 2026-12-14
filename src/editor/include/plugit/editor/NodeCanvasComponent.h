@@ -5,9 +5,11 @@
 #include "plugit/editor/InlineDatitNodeView.h"
 #include "plugit/editor/InlineAudioPlayerNodeView.h"
 #include "plugit/editor/InlineLinearPhaseEqView.h"
+#include "plugit/editor/InlineMultisamplerNodeView.h"
 #include "plugit/editor/InlineNeuralNodeView.h"
 #include "plugit/editor/InlineRecorderNodeView.h"
 #include "plugit/editor/InlineStretchNodeView.h"
+#include "plugit/editor/MultisampleZoneEditorDialog.h"
 #include "plugit/runtime/PlugitAudioProcessor.h"
 #include <functional>
 #include <memory>
@@ -44,6 +46,7 @@ public:
     bool isInterestedInFileDrag(const juce::StringArray& files) override;
     void filesDropped(const juce::StringArray& files, int x, int y) override;
     void openAssetPickerForNode(uint64_t nodeId);
+    void openZoneEditorForNode(uint64_t nodeId);
 
     void resetView();
     void fitAllNodes();
@@ -296,6 +299,8 @@ private:
     std::unordered_map<uint64_t, std::unique_ptr<InlineLinearPhaseEqView>> inlineEqViews_;
     std::unordered_map<uint64_t, std::unique_ptr<InlineStretchNodeView>> inlineStretchViews_;
     std::unordered_map<uint64_t, std::unique_ptr<InlineNeuralNodeView>> inlineNeuralViews_;
+    std::unordered_map<uint64_t, std::unique_ptr<InlineMultisamplerNodeView>> inlineMultisamplerViews_;
+    std::unique_ptr<MultisampleZoneEditorDialog> zoneEditorOverlay_;
 };
 
 } // namespace plugit::editor

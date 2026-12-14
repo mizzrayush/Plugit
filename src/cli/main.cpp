@@ -54,6 +54,7 @@ void printUsage()
               << "  plugit-cli diff (--preset-a <id> --preset-b <id> | <a.plugit> <b.plugit>)\n"
               << "  plugit-cli gen-help-patches [--out <dir>]\n"
               << "  plugit-cli build-mcpb --out <file.mcpb>\n"
+              << "  plugit-cli check-sdk [--patch <file.plugit>] [--source <file.cpp>]... [--type-id <id>] [--sdk <dir>]\n"
               << "  plugit-cli render (--preset <id> | --patch <file.plugit> | --batch-showcases) --out <path>\n"
               << "             [--seconds N] [--tail N] [--sr HZ] [--bits 16|24|32] [--bpm BPM] [--midi <file.mid>] [--seed N]\n"
               << "  plugit-cli export (--preset <id> | --patch <file.plugit>) --out <dir>\n"
@@ -75,6 +76,62 @@ int main(int argc, char** argv)
         for (const auto& p : model::PatchDocument::factoryPresets())
             std::cout << p.id << " | " << p.name << " [" << p.category << "] - " << p.description << "\n";
         return 0;
+    }
+
+    if (cmd == "check-sdk") {
+        std::vector<std::string> sourcePaths;
+        std::string patchPath;
+        std::string typeId;
+        std::string sdkDir;
+        for (int i = 2; i < argc; ++i) {
+            const std::string arg = argv[i];
+            if (arg == "--source" && i + 1 < argc) sourcePaths.push_back(argv[++i]);
+            else if (arg == "--patch" && i + 1 < argc) patchPath = argv[++i];
+            else if (arg == "--type-id" && i + 1 < argc) typeId = argv[++i];
+            else if (arg == "--sdk" && i + 1 < argc) sdkDir = argv[++i];
+        }
+        const std::filesystem::path sdkRoot = sdkDir.empty()
+            ? exporter::ExportBuilder::detectSdkRoot()
+            : std::filesystem::path(sdkDir);
+
+        std::vector<model::CustomCppNodeSpec> specs;
+        if (!patchPath.empty()) {
+            nodes::NodeRegistry reg;
+            nodes::registerAllBuiltinNodes(reg);
+            model::PatchDocument doc;
+            std::string err;
+            if (!doc.loadFromFile(patchPath, reg, &err)) {
+                std::cerr << "Failed to load patch '" << patchPath << "': " << err << "\n";
+                return 2;
+            }
+            for (const auto& cs : doc.customCppNodes())
+                specs.push_back(cs);
+        }
+        for (const auto& sp : sourcePaths) {
+            model::CustomCppNodeSpec s;
+            s.typeId = (sourcePaths.size() == 1) ? typeId : std::string{};
+            s.sourcePath = sp;
+            s.abiVersion = 1;
+            specs.push_back(std::move(s));
+        }
+        if (specs.empty()) {
+            std::cerr << "check-sdk: pass --source <file.cpp> or --patch <file.plugit> with customCppNodes.\n";
+            return 1;
+        }
+        bool allOk = true;
+        for (const auto& sp : specs) {
+            const auto res = exporter::ExportValidator::validateCustomNodeSource(sp, sdkRoot);
+            if (!res.valid)
+                allOk = false;
+            std::cout << (res.valid ? "[OK] " : "[ERR] ")
+                      << (res.detectedTypeId.empty() ? sp.sourcePath : res.detectedTypeId)
+                      << " (" << sp.sourcePath << ")\n";
+            for (const auto& iss : res.issues) {
+                std::cout << "  [" << (iss.severity == exporter::ExportValidationIssue::Severity::Error ? "ERR" : "WARN")
+                          << "] " << iss.code << ": " << iss.message << "\n";
+            }
+        }
+        return allOk ? 0 : 3;
     }
 
     if (cmd == "build-mcpb") {

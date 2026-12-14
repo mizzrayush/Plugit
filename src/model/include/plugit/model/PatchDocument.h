@@ -63,6 +63,14 @@ struct ExportConfig {
     std::vector<std::string> exportFormats{"Standalone", "VST3", "CLAP"};
 };
 
+// Phase 7 Section P (7.209): User-authored C++ node attached to a patch for static linking into exports.
+struct CustomCppNodeSpec {
+    std::string typeId;
+    std::string displayName;
+    std::string sourcePath;
+    int abiVersion = 1;
+};
+
 class PatchDocument;
 
 struct SubgraphVoiceEntry {
@@ -339,6 +347,12 @@ public:
     [[nodiscard]] FactoryPresetBank& exportFactoryBank() noexcept { return exportFactoryBank_; }
     void setExportFactoryBank(FactoryPresetBank bank, bool recordUndo = true);
 
+    // Phase 7 Section P (7.209): custom C++ node sources compiled into Direct Export targets.
+    [[nodiscard]] const std::vector<CustomCppNodeSpec>& customCppNodes() const noexcept { return customCppNodes_; }
+    void setCustomCppNodes(std::vector<CustomCppNodeSpec> specs, bool recordUndo = true);
+    bool addCustomCppNode(CustomCppNodeSpec spec, bool recordUndo = true);
+    bool removeCustomCppNode(const std::string& typeIdOrSourcePath, bool recordUndo = true);
+
     // Factory Preset Bank
     [[nodiscard]] static std::vector<FactoryPresetEntry> factoryPresets();
     bool loadFactoryPreset(const std::string& presetId, const nodes::NodeRegistry& registry);
@@ -349,12 +363,14 @@ private:
 
     void pushUndoSnapshot(std::string description = "Edit Patch");
     void applyParamsToProcessor(const NodeModel& node, core::NodeProcessor& proc) const;
-    void compileNestedSubgraphs(double sampleRate, size_t maxSubBlockSize, const nodes::NodeRegistry& registry);
+    void compileNestedSubgraphs(double sampleRate, size_t maxSubBlockSize, const nodes::NodeRegistry& registry,
+                                const std::vector<ParameterBindingModel>* rootBindings = nullptr);
     void retireAllNodeProcessors(NodeModel& nm);
 
     PatchMetadata meta_{};
     ExportConfig exportConfig_{};
     FactoryPresetBank exportFactoryBank_{};
+    std::vector<CustomCppNodeSpec> customCppNodes_;
     SceneModel scene_{};
     uint64_t nextId_ = 1;
     uint64_t minNextId_ = 1;

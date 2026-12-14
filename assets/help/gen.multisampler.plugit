@@ -1,0 +1,73 @@
+{
+  "schemaVersion": 1,
+  "meta": {
+    "name": "Help — Multisampler (SFZ & Direct-From-Disk)",
+    "category": "Samplers & Clips",
+    "author": "Plugit",
+    "pluginRole": "instrument"
+  },
+  "exportConfig": {
+    "pluginName": "PlugitMultisamplerHelp",
+    "companyName": "Plugit",
+    "bundleId": "com.plugit.help.multisampler",
+    "manufacturerCode": "Plgt",
+    "pluginCode": "MltS",
+    "version": "1.0.0",
+    "isSynth": true,
+    "needsMidiInput": true,
+    "needsMidiOutput": false,
+    "isMidiEffect": false,
+    "runtimeAssetPolicy": "embed",
+    "formats": ["Standalone", "VST3", "CLAP"]
+  },
+  "graph": {
+    "masterAudioOutNodeId": 3,
+    "nodes": [
+      { "id": 1, "typeId": "core.midi_in", "label": "MIDI In", "pos": { "x": 60, "y": 140 }, "params": {} },
+      { "id": 2, "typeId": "gen.multisampler", "label": "Multisampler", "pos": { "x": 320, "y": 110 }, "params": {
+          "gain": 0.85, "transpose": 0.0, "polyphony": 64.0, "dfdMode": 1.0
+        },
+        "state": {
+          "assetPath": "sfz:<region>\nsample=assets/audio/backing_track_demo.wav\nlokey=0 hikey=127 pitch_keycenter=60\nlovel=0 hivel=127 loop_mode=loop_continuous loop_start=0 loop_end=22050\nampeg_attack=0.005 ampeg_decay=0.4 ampeg_sustain=85 ampeg_release=0.25",
+          "source": "sfz:<region>\nsample=assets/audio/backing_track_demo.wav\nlokey=0 hikey=127 pitch_keycenter=60\nlovel=0 hivel=127 loop_mode=loop_continuous loop_start=0 loop_end=22050\nampeg_attack=0.005 ampeg_decay=0.4 ampeg_sustain=85 ampeg_release=0.25"
+        }
+      },
+      { "id": 3, "typeId": "core.audio_out", "label": "Audio Out", "pos": { "x": 660, "y": 140 }, "params": { "gain": 0.85 } }
+    ],
+    "cables": [
+      { "id": 1, "signalType": "Midi", "srcNodeId": 1, "srcPort": 0, "dstNodeId": 2, "dstPort": 0 },
+      { "id": 2, "signalType": "Audio", "srcNodeId": 2, "srcPort": 0, "dstNodeId": 3, "dstPort": 0 },
+      { "id": 3, "signalType": "Audio", "srcNodeId": 2, "srcPort": 1, "dstNodeId": 3, "dstPort": 1 }
+    ]
+  },
+  "scene": {
+    "width": 920,
+    "height": 520,
+    "skin": "ObsidianCyan",
+    "panelTitle": "MULTISAMPLER — 64-Voice SFZ + Direct-From-Disk Streaming",
+    "widgets": [
+      {
+        "id": 1, "kind": "RotaryKnob", "label": "Gain",
+        "bounds": { "x": 44, "y": 90, "w": 120, "h": 126 },
+        "binding": { "targetNodeId": 2, "targetParamName": "gain", "label": "Gain", "min": 0.0, "max": 2.0, "default": 0.85, "dawSlot": 0 }
+      },
+      {
+        "id": 2, "kind": "RotaryKnob", "label": "Transpose",
+        "bounds": { "x": 188, "y": 90, "w": 120, "h": 126 },
+        "binding": { "targetNodeId": 2, "targetParamName": "transpose", "label": "Transpose", "min": -24.0, "max": 24.0, "default": 0.0, "unit": "st", "step": 1.0, "dawSlot": 1 }
+      },
+      {
+        "id": 3, "kind": "FileDrop", "label": "Drop .sfz / Pack",
+        "bounds": { "x": 340, "y": 98, "w": 240, "h": 92 }, "scopeNodeId": 2
+      },
+      {
+        "id": 4, "kind": "SpectrumAnalyzer", "label": "OUTPUT SPECTRUM",
+        "bounds": { "x": 608, "y": 72, "w": 280, "h": 160 }
+      },
+      {
+        "id": 5, "kind": "Keyboard", "label": "Keys",
+        "bounds": { "x": 44, "y": 332, "w": 848, "h": 110 }
+      }
+    ]
+  }
+}

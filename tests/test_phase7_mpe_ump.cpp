@@ -405,6 +405,7 @@ TEST_CASE("Phase 7 F Hardening: UMP min-center-max bit precision, stealPolicy, p
     registerAllBuiltinNodes(reg);
     auto vinfo = reg.create("poly.voice_info");
     REQUIRE(vinfo != nullptr);
-    REQUIRE(vinfo->getPorts().size() == 7u);
+    REQUIRE(vinfo->getPorts().size() == 11u);
     REQUIRE(std::string(vinfo->getPorts()[6].name) == "slideCv");
+    REQUIRE(std::string(vinfo->getPorts()[7].name) == "exprBrightCv");
 }

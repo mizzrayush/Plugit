@@ -2,8 +2,12 @@
 #include "plugit/model/ExposedParameterBindings.h"
 #include "plugit/nodes/Vst3HostNode.h"
 #include <algorithm>
+#include <array>
 #include <cctype>
+#include <filesystem>
+#include <fstream>
 #include <set>
+#include <string_view>
 
 namespace plugit::exporter {
 
@@ -26,11 +30,15 @@ bool isValidFourCharCode(const std::string& code, bool requireUpper)
 void collectRecursiveNodes(
     const model::PatchDocument& doc,
     std::set<std::string>& outTypeIds,
+    std::set<uint64_t>& outPolyNodeIds,
+    bool insidePolySubgraph,
     std::vector<ExportValidationIssue>& issues,
     bool& outHasThirdPartyVst3)
 {
     for (const auto& n : doc.nodes()) {
         outTypeIds.insert(n.typeId);
+        if (insidePolySubgraph)
+            outPolyNodeIds.insert(n.id);
         if (n.typeId == "host.vst3") {
             outHasThirdPartyVst3 = true;
             std::string hostedName = n.label;
@@ -65,8 +73,12 @@ void collectRecursiveNodes(
                 }
             }
         }
-        if (n.subgraph)
-            collectRecursiveNodes(*n.subgraph, outTypeIds, issues, outHasThirdPartyVst3);
+        if (n.subgraph) {
+            const bool childIsPoly = insidePolySubgraph
+                || n.typeId == "core.poly_container"
+                || n.typeId == "mod.poly_module";
+            collectRecursiveNodes(*n.subgraph, outTypeIds, outPolyNodeIds, childIsPoly, issues, outHasThirdPartyVst3);
+        }
     }
 }
 
@@ -203,7 +215,8 @@ ExportValidationReport ExportValidator::validate(
     }
 
     bool hasVst3 = false;
-    collectRecursiveNodes(doc, report.usedNodeTypeIds, report.issues, hasVst3);
+    std::set<uint64_t> polyNodeIds;
+    collectRecursiveNodes(doc, report.usedNodeTypeIds, polyNodeIds, false, report.issues, hasVst3);
     (void)hasVst3;
 
     if (request.formats.empty()) {
@@ -240,6 +253,8 @@ ExportValidationReport ExportValidator::validate(
         });
     }
     report.exposedParameters = collected.parameters;
+    for (auto& b : report.exposedParameters)
+        b.polyModulatable = b.polyModulatable || polyNodeIds.contains(b.targetNodeId);
 
     // Phase 7 (7.36 / 7.37): resolve the factory bank before the manifest step,
     // validate it, and surface every FACTORY_PRESET_* code as a readable row.
@@ -255,8 +270,326 @@ ExportValidationReport ExportValidator::validate(
         });
     }
 
+    // Phase 7 Section P (7.209-7.211): Validate attached Custom C++ SDK nodes
+    for (const auto& cs : doc.customCppNodes()) {
+        auto check = validateCustomNodeSource(cs, request.sdkRootDir);
+        for (auto& iss : check.issues)
+            report.issues.push_back(std::move(iss));
+        model::CustomCppNodeSpec resolved = cs;
+        if (resolved.typeId.empty())
+            resolved.typeId = check.detectedTypeId;
+        if (resolved.displayName.empty())
+            resolved.displayName = check.detectedDisplayName;
+        if (!check.resolvedSourcePath.empty())
+            resolved.sourcePath = check.resolvedSourcePath.string();
+        report.customCppNodes.push_back(std::move(resolved));
+    }
+
     report.valid = (report.errorCount() == 0);
     return report;
+}
+
+namespace {
+
+std::string trimCopy(std::string_view sv)
+{
+    size_t b = 0;
+    while (b < sv.size() && std::isspace(static_cast<unsigned char>(sv[b]))) ++b;
+    size_t e = sv.size();
+    while (e > b && std::isspace(static_cast<unsigned char>(sv[e - 1]))) --e;
+    return std::string(sv.substr(b, e - b));
+}
+
+bool extractMacroParenArgs(const std::string& src, std::string_view macroName, std::string& outArgs)
+{
+    const size_t pos = src.find(macroName);
+    if (pos == std::string::npos)
+        return false;
+    size_t openP = src.find('(', pos + macroName.size());
+    if (openP == std::string::npos)
+        return false;
+    int depth = 0;
+    bool inQuote = false;
+    char quoteChar = '\0';
+    for (size_t i = openP; i < src.size(); ++i) {
+        const char ch = src[i];
+        if (inQuote) {
+            if (ch == '\\' && i + 1 < src.size()) { ++i; continue; }
+            if (ch == quoteChar) inQuote = false;
+            continue;
+        }
+        if (ch == '"' || ch == '\'') { inQuote = true; quoteChar = ch; continue; }
+        if (ch == '(') ++depth;
+        else if (ch == ')') {
+            --depth;
+            if (depth == 0) {
+                outArgs = src.substr(openP + 1, i - openP - 1);
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+std::vector<std::string> splitMacroArgs(const std::string& rawArgs)
+{
+    std::vector<std::string> parts;
+    std::string cur;
+    bool inQuote = false;
+    int depth = 0;
+    for (size_t i = 0; i < rawArgs.size(); ++i) {
+        const char ch = rawArgs[i];
+        if (inQuote) {
+            cur.push_back(ch);
+            if (ch == '\\' && i + 1 < rawArgs.size()) cur.push_back(rawArgs[++i]);
+            else if (ch == '"') inQuote = false;
+            continue;
+        }
+        if (ch == '"') { inQuote = true; cur.push_back(ch); continue; }
+        if (ch == '(') { ++depth; cur.push_back(ch); continue; }
+        if (ch == ')') { depth = std::max(0, depth - 1); cur.push_back(ch); continue; }
+        if (ch == ',' && depth == 0) {
+            parts.push_back(trimCopy(cur));
+            cur.clear();
+            continue;
+        }
+        cur.push_back(ch);
+    }
+    if (!cur.empty() || !parts.empty())
+        parts.push_back(trimCopy(cur));
+    return parts;
+}
+
+std::string unquoteToken(std::string tok)
+{
+    tok = trimCopy(tok);
+    if (tok.size() >= 2 && tok.front() == '"' && tok.back() == '"')
+        return tok.substr(1, tok.size() - 2);
+    return {};
+}
+
+bool containsJuceHeaderInclude(const std::string& src)
+{
+    std::string lower;
+    lower.reserve(src.size());
+    for (unsigned char c : src)
+        lower.push_back(static_cast<char>(std::tolower(c)));
+    return lower.find("#include <juce_") != std::string::npos
+        || lower.find("#include \"juce_") != std::string::npos
+        || lower.find("#include<juce_") != std::string::npos
+        || lower.find("#include\"juce_") != std::string::npos;
+}
+
+} // namespace
+
+bool ExportValidator::isValidCustomNodeTypeId(const std::string& typeId)
+{
+    if (typeId.size() < 3 || typeId.front() == '.' || typeId.back() == '.')
+        return false;
+    if (typeId.find('.') == std::string::npos)
+        return false;
+    for (unsigned char c : typeId) {
+        if (std::isspace(c) || c == '/' || c == '\\')
+            return false;
+    }
+    static constexpr std::array<std::string_view, 16> kReservedPrefixes = {
+        "core.", "gen.", "osc.", "flt.", "fx.", "mod.", "midi.", "cv.",
+        "util.", "io.", "poly.", "bus.", "ui.", "scene.", "host.", "datit."
+    };
+    std::string lower;
+    lower.reserve(typeId.size());
+    for (unsigned char c : typeId)
+        lower.push_back(static_cast<char>(std::tolower(c)));
+    for (const auto pfx : kReservedPrefixes) {
+        if (lower.starts_with(pfx))
+            return false;
+    }
+    return true;
+}
+
+bool ExportValidator::isSafeCustomNodeSourcePath(const std::string& sourcePath)
+{
+    if (sourcePath.empty())
+        return false;
+    const std::filesystem::path p(sourcePath);
+    for (const auto& part : p) {
+        if (part == "..")
+            return false;
+    }
+    auto ext = p.extension().string();
+    std::transform(ext.begin(), ext.end(), ext.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return ext == ".cpp" || ext == ".cc" || ext == ".cxx";
+}
+
+CustomNodeCheckResult ExportValidator::validateCustomNodeSource(
+    const model::CustomCppNodeSpec& spec,
+    const std::filesystem::path& sdkRootDir)
+{
+    CustomNodeCheckResult res;
+    if (!spec.typeId.empty() && !isValidCustomNodeTypeId(spec.typeId)) {
+        res.issues.push_back({
+            ExportValidationIssue::Severity::Error,
+            "CUSTOM_NODE_RESERVED_PREFIX",
+            "Custom C++ node typeId '" + spec.typeId
+                + "' is invalid or uses a reserved Plugit prefix (use e.g. 'com.yourname.mynode').",
+            0,
+        });
+    }
+
+    if (!isSafeCustomNodeSourcePath(spec.sourcePath)) {
+        res.issues.push_back({
+            ExportValidationIssue::Severity::Error,
+            "CUSTOM_NODE_UNSAFE_PATH",
+            "Custom C++ node path '" + spec.sourcePath
+                + "' is unsafe or unsupported (must be a clean .cpp/.cc/.cxx path without '..').",
+            0,
+        });
+        res.valid = false;
+        return res;
+    }
+
+    std::error_code ec;
+    std::filesystem::path candidate(spec.sourcePath);
+    if (!std::filesystem::is_regular_file(candidate, ec) && !sdkRootDir.empty() && candidate.is_relative()) {
+        const auto relCandidate = sdkRootDir / candidate;
+        if (std::filesystem::is_regular_file(relCandidate, ec))
+            candidate = relCandidate;
+    }
+    if (!std::filesystem::is_regular_file(candidate, ec)) {
+        res.issues.push_back({
+            ExportValidationIssue::Severity::Error,
+            "CUSTOM_NODE_SOURCE_MISSING",
+            "Custom C++ node source file not found: '" + spec.sourcePath + "'.",
+            0,
+        });
+        res.valid = false;
+        return res;
+    }
+    res.resolvedSourcePath = std::filesystem::weakly_canonical(candidate, ec);
+    if (res.resolvedSourcePath.empty())
+        res.resolvedSourcePath = candidate;
+
+    std::ifstream ifs(res.resolvedSourcePath, std::ios::binary);
+    if (!ifs.is_open()) {
+        res.issues.push_back({
+            ExportValidationIssue::Severity::Error,
+            "CUSTOM_NODE_SOURCE_MISSING",
+            "Unable to open custom C++ node source file: '" + res.resolvedSourcePath.string() + "'.",
+            0,
+        });
+        res.valid = false;
+        return res;
+    }
+    const std::string src((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+
+    if (spec.abiVersion != 1) {
+        res.issues.push_back({
+            ExportValidationIssue::Severity::Error,
+            "CUSTOM_NODE_ABI_MISMATCH",
+            "Unsupported Custom C++ Node SDK abiVersion " + std::to_string(spec.abiVersion) + " (expected 1).",
+            0,
+        });
+    }
+
+    std::string abiArg;
+    if (!extractMacroParenArgs(src, "PLUGIT_NODE_SDK_DECLARE_ABI", abiArg)) {
+        res.issues.push_back({
+            ExportValidationIssue::Severity::Error,
+            "CUSTOM_NODE_ABI_MISMATCH",
+            "Missing PLUGIT_NODE_SDK_DECLARE_ABI(1) declaration in '" + candidate.filename().string() + "'.",
+            0,
+        });
+    } else {
+        const std::string trimmed = trimCopy(abiArg);
+        bool abiOk = (trimmed == "PLUGIT_NODE_SDK_API_VERSION");
+        if (!abiOk) {
+            try {
+                size_t consumed = 0;
+                const int parsedVer = std::stoi(trimmed, &consumed);
+                abiOk = (consumed == trimmed.size() && parsedVer == 1);
+            } catch (...) {
+                abiOk = false;
+            }
+        }
+        if (!abiOk) {
+            res.issues.push_back({
+                ExportValidationIssue::Severity::Error,
+                "CUSTOM_NODE_ABI_MISMATCH",
+                "SDK ABI mismatch in '" + candidate.filename().string() + "': declared '" + trimmed + "', expected 1.",
+                0,
+            });
+        }
+    }
+
+    std::string regArgsRaw;
+    if (!extractMacroParenArgs(src, "PLUGIT_REGISTER_CUSTOM_NODE", regArgsRaw)) {
+        res.issues.push_back({
+            ExportValidationIssue::Severity::Error,
+            "CUSTOM_NODE_ABI_MISMATCH",
+            "Missing PLUGIT_REGISTER_CUSTOM_NODE(Class, TypeId, DisplayName, Category) in '" + candidate.filename().string() + "'.",
+            0,
+        });
+    } else {
+        const auto args = splitMacroArgs(regArgsRaw);
+        if (args.size() >= 2)
+            res.detectedTypeId = unquoteToken(args[1]);
+        if (args.size() >= 3)
+            res.detectedDisplayName = unquoteToken(args[2]);
+        if (res.detectedTypeId.empty()) {
+            res.issues.push_back({
+                ExportValidationIssue::Severity::Error,
+                "CUSTOM_NODE_RESERVED_PREFIX",
+                "PLUGIT_REGISTER_CUSTOM_NODE in '" + candidate.filename().string() + "' must supply a quoted TypeId string literal.",
+                0,
+            });
+        } else if (!isValidCustomNodeTypeId(res.detectedTypeId)) {
+            res.issues.push_back({
+                ExportValidationIssue::Severity::Error,
+                "CUSTOM_NODE_RESERVED_PREFIX",
+                "Custom C++ node typeId '" + res.detectedTypeId
+                    + "' is invalid or uses a reserved Plugit prefix (use e.g. 'com.yourname.mynode').",
+                0,
+            });
+        } else if (!spec.typeId.empty() && spec.typeId != res.detectedTypeId) {
+            res.issues.push_back({
+                ExportValidationIssue::Severity::Error,
+                "CUSTOM_NODE_ABI_MISMATCH",
+                "Custom C++ node typeId '" + spec.typeId + "' disagrees with macro TypeId '" + res.detectedTypeId + "'.",
+                0,
+            });
+        }
+    }
+
+    if (containsJuceHeaderInclude(src)) {
+        res.issues.push_back({
+            ExportValidationIssue::Severity::Error,
+            "CUSTOM_NODE_ABI_MISMATCH",
+            "Custom C++ node '" + candidate.filename().string()
+                + "' must be pure C++20 and must not include JUCE headers (<juce_*>).",
+            0,
+        });
+    }
+
+    if (src.find("malloc(") != std::string::npos
+        || src.find("std::mutex") != std::string::npos
+        || src.find("std::condition_variable") != std::string::npos) {
+        res.issues.push_back({
+            ExportValidationIssue::Severity::Warning,
+            "CUSTOM_NODE_RT_HAZARD",
+            "Custom C++ node '" + candidate.filename().string()
+                + "' references malloc/mutex; verify it never runs on the real-time audio thread.",
+            0,
+        });
+    }
+
+    for (const auto& iss : res.issues) {
+        if (iss.severity == ExportValidationIssue::Severity::Error) {
+            res.valid = false;
+            break;
+        }
+    }
+    return res;
 }
 
 } // namespace plugit::exporter

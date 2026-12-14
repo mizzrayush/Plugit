@@ -16,6 +16,7 @@ bool NodeCanvasComponent::isInterestedInFileDrag(const juce::StringArray& files)
         const auto ext = jf.getFileExtension().toLowerCase();
         if (ext == ".wav" || ext == ".aif" || ext == ".aiff" || ext == ".flac"
             || ext == ".ogg" || ext == ".mp3"
+            || ext == ".sfz" || ext == ".plugsamplepack"
             || ext == ".nam" || ext == ".aidax" || ext == ".json"
             || ext == ".scl" || ext == ".plugsubgraph"
             || ext == ".pluglook" || ext == ".plugit" || ext == ".plugitbundle"
@@ -209,7 +210,8 @@ void NodeCanvasComponent::filesDropped(const juce::StringArray& files, int x, in
     const bool isAudioAsset = (ext == ".wav" || ext == ".aif" || ext == ".aiff" || ext == ".flac"
                                || ext == ".ogg" || ext == ".mp3");
     const bool isNeuralAsset = (ext == ".nam" || ext == ".aidax" || ext == ".json");
-    if (!isAudioAsset && !isNeuralAsset && ext != ".scl") return;
+    const bool isMultisampleAsset = (ext == ".sfz" || ext == ".plugsamplepack");
+    if (!isAudioAsset && !isNeuralAsset && !isMultisampleAsset && ext != ".scl") return;
     const std::string pathStr = file.getFullPathName().toStdString();
     bool applied = false;
 
@@ -241,6 +243,7 @@ void NodeCanvasComponent::filesDropped(const juce::StringArray& files, int x, in
                                   || it->typeId == "fx.ir_loader"
                                   || it->typeId == "util.file_info"))
                 || (isNeuralAsset && it->typeId == "fx.neural_amp")
+                || (isMultisampleAsset && it->typeId == "gen.multisampler")
                 || (ext == ".scl" && it->typeId == "math.scala_quantize"))
             {
                 if (auto* nm = doc.findNode(it->id); nm && nm->processor) {
@@ -258,7 +261,8 @@ void NodeCanvasComponent::filesDropped(const juce::StringArray& files, int x, in
         if (!applied) {
             const std::string spawnType = isAudioAsset
                 ? ((ext == ".wav") ? "gen.sampler" : "util.audio_player")
-                : (isNeuralAsset ? "fx.neural_amp" : "math.scala_quantize");
+                : (isMultisampleAsset ? "gen.multisampler"
+                                      : (isNeuralAsset ? "fx.neural_amp" : "math.scala_quantize"));
             const uint64_t nid = doc.addNode(processor_.registry(), spawnType, worldPos.x - 107.0f, worldPos.y - 40.0f, true);
             if (auto* nm = doc.findNode(nid); nm && nm->processor) {
                 if (nm->processor->setProgramSource(pathStr)) {
@@ -291,14 +295,17 @@ void NodeCanvasComponent::openAssetPickerForNode(uint64_t nodeId)
     const bool isScala = (typeId == "math.scala_quantize" || typeId == "midi.scala_tune");
     const bool isPlayer = (typeId == "util.audio_player");
     const bool isNeural = (typeId == "fx.neural_amp");
+    const bool isMultisample = (typeId == "gen.multisampler");
     assetChooser_ = std::make_unique<juce::FileChooser>(
         isScala ? "Load Scala Tuning (.scl)"
-                : (isNeural ? "Load Neural Model (.nam, .aidax, .json)"
-                            : (isPlayer ? "Load Audio File (.wav, .aif, .flac)" : "Load Audio Sample / Wavetable (.wav)")),
+                : (isMultisample ? "Load Multisample Bank (.sfz, .plugsamplepack)"
+                                 : (isNeural ? "Load Neural Model (.nam, .aidax, .json)"
+                                             : (isPlayer ? "Load Audio File (.wav, .aif, .flac)" : "Load Audio Sample / Wavetable (.wav)"))),
         juce::File::getSpecialLocation(juce::File::userDocumentsDirectory),
         isScala ? "*.scl"
-                : (isNeural ? "*.nam;*.aidax;*.json"
-                            : (isPlayer ? "*.wav;*.aif;*.aiff;*.flac" : "*.wav")));
+                : (isMultisample ? "*.sfz;*.plugsamplepack"
+                                 : (isNeural ? "*.nam;*.aidax;*.json"
+                                             : (isPlayer ? "*.wav;*.aif;*.aiff;*.flac" : "*.wav"))));
 
     juce::Component::SafePointer<NodeCanvasComponent> safeThis(this);
     assetChooser_->launchAsync(
@@ -334,6 +341,33 @@ void NodeCanvasComponent::openAssetPickerForNode(uint64_t nodeId)
                 safeThis->repaint();
             }
         });
+}
+
+void NodeCanvasComponent::openZoneEditorForNode(uint64_t nodeId)
+{
+    if (zoneEditorOverlay_) {
+        removeChildComponent(zoneEditorOverlay_.get());
+        zoneEditorOverlay_.reset();
+    }
+    juce::Component::SafePointer<NodeCanvasComponent> safeThis(this);
+    zoneEditorOverlay_ = std::make_unique<MultisampleZoneEditorDialog>(processor_, nodeId);
+    zoneEditorOverlay_->onClose = [safeThis]() {
+        if (!safeThis) return;
+        if (safeThis->zoneEditorOverlay_) {
+            safeThis->removeChildComponent(safeThis->zoneEditorOverlay_.get());
+            safeThis->zoneEditorOverlay_.reset();
+        }
+        safeThis->repaint();
+    };
+    zoneEditorOverlay_->onBankApplied = [safeThis]() {
+        if (!safeThis) return;
+        safeThis->processor_.recompileGraph();
+        if (safeThis->onGraphChanged) safeThis->onGraphChanged();
+        safeThis->repaint();
+    };
+    addAndMakeVisible(*zoneEditorOverlay_);
+    zoneEditorOverlay_->setBounds(getLocalBounds().isEmpty() ? juce::Rectangle<int>(0, 0, 760, 520) : getLocalBounds());
+    zoneEditorOverlay_->toFront(true);
 }
 
 void NodeCanvasComponent::openTextEditorForNode(uint64_t nodeId)

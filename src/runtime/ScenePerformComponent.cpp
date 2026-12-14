@@ -844,18 +844,24 @@ void ScenePerformComponent::mouseDown(const juce::MouseEvent& e)
             const uint64_t nid = hitWidget.scopeNodeId != 0 ? hitWidget.scopeNodeId : hitWidget.binding.targetNodeId;
             bool isFolderTarget = false;
             bool isNeuralTarget = false;
+            bool isMultisampleTarget = false;
             {
                 std::lock_guard<std::mutex> lock(processor_.modelMutex());
                 if (const auto* nm = processor_.patchDocument().findNodeRecursive(nid)) {
                     isFolderTarget = (nm->typeId == "util.folder_list");
                     isNeuralTarget = (nm->typeId == "fx.neural_amp");
+                    isMultisampleTarget = (nm->typeId == "gen.multisampler");
                 }
             }
             const uint64_t wid = hitWidget.id;
             const juce::String title = isFolderTarget ? "Choose Folder"
-                : (isNeuralTarget ? "Choose Neural Model (.nam / .aidax / .json)" : "Choose Audio / Scale / Image File");
+                : (isMultisampleTarget ? "Choose Multisample Bank (.sfz / .plugsamplepack)"
+                                       : (isNeuralTarget ? "Choose Neural Model (.nam / .aidax / .json)"
+                                                         : "Choose Audio / Scale / Image File"));
             const juce::String filters = isFolderTarget ? "*"
-                : (isNeuralTarget ? "*.nam;*.aidax;*.json" : "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3;*.scl;*.png;*.jpg");
+                : (isMultisampleTarget ? "*.sfz;*.plugsamplepack"
+                                       : (isNeuralTarget ? "*.nam;*.aidax;*.json"
+                                                         : "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3;*.scl;*.png;*.jpg"));
             fileDropChooser_ = std::make_unique<juce::FileChooser>(
                 title, juce::File::getSpecialLocation(juce::File::userDocumentsDirectory), filters);
             juce::Component::SafePointer<ScenePerformComponent> safeThis(this);

@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
+#include <fstream>
 #include <sstream>
 
 namespace plugit::editor {
@@ -166,6 +167,26 @@ ExportDialogComponent::ExportDialogComponent(runtime::PlugitAudioProcessor& proc
                                          "Author the factory preset bank baked into the exported plugin");
     refreshFactoryPresetRow();
 
+    customNodesLbl_.setColour(juce::Label::textColourId, theme::live(ThemeToken::SecondaryText));
+    customNodesLbl_.setFont(juce::FontOptions(12.0f));
+    addAndMakeVisible(customNodesLbl_);
+    addCustomNodeBtn_.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff21262d));
+    addCustomNodeBtn_.onClick = [this]() { browseAddCustomNodeCpp(); };
+    addAndMakeVisible(addCustomNodeBtn_);
+    scaffoldCustomNodeBtn_.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff21262d));
+    scaffoldCustomNodeBtn_.onClick = [this]() { scaffoldCustomNodeCpp(); };
+    addAndMakeVisible(scaffoldCustomNodeBtn_);
+    clearCustomNodesBtn_.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff21262d));
+    clearCustomNodesBtn_.onClick = [this]() { clearCustomNodeCpps(); };
+    addAndMakeVisible(clearCustomNodesBtn_);
+    StudioAccessibility::configureButton(addCustomNodeBtn_, "Add Custom C++ Node",
+                                         "Attach a custom C++20 SDK node .cpp file for Direct Export compilation");
+    StudioAccessibility::configureButton(scaffoldCustomNodeBtn_, "Scaffold Custom C++ Node",
+                                         "Generate a pure-C++20 PlugitNodeSdk template .cpp file");
+    StudioAccessibility::configureButton(clearCustomNodesBtn_, "Clear Custom C++ Nodes",
+                                         "Detach all custom C++ node sources from this patch");
+    refreshCustomNodesRow();
+
     diagnosticsBox_.setMultiLine(true);
     diagnosticsBox_.setReadOnly(true);
     diagnosticsBox_.setScrollbarsShown(true);
@@ -269,6 +290,7 @@ void ExportDialogComponent::loadFromDocument()
     const auto defaultOut = juce::File::getSpecialLocation(juce::File::userDocumentsDirectory)
                                 .getChildFile("PlugitExports");
     outputDirEdit_.setText(defaultOut.getFullPathName(), juce::dontSendNotification);
+    refreshCustomNodesRow();
 }
 
 void ExportDialogComponent::saveConfigToDocument()
@@ -421,6 +443,147 @@ void ExportDialogComponent::openFactoryPresetDialog()
         refreshFactoryPresetRow();
         refreshValidation();
     };
+}
+
+void ExportDialogComponent::refreshCustomNodesRow()
+{
+    size_t count = 0;
+    {
+        std::lock_guard<std::mutex> lock(processor_.modelMutex());
+        count = processor_.patchDocument().customCppNodes().size();
+    }
+    customNodesLbl_.setText("Custom C++ Nodes: " + juce::String(static_cast<int>(count)),
+                            juce::dontSendNotification);
+    clearCustomNodesBtn_.setEnabled(!building_.load() && count > 0);
+}
+
+void ExportDialogComponent::browseAddCustomNodeCpp()
+{
+    const auto req = buildRequest();
+    const juce::File initDir = req.sdkRootDir.empty()
+        ? juce::File::getSpecialLocation(juce::File::userDocumentsDirectory)
+        : juce::File((req.sdkRootDir / "sdk" / "examples").string());
+    customNodeChooser_ = std::make_unique<juce::FileChooser>(
+        "Attach Custom C++ SDK Node (.cpp)",
+        initDir.exists() ? initDir : juce::File::getSpecialLocation(juce::File::userDocumentsDirectory),
+        "*.cpp;*.cc;*.cxx");
+
+    juce::Component::SafePointer<ExportDialogComponent> safeThis(this);
+    customNodeChooser_->launchAsync(
+        juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+        [safeThis](const juce::FileChooser& fc) {
+            if (safeThis == nullptr)
+                return;
+            const auto file = fc.getResult();
+            if (!file.existsAsFile())
+                return;
+            const auto reqNow = safeThis->buildRequest();
+            model::CustomCppNodeSpec spec;
+            spec.sourcePath = file.getFullPathName().toStdString();
+            spec.abiVersion = 1;
+            const auto check = exporter::ExportValidator::validateCustomNodeSource(spec, reqNow.sdkRootDir);
+            spec.typeId = check.detectedTypeId;
+            spec.displayName = check.detectedDisplayName.empty()
+                ? file.getFileNameWithoutExtension().toStdString()
+                : check.detectedDisplayName;
+            {
+                std::lock_guard<std::mutex> lock(safeThis->processor_.modelMutex());
+                safeThis->processor_.patchDocument().addCustomCppNode(std::move(spec), true);
+            }
+            safeThis->refreshCustomNodesRow();
+            safeThis->refreshValidation();
+        });
+}
+
+void ExportDialogComponent::scaffoldCustomNodeCpp()
+{
+    const auto outBase = juce::File(outputDirEdit_.getText().trim());
+    const juce::File initFile = (outBase.isDirectory() ? outBase : juce::File::getSpecialLocation(juce::File::userDocumentsDirectory))
+                                    .getChildFile("CustomGainNode.cpp");
+    customNodeChooser_ = std::make_unique<juce::FileChooser>(
+        "Scaffold Custom C++ SDK Node (.cpp)", initFile, "*.cpp");
+
+    juce::Component::SafePointer<ExportDialogComponent> safeThis(this);
+    customNodeChooser_->launchAsync(
+        juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::warnAboutOverwriting,
+        [safeThis](const juce::FileChooser& fc) {
+            if (safeThis == nullptr)
+                return;
+            auto dest = fc.getResult();
+            if (dest.getFullPathName().isEmpty())
+                return;
+            if (!dest.hasFileExtension(".cpp;.cc;.cxx"))
+                dest = dest.withFileExtension(".cpp");
+
+            const std::string className = "CustomUserDspNode";
+            std::string rawStem = dest.getFileNameWithoutExtension().toLowerCase().toStdString();
+            std::string cleanStem;
+            for (unsigned char c : rawStem) {
+                if (std::isalnum(c)) cleanStem.push_back(static_cast<char>(c));
+                else cleanStem.push_back('_');
+            }
+            if (cleanStem.empty()) cleanStem = "custom_node";
+            const std::string typeId = "com.user." + cleanStem;
+            const std::string dispName = dest.getFileNameWithoutExtension().toStdString();
+
+            std::ostringstream code;
+            code << "#include \"plugit_sdk/PlugitNodeSdk.h\"\n"
+                 << "#include <array>\n\n"
+                 << "PLUGIT_NODE_SDK_DECLARE_ABI(1);\n\n"
+                 << "class " << className << " final : public plugit::sdk::CustomNodeBase {\n"
+                 << "public:\n"
+                 << "    " << className << "() noexcept { initParamDefaults(); }\n"
+                 << "    const char* getTypeId() const noexcept override { return \"" << typeId << "\"; }\n"
+                 << "    std::span<const plugit::sdk::PortSpec> getPorts() const noexcept override {\n"
+                 << "        static constexpr std::array<plugit::sdk::PortSpec, 4> kPorts = {{\n"
+                 << "            plugit::sdk::audioIn(\"In L\"), plugit::sdk::audioIn(\"In R\"),\n"
+                 << "            plugit::sdk::audioOut(\"Out L\"), plugit::sdk::audioOut(\"Out R\"),\n"
+                 << "        }};\n"
+                 << "        return kPorts;\n"
+                 << "    }\n"
+                 << "    std::span<const plugit::sdk::ParamSpec> getParameters() const noexcept override {\n"
+                 << "        static constexpr std::array<plugit::sdk::ParamSpec, 1> kParams = {{\n"
+                 << "            plugit::sdk::floatParam(\"gain\", \"Gain\", 0.0f, 2.0f, 1.0f, 1.0f, \"x\"),\n"
+                 << "        }};\n"
+                 << "        return kParams;\n"
+                 << "    }\n"
+                 << "    void processSubBlock(const plugit::sdk::ProcessContext& ctx,\n"
+                 << "                         std::span<const plugit::sdk::PortView> inputs,\n"
+                 << "                         std::span<plugit::sdk::PortView> outputs) noexcept override {\n"
+                 << "        const float g = paramValue(0, 1.0f);\n"
+                 << "        for (size_t s = 0; s < ctx.numSamples; ++s) {\n"
+                 << "            const float l = (inputs.size() > 0 && s < inputs[0].audioOrCv.size()) ? sanitize(inputs[0].audioOrCv[s]) : 0.0f;\n"
+                 << "            const float r = (inputs.size() > 1 && s < inputs[1].audioOrCv.size()) ? sanitize(inputs[1].audioOrCv[s]) : l;\n"
+                 << "            if (outputs.size() > 0 && s < outputs[0].audioOrCv.size()) outputs[0].audioOrCv[s] = sanitize(l * g);\n"
+                 << "            if (outputs.size() > 1 && s < outputs[1].audioOrCv.size()) outputs[1].audioOrCv[s] = sanitize(r * g);\n"
+                 << "        }\n"
+                 << "    }\n"
+                 << "};\n\n"
+                 << "PLUGIT_REGISTER_CUSTOM_NODE(" << className << ", \"" << typeId << "\", \"" << dispName << "\", \"Custom\")\n";
+
+            std::ofstream ofs(dest.getFullPathName().toStdString(), std::ios::binary | std::ios::trunc);
+            if (ofs.is_open()) {
+                ofs << code.str();
+                ofs.close();
+                model::CustomCppNodeSpec spec{typeId, dispName, dest.getFullPathName().toStdString(), 1};
+                {
+                    std::lock_guard<std::mutex> lock(safeThis->processor_.modelMutex());
+                    safeThis->processor_.patchDocument().addCustomCppNode(std::move(spec), true);
+                }
+                safeThis->refreshCustomNodesRow();
+                safeThis->refreshValidation();
+            }
+        });
+}
+
+void ExportDialogComponent::clearCustomNodeCpps()
+{
+    {
+        std::lock_guard<std::mutex> lock(processor_.modelMutex());
+        processor_.patchDocument().setCustomCppNodes({}, true);
+    }
+    refreshCustomNodesRow();
+    refreshValidation();
 }
 
 void ExportDialogComponent::runGenerateOnly()
@@ -698,6 +861,9 @@ void ExportDialogComponent::setControlsEnabled(bool enabled)
     runtimeAssetPolicyBox_.setEnabled(enabled);
     factoryPresetsEditBtn_.setEnabled(enabled);
     factoryPresetsIncludeToggle_.setEnabled(enabled);
+    addCustomNodeBtn_.setEnabled(enabled);
+    scaffoldCustomNodeBtn_.setEnabled(enabled);
+    clearCustomNodesBtn_.setEnabled(enabled && !processor_.patchDocument().customCppNodes().empty());
     validateBtn_.setEnabled(enabled);
     generateBtn_.setEnabled(enabled);
     buildBtn_.setEnabled(enabled);
@@ -875,9 +1041,20 @@ void ExportDialogComponent::resized()
         factoryPresetsEditBtn_.setBounds(factoryRow.removeFromLeft(76));
         factoryRow.removeFromLeft(8);
         factoryPresetsIncludeToggle_.setBounds(factoryRow.removeFromLeft(140));
-        card.removeFromTop(8);
+        card.removeFromTop(6);
     } else {
         factoryPresetsRowBounds_ = {};
+    }
+
+    {
+        auto customRow = card.removeFromTop(24);
+        customNodesLbl_.setBounds(customRow.removeFromLeft(std::min(210, customRow.getWidth())));
+        addCustomNodeBtn_.setBounds(customRow.removeFromLeft(std::min(88, customRow.getWidth())));
+        customRow.removeFromLeft(std::min(6, customRow.getWidth()));
+        scaffoldCustomNodeBtn_.setBounds(customRow.removeFromLeft(std::min(88, customRow.getWidth())));
+        customRow.removeFromLeft(std::min(6, customRow.getWidth()));
+        clearCustomNodesBtn_.setBounds(customRow.removeFromLeft(std::min(62, customRow.getWidth())));
+        card.removeFromTop(6);
     }
 
     if (factoryPresetsDialog_ != nullptr)

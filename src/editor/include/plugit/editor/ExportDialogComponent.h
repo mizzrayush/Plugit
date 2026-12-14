@@ -47,6 +47,10 @@ private:
     void setControlsEnabled(bool enabled);
     void refreshFactoryPresetRow();
     void openFactoryPresetDialog();
+    void refreshCustomNodesRow();
+    void browseAddCustomNodeCpp();
+    void scaffoldCustomNodeCpp();
+    void clearCustomNodeCpps();
 
     runtime::PlugitAudioProcessor& processor_;
     const StudioPreferences* prefs_ = nullptr;
@@ -95,6 +99,13 @@ private:
     juce::Rectangle<int> factoryPresetsRowBounds_;
     bool factoryPresetRowVisible_ = true;
 
+    // Phase 7 Section P (7.214): custom native C++ SDK node row.
+    juce::Label customNodesLbl_{"", "Custom C++ Nodes: 0"};
+    juce::TextButton addCustomNodeBtn_{"Add .cpp..."};
+    juce::TextButton scaffoldCustomNodeBtn_{"Scaffold..."};
+    juce::TextButton clearCustomNodesBtn_{"Clear"};
+    std::unique_ptr<juce::FileChooser> customNodeChooser_;
+
     juce::TextEditor diagnosticsBox_;
     juce::Label statusLabel_;
 
@@ -105,6 +116,9 @@ private:
     juce::TextButton openFolderBtn_{"Open Folder"};
 
     std::unique_ptr<juce::FileChooser> folderChooser_;
+public:
+    [[nodiscard]] juce::String customNodesSummaryText() const { return customNodesLbl_.getText(); }
+private:
     std::atomic<bool> building_{false};
     std::atomic<bool> cancelRequested_{false};
     std::thread buildThread_;

@@ -1,6 +1,6 @@
-# 04 — Node Taxonomy, Port Contracts & Complete `608`-Node Catalog Specification
+# 04 — Node Taxonomy, Port Contracts & Complete `609`-Node Catalog Specification
 
-Plugit has **`608` verified built-in nodes** (see the count note before §4) and targets a **complete commercial workstation catalog** — matching every node across MNodes' documented 503-node ecosystem *plus* Plugit-exclusive Direct Export, Datit VM, Jolt Physics, and hardware UI capabilities.
+Plugit has **`609` verified built-in nodes** (see the count note before §4) and targets a **complete commercial workstation catalog** — matching every node across MNodes' documented 503-node ecosystem *plus* Plugit-exclusive Direct Export, Datit VM, Jolt Physics, and hardware UI capabilities.
 
 ---
 
@@ -23,13 +23,13 @@ Plugit has **`608` verified built-in nodes** (see the count note before §4) and
 
 ---
 
-## 2. Verified Current Baseline Inventory (`608` Implemented Nodes)
+## 2. Verified Current Baseline Inventory (`609` Implemented Nodes)
 
 | Layer / Origin | Count | Verified `typeId` Prefixes |
 |---|---:|---|
 | Core I/O & Transport | `4` | `core.audio_in`, `core.audio_out`, `core.midi_in`, `core.transport` |
 | Poly/Subgraph Routing | `7` | `core.poly_container`, `core.macro_group`, `poly.audio_in`, `poly.audio_out`, `poly.cv_in`, `poly.midi_in`, `poly.voice_info` |
-| Oscillators & Generators | `14` | `osc.basic`, `osc.chord`, `osc.fm2`, `osc.granular`, `osc.karplus`, `osc.noise`, `osc.phase_dist`, `osc.pwm_dual`, `osc.sub`, `osc.supersaw`, `osc.wavetable`, `osc.wavetable_user`, `gen.impulse`, `gen.sampler` |
+| Oscillators & Generators | `15` | `osc.basic`, `osc.chord`, `osc.fm2`, `osc.granular`, `osc.karplus`, `osc.noise`, `osc.phase_dist`, `osc.pwm_dual`, `osc.sub`, `osc.supersaw`, `osc.wavetable`, `osc.wavetable_user`, `gen.impulse`, `gen.sampler`, `gen.multisampler` |
 | Filters & EQs | `10` | `flt.biquad`, `flt.comb`, `flt.dc_block`, `flt.ladder`, `flt.notch_bank`, `flt.one_pole`, `flt.stereo_width`, `flt.svf`, `flt.tilt`, `flt.vowel` |
 | Effects & Dynamics | `24` | `fx.beat_repeat`, `fx.bitcrusher`, `fx.chorus`, `fx.comb_chorus`, `fx.compressor`, `fx.delay`, `fx.flanger`, `fx.gate`, `fx.granular_clouds`, `fx.limiter`, `fx.ott_multiband`, `fx.phaser`, `fx.ping_pong_delay`, `fx.pitch_shifter`, `fx.reverb`, `fx.ring_mod`, `fx.saturator`, `fx.shimmer_reverb`, `fx.spectral_filter`, `fx.spectral_freeze`, `fx.spectral_morph`, `fx.stereo_enhancer`, `fx.tremolo`, `fx.vocoder` |
 | Modulation & Envelopes | `13` | `mod.adsr`, `mod.ar`, `mod.chaos`, `mod.dahdsr`, `mod.env_follower`, `mod.lfo`, `mod.mse`, `mod.poly_lfo`, `mod.random_walk`, `mod.sample_hold`, `mod.slew`, `mod.step_seq`, `mod.velocity_curve` |
@@ -273,6 +273,7 @@ Status Legend: `[DONE]` (Verified in `55/55` CTest) | `[DONE / 5B+]` (Inline UI 
 | **Granular (Osc / File Grain)** | `osc.granular` | `[DONE / 6B+]` | Scrubbable position + grain length/pitch/spray/pan spread on dropped audio file |
 | **Partials (Additive Resynth)** | `sampler.partials` | `[PHASE 6B]` | Offline 64-partial sinusoidal analyzer + real-time harmonic time/pitch/stretch resynthesizer |
 | **Sampler (Single / Multi-Zone)** | `gen.sampler` -> `sampler.multi` | `[DONE / 6B+]` | Multi-zone key/velocity layer grid, round-robin groups, SFZ import, ADSR, filter, sample-view drag markers |
+| **Multisampler (SFZ + DFD Streaming)** | `gen.multisampler` | `[DONE / 7N]` | 64-voice SFZ parser (`#include`, `<master>`, RR, choke groups, CC64), RAM preload + lock-free DFD disk streaming, cubic Hermite resample, `.plugsamplepack` & zone editor |
 
 ### Category 13: Subgraphs, Poly/Parallel Modules & Sandboxed Host (`17` Nodes)
 | Canonical Name | `typeId` | Status | Role |
@@ -326,9 +327,9 @@ All `[PHASE 5D]` executing natively inside `plugit_runtime` (preserved identical
 
 ---
 
-> **Verified count (`2026-12-14`):** `src/nodes/include/plugit/nodes/SelectiveNodes.h` declares **`608`** `register_*` functions (`util.recorder` in `7.49`, `util.audio_player` in `7.87`, `util.folder_list` in `7.103`, `util.file_info` in `7.107`, `midi.mpe_out` in `7.120`, `core.audio_out_bus` in `7.158`, `flt.linear_phase_eq` in `7.168`, `fx.stretch_pitch` in `7.173`, `fx.neural_amp` in `7.181`), and that is the current catalog size. The `238` / `~265` / `~325` rows below are historical stage snapshots, not the present number. `7.7` adds a test that fails when the declared count and the documented count differ.
+> **Verified count (`2026-12-14`):** `src/nodes/include/plugit/nodes/SelectiveNodes.h` declares **`609`** `register_*` functions (`util.recorder` in `7.49`, `util.audio_player` in `7.87`, `util.folder_list` in `7.103`, `util.file_info` in `7.107`, `midi.mpe_out` in `7.120`, `core.audio_out_bus` in `7.158`, `flt.linear_phase_eq` in `7.168`, `fx.stretch_pitch` in `7.173`, `fx.neural_amp` in `7.181`, `gen.multisampler` in `7.191`), and that is the current catalog size. The `238` / `~265` / `~325` rows below are historical stage snapshots, not the present number. `7.7` adds a test that fails when the declared count and the documented count differ.
 
-## 4. Node Count Summary Toward Commercial Parity (`608` Verified Catalog)
+## 4. Node Count Summary Toward Commercial Parity (`609` Verified Catalog)
 
 | Milestone Stage | Verified Node Count | Key Addition |
 |---|---:|---|

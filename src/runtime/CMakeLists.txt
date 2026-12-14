@@ -57,6 +57,7 @@ target_link_libraries(plugit_runtime
     PUBLIC
         plugit_model
         Jolt
+        clap_juce_extensions
         juce::juce_audio_utils
         juce::juce_dsp
         juce::juce_opengl

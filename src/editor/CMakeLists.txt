@@ -27,6 +27,8 @@ add_library(plugit_editor STATIC
     InlineLinearPhaseEqView.cpp
     InlineStretchNodeView.cpp
     InlineNeuralNodeView.cpp
+    InlineMultisamplerNodeView.cpp
+    MultisampleZoneEditorDialog.cpp
     InlineWaveformEditors.cpp
     NodePaletteComponent.cpp
     SceneEditComponent.cpp

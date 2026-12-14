@@ -3,6 +3,9 @@ add_library(plugit_core STATIC
     ExecutionTape.cpp
     GraphCompiler.cpp
     NeuralEngine.cpp
+    SfzParser.cpp
+    DfdStreamEngine.cpp
+    SamplePackArchive.cpp
     datit/DatitLexer.cpp
     datit/DatitType.cpp
     datit/DatitAst.cpp

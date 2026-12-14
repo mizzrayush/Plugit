@@ -697,6 +697,9 @@ void register_flt_linear_phase_eq(NodeRegistry&);
 void register_fx_stretch_pitch(NodeRegistry&);
 void register_fx_neural_amp(NodeRegistry&);
 
+// Phase 7 Wave 4 (Section N): Multisampler (SFZ / DFD)
+void register_gen_multisampler(NodeRegistry&);
+
 [[nodiscard]] inline std::string typeIdToRegisterSymbol(std::string_view typeId)
 {
     std::string fn = "register_";

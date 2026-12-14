@@ -256,15 +256,22 @@ private:
     void openPicker()
     {
         bool isNeural = false;
+        bool isMultisample = false;
         {
             std::lock_guard<std::mutex> lock(processor_.modelMutex());
-            if (const auto* nm = processor_.patchDocument().findNodeRecursive(nodeId_))
+            if (const auto* nm = processor_.patchDocument().findNodeRecursive(nodeId_)) {
                 isNeural = (nm->typeId == "fx.neural_amp");
+                isMultisample = (nm->typeId == "gen.multisampler");
+            }
         }
         chooser_ = std::make_unique<juce::FileChooser>(
-            isNeural ? "Load Neural Model (.nam, .aidax, .json)" : "Load Audio File (.wav, .aif, .flac, .ogg, .mp3)",
+            isMultisample ? "Load Multisample Bank (.sfz, .plugsamplepack)"
+                          : (isNeural ? "Load Neural Model (.nam, .aidax, .json)"
+                                      : "Load Audio File (.wav, .aif, .flac, .ogg, .mp3)"),
             juce::File::getSpecialLocation(juce::File::userDocumentsDirectory),
-            isNeural ? "*.nam;*.aidax;*.json" : "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3");
+            isMultisample ? "*.sfz;*.plugsamplepack"
+                          : (isNeural ? "*.nam;*.aidax;*.json"
+                                      : "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3"));
         juce::Component::SafePointer<AudioPlayerFileRowComponent> safeThis(this);
         chooser_->launchAsync(
             juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,

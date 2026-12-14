@@ -1,5 +1,6 @@
 #include "EmbeddedAudioCodegen.h"
 #include "plugit/core/dsp/AudioFileDecoder.h"
+#include "plugit/core/dsp/SfzParser.h"
 #include <algorithm>
 #include <cctype>
 #include <fstream>
@@ -57,7 +58,8 @@ bool isEmbeddableAudioNodeType(std::string_view tid) noexcept
         || tid == "fx.ir_loader"
         || tid == "gen.sampler"
         || tid == "osc.wavetable_user"
-        || tid == "fx.neural_amp";
+        || tid == "fx.neural_amp"
+        || tid == "gen.multisampler";
 }
 
 } // namespace
@@ -89,7 +91,85 @@ bool collectEmbeddedAudioAssets(
                 if (rawPath.empty() && jn["state"].contains("assetPath") && jn["state"]["assetPath"].is_string())
                     rawPath = jn["state"]["assetPath"].get<std::string>();
 
-                if (!rawPath.empty() && rawPath.rfind("embedded://", 0) != 0) {
+                if (!rawPath.empty() && tid == "gen.multisampler") {
+                    const std::string extLower = [&]() {
+                        auto s = core::dsp::utf8ToPath(rawPath).extension().string();
+                        for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                        return s;
+                    }();
+                    // Companion .plugsamplepack stays external; compact .sfz or sfz: inline kit embeds samples + SFZ manifest
+                    if (extLower == ".plugsamplepack")
+                        continue;
+                    if (rawPath.rfind("embedded://", 0) != 0) {
+                        core::dsp::SfzParseResult parsed;
+                        std::filesystem::path baseDir = sdkRootDir;
+                        if (rawPath.rfind("sfz:", 0) == 0) {
+                            parsed = core::dsp::SfzParser::parseMemory(rawPath.substr(4), baseDir, "Multisampler");
+                        } else {
+                            const auto resolvedSfz = resolveReadableAssetPath(rawPath, sdkRootDir);
+                            if (resolvedSfz.empty()) {
+                                errOut = "Cannot embed multisampler SFZ; file not found: " + rawPath;
+                                return false;
+                            }
+                            parsed = core::dsp::SfzParser::parseFile(resolvedSfz);
+                            baseDir = resolvedSfz.parent_path();
+                        }
+                        if (!parsed.success) {
+                            errOut = "Cannot parse multisampler SFZ for export embedding";
+                            return false;
+                        }
+                        for (auto& reg : parsed.bank.regions) {
+                            const std::string sampKey = !reg.resolvedPath.empty() ? reg.resolvedPath : reg.samplePath;
+                            if (sampKey.rfind("embedded://", 0) == 0) {
+                                reg.samplePath = sampKey;
+                                continue;
+                            }
+                            auto resolvedSamp = resolveReadableAssetPath(sampKey, baseDir);
+                            if (resolvedSamp.empty())
+                                resolvedSamp = resolveReadableAssetPath(reg.samplePath, sdkRootDir);
+                            if (resolvedSamp.empty()) {
+                                errOut = "Cannot embed multisampler sample; file not found: " + sampKey;
+                                return false;
+                            }
+                            std::error_code ec;
+                            const auto canon = core::dsp::pathToUtf8(std::filesystem::weakly_canonical(resolvedSamp, ec));
+                            const std::string key = canon.empty() ? core::dsp::pathToUtf8(resolvedSamp) : canon;
+                            auto it = dedup.find(key);
+                            std::string sampUri;
+                            if (it != dedup.end()) {
+                                sampUri = it->second;
+                            } else {
+                                std::ifstream ifs(resolvedSamp, std::ios::binary);
+                                if (!ifs) { errOut = "Cannot read multisampler sample: " + key; return false; }
+                                std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+                                if (bytes.empty()) { errOut = "Empty multisampler sample: " + key; return false; }
+                                if (totalBytes + bytes.size() > kMaxEmbeddedAudioAssetTotalBytes) {
+                                    errOut = "Embedded multisampler exceeds 32 MB limit; pack as external .plugsamplepack instead.";
+                                    return false;
+                                }
+                                totalBytes += bytes.size();
+                                sampUri = "embedded://multisampler/samples/" + std::to_string(outAssets.size()) + "/"
+                                        + sanitizeAssetSegment(core::dsp::pathToUtf8(resolvedSamp.filename()));
+                                dedup.emplace(key, sampUri);
+                                outAssets.push_back(EmbeddedAudioAsset{sampUri, std::move(bytes)});
+                            }
+                            reg.samplePath = sampUri;
+                            reg.resolvedPath = sampUri;
+                        }
+                        const std::string sfzText = parsed.bank.exportToSfz();
+                        const std::string sfzUri = "embedded://multisampler/" + std::to_string(outAssets.size()) + "/bank.sfz";
+                        std::vector<uint8_t> sfzBytes(sfzText.begin(), sfzText.end());
+                        if (totalBytes + sfzBytes.size() > kMaxEmbeddedAudioAssetTotalBytes) {
+                            errOut = "Embedded multisampler SFZ exceeds 32 MB limit.";
+                            return false;
+                        }
+                        totalBytes += sfzBytes.size();
+                        outAssets.push_back(EmbeddedAudioAsset{sfzUri, std::move(sfzBytes)});
+                        jn["state"]["source"] = sfzUri;
+                        jn["state"]["assetPath"] = sfzUri;
+                        jn["state"].erase("sfzText");
+                    }
+                } else if (!rawPath.empty() && rawPath.rfind("embedded://", 0) != 0) {
                     const auto resolved = resolveReadableAssetPath(rawPath, sdkRootDir);
                     if (resolved.empty()) {
                         errOut = "Cannot embed audio for " + tid + "; file not found: " + rawPath;

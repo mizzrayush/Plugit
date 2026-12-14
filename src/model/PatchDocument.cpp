@@ -1,4 +1,5 @@
 #include "plugit/model/PatchDocument.h"
+#include "plugit/model/ExposedParameterBindings.h"
 #include "plugit/nodes/ContainerNodes6B.h"
 #include "plugit/nodes/DatitVmNode.h"
 #include "plugit/nodes/PolyContainerNode.h"
@@ -430,7 +431,8 @@ std::vector<std::unique_ptr<core::RetiredResource>> PatchDocument::takePendingRe
     return out;
 }
 
-void PatchDocument::compileNestedSubgraphs(double sampleRate, size_t maxSubBlockSize, const nodes::NodeRegistry& registry)
+void PatchDocument::compileNestedSubgraphs(double sampleRate, size_t maxSubBlockSize, const nodes::NodeRegistry& registry,
+                                          const std::vector<ParameterBindingModel>* rootBindings)
 {
     auto readOversampleFactor = [](const NodeModel& node) -> int {
         const auto it = node.params.find("oversample");
@@ -638,6 +640,70 @@ void PatchDocument::compileNestedSubgraphs(double sampleRate, size_t maxSubBlock
             }
         }
 
+        if (snap) {
+            snap->voiceCount = core::kMaxPolyVoices;
+            if (rootBindings != nullptr) {
+                for (size_t bi = 0; bi < rootBindings->size(); ++bi) {
+                    const auto& b = (*rootBindings)[bi];
+                    const uint32_t effSlot = (b.dawSlotIndex >= 0) ? static_cast<uint32_t>(b.dawSlotIndex) : static_cast<uint32_t>(bi);
+                    if (effSlot >= core::kMaxClapModSlots)
+                        continue;
+                    if (const auto* snModel = containerNode.subgraph->findNode(b.targetNodeId); snModel && snModel->processor) {
+                        const auto pDescs = snModel->processor->getParameters();
+                        for (uint32_t pi = 0; pi < pDescs.size(); ++pi) {
+                            if (b.targetParamName == pDescs[pi].id) {
+                                core::PolyVoiceParamModBinding pmb;
+                                pmb.dawSlot = effSlot;
+                                pmb.paramIndex = pi;
+                                pmb.minValue = b.minValue;
+                                pmb.maxValue = b.maxValue;
+                                pmb.skew = b.skew;
+                                const auto pIt = snModel->params.find(b.targetParamName);
+                                pmb.basePlain = (pIt != snModel->params.end()) ? pIt->second : pDescs[pi].defaultValue;
+                                for (size_t vv = 0; vv < core::kMaxPolyVoices; ++vv) {
+                                    if (auto vit = pools[vv].find(b.targetNodeId); vit != pools[vv].end())
+                                        pmb.voiceProcs[vv] = vit->second.processor.get();
+                                }
+                                snap->polyModBindings.push_back(pmb);
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (snap6B && containerNode.typeId == "mod.poly_module") {
+            snap6B->voiceCount = core::kMaxPolyVoices;
+            if (rootBindings != nullptr) {
+                for (size_t bi = 0; bi < rootBindings->size(); ++bi) {
+                    const auto& b = (*rootBindings)[bi];
+                    const uint32_t effSlot = (b.dawSlotIndex >= 0) ? static_cast<uint32_t>(b.dawSlotIndex) : static_cast<uint32_t>(bi);
+                    if (effSlot >= core::kMaxClapModSlots)
+                        continue;
+                    if (const auto* snModel = containerNode.subgraph->findNode(b.targetNodeId); snModel && snModel->processor) {
+                        const auto pDescs = snModel->processor->getParameters();
+                        for (uint32_t pi = 0; pi < pDescs.size(); ++pi) {
+                            if (b.targetParamName == pDescs[pi].id) {
+                                core::PolyVoiceParamModBinding pmb;
+                                pmb.dawSlot = effSlot;
+                                pmb.paramIndex = pi;
+                                pmb.minValue = b.minValue;
+                                pmb.maxValue = b.maxValue;
+                                pmb.skew = b.skew;
+                                const auto pIt = snModel->params.find(b.targetParamName);
+                                pmb.basePlain = (pIt != snModel->params.end()) ? pIt->second : pDescs[pi].defaultValue;
+                                for (size_t vv = 0; vv < core::kMaxPolyVoices; ++vv) {
+                                    if (auto vit = pools[vv].find(b.targetNodeId); vit != pools[vv].end())
+                                        pmb.voiceProcs[vv] = vit->second.processor.get();
+                                }
+                                snap6B->polyModBindings.push_back(pmb);
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
         if (auto* polyNode = dynamic_cast<nodes::PolyContainerNode*>(containerProc)) {
             if (auto oldSnap = polyNode->swapSnapshot(std::move(snap)))
                 pendingRetiredResources_.push_back(std::move(oldSnap));
@@ -671,7 +737,7 @@ void PatchDocument::compileNestedSubgraphs(double sampleRate, size_t maxSubBlock
         const double containerSr = sampleRate * static_cast<double>(containerOs);
 
         // Compile any deeper nested subgraphs first
-        n.subgraph->compileNestedSubgraphs(containerSr, maxSubBlockSize, registry);
+        n.subgraph->compileNestedSubgraphs(containerSr, maxSubBlockSize, registry, rootBindings);
 
         if (n.typeId == "core.poly_container" || n.typeId == "mod.poly_module" || n.typeId == "mod.parallel_module") {
             compileVoicePoolNode(compileVoicePoolNode, n, n.processor.get(), n.voicePools, sampleRate);
@@ -713,6 +779,48 @@ bool PatchDocument::checkAndRecordBypassTransition(uint64_t nodeId, bool bypasse
     return transitioned;
 }
 
+void PatchDocument::setCustomCppNodes(std::vector<CustomCppNodeSpec> specs, bool recordUndo)
+{
+    if (recordUndo)
+        pushUndoSnapshot("Update Custom C++ Nodes");
+    customCppNodes_ = std::move(specs);
+    ++changeRevision_;
+}
+
+bool PatchDocument::addCustomCppNode(CustomCppNodeSpec spec, bool recordUndo)
+{
+    if (spec.sourcePath.empty() && spec.typeId.empty())
+        return false;
+    if (recordUndo)
+        pushUndoSnapshot("Add Custom C++ Node");
+    for (auto& existing : customCppNodes_) {
+        if ((!spec.typeId.empty() && existing.typeId == spec.typeId)
+            || (!spec.sourcePath.empty() && existing.sourcePath == spec.sourcePath)) {
+            existing = std::move(spec);
+            ++changeRevision_;
+            return true;
+        }
+    }
+    customCppNodes_.push_back(std::move(spec));
+    ++changeRevision_;
+    return true;
+}
+
+bool PatchDocument::removeCustomCppNode(const std::string& typeIdOrSourcePath, bool recordUndo)
+{
+    auto it = std::remove_if(customCppNodes_.begin(), customCppNodes_.end(),
+        [&](const CustomCppNodeSpec& s) {
+            return s.typeId == typeIdOrSourcePath || s.sourcePath == typeIdOrSourcePath;
+        });
+    if (it == customCppNodes_.end())
+        return false;
+    if (recordUndo)
+        pushUndoSnapshot("Remove Custom C++ Node");
+    customCppNodes_.erase(it, customCppNodes_.end());
+    ++changeRevision_;
+    return true;
+}
+
 core::CompileResult PatchDocument::compile(double sampleRate, size_t maxSubBlockSize)
 {
     nodes::NodeRegistry empty;
@@ -721,8 +829,10 @@ core::CompileResult PatchDocument::compile(double sampleRate, size_t maxSubBlock
 
 core::CompileResult PatchDocument::compile(double sampleRate, size_t maxSubBlockSize, const nodes::NodeRegistry& registry)
 {
-    if (registry.count() > 0)
-        compileNestedSubgraphs(sampleRate, maxSubBlockSize, registry);
+    if (registry.count() > 0) {
+        const auto expCol = collectExposedParameterBindings(*this);
+        compileNestedSubgraphs(sampleRate, maxSubBlockSize, registry, &expCol.parameters);
+    }
 
     std::vector<core::GraphNodeDesc> nodeDescs;
     nodeDescs.reserve(nodes_.size());

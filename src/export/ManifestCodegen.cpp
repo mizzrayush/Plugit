@@ -2,6 +2,7 @@
 #include "EmbeddedAudioCodegen.h"
 #include "plugit/core/datit/DatitCppTranspiler.h"
 #include "plugit/nodes/SelectiveNodes.h"
+#include <algorithm>
 #include <cmath>
 #include <fstream>
 #include <iomanip>
@@ -77,6 +78,14 @@ bool writeTextFile(const std::filesystem::path& path, const std::string& content
 
 std::string ManifestCodegen::renderManifestHeader(const ExportValidationReport& report)
 {
+    bool anyPolyMod = false;
+    for (const auto& p : report.exposedParameters) {
+        if (p.polyModulatable) {
+            anyPolyMod = true;
+            break;
+        }
+    }
+
     const auto& cfg = report.resolvedConfig;
     std::ostringstream os;
     os << "#pragma once\n"
@@ -101,7 +110,8 @@ std::string ManifestCodegen::renderManifestHeader(const ExportValidationReport& 
        << "inline constexpr bool kAuxOutputStereoFallback = " << (cfg.auxOutputStereoFallback ? "true" : "false") << ";\n"
        << "inline constexpr int kRealtimeOversampling = " << cfg.realtimeOversampling << ";\n"
        << "inline constexpr int kOfflineOversampling = " << cfg.offlineOversampling << ";\n"
-       << "inline constexpr bool kExposeHqOversamplingHeader = " << (cfg.exposeHqOversamplingHeader ? "true" : "false") << ";\n\n"
+       << "inline constexpr bool kExposeHqOversamplingHeader = " << (cfg.exposeHqOversamplingHeader ? "true" : "false") << ";\n"
+       << "inline constexpr bool kSupportsClapPolyMod = " << (anyPolyMod ? "true" : "false") << ";\n\n"
        << "struct ExposedParamSpec {\n"
        << "    const char* id;\n"
        << "    const char* displayName;\n"
@@ -114,6 +124,7 @@ std::string ManifestCodegen::renderManifestHeader(const ExportValidationReport& 
        << "    const char* unit;\n"
        << "    float step;\n"
        << "    const char* choiceLabels;\n"
+       << "    bool polyModulatable;\n"
        << "};\n\n";
 
     const size_t n = report.exposedParameters.size();
@@ -129,7 +140,8 @@ std::string ManifestCodegen::renderManifestHeader(const ExportValidationReport& 
            << formatFloatLiteral(p.skew) << ", "
            << "\"" << escapeCppString(p.unit) << "\", "
            << formatFloatLiteral(p.step) << ", "
-           << "\"" << escapeCppString(p.choiceLabels) << "\"},\n";
+           << "\"" << escapeCppString(p.choiceLabels) << "\", "
+           << (p.polyModulatable ? "true" : "false") << "},\n";
     }
     os << "}};\n\n"
        << "inline std::span<const ExposedParamSpec> getExposedParameters() noexcept\n"
@@ -214,18 +226,27 @@ std::string ManifestCodegen::renderManifestHeader(const ExportValidationReport& 
 
 std::string ManifestCodegen::renderUsedNodesRegister(const ExportValidationReport& report, bool hasTranspiledDatit)
 {
+    const bool hasCustomNodes = !report.customCppNodes.empty();
     std::ostringstream os;
-    os << "#include \"plugit/nodes/SelectiveNodes.h\"\n\n"
-       << "namespace plugit::generated {\n";
+    os << "#include \"plugit/nodes/SelectiveNodes.h\"\n";
+    if (hasCustomNodes)
+        os << "#include \"plugit_sdk/PlugitNodeSdk.h\"\n";
+    os << "\nnamespace plugit::generated {\n";
     if (hasTranspiledDatit)
         os << "void registerTranspiledDatitNodes(plugit::nodes::NodeRegistry& registry);\n";
     os << "\nvoid registerUsedPlugitNodes(plugit::nodes::NodeRegistry& registry)\n"
        << "{\n";
     for (const auto& typeId : report.usedNodeTypeIds) {
-        os << "    plugit::nodes::" << nodes::typeIdToRegisterSymbol(typeId) << "(registry);\n";
+        const bool isCustom = std::any_of(
+            report.customCppNodes.begin(), report.customCppNodes.end(),
+            [&](const model::CustomCppNodeSpec& cn) { return cn.typeId == typeId; });
+        if (!isCustom)
+            os << "    plugit::nodes::" << nodes::typeIdToRegisterSymbol(typeId) << "(registry);\n";
     }
     if (hasTranspiledDatit)
         os << "    registerTranspiledDatitNodes(registry);\n";
+    if (hasCustomNodes)
+        os << "    plugit::sdk::CustomNodeRegistrar::registerAll(registry);\n";
     os << "}\n\n"
        << "} // namespace plugit::generated\n";
     return os.str();
@@ -324,7 +345,7 @@ juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
     for (const auto& p : plugit::generated::getExposedParameters()) {
         spec.parameters.push_back(plugit::runtime::ExportedParamDesc{
             p.id, p.displayName, p.targetNodeId, p.targetParamName,
-            p.minValue, p.maxValue, p.defaultValue, p.skew, p.unit, p.step, p.choiceLabels,
+            p.minValue, p.maxValue, p.defaultValue, p.skew, p.unit, p.step, p.choiceLabels, p.polyModulatable,
         });
     }
     for (const auto& preset : plugit::generated::kFactoryPresets) {
@@ -444,8 +465,17 @@ std::string ManifestCodegen::renderCMakeLists(const ExportValidationReport& repo
        << "    EmbeddedPatchData.cpp\n";
     if (hasTranspiledDatit)
         os << "    TranspiledDatitNodes.cpp\n";
+    for (size_t ci = 0; ci < report.customCppNodes.size(); ++ci) {
+        const auto& cn = report.customCppNodes[ci];
+        const auto fname = std::filesystem::path(cn.sourcePath).filename().string();
+        if (!fname.empty())
+            os << "    custom_nodes/" << std::to_string(ci) << "_" << fname << "\n";
+    }
     os << ")\n\n"
-       << "target_include_directories(" << slug << " PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})\n"
+       << "target_include_directories(" << slug << " PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}";
+    if (!report.customCppNodes.empty())
+        os << " \"${PLUGIT_SDK_DIR}/sdk/include\"";
+    os << ")\n"
        << "target_compile_definitions(" << slug << " PRIVATE\n"
        << "    JUCE_WEB_BROWSER=0\n"
        << "    JUCE_USE_CURL=0\n"
@@ -576,6 +606,30 @@ GeneratedExportProject ManifestCodegen::generate(
         }
         txOs << "}\n\n} // namespace plugit::generated\n";
         if (!writeTextFile(out.transpiledDatitPath, txOs.str(), out.errorMessage)) return out;
+    }
+
+    if (!report.customCppNodes.empty()) {
+        const auto customDir = out.stagingDir / "custom_nodes";
+        std::filesystem::create_directories(customDir, ec);
+        if (ec) {
+            out.errorMessage = "Failed to create custom_nodes staging directory: " + ec.message();
+            return out;
+        }
+        for (size_t ci = 0; ci < report.customCppNodes.size(); ++ci) {
+            const auto& cn = report.customCppNodes[ci];
+            const std::filesystem::path srcFile(cn.sourcePath);
+            if (!std::filesystem::is_regular_file(srcFile, ec)) {
+                out.errorMessage = "Custom C++ node source missing during staging: " + cn.sourcePath;
+                return out;
+            }
+            const auto dstFile = customDir / (std::to_string(ci) + "_" + srcFile.filename().string());
+            std::filesystem::copy_file(srcFile, dstFile, std::filesystem::copy_options::overwrite_existing, ec);
+            if (ec) {
+                out.errorMessage = "Failed copying custom C++ node source '" + srcFile.string() + "': " + ec.message();
+                return out;
+            }
+            out.customNodePaths.push_back(dstFile);
+        }
     }
 
     out.manifestHeaderPath = out.stagingDir / "ExportManifest.h";

@@ -20,6 +20,7 @@ struct ExportedParamDesc {
     const char* unit = "";
     float step = 0.0f;
     const char* choiceLabels = "";
+    bool polyModulatable = false;
 };
 
 // Phase 7 (7.31 / 7.39): one baked factory preset. Values are normalized

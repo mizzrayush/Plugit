@@ -938,7 +938,8 @@ void NodeInspectorComponent::rebuildFields()
             || nm->typeId == "fx.ir_loader"
             || nm->typeId == "gen.sampler"
             || nm->typeId == "osc.wavetable_user"
-            || nm->typeId == "fx.neural_amp")
+            || nm->typeId == "fx.neural_amp"
+            || nm->typeId == "gen.multisampler")
             appendAudioPlayerFileRow(nm->id);
 
         if ((nm->typeId == "core.macro_group" || nm->typeId == "mod.module") && nm->subgraph != nullptr)

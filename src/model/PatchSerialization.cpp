@@ -52,6 +52,7 @@ nlohmann::json bindingToJson(const ParameterBindingModel& b)
         {"suffix", b.suffix},
         {"step", b.step},
         {"choiceLabels", b.choiceLabels},
+        {"polyModulatable", b.polyModulatable},
     };
 }
 
@@ -73,6 +74,7 @@ ParameterBindingModel bindingFromJson(const nlohmann::json& jb, uint64_t widgetI
     b.suffix = jb.value("suffix", "");
     b.step = jb.value("step", 0.0f);
     b.choiceLabels = jb.value("choiceLabels", "");
+    b.polyModulatable = jb.value("polyModulatable", false);
     return b;
 }
 
@@ -269,7 +271,7 @@ nlohmann::json PatchDocument::toJson() const
         });
     }
 
-    return nlohmann::json{
+    auto root = nlohmann::json{
         {"schemaVersion", kCurrentPatchSchemaVersion},
         {"meta", {
             {"patchId", meta_.patchId},
@@ -409,6 +411,19 @@ nlohmann::json PatchDocument::toJson() const
             {"modulesFold", modulesDrawerFoldState_},
         }},
     };
+    if (!customCppNodes_.empty()) {
+        nlohmann::json jCustom = nlohmann::json::array();
+        for (const auto& cn : customCppNodes_) {
+            jCustom.push_back({
+                {"typeId", cn.typeId},
+                {"displayName", cn.displayName},
+                {"sourcePath", cn.sourcePath},
+                {"abiVersion", cn.abiVersion},
+            });
+        }
+        root["customCppNodes"] = std::move(jCustom);
+    }
+    return root;
 }
 
 bool PatchDocument::fromJson(const nlohmann::json& j, const nodes::NodeRegistry& registry, std::string* errOut)
@@ -437,6 +452,7 @@ bool PatchDocument::fromJson(const nlohmann::json& j, const nodes::NodeRegistry&
     scene_.states.clear();
     assistHistory_.clear();
     modulesDrawerFoldState_.clear();
+    customCppNodes_.clear();
 
     if (j.contains("meta") && j["meta"].is_object()) {
         const auto& m = j["meta"];
@@ -491,6 +507,19 @@ bool PatchDocument::fromJson(const nlohmann::json& j, const nodes::NodeRegistry&
         std::string bankErr;
         if (FactoryPresetBankCodec::parse(j["exportFactoryBank"].dump(), loadedBank, &bankErr))
             exportFactoryBank_ = std::move(loadedBank);
+    }
+
+    if (j.contains("customCppNodes") && j["customCppNodes"].is_array()) {
+        for (const auto& jc : j["customCppNodes"]) {
+            if (!jc.is_object()) continue;
+            CustomCppNodeSpec spec;
+            spec.typeId = jc.value("typeId", std::string{});
+            spec.displayName = jc.value("displayName", std::string{});
+            spec.sourcePath = jc.value("sourcePath", std::string{});
+            spec.abiVersion = jc.value("abiVersion", 1);
+            if (!spec.sourcePath.empty() || !spec.typeId.empty())
+                customCppNodes_.push_back(std::move(spec));
+        }
     }
 
     const auto& g = j["graph"];

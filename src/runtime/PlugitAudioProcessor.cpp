@@ -548,6 +548,7 @@ void PlugitAudioProcessor::syncDawParameters(const core::CompiledExecutionTape& 
             continue;
 
         const float norm = slotParam->convertTo0to1(slotParam->get());
+        polyModTable_.setSlotBaseNormalized(b.dawSlot, norm);
         if (forceResync || norm != lastAppliedSlotValues_[b.dawSlot]) {
             lastAppliedSlotValues_[b.dawSlot] = norm;
             const float plain = normToPlain(norm, b.minValue, b.maxValue, b.skew);
@@ -571,6 +572,7 @@ void PlugitAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
     core::EpochReclaimer::ScopedAudioReader reader(reclaimer_);
     auto* tape = reader.tape();
     if (tape == nullptr || numSamples <= 0) {
+        clapDirectMidiCount_ = 0;
         buffer.clear();
         return;
     }
@@ -715,12 +717,23 @@ void PlugitAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
                 }
             }
         }
+        for (size_t di = 0; di < clapDirectMidiCount_; ++di) {
+            const auto& dev = clapDirectMidiScratch_[di];
+            const int pos = static_cast<int>(dev.sampleOffset);
+            if (pos >= offset && pos < offset + static_cast<int>(sliceLen)
+                && subBlockMidiScratch_.size() < core::kMaxEventsPerSubBlock) {
+                auto ev = dev;
+                ev.sampleOffset = static_cast<uint32_t>(pos - offset);
+                subBlockMidiScratch_.push_back(ev);
+            }
+        }
 
         // Section I (7.150): lock-free zero-alloc MIDI CC Learn dispatch on audio thread
         for (const auto& ev : subBlockMidiScratch_) {
             midiLearn_.processMidiCcAudio(ev.status, ev.data1, ev.data2, [&](int32_t slot, float mappedNorm) noexcept {
                 if (slot < 0 || static_cast<size_t>(slot) >= registeredParams_.size())
                     return;
+                polyModTable_.setSlotBaseNormalized(static_cast<uint32_t>(slot), mappedNorm);
                 for (const auto& pb : tape->paramBindings) {
                     if (static_cast<int32_t>(pb.dawSlot) != slot)
                         continue;
@@ -812,6 +825,7 @@ void PlugitAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
         ctx.hostUmpOutCapacity = static_cast<uint32_t>(subBlockUmpScratch_.size());
         ctx.hostCpuPercent = audioCpuPercent_.load(std::memory_order_relaxed);
         ctx.graphLatencySamples = tape->totalLatencySamples;
+        ctx.polyModTable = &polyModTable_;
 
         for (const auto& ev : subBlockMidiScratch_) {
             const uint8_t kind = ev.status & 0xF0u;
@@ -1008,6 +1022,7 @@ void PlugitAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
 
     const float prevL = masterPeakL_.load(std::memory_order_relaxed);
     const float prevR = masterPeakR_.load(std::memory_order_relaxed);
+    clapDirectMidiCount_ = 0;
     masterPeakL_.store(std::max(blockPeakL, prevL * 0.85f), std::memory_order_relaxed);
     masterPeakR_.store(std::max(blockPeakR, prevR * 0.85f), std::memory_order_relaxed);
 
@@ -1414,6 +1429,131 @@ float PlugitAudioProcessor::auxBusPeakRight(size_t auxIdx) const noexcept
     if (auxIdx >= core::kMaxAuxOutputBuses)
         return 0.0f;
     return auxBusPeakR_[auxIdx].load(std::memory_order_relaxed);
+}
+
+bool PlugitAudioProcessor::supportsVoiceInfo()
+{
+    return config_.isSynth;
+}
+
+bool PlugitAudioProcessor::voiceInfoGet(clap_voice_info* info)
+{
+    if (info == nullptr || !config_.isSynth)
+        return false;
+    info->voice_count = static_cast<uint32_t>(core::kMaxPolyVoices);
+    info->voice_capacity = static_cast<uint32_t>(core::kMaxPolyVoices);
+    info->flags = CLAP_VOICE_INFO_SUPPORTS_OVERLAPPING_NOTES;
+    return true;
+}
+
+bool PlugitAudioProcessor::supportsDirectEvent(uint16_t space_id, uint16_t type)
+{
+    return space_id == CLAP_CORE_EVENT_SPACE_ID
+        && (type == CLAP_EVENT_NOTE_EXPRESSION
+            || type == CLAP_EVENT_NOTE_ON
+            || type == CLAP_EVENT_NOTE_OFF);
+}
+
+void PlugitAudioProcessor::handleDirectEvent(const clap_event_header_t* event, int sampleOffset)
+{
+    if (event == nullptr || event->space_id != CLAP_CORE_EVENT_SPACE_ID)
+        return;
+
+    const int relOffset = std::max(0, static_cast<int>(event->time) - sampleOffset);
+    switch (event->type) {
+    case CLAP_EVENT_NOTE_ON: {
+        const auto* ne = reinterpret_cast<const clap_event_note_t*>(event);
+        const uint8_t ch = static_cast<uint8_t>(std::clamp<int>(ne->channel, 0, 15));
+        const uint8_t key = static_cast<uint8_t>(std::clamp<int>(ne->key, 0, 127));
+        const uint8_t vel7 = static_cast<uint8_t>(
+            std::clamp(static_cast<int>(std::lround(ne->velocity * 127.0)), 1, 127));
+        polyModTable_.queueIncomingNoteId(ch, key, ne->note_id);
+        if (clapDirectMidiCount_ < clapDirectMidiScratch_.size()) {
+            clapDirectMidiScratch_[clapDirectMidiCount_++] = core::MidiEvent{
+                static_cast<uint8_t>(0x90u | ch),
+                key,
+                vel7,
+                static_cast<uint32_t>(relOffset),
+            };
+        }
+        break;
+    }
+    case CLAP_EVENT_NOTE_OFF: {
+        const auto* ne = reinterpret_cast<const clap_event_note_t*>(event);
+        const uint8_t ch = static_cast<uint8_t>(std::clamp<int>(ne->channel, 0, 15));
+        const uint8_t key = static_cast<uint8_t>(std::clamp<int>(ne->key, 0, 127));
+        const uint8_t vel7 = static_cast<uint8_t>(
+            std::clamp(static_cast<int>(std::lround(ne->velocity * 127.0)), 0, 127));
+        if (clapDirectMidiCount_ < clapDirectMidiScratch_.size()) {
+            clapDirectMidiScratch_[clapDirectMidiCount_++] = core::MidiEvent{
+                static_cast<uint8_t>(0x80u | ch),
+                key,
+                vel7,
+                static_cast<uint32_t>(relOffset),
+            };
+        }
+        break;
+    }
+    case CLAP_EVENT_NOTE_EXPRESSION: {
+        const auto* ee = reinterpret_cast<const clap_event_note_expression_t*>(event);
+        polyModTable_.applyNoteExpression(
+            ee->note_id,
+            ee->channel,
+            ee->key,
+            static_cast<uint32_t>(ee->expression_id),
+            ee->value);
+        break;
+    }
+    default:
+        break;
+    }
+}
+
+void PlugitAudioProcessor::addOutboundEventsToQueue(const clap_output_events* out_events,
+                                                    const juce::MidiBuffer& midiBuffer,
+                                                    int sampleOffset)
+{
+    if (out_events == nullptr || out_events->try_push == nullptr)
+        return;
+
+    std::array<core::NoteEndEvent, 64> noteEnds{};
+    const size_t endedCount = polyModTable_.drainNoteEnds(noteEnds.data(), noteEnds.size());
+    for (size_t i = 0; i < endedCount; ++i) {
+        const auto& ev = noteEnds[i];
+        clap_event_note_t noteEnd{};
+        noteEnd.header.size = sizeof(clap_event_note_t);
+        noteEnd.header.type = static_cast<uint16_t>(CLAP_EVENT_NOTE_END);
+        noteEnd.header.time = static_cast<uint32_t>(std::max(0, sampleOffset) + static_cast<int>(ev.sampleOffset));
+        noteEnd.header.space_id = CLAP_CORE_EVENT_SPACE_ID;
+        noteEnd.header.flags = 0;
+        noteEnd.note_id = ev.noteId;
+        noteEnd.port_index = ev.portIndex;
+        noteEnd.channel = ev.channel;
+        noteEnd.key = ev.key;
+        noteEnd.velocity = 0.0;
+        out_events->try_push(out_events, reinterpret_cast<const clap_event_header_t*>(&noteEnd));
+    }
+
+    if (config_.producesMidi) {
+        for (const auto meta : midiBuffer) {
+            const auto msg = meta.getMessage();
+            const int msgSize = msg.getRawDataSize();
+            if (msgSize == 2 || msgSize == 3) {
+                clap_event_midi_t midiEvt{};
+                midiEvt.header.size = sizeof(clap_event_midi_t);
+                midiEvt.header.type = static_cast<uint16_t>(CLAP_EVENT_MIDI);
+                midiEvt.header.time = static_cast<uint32_t>(std::max(0, meta.samplePosition + sampleOffset));
+                midiEvt.header.space_id = CLAP_CORE_EVENT_SPACE_ID;
+                midiEvt.header.flags = 0;
+                midiEvt.port_index = 0;
+                const auto* raw = msg.getRawData();
+                midiEvt.data[0] = raw[0];
+                midiEvt.data[1] = raw[1];
+                midiEvt.data[2] = (msgSize >= 3) ? raw[2] : 0;
+                out_events->try_push(out_events, reinterpret_cast<const clap_event_header_t*>(&midiEvt));
+            }
+        }
+    }
 }
 
 } // namespace plugit::runtime

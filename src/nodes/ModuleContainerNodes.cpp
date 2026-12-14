@@ -519,6 +519,7 @@ void PolyModuleNode::processSubBlock(
         localBusBank_->beginSubBlock();
 
     const size_t vCount = std::min(static_cast<size_t>(voiceCountParam_.load(std::memory_order_relaxed)), snap->voiceCount);
+    allocator_.setPolyModTable(ctx.polyModTable);
     allocator_.setNumVoices(vCount);
     allocator_.setStealMode(static_cast<VoiceStealMode>(stealModeParam_.load(std::memory_order_relaxed)));
     allocator_.setMonoPriority(static_cast<MonoNotePriority>(monoPriorityParam_.load(std::memory_order_relaxed)));
@@ -537,6 +538,37 @@ void PolyModuleNode::processSubBlock(
     const float spread = unisonSpreadParam_.load(std::memory_order_relaxed);
     const int osFactor = oversampleChoiceToFactor(oversampleParam_.load(std::memory_order_relaxed));
 
+    auto applyVoicePolyMod = [&](size_t v) noexcept {
+        if (ctx.polyModTable == nullptr || snap->polyModBindings.empty())
+            return;
+        uint64_t& mask = activePolyModMask_[v];
+        for (size_t bi = 0; bi < snap->polyModBindings.size() && bi < 64u; ++bi) {
+            const auto& pb = snap->polyModBindings[bi];
+            NodeProcessor* vp = pb.voiceProcs[v];
+            if (vp == nullptr)
+                continue;
+            const float deltaNorm = ctx.polyModTable->monoModOffset(pb.dawSlot)
+                                  + ctx.polyModTable->polyModOffsetForVoice(v, pb.dawSlot);
+            const float range = std::max(1.0e-6f, pb.maxValue - pb.minValue);
+            const float safeSkew = std::max(0.05f, pb.skew);
+            const float prop = std::clamp((pb.basePlain - pb.minValue) / range, 0.0f, 1.0f);
+            const float baseNorm = ctx.polyModTable->hasSlotBaseNormalized(pb.dawSlot)
+                ? ctx.polyModTable->slotBaseNormalized(pb.dawSlot)
+                : std::clamp(std::pow(prop, safeSkew), 0.0f, 1.0f);
+            const uint64_t bit = uint64_t{1} << bi;
+            if (std::abs(deltaNorm) > 1.0e-6f) {
+                const float effNorm = std::clamp(baseNorm + deltaNorm, 0.0f, 1.0f);
+                const float effPlain = pb.minValue + range * std::pow(effNorm, 1.0f / safeSkew);
+                vp->setParameter(pb.paramIndex, effPlain);
+                mask |= bit;
+            } else if ((mask & bit) != 0u) {
+                const float liveBasePlain = pb.minValue + range * std::pow(baseNorm, 1.0f / safeSkew);
+                vp->setParameter(pb.paramIndex, liveBasePlain);
+                mask &= ~bit;
+            }
+        }
+    };
+
     auto renderVoicesSlice = [&](size_t sliceSamples, const float* sliceInL, const float* sliceInR,
                                  float* sliceOutL, float* sliceOutR, double sliceSr, bool sendMidi) noexcept {
         std::fill_n(sliceOutL, sliceSamples, 0.0f);
@@ -549,12 +581,14 @@ void PolyModuleNode::processSubBlock(
             if (!vTape)
                 continue;
 
+            applyVoicePolyMod(v);
             if (voiceBusBanks_[v])
                 voiceBusBanks_[v]->beginSubBlock();
 
             voiceOutL_.fill(0.0f);
             voiceOutR_.fill(0.0f);
 
+            const auto expr = ctx.polyModTable ? ctx.polyModTable->readVoiceExpressions(v) : VoiceNoteExpressions{};
             ProcessContext vCtx = ctx;
             vCtx.sampleRate = sliceSr;
             vCtx.numSamples = sliceSamples;
@@ -563,15 +597,23 @@ void PolyModuleNode::processSubBlock(
                 ? std::span<const MidiEvent>(perVoiceMidi_[v].data(), perVoiceCounts_[v])
                 : std::span<const MidiEvent>{};
             vCtx.voiceIndex = static_cast<uint32_t>(v);
+            vCtx.voiceNoteId = vs.noteId;
             vCtx.parallelCopyCount = static_cast<uint32_t>(vCount);
             vCtx.voiceStackSpread = spread;
             vCtx.voicePitchCv = (vs.note >= 0) ? (static_cast<float>(vs.note - 60) / 12.0f) : 0.0f;
             vCtx.voiceVelocity = vs.velocity;
             vCtx.voiceGate = vs.gate ? 1.0f : 0.0f;
-            vCtx.voiceAftertouch = vs.aftertouch;
-            vCtx.voicePitchBendCv = allocator_.pitchBendSemitones() / 12.0f;
+            vCtx.voiceAftertouch = std::max(vs.aftertouch, expr.pressure);
+            vCtx.voiceSlide = vs.slide;
+            vCtx.voicePitchBendCv = (allocator_.pitchBendSemitones() + expr.tuningSemis) / 12.0f;
             vCtx.voiceModWheel = allocator_.modWheel();
             vCtx.voiceTriggerDip = sendMidi ? allocator_.consumeRetrigger(v) : 0.0f;
+            vCtx.voiceExprTuningSemis = expr.tuningSemis;
+            vCtx.voiceExprVolume = expr.volumeGain;
+            vCtx.voiceExprPan = expr.pan;
+            vCtx.voiceExprBrightness = expr.brightness;
+            vCtx.voiceExprPressure = expr.pressure;
+            vCtx.voiceExprVibrato = expr.vibrato;
             vCtx.parentCvInputs = parentCvScratch_;
             vCtx.localBusBank = voiceBusBanks_[v] ? voiceBusBanks_[v].get() : localBusBank_.get();
             vCtx.polySummary = &telemBufs_[writeIdx];

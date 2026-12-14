@@ -155,6 +155,7 @@ struct ExportValidationReport {
     // Phase 7 (7.36): the resolved `Include in Export` subset, already sorted by
     // `order` then `id`, so codegen only renders what the validator accepted.
     model::FactoryPresetBank factoryBank;
+    std::vector<model::CustomCppNodeSpec> customCppNodes;
     std::vector<ExportValidationIssue> issues;
 
     [[nodiscard]] size_t errorCount() const noexcept
@@ -185,6 +186,7 @@ struct GeneratedExportProject {
     std::filesystem::path transpiledDatitPath;
     std::filesystem::path cmakeListsPath;
     std::filesystem::path ciWorkflowPath;
+    std::vector<std::filesystem::path> customNodePaths;
 };
 
 } // namespace plugit::exporter

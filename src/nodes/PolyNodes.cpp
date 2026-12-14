@@ -113,6 +113,7 @@ void PolyContainerNode::processSubBlock(
         return;
 
     const size_t vCount = std::min(static_cast<size_t>(voiceCountParam_.load(std::memory_order_relaxed)), snap->voiceCount);
+    allocator_.setPolyModTable(ctx.polyModTable);
     allocator_.setNumVoices(vCount);
     allocator_.setStealMode(static_cast<VoiceStealMode>(stealModeParam_.load(std::memory_order_relaxed)));
     const int mpeMode = mpeModeParam_.load(std::memory_order_relaxed);
@@ -129,6 +130,37 @@ void PolyContainerNode::processSubBlock(
     const int osChoice = oversampleParam_.load(std::memory_order_relaxed);
     const int osFactor = (osChoice >= 3) ? 8 : (osChoice == 2 ? 4 : (osChoice == 1 ? 2 : 1));
 
+    auto applyVoicePolyMod = [&](size_t v) noexcept {
+        if (ctx.polyModTable == nullptr || snap->polyModBindings.empty())
+            return;
+        uint64_t& mask = activePolyModMask_[v];
+        for (size_t bi = 0; bi < snap->polyModBindings.size() && bi < 64u; ++bi) {
+            const auto& pb = snap->polyModBindings[bi];
+            NodeProcessor* vp = pb.voiceProcs[v];
+            if (vp == nullptr)
+                continue;
+            const float deltaNorm = ctx.polyModTable->monoModOffset(pb.dawSlot)
+                                  + ctx.polyModTable->polyModOffsetForVoice(v, pb.dawSlot);
+            const float range = std::max(1.0e-6f, pb.maxValue - pb.minValue);
+            const float safeSkew = std::max(0.05f, pb.skew);
+            const float prop = std::clamp((pb.basePlain - pb.minValue) / range, 0.0f, 1.0f);
+            const float baseNorm = ctx.polyModTable->hasSlotBaseNormalized(pb.dawSlot)
+                ? ctx.polyModTable->slotBaseNormalized(pb.dawSlot)
+                : std::clamp(std::pow(prop, safeSkew), 0.0f, 1.0f);
+            const uint64_t bit = uint64_t{1} << bi;
+            if (std::abs(deltaNorm) > 1.0e-6f) {
+                const float effNorm = std::clamp(baseNorm + deltaNorm, 0.0f, 1.0f);
+                const float effPlain = pb.minValue + range * std::pow(effNorm, 1.0f / safeSkew);
+                vp->setParameter(pb.paramIndex, effPlain);
+                mask |= bit;
+            } else if ((mask & bit) != 0u) {
+                const float liveBasePlain = pb.minValue + range * std::pow(baseNorm, 1.0f / safeSkew);
+                vp->setParameter(pb.paramIndex, liveBasePlain);
+                mask &= ~bit;
+            }
+        }
+    };
+
     auto renderVoicesSlice = [&](size_t sliceSamples, const float* sliceInL, const float* sliceInR,
                                  float* sliceOutL, float* sliceOutR, double sliceSr, bool sendMidi) noexcept {
         std::fill_n(sliceOutL, sliceSamples, 0.0f);
@@ -141,9 +173,12 @@ void PolyContainerNode::processSubBlock(
             if (vTape == nullptr)
                 continue;
 
+            applyVoicePolyMod(v);
+
             voiceOutL_.fill(0.0f);
             voiceOutR_.fill(0.0f);
 
+            const auto expr = ctx.polyModTable ? ctx.polyModTable->readVoiceExpressions(v) : VoiceNoteExpressions{};
             ProcessContext vCtx = ctx;
             vCtx.sampleRate = sliceSr;
             vCtx.numSamples = sliceSamples;
@@ -155,14 +190,21 @@ void PolyContainerNode::processSubBlock(
                 ? std::span<const MidiEvent>(perVoiceMidi_[v].data(), perVoiceCounts_[v])
                 : std::span<const MidiEvent>{};
             vCtx.voiceIndex = static_cast<uint32_t>(v);
+            vCtx.voiceNoteId = vs.noteId;
             vCtx.voicePitchCv = (vs.note >= 0) ? (static_cast<float>(vs.note - 60) / 12.0f) : 0.0f;
             vCtx.voiceVelocity = vs.velocity;
             vCtx.voiceGate = vs.gate ? 1.0f : 0.0f;
-            vCtx.voiceAftertouch = vs.aftertouch;
+            vCtx.voiceAftertouch = std::max(vs.aftertouch, expr.pressure);
             vCtx.voiceSlide = vs.slide;
-            vCtx.voicePitchBendCv = allocator_.voicePitchBendSemitones(v) / 12.0f;
+            vCtx.voicePitchBendCv = (allocator_.voicePitchBendSemitones(v) + expr.tuningSemis) / 12.0f;
             vCtx.voiceModWheel = allocator_.modWheel();
             vCtx.voiceTriggerDip = sendMidi ? allocator_.consumeRetrigger(v) : 0.0f;
+            vCtx.voiceExprTuningSemis = expr.tuningSemis;
+            vCtx.voiceExprVolume = expr.volumeGain;
+            vCtx.voiceExprPan = expr.pan;
+            vCtx.voiceExprBrightness = expr.brightness;
+            vCtx.voiceExprPressure = expr.pressure;
+            vCtx.voiceExprVibrato = expr.vibrato;
             vCtx.parentCvInputs = parentCvScratch_;
 
             vTape->executeSubBlock(vCtx);
@@ -524,6 +566,10 @@ public:
             {"randomCv", SignalType::CV, true},
             {"bendModCv", SignalType::CV, true},
             {"slideCv", SignalType::CV, true},
+            {"exprBrightCv", SignalType::CV, true},
+            {"exprVolCv", SignalType::CV, true},
+            {"exprPanCv", SignalType::CV, true},
+            {"exprVibCv", SignalType::CV, true},
         };
         return kPorts;
     }
@@ -544,6 +590,14 @@ public:
         std::fill_n(outputs[4].audioOrCv.data(), n, vRand);
         std::fill_n(outputs[5].audioOrCv.data(), n, ctx.voiceAftertouch);
         std::fill_n(outputs[6].audioOrCv.data(), n, ctx.voiceSlide);
+        if (outputs.size() > 7 && outputs[7].audioOrCv.size() >= n)
+            std::fill_n(outputs[7].audioOrCv.data(), n, ctx.voiceExprBrightness);
+        if (outputs.size() > 8 && outputs[8].audioOrCv.size() >= n)
+            std::fill_n(outputs[8].audioOrCv.data(), n, ctx.voiceExprVolume);
+        if (outputs.size() > 9 && outputs[9].audioOrCv.size() >= n)
+            std::fill_n(outputs[9].audioOrCv.data(), n, ctx.voiceExprPan);
+        if (outputs.size() > 10 && outputs[10].audioOrCv.size() >= n)
+            std::fill_n(outputs[10].audioOrCv.data(), n, ctx.voiceExprVibrato);
     }
 };
 

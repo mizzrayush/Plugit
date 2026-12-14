@@ -1,4 +1,5 @@
 #pragma once
+#include "plugit/core/ClapPolyModState.h"
 #include "plugit/core/CoreVersion.h"
 #include "plugit/core/SignalTypes.h"
 #include <algorithm>
@@ -28,6 +29,7 @@ struct VoiceState {
     bool retriggerPending = false;
     int note = -1;
     uint8_t channel = 0;
+    int32_t noteId = -1;
     float velocity = 0.0f;
     float aftertouch = 0.0f;
     float slide = 0.5f;
@@ -60,8 +62,11 @@ class VoiceAllocator {
 public:
     void reset() noexcept
     {
-        for (auto& v : voices_)
-            v = VoiceState{};
+        for (size_t i = 0; i < voices_.size(); ++i) {
+            if (polyModTable_ && voices_[i].allocated)
+                polyModTable_->releaseVoiceNote(i, true);
+            voices_[i] = VoiceState{};
+        }
         heldCount_ = 0;
         sustainPedal_ = false;
         pitchBendSemis_ = 0.0f;
@@ -91,6 +96,7 @@ public:
     {
         numVoices_ = std::clamp(n, size_t{1}, kMaxPolyVoices);
     }
+    void setPolyModTable(ClapPolyModTable* tbl) noexcept { polyModTable_ = tbl; }
     [[nodiscard]] size_t numVoices() const noexcept { return numVoices_; }
 
     void setStealMode(VoiceStealMode mode) noexcept { stealMode_ = mode; }
@@ -269,8 +275,11 @@ public:
         // ~-96 dB threshold (~1.58e-5f) / preserve ~10 ms release settle
         if (peakAbs < 1.5e-5f) {
             if (++v.silentBlocks >= 8) {
+                if (polyModTable_)
+                    polyModTable_->releaseVoiceNote(voiceIdx, true);
                 v.allocated = false;
                 v.note = -1;
+                v.noteId = -1;
             }
         } else {
             v.silentBlocks = 0;
@@ -434,11 +443,14 @@ private:
     void assignVoice(size_t idx, uint8_t note, uint8_t ch, uint8_t vel) noexcept
     {
         auto& v = voices_[idx];
+        if (polyModTable_ && v.allocated)
+            polyModTable_->releaseVoiceNote(idx, true);
         v.allocated = true;
         v.gate = true;
         v.sustained = false;
         v.note = static_cast<int>(note);
         v.channel = ch;
+        v.noteId = polyModTable_ ? polyModTable_->consumeIncomingNoteId(ch, note) : -1;
         v.velocity = static_cast<float>(vel) / 127.0f;
         const bool isMpeMember = mpeMode_ && (ch != mpeMasterChannel_);
         v.aftertouch = isMpeMember ? pendingChanPressure_[ch] : 0.0f;
@@ -446,6 +458,8 @@ private:
         v.pitchBendSemis = isMpeMember ? pendingChanBend_[ch] : 0.0f;
         v.ageCounter = ageSeq_++;
         v.silentBlocks = 0;
+        if (polyModTable_)
+            polyModTable_->registerVoiceNote(idx, v.noteId, static_cast<int16_t>(ch), static_cast<int16_t>(note));
     }
 
     static void pushVoiceEvent(
@@ -475,6 +489,7 @@ private:
     std::array<float, 16> pendingChanPressure_{};
     uint64_t ageSeq_ = 1;
     size_t roundRobinCursor_ = 0;
+    ClapPolyModTable* polyModTable_ = nullptr;
 };
 
 } // namespace plugit::core

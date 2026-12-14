@@ -135,6 +135,7 @@ void registerAllBuiltinNodes(NodeRegistry& registry)
     register_flt_linear_phase_eq(registry);
     register_fx_stretch_pitch(registry);
     register_fx_neural_amp(registry);
+    register_gen_multisampler(registry);
 }
 
 bool registerNodeById(NodeRegistry& registry, std::string_view typeId)

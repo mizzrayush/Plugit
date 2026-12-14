@@ -76,6 +76,7 @@ add_library(plugit_nodes STATIC
     LinearPhaseEqNode.cpp
     StretchPitchNode.cpp
     NeuralAmpNode.cpp
+    MultisamplerNode.cpp
     FlagshipParityNodes6B.cpp
     FlagshipParityNodes6B_Part2.cpp
 )
@@ -83,6 +84,7 @@ add_library(plugit_nodes STATIC
 target_include_directories(plugit_nodes
     PUBLIC
         ${CMAKE_CURRENT_SOURCE_DIR}/include
+        ${CMAKE_SOURCE_DIR}/sdk/include
 )
 
 target_link_libraries(plugit_nodes
