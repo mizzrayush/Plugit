@@ -34,17 +34,29 @@ std::string rewriteParamDefaultInSource(const std::string& src, const std::strin
              + src.substr(static_cast<size_t>(mAssign.position(2) + mAssign.length(2)));
     }
 
-    // Pattern 2: param name(min=..., max=..., default=...)
+    // Pattern 2: param name: min..max = defaultVal
+    const std::regex colonRe("(\\bparam\\s+" + paramName + "\\s*:[^\\n=]*=\\s*)([-+]?[0-9]*\\.?[0-9]+)([^\\n]*)");
+    std::smatch mColon;
+    if (std::regex_search(src, mColon, colonRe)) {
+        return src.substr(0, static_cast<size_t>(mColon.position(2)))
+             + valStr
+             + src.substr(static_cast<size_t>(mColon.position(2) + mColon.length(2)));
+    }
+
+    // Pattern 3: param name(min=..., max=..., default=...)
     const std::regex paramRe("(\\bparam\\s+" + paramName + "\\s*\\()([^)]*)(\\))");
     std::smatch m;
     if (!std::regex_search(src, m, paramRe))
         return src;
 
-    std::string inside = m[2].str();
+    const std::string inside = m[2].str();
     const std::regex defRe("(\\bdefault\\s*=\\s*)([-+]?[0-9]*\\.?[0-9]+)");
+    std::smatch mDef;
     std::string updatedInside;
-    if (std::regex_search(inside, defRe)) {
-        updatedInside = std::regex_replace(inside, defRe, "$1" + valStr, std::regex_constants::format_first_only);
+    if (std::regex_search(inside, mDef, defRe)) {
+        updatedInside = inside.substr(0, static_cast<size_t>(mDef.position(2)))
+                      + valStr
+                      + inside.substr(static_cast<size_t>(mDef.position(2) + mDef.length(2)));
     } else {
         updatedInside = inside.empty() ? ("default=" + valStr) : (inside + ", default=" + valStr);
     }
@@ -290,8 +302,9 @@ void DatitVisualGraphView::mouseDown(const juce::MouseEvent& e)
 void DatitVisualGraphView::mouseDrag(const juce::MouseEvent& e)
 {
     if (!draggingParamName_.empty()) {
-        for (const auto& p : paramDecls_) {
-            if (p.name != draggingParamName_) continue;
+        for (const auto& entry : paramDecls_) {
+            if (entry.name != draggingParamName_) continue;
+            const ParamDeclInfo p = entry;
             const double span = std::max(1.0e-6, p.maxVal - p.minVal);
             const double deltaFrac = static_cast<double>(e.position.x - dragStart_.x) / 140.0;
             double nextVal = std::clamp(dragParamStartVal_ + deltaFrac * span, p.minVal, p.maxVal);

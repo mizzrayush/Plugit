@@ -69,6 +69,8 @@ add_library(plugit_model STATIC
     DatitLibrary73Programs.cpp
     DatitLibrary73Programs2.cpp
     McpbArchiveWriter.cpp
+    AetheriaDreamSynthShowcase.cpp
+    AetheriaDreamSynthUi.cpp
 )
 
 target_include_directories(plugit_model

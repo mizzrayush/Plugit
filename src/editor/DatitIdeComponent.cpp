@@ -4,6 +4,7 @@
 #include "plugit/nodes/DatitV2Programs.h"
 #include "plugit/nodes/DatitVmNode.h"
 #include <algorithm>
+#include <cmath>
 #include <sstream>
 #include <unordered_set>
 
@@ -134,6 +135,26 @@ DatitIdeComponent::DatitIdeComponent(runtime::PlugitAudioProcessor& processor)
     , codeEditor_(codeDoc_, &tokeniser_)
     , profilerStrip_(*this)
     , visualGraph_(processor.registry())
+    , codeGraphDivider_(true,
+        [this](int dx) {
+            splitRatio_ = std::clamp(splitRatio_ + static_cast<float>(dx) / static_cast<float>(std::max(1, lastSplitAreaW_)),
+                                     0.20f, 0.80f);
+            resized();
+        },
+        [this]() {
+            splitRatio_ = 0.50f;
+            resized();
+        })
+    , diagDivider_(false,
+        [this](int dy) {
+            diagHeightRatio_ = std::clamp(diagHeightRatio_ - static_cast<float>(dy) / static_cast<float>(std::max(1, lastMainAreaH_)),
+                                          0.12f, 0.55f);
+            resized();
+        },
+        [this]() {
+            diagHeightRatio_ = 0.24f;
+            resized();
+        })
 {
     codeEditor_.setColour(juce::CodeEditorComponent::backgroundColourId, juce::Colour(0xff0d1117));
     codeEditor_.setColour(juce::CodeEditorComponent::defaultTextColourId, juce::Colour(0xffe6edf3));
@@ -147,6 +168,8 @@ DatitIdeComponent::DatitIdeComponent(runtime::PlugitAudioProcessor& processor)
     addAndMakeVisible(codeEditor_);
     addAndMakeVisible(profilerStrip_);
     addAndMakeVisible(visualGraph_);
+    addAndMakeVisible(codeGraphDivider_);
+    addAndMakeVisible(diagDivider_);
     addChildComponent(referenceDrawer_);
     completionPopup_.onAccept = [this](const DatitCompletionEntry& e) { acceptCompletion(e); };
     addChildComponent(completionPopup_);
@@ -844,8 +867,8 @@ void DatitIdeComponent::resized()
         &nodeSelector_, &templateSelector_,
         &compileBtn_, &autoCompileToggle_, &fileToolsBtn_, &syncDocsBtn_
     };
-    const std::vector<int> topWidths = {54, 56, 52, 152, 162, 56, 56, 102, 104};
-    const auto solvedTop = LayoutMetrics::layoutHorizontalRowWithOverflow(topBar, topWidths, 5, 34);
+    const std::vector<int> topWidths = {58, 60, 56, 152, 162, 56, 56, 102, 104};
+    const auto solvedTop = LayoutMetrics::layoutHorizontalRowWithOverflow(topBar, topWidths, 8, 34);
     for (size_t i = 0; i < topWidths.size(); ++i) {
         const auto& rb = solvedTop.visibleBounds[i];
         topItems[i]->setVisible(!rb.isEmpty());
@@ -861,14 +884,25 @@ void DatitIdeComponent::resized()
     autocompleteLabel_.setBounds(bottomBar);
     area.removeFromBottom(4);
 
-    auto diagPane = area.removeFromBottom(std::min(150, std::max(100, area.getHeight() * 24 / 100)));
-    area.removeFromBottom(6);
-    auto tabRow = diagPane.removeFromTop(24);
-    const int tw = std::min(140, tabRow.getWidth() / 3);
+    lastMainAreaH_ = std::max(1, area.getHeight());
+    constexpr int kDiagDividerH = 8;
+    const int minEditorH = std::min(120, std::max(40, area.getHeight() / 2));
+    const int maxDiagH = std::max(60, area.getHeight() - minEditorH - kDiagDividerH);
+    const int minDiagH = std::min(96, maxDiagH);
+    const int desiredDiagH = static_cast<int>(std::lround(static_cast<float>(lastMainAreaH_) * diagHeightRatio_));
+    const int diagH = std::clamp(desiredDiagH, minDiagH, maxDiagH);
+    auto diagPane = area.removeFromBottom(diagH);
+    diagDivider_.setBounds(area.removeFromBottom(kDiagDividerH));
+    diagDivider_.setVisible(true);
+    auto tabRow = diagPane.removeFromTop(26);
+    constexpr int kTabGap = 8;
+    const int tw = std::min(148, std::max(40, (tabRow.getWidth() - kTabGap * 2) / 3));
     tabDiagBtn_.setBounds(tabRow.removeFromLeft(tw));
+    tabRow.removeFromLeft(kTabGap);
     tabAsmBtn_.setBounds(tabRow.removeFromLeft(tw));
+    tabRow.removeFromLeft(kTabGap);
     tabCppBtn_.setBounds(tabRow.removeFromLeft(tw));
-    diagPane.removeFromTop(3);
+    diagPane.removeFromTop(5);
     outputBox_.setBounds(diagPane);
 
     if (showReference_) {
@@ -881,16 +915,27 @@ void DatitIdeComponent::resized()
         profilerStrip_.setVisible(profilerEnabled_);
         if (profilerEnabled_) profilerStrip_.setBounds(area.removeFromRight(profW));
         codeEditor_.setBounds(area);
+        codeGraphDivider_.setVisible(false);
+        codeGraphDivider_.setBounds({});
     } else if (viewMode_ == IdeViewMode::PatchOnly) {
         profilerStrip_.setVisible(false);
         visualGraph_.setBounds(area);
+        codeGraphDivider_.setVisible(false);
+        codeGraphDivider_.setBounds({});
     } else {
-        const int halfW = (area.getWidth() - 6) / 2;
-        auto codeSlice = area.removeFromLeft(halfW);
+        constexpr int kSplitDividerW = 8;
+        const int availW = std::max(0, area.getWidth() - kSplitDividerW);
+        lastSplitAreaW_ = std::max(1, availW);
+        const int minPaneW = std::min(180, availW / 3);
+        const int leftW = std::clamp(static_cast<int>(std::lround(static_cast<float>(availW) * splitRatio_)),
+                                     minPaneW,
+                                     std::max(minPaneW, availW - minPaneW));
+        auto codeSlice = area.removeFromLeft(leftW);
         profilerStrip_.setVisible(profilerEnabled_);
         if (profilerEnabled_) profilerStrip_.setBounds(codeSlice.removeFromRight(profW));
         codeEditor_.setBounds(codeSlice);
-        area.removeFromLeft(6);
+        codeGraphDivider_.setBounds(area.removeFromLeft(kSplitDividerW));
+        codeGraphDivider_.setVisible(true);
         visualGraph_.setBounds(area);
     }
 }

@@ -47,6 +47,28 @@ public:
         DatitIdeComponent& owner_;
     };
 
+    class SplitDividerComponent final : public juce::Component {
+    public:
+        SplitDividerComponent(bool isVertical,
+                              std::function<void(int)> onDragDelta,
+                              std::function<void()> onDoubleClick);
+        void paint(juce::Graphics& g) override;
+        void mouseEnter(const juce::MouseEvent& e) override;
+        void mouseExit(const juce::MouseEvent& e) override;
+        void mouseDown(const juce::MouseEvent& e) override;
+        void mouseDrag(const juce::MouseEvent& e) override;
+        void mouseUp(const juce::MouseEvent& e) override;
+        void mouseDoubleClick(const juce::MouseEvent& e) override;
+
+    private:
+        bool isVertical_ = true;
+        std::function<void(int)> onDragDelta_;
+        std::function<void()> onDoubleClick_;
+        bool hovered_ = false;
+        bool dragging_ = false;
+        int lastScreenPos_ = 0;
+    };
+
     explicit DatitIdeComponent(runtime::PlugitAudioProcessor& processor);
     ~DatitIdeComponent() override;
 
@@ -108,9 +130,16 @@ private:
     juce::CodeEditorComponent codeEditor_;
     ProfilerStripComponent profilerStrip_;
     DatitVisualGraphView visualGraph_;
+    SplitDividerComponent codeGraphDivider_;
+    SplitDividerComponent diagDivider_;
     DatitReferenceDrawer referenceDrawer_;
     DatitCompletionPopup completionPopup_;
     DatitHoverTooltip hoverTooltip_;
+
+    float splitRatio_ = 0.50f;
+    float diagHeightRatio_ = 0.24f;
+    int lastSplitAreaW_ = 1;
+    int lastMainAreaH_ = 1;
 
     juce::TextButton modeCodeBtn_{"Code"};
     juce::TextButton modePatchBtn_{"Patch"};

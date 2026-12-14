@@ -53,6 +53,80 @@ void DatitIdeComponent::ProfilerStripComponent::mouseDown(const juce::MouseEvent
     owner_.jumpToSourceLine(clickedLine1);
 }
 
+DatitIdeComponent::SplitDividerComponent::SplitDividerComponent(
+    bool isVertical,
+    std::function<void(int)> onDragDelta,
+    std::function<void()> onDoubleClick)
+    : isVertical_(isVertical)
+    , onDragDelta_(std::move(onDragDelta))
+    , onDoubleClick_(std::move(onDoubleClick))
+{
+    setMouseCursor(isVertical_ ? juce::MouseCursor::LeftRightResizeCursor
+                               : juce::MouseCursor::UpDownResizeCursor);
+}
+
+void DatitIdeComponent::SplitDividerComponent::paint(juce::Graphics& g)
+{
+    const bool active = hovered_ || dragging_;
+    g.fillAll(juce::Colour(active ? 0xff172436u : 0xff111824u));
+    g.setColour(juce::Colour(0xff1e293b));
+    if (isVertical_) {
+        g.drawVerticalLine(0, 0.0f, static_cast<float>(getHeight()));
+        g.drawVerticalLine(getWidth() - 1, 0.0f, static_cast<float>(getHeight()));
+        g.setColour(juce::Colour(active ? 0xff38bdf8u : 0xff475569u));
+        g.fillRoundedRectangle(static_cast<float>(getWidth()) * 0.5f - 1.5f,
+                               static_cast<float>(getHeight()) * 0.5f - 18.0f,
+                               3.0f, 36.0f, 1.5f);
+    } else {
+        g.drawHorizontalLine(0, 0.0f, static_cast<float>(getWidth()));
+        g.drawHorizontalLine(getHeight() - 1, 0.0f, static_cast<float>(getWidth()));
+        g.setColour(juce::Colour(active ? 0xff38bdf8u : 0xff475569u));
+        g.fillRoundedRectangle(static_cast<float>(getWidth()) * 0.5f - 18.0f,
+                               static_cast<float>(getHeight()) * 0.5f - 1.5f,
+                               36.0f, 3.0f, 1.5f);
+    }
+}
+
+void DatitIdeComponent::SplitDividerComponent::mouseEnter(const juce::MouseEvent&)
+{
+    hovered_ = true;
+    repaint();
+}
+
+void DatitIdeComponent::SplitDividerComponent::mouseExit(const juce::MouseEvent&)
+{
+    hovered_ = false;
+    repaint();
+}
+
+void DatitIdeComponent::SplitDividerComponent::mouseDown(const juce::MouseEvent& e)
+{
+    dragging_ = true;
+    lastScreenPos_ = isVertical_ ? e.getScreenX() : e.getScreenY();
+    repaint();
+}
+
+void DatitIdeComponent::SplitDividerComponent::mouseDrag(const juce::MouseEvent& e)
+{
+    const int cur = isVertical_ ? e.getScreenX() : e.getScreenY();
+    const int delta = cur - lastScreenPos_;
+    lastScreenPos_ = cur;
+    if (delta != 0 && onDragDelta_)
+        onDragDelta_(delta);
+}
+
+void DatitIdeComponent::SplitDividerComponent::mouseUp(const juce::MouseEvent&)
+{
+    dragging_ = false;
+    repaint();
+}
+
+void DatitIdeComponent::SplitDividerComponent::mouseDoubleClick(const juce::MouseEvent&)
+{
+    if (onDoubleClick_)
+        onDoubleClick_();
+}
+
 void DatitIdeComponent::visibilityChanged()
 {
     setActiveNodeProfiling(isShowing() && profilerEnabled_);
@@ -119,13 +193,58 @@ void DatitIdeComponent::pollLineProfiler()
 
 void DatitIdeComponent::jumpToSourceLine(int line1Based)
 {
-    const int targetLine = std::max(0, line1Based - 1);
+    const int maxLine = std::max(0, codeDoc_.getNumLines() - 1);
+    const int targetLine = std::clamp(line1Based - 1, 0, maxLine);
     codeEditor_.moveCaretTo(juce::CodeDocument::Position(codeDoc_, targetLine, 0), false);
     codeEditor_.scrollToLine(std::max(0, targetLine - 3));
     codeEditor_.grabKeyboardFocus();
-    visualGraph_.highlightLineFromEditor(line1Based);
-    autocompleteLabel_.setText("Jumped to line " + juce::String(line1Based), juce::dontSendNotification);
+    visualGraph_.highlightLineFromEditor(targetLine + 1);
+    autocompleteLabel_.setText("Jumped to line " + juce::String(targetLine + 1), juce::dontSendNotification);
 }
+
+namespace {
+
+int extractDiagnosticLineNumber(const std::string& lineText)
+{
+    size_t i = 0;
+    while (i < lineText.size() && (lineText[i] == ' ' || lineText[i] == '\t'))
+        ++i;
+
+    // Leading `<line>:<col>:` format (e.g. `6:37: error [DAT2010]: ...`)
+    if (i < lineText.size() && std::isdigit(static_cast<unsigned char>(lineText[i]))) {
+        int lineNum = 0;
+        size_t j = i;
+        while (j < lineText.size() && std::isdigit(static_cast<unsigned char>(lineText[j]))) {
+            lineNum = lineNum * 10 + (lineText[j] - '0');
+            ++j;
+        }
+        if (j < lineText.size() && lineText[j] == ':') {
+            size_t k = j + 1;
+            while (k < lineText.size() && std::isdigit(static_cast<unsigned char>(lineText[k])))
+                ++k;
+            if (k > j + 1 && lineNum > 0)
+                return lineNum;
+        }
+    }
+
+    // Fallback: explicit `line <N>` or `Line <N>`
+    for (size_t pos = 0; pos + 5 < lineText.size(); ++pos) {
+        if ((lineText.compare(pos, 5, "line ") == 0 || lineText.compare(pos, 5, "Line ") == 0)
+            && std::isdigit(static_cast<unsigned char>(lineText[pos + 5]))) {
+            int parsed = 0;
+            size_t j = pos + 5;
+            while (j < lineText.size() && std::isdigit(static_cast<unsigned char>(lineText[j]))) {
+                parsed = parsed * 10 + (lineText[j] - '0');
+                ++j;
+            }
+            if (parsed > 0)
+                return parsed;
+        }
+    }
+    return 0;
+}
+
+} // namespace
 
 void DatitIdeComponent::mouseUp(const juce::MouseEvent& e)
 {
@@ -150,27 +269,18 @@ void DatitIdeComponent::mouseUp(const juce::MouseEvent& e)
         lineStart = (lineStart < 0) ? 0 : lineStart + 1;
         int lineEnd = full.indexOfChar(caret, '\n');
         if (lineEnd < 0) lineEnd = full.length();
-        const juce::String lineStr = full.substring(lineStart, lineEnd);
 
-        // Parse patterns like `line 42`, `:42:`, or `Line 42`
-        const std::string s = lineStr.toStdString();
-        for (size_t i = 0; i < s.size(); ++i) {
-            if (std::isdigit(static_cast<unsigned char>(s[i]))) {
-                const bool precededByLine = (i >= 5 && (s.substr(i - 5, 5) == "line " || s.substr(i - 5, 5) == "Line "))
-                                         || (i >= 1 && s[i - 1] == ':');
-                if (precededByLine) {
-                    int parsed = 0;
-                    size_t j = i;
-                    while (j < s.size() && std::isdigit(static_cast<unsigned char>(s[j]))) {
-                        parsed = parsed * 10 + (s[j] - '0');
-                        ++j;
-                    }
-                    if (parsed > 0) {
-                        jumpToSourceLine(parsed);
-                        return;
-                    }
-                }
+        for (int attempt = 0; attempt < 4; ++attempt) {
+            const std::string s = full.substring(lineStart, lineEnd).toStdString();
+            if (const int parsed = extractDiagnosticLineNumber(s); parsed > 0) {
+                jumpToSourceLine(parsed);
+                return;
             }
+            if (lineStart <= 0)
+                break;
+            lineEnd = lineStart - 1;
+            const int prevNl = full.substring(0, lineEnd).lastIndexOfChar('\n');
+            lineStart = (prevNl < 0) ? 0 : prevNl + 1;
         }
     }
 }

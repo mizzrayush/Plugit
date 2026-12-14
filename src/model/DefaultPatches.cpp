@@ -4,6 +4,7 @@
 namespace plugit::model {
 
 namespace detail {
+bool loadAetheriaDreamSynthShowcase(PatchDocument& doc, const std::string& presetId, const nodes::NodeRegistry& registry);
 bool loadSceneAndGameShowcasePreset(PatchDocument& doc, const std::string& presetId, const nodes::NodeRegistry& registry);
 void appendPhase6BShowcasePresets(std::vector<FactoryPresetEntry>& out);
 bool loadPhase6BShowcasePreset(PatchDocument& doc, const std::string& presetId, const nodes::NodeRegistry& registry);
@@ -67,6 +68,7 @@ void addDefaultSceneChrome(PatchDocument& doc, uint64_t scopeId, std::string tit
 std::vector<FactoryPresetEntry> PatchDocument::factoryPresets()
 {
     std::vector<FactoryPresetEntry> presets = {
+        {"aetheria_dream_synth", "AETHERIA — Dream Synth", "Synth", "Flagship Lunacy/FabFilter-style dreamy prism synth with 3D orbit stage, live spectral filter & preset browser"},
         {"init_poly_sub", "Init Poly Subtractive", "Synth", "16-voice polyphonic saw/sub synth with ZDF SVF, ADSR, Chorus & Reverb"},
         {"glass_fm_pluck", "Glass FM Pluck", "Pluck", "16-voice 2-Op FM bell pluck with Ping-Pong Delay & Reverb"},
         {"supersaw_pad", "Supersaw Stadium Pad", "Pad", "16-voice 7-osc detuned supersaw pad with Ladder filter & Ensemble Chorus"},
@@ -357,6 +359,9 @@ bool PatchDocument::loadFactoryPreset(const std::string& presetId, const nodes::
         addDefaultSceneChrome(*this, tapId, "STEREO SHAPER RACK  —  Multi-FX Chain", kAccent);
         return true;
     }
+
+    if (detail::loadAetheriaDreamSynthShowcase(*this, presetId, registry))
+        return true;
 
     if (detail::loadSceneAndGameShowcasePreset(*this, presetId, registry))
         return true;
