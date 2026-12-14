@@ -4,6 +4,7 @@
 namespace plugit::model {
 
 namespace detail {
+bool loadSolarisCloudShowcase(PatchDocument& doc, const std::string& presetId, const nodes::NodeRegistry& registry);
 bool loadAetheriaDreamSynthShowcase(PatchDocument& doc, const std::string& presetId, const nodes::NodeRegistry& registry);
 bool loadSceneAndGameShowcasePreset(PatchDocument& doc, const std::string& presetId, const nodes::NodeRegistry& registry);
 void appendPhase6BShowcasePresets(std::vector<FactoryPresetEntry>& out);
@@ -68,6 +69,7 @@ void addDefaultSceneChrome(PatchDocument& doc, uint64_t scopeId, std::string tit
 std::vector<FactoryPresetEntry> PatchDocument::factoryPresets()
 {
     std::vector<FactoryPresetEntry> presets = {
+        {"solaris_bioluminescent_cloud", "SOLARIS — Bioluminescent Cloud", "Synth", "Pure C++/GLSL raymarched bioluminescent choir & granular cloud synth (no WebView2)"},
         {"aetheria_dream_synth", "AETHERIA — Dream Synth", "Synth", "Flagship Lunacy/FabFilter-style dreamy prism synth with 3D orbit stage, live spectral filter & preset browser"},
         {"init_poly_sub", "Init Poly Subtractive", "Synth", "16-voice polyphonic saw/sub synth with ZDF SVF, ADSR, Chorus & Reverb"},
         {"glass_fm_pluck", "Glass FM Pluck", "Pluck", "16-voice 2-Op FM bell pluck with Ping-Pong Delay & Reverb"},
@@ -359,6 +361,9 @@ bool PatchDocument::loadFactoryPreset(const std::string& presetId, const nodes::
         addDefaultSceneChrome(*this, tapId, "STEREO SHAPER RACK  —  Multi-FX Chain", kAccent);
         return true;
     }
+
+    if (detail::loadSolarisCloudShowcase(*this, presetId, registry))
+        return true;
 
     if (detail::loadAetheriaDreamSynthShowcase(*this, presetId, registry))
         return true;

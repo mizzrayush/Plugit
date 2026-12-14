@@ -1244,16 +1244,69 @@ void ScenePerformComponent::mouseDown(const juce::MouseEvent& e)
         const int n = std::max(1, chords.size());
         const int idx = std::clamp(static_cast<int>(((sp.x - (hitWidget.x + 6.0f)) / std::max(8.0f, hitWidget.w - 12.0f)) * static_cast<float>(n)), 0, n - 1);
         const float norm = (n > 1) ? (static_cast<float>(idx) / static_cast<float>(n - 1)) : 0.0f;
-        processor_.applyWidgetParamChange(hitWidget.binding, normalizedToPlainWithSkew(norm, hitWidget.binding));
-        static constexpr int kRoots[8] = {48, 57, 53, 50, 55, 52, 48, 53};
-        const int rootNote = kRoots[idx % 8];
+        {
+            std::lock_guard<std::mutex> lock(processor_.modelMutex());
+            if (auto* rw = processor_.patchDocument().scene().findWidget(hitWidget.id))
+                rw->binding.defaultValue = norm;
+        }
+        if (hitWidget.binding.targetNodeId != 0 && !hitWidget.binding.targetParamName.empty())
+            processor_.applyWidgetParamChange(hitWidget.binding, normalizedToPlainWithSkew(norm, hitWidget.binding));
+
+        auto parseChordNotes = [](const juce::String& label) -> std::vector<int> {
+            const juce::String s = label.trim();
+            if (s.isEmpty()) return {48, 52, 55, 59, 62};
+            int semi = 0;
+            switch (juce::CharacterFunctions::toUpperCase(s[0])) {
+            case 'C': semi = 0; break; case 'D': semi = 2; break; case 'E': semi = 4; break;
+            case 'F': semi = 5; break; case 'G': semi = 7; break; case 'A': semi = 9; break;
+            case 'B': semi = 11; break; default: break;
+            }
+            int pos = 1;
+            if (pos < s.length() && (s[pos] == '#' || s[pos] == 'b')) {
+                semi += (s[pos] == '#') ? 1 : -1;
+                ++pos;
+            }
+            const int base = 48 + (semi >= 8 ? semi - 12 : semi);
+            const juce::String qual = s.substring(pos).toLowerCase();
+            std::vector<int> ivs{0, 4, 7};
+            if (qual.startsWith("maj9"))                    ivs = {0, 4, 7, 11, 14};
+            else if (qual.startsWith("m9") || qual.startsWith("min9")) ivs = {0, 3, 7, 10, 14};
+            else if (qual.startsWith("6/9") || qual.startsWith("69"))  ivs = {0, 4, 7, 9, 14};
+            else if (qual.startsWith("maj7"))               ivs = {0, 4, 7, 11};
+            else if (qual.startsWith("m7") || qual.startsWith("min7")) ivs = {0, 3, 7, 10};
+            else if (qual.startsWith("9"))                  ivs = {0, 4, 7, 10, 14};
+            else if (qual.startsWith("7"))                  ivs = {0, 4, 7, 10};
+            else if (qual.startsWith("6"))                  ivs = {0, 4, 7, 9};
+            else if (qual.startsWith("dim7"))               ivs = {0, 3, 6, 9};
+            else if (qual.startsWith("dim"))                ivs = {0, 3, 6};
+            else if (qual.startsWith("aug"))                ivs = {0, 4, 8};
+            else if (qual.startsWith("sus2"))               ivs = {0, 2, 7};
+            else if (qual.startsWith("sus4"))               ivs = {0, 5, 7};
+            else if (qual.startsWith("m") && !qual.startsWith("maj")) ivs = {0, 3, 7};
+
+            std::vector<int> out;
+            out.reserve(ivs.size());
+            for (int iv : ivs)
+                out.push_back(std::clamp(base + iv, 36, 84));
+            return out;
+        };
+
+        for (int note : heldChordNotes_) {
+            if (note >= 0 && note < 128) heldMidiNotes_[static_cast<size_t>(note)] = false;
+            processor_.pushEditorMidi(0x80u, static_cast<uint8_t>(note), 0);
+        }
+        heldChordNotes_.clear();
         if (activeMidiNote_ >= 0 && activeMidiNote_ < 128) {
             heldMidiNotes_[static_cast<size_t>(activeMidiNote_)] = false;
             processor_.pushEditorMidi(0x80u, static_cast<uint8_t>(activeMidiNote_), 0);
+            activeMidiNote_ = -1;
         }
-        activeMidiNote_ = rootNote;
-        heldMidiNotes_[static_cast<size_t>(rootNote)] = true;
-        processor_.pushEditorMidi(0x90u, static_cast<uint8_t>(rootNote), 108);
+        heldChordNotes_ = parseChordNotes(chords[idx]);
+        for (int note : heldChordNotes_) {
+            heldMidiNotes_[static_cast<size_t>(note)] = true;
+            processor_.pushEditorMidi(0x90u, static_cast<uint8_t>(note), 104);
+        }
+        refreshUiNow();
     } else if (hitWidget.kind == model::SceneWidgetKind::StepLaneGrid) {
         const int steps = std::clamp(hitWidget.gridDiv * 4, 8, 16);
         const int lanes = 2;
@@ -1725,12 +1778,20 @@ void ScenePerformComponent::mouseUp(const juce::MouseEvent& e)
     }
 
     if ((activeKind_ == model::SceneWidgetKind::Keyboard || activeKind_ == model::SceneWidgetKind::ChordStrip)
-        && activeMidiNote_ >= 0)
+        && (activeMidiNote_ >= 0 || !heldChordNotes_.empty()))
     {
-        if (activeMidiNote_ < 128)
-            heldMidiNotes_[static_cast<size_t>(activeMidiNote_)] = false;
-        processor_.pushEditorMidi(0x80u, static_cast<uint8_t>(activeMidiNote_), 0);
-        activeMidiNote_ = -1;
+        if (activeMidiNote_ >= 0) {
+            if (activeMidiNote_ < 128)
+                heldMidiNotes_[static_cast<size_t>(activeMidiNote_)] = false;
+            processor_.pushEditorMidi(0x80u, static_cast<uint8_t>(activeMidiNote_), 0);
+            activeMidiNote_ = -1;
+        }
+        for (int note : heldChordNotes_) {
+            if (note >= 0 && note < 128)
+                heldMidiNotes_[static_cast<size_t>(note)] = false;
+            processor_.pushEditorMidi(0x80u, static_cast<uint8_t>(note), 0);
+        }
+        heldChordNotes_.clear();
     } else if (activeKind_ == model::SceneWidgetKind::MomentaryButton && activeWidgetId_ != 0) {
         model::ParameterBindingModel b{};
         {

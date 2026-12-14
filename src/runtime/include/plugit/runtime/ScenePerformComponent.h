@@ -128,6 +128,7 @@ private:
     float startNormY_ = 0.0f;
     int activeMidiNote_ = -1;
     std::array<bool, 128> heldMidiNotes_{};
+    std::vector<int> heldChordNotes_;
     int mseHandleIndex_ = -1;
     uint64_t jackDragSrcId_ = 0;
     uint64_t jackDragMovingWireId_ = 0;

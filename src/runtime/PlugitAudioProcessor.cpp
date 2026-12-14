@@ -1,4 +1,5 @@
 #include "plugit/runtime/PlugitAudioProcessor.h"
+#include "plugit/model/FactoryPresetCapture.h"
 #include "plugit/runtime/JuceAudioCodecBridge.h"
 #include "plugit/runtime/UserPresetStore.h"
 #include "plugit/core/dsp/PathSandbox.h"
@@ -1333,6 +1334,54 @@ std::filesystem::path PlugitAudioProcessor::defaultUserPresetDir() const
 std::filesystem::path PlugitAudioProcessor::resolvedUserPresetDir() const
 {
     return userPresetDirOverride_.empty() ? defaultUserPresetDir() : userPresetDirOverride_;
+}
+
+std::vector<PlugitAudioProcessor::RuntimeFactoryPreset> PlugitAudioProcessor::runtimeFactoryPresets() const
+{
+    std::vector<RuntimeFactoryPreset> out;
+    std::lock_guard<std::mutex> lock(modelMutex_);
+    const auto& bank = patchDoc_.exportFactoryBank();
+    if (bank.empty())
+        return out;
+    out.reserve(bank.size());
+    for (const auto& fp : bank.presets()) {
+        if (!fp.includeInExport)
+            continue;
+        out.push_back({fp.id, fp.name, fp.category, fp.author});
+    }
+    return out;
+}
+
+bool PlugitAudioProcessor::applyRuntimeFactoryPreset(const std::string& presetId)
+{
+    std::vector<std::pair<model::ParameterBindingModel, float>> updates;
+    {
+        std::lock_guard<std::mutex> lock(modelMutex_);
+        const auto* spec = patchDoc_.exportFactoryBank().findById(presetId);
+        if (!spec)
+            return false;
+        (void)model::applyFactoryPreset(*spec, patchDoc_);
+        patchDoc_.scene().activeDevicePresetName = spec->name;
+        patchDoc_.scene().activeDevicePresetCategory = spec->category;
+
+        for (const auto& w : patchDoc_.scene().widgets) {
+            auto collect = [&](const model::ParameterBindingModel& b) {
+                if (b.targetNodeId == 0 || b.targetParamName.empty())
+                    return;
+                if (const auto* nm = patchDoc_.findNodeRecursive(b.targetNodeId)) {
+                    if (const auto it = nm->params.find(b.targetParamName); it != nm->params.end())
+                        updates.emplace_back(b, it->second);
+                }
+            };
+            collect(w.binding);
+            collect(w.bindingY);
+        }
+    }
+    for (const auto& [b, val] : updates)
+        setWidgetParamValueDuringGesture(b, val);
+    syncRegisteredParametersFromPatch();
+    triggerParamResync();
+    return true;
 }
 
 std::vector<PlugitAudioProcessor::UnifiedPresetRef> PlugitAudioProcessor::listUnifiedPresets() const

@@ -412,9 +412,7 @@ void MNodesWidgetPainters::paintInsetShaderViewport(
         const auto& useTele = (tele != nullptr) ? *tele : zeroTele;
 
         g.saveState();
-        juce::Path clip;
-        clip.addRoundedRectangle(bounds, w.cornerRadius);
-        g.reduceClipRegion(clip);
+        g.reduceClipRegion(bounds.toNearestInt());
         SceneGpuRenderer::paintSoftwareShaderBackdrop(g, bounds, localScene, useTele, animPhaseSec);
         g.restoreState();
     }
@@ -448,9 +446,7 @@ void MNodesWidgetPainters::paintInsetViewport3D(
         punchRoundedRectCutout(*overlayImg, bounds.transformedBy(sceneToPx), w.cornerRadius * pxScale);
     } else {
         g.saveState();
-        juce::Path clip;
-        clip.addRoundedRectangle(bounds, w.cornerRadius);
-        g.reduceClipRegion(clip);
+        g.reduceClipRegion(bounds.toNearestInt());
 
         g.setColour((w.bgColor != 0xff1c222eu) ? juce::Colour(w.bgColor) : juce::Colour(0xff090d14));
         g.fillRect(bounds);

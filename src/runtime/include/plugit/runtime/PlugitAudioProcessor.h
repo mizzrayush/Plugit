@@ -268,7 +268,7 @@ public:
         std::string category;
         std::string author;
     };
-    [[nodiscard]] virtual std::vector<RuntimeFactoryPreset> runtimeFactoryPresets() const { return {}; }
+    [[nodiscard]] virtual std::vector<RuntimeFactoryPreset> runtimeFactoryPresets() const;
     // Name shown in the PresetManager / plugin header. An exported plugin
     // returns empty once the user moves a parameter away from the preset
     // (7.42).
@@ -279,7 +279,7 @@ public:
         return patchDoc_.scene().activeDevicePresetName;
     }
     [[nodiscard]] virtual int defaultRuntimeFactoryPresetIndex() const noexcept { return -1; }
-    virtual bool applyRuntimeFactoryPreset(const std::string& presetId) { (void)presetId; return false; }
+    virtual bool applyRuntimeFactoryPreset(const std::string& presetId);
     [[nodiscard]] const RuntimeConfig& runtimeConfig() const noexcept { return config_; }
     [[nodiscard]] const std::vector<juce::AudioParameterFloat*>& runtimeParamsList() const noexcept { return registeredParams_; }
     void triggerParamResync() noexcept { paramSyncGen_.fetch_add(1, std::memory_order_release); }
@@ -398,7 +398,7 @@ protected:
 
     nodes::NodeRegistry registry_;
     model::PatchDocument patchDoc_;
-    std::mutex modelMutex_;
+    mutable std::mutex modelMutex_;
     std::vector<juce::AudioParameterFloat*> registeredParams_;
     std::vector<float> lastAppliedSlotValues_;
 

@@ -71,6 +71,8 @@ add_library(plugit_model STATIC
     McpbArchiveWriter.cpp
     AetheriaDreamSynthShowcase.cpp
     AetheriaDreamSynthUi.cpp
+    SolarisCloudShaders.cpp
+    SolarisCloudShowcase.cpp
 )
 
 target_include_directories(plugit_model

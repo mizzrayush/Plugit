@@ -201,7 +201,7 @@ void ScenePerformComponent::handlePresetManagerClick(const model::SceneWidgetMod
         }
         juce::PopupMenu ov;
         ov.addItem(1, "Browse Device & Patch Presets...");
-        ov.addSubMenu("Switch Showcase Patch", facMenu);
+        ov.addSubMenu((!presets.empty() && presets[0].runtime) ? "Factory Presets" : "Switch Showcase Patch", facMenu);
         ov.addSeparator();
         ov.addItem(2, "Save Device Preset...");
         ov.addItem(3, "Rescan Device Presets");
