@@ -6,6 +6,7 @@
 #include <atomic>
 #include <cmath>
 #include <memory>
+#include <vector>
 
 namespace plugit::nodes {
 
@@ -15,7 +16,16 @@ using namespace plugit::core::dsp;
 // Formant-preserving pitch/time shifter + optional YIN Vocal Scale-Lock autotuner (`fx.stretch_pitch`)
 class StretchPitchNode final : public NodeProcessor {
 public:
-    StretchPitchNode() { engine_ = std::make_unique<StretchPitchEngine>(); engine_->prepare(48000.0, kSubBlockSize); }
+    StretchPitchNode()
+    {
+        engine_ = std::make_unique<StretchPitchEngine>();
+        engine_->prepare(48000.0, kSubBlockSize);
+        const uint32_t lat = engine_->latencySamples();
+        latencySamples_.store(lat, std::memory_order_relaxed);
+        dryDelayCap_ = std::max<size_t>(16384u, static_cast<size_t>(lat) + 256u);
+        dryDelayL_.assign(dryDelayCap_, 0.0f);
+        dryDelayR_.assign(dryDelayCap_, 0.0f);
+    }
 
     const char* getTypeId() const noexcept override { return "fx.stretch_pitch"; }
 
@@ -57,13 +67,26 @@ public:
         if (!engine_)
             engine_ = std::make_unique<StretchPitchEngine>();
         engine_->prepare(sampleRate, maxSubBlockSize);
-        latencySamples_.store(engine_->latencySamples(), std::memory_order_relaxed);
+        const uint32_t lat = engine_->latencySamples();
+        latencySamples_.store(lat, std::memory_order_relaxed);
+        const size_t needCap = std::max<size_t>(16384u, static_cast<size_t>(lat) + 256u);
+        if (dryDelayL_.size() < needCap) {
+            dryDelayL_.resize(needCap, 0.0f);
+            dryDelayR_.resize(needCap, 0.0f);
+            dryDelayCap_ = needCap;
+        }
+        std::fill(dryDelayL_.begin(), dryDelayL_.end(), 0.0f);
+        std::fill(dryDelayR_.begin(), dryDelayR_.end(), 0.0f);
+        dryDelayWrite_ = 0;
     }
 
     void reset() noexcept override
     {
         if (engine_)
             engine_->reset();
+        std::fill(dryDelayL_.begin(), dryDelayL_.end(), 0.0f);
+        std::fill(dryDelayR_.begin(), dryDelayR_.end(), 0.0f);
+        dryDelayWrite_ = 0;
         detHzAtom_.store(0.0f, std::memory_order_relaxed);
         detMidiAtom_.store(60.0f, std::memory_order_relaxed);
         tgtMidiAtom_.store(60.0f, std::memory_order_relaxed);
@@ -123,10 +146,26 @@ public:
         float* outL = outputs[0].audioOrCv.data();
         float* outR = outputs[1].audioOrCv.data();
         const float detCv = (st.detectedHz >= 20.0f) ? ((st.detectedMidi - 60.0f) / 12.0f) : 0.0f;
+        const size_t dCap = dryDelayL_.size();
+        const size_t dOff = (dCap > 0) ? std::min<size_t>(latencySamples_.load(std::memory_order_relaxed), dCap - 1u) : 0u;
 
         for (size_t i = 0; i < n; ++i) {
-            outL[i] = sanitizeSample(sanitizeSample(inL[i]) * (1.0f - mix) + wetL_[i] * mix);
-            outR[i] = sanitizeSample(sanitizeSample(inR[i]) * (1.0f - mix) + wetR_[i] * mix);
+            const float rawL = sanitizeSample(inL[i]);
+            const float rawR = sanitizeSample(inR[i]);
+            float dl = rawL;
+            float dr = rawR;
+            if (dCap > 0) {
+                dryDelayL_[dryDelayWrite_] = rawL;
+                dryDelayR_[dryDelayWrite_] = rawR;
+                const size_t rIdx = (dryDelayWrite_ + dCap - dOff) % dCap;
+                if (dOff > 0) {
+                    dl = dryDelayL_[rIdx];
+                    dr = dryDelayR_[rIdx];
+                }
+                dryDelayWrite_ = (dryDelayWrite_ + 1u) % dCap;
+            }
+            outL[i] = sanitizeSample(dl * (1.0f - mix) + wetL_[i] * mix);
+            outR[i] = sanitizeSample(dr * (1.0f - mix) + wetR_[i] * mix);
             if (outputs.size() > 2 && outputs[2].audioOrCv.size() >= n)
                 outputs[2].audioOrCv[i] = detCv;
             if (outputs.size() > 3 && outputs[3].audioOrCv.size() >= n)
@@ -172,6 +211,11 @@ private:
     std::atomic<float> tgtMidiAtom_{60.0f};
     std::atomic<float> corrCentsAtom_{0.0f};
     std::atomic<float> confAtom_{0.0f};
+
+    std::vector<float> dryDelayL_;
+    std::vector<float> dryDelayR_;
+    size_t dryDelayCap_ = 0;
+    size_t dryDelayWrite_ = 0;
 
     std::array<float, kSubBlockSize> wetL_{};
     std::array<float, kSubBlockSize> wetR_{};

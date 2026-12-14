@@ -4,6 +4,7 @@
 #include "plugit/editor/RackCanvasInspectorSection.h"
 #include "plugit/editor/SceneLookStudioPanel.h"
 #include "plugit/editor/SceneTransformGizmo.h"
+#include "plugit/editor/SceneWebUiEditorPanel.h"
 #include <filesystem>
 #include "plugit/runtime/PlugitAudioProcessor.h"
 #include "plugit/runtime/WidgetRenderer.h"
@@ -38,6 +39,9 @@ public:
     void setLookStudioActive(bool active);
     [[nodiscard]] bool isLookStudioActive() const noexcept { return lookStudioMode_; }
     [[nodiscard]] SceneLookStudioPanel* lookStudioPanel() noexcept { return lookStudioPanel_.get(); }
+    void setWebUiActive(bool active);
+    [[nodiscard]] bool isWebUiActive() const noexcept { return webUiMode_; }
+    [[nodiscard]] SceneWebUiEditorPanel* webUiPanel() noexcept { return webUiPanel_.get(); }
     void setPanelZoom(float z);
     void resetPanelViewToFit();
     void alignSelected(model::PatchDocument::AlignMode mode);
@@ -119,6 +123,7 @@ private:
     juce::TextButton toolbarCollapseBtn_{"^"};
     juce::TextButton layoutModeBtn_{"Layout"};
     juce::TextButton lookStudioModeBtn_{"Look & Shader"};
+    juce::TextButton webUiModeBtn_{"WebView2"};
     juce::TextButton zoomFitBtn_{"Fit"};
     juce::TextButton zoom100Btn_{"100%"};
     juce::TextButton row1OverflowBtn_{"..."};
@@ -163,18 +168,27 @@ private:
     juce::ComboBox shapeTypeCombo_;
     juce::ComboBox widgetStyleCombo_;
     juce::TextEditor itemsListEdit_;
+    juce::TextEditor shaderPresetEdit_;
+    juce::TextEditor stepCountEdit_;
+    juce::TextEditor ringCountEdit_;
+    juce::TextEditor stepperFormatEdit_;
+    juce::ComboBox pickParamCombo_;
     juce::TextButton pickImageBtn_{"Pick Image..."};
     std::vector<uint64_t> appearanceNodeIds_;
     core::VisualTelemetryFrame sceneTelemetry_{};
     float editPhaseSec_ = 0.0f;
     juce::TextButton accentButtons_[5];
+    juce::TextButton bgButtons_[5];
     RackCanvasInspectorSection rackInspector_;
     uint32_t paletteColors_[5] = {0xff38bdf8u, 0xffa78bfau, 0xff34d399u, 0xfff59e0bu, 0xfff472b6u};
+    uint32_t bgPaletteColors_[5] = {0xff0b1016u, 0xff1c222eu, 0xff11161fu, 0xff0d1526u, 0xff171310u};
 
     std::unique_ptr<LayersPaletteComponent> layersPalette_;
     bool showLayers_ = false;
     bool lookStudioMode_ = false;
+    bool webUiMode_ = false;
     std::unique_ptr<SceneLookStudioPanel> lookStudioPanel_;
+    std::unique_ptr<SceneWebUiEditorPanel> webUiPanel_;
     std::unique_ptr<juce::FileChooser> lookChooser_;
 
     std::vector<ParamChoice> paramChoices_;

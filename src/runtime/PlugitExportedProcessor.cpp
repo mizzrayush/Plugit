@@ -126,15 +126,24 @@ PlugitExportedProcessor::PlugitExportedProcessor(ExportedPluginSpec spec)
     // (critical so hosts/pluginval querying getLatencySamples() before prepareToPlay see accurate PDC).
     recompileGraph();
 
+    if (spec_.onLicenseLoadFn != nullptr) {
+        licenseAuthorized_ = spec_.onLicenseLoadFn(
+            spec_.pluginName ? spec_.pluginName : "",
+            spec_.companyName ? spec_.companyName : "",
+            spec_.bundleId ? spec_.bundleId : "",
+            spec_.version ? spec_.version : "1.0.0");
+    }
 #if defined(PLUGIT_CUSTOM_LICENSING) && PLUGIT_CUSTOM_LICENSING
-    const licensing::LicenseContext licCtx{
-        spec_.pluginName ? spec_.pluginName : "",
-        spec_.companyName ? spec_.companyName : "",
-        "",
-        ""
-    };
-    licensing::LicenseState licState{};
-    (void)licensing::invokeOnLoad(licCtx, licState);
+    else {
+        const licensing::LicenseContext licCtx{
+            spec_.pluginName ? spec_.pluginName : "",
+            spec_.companyName ? spec_.companyName : "",
+            spec_.bundleId ? spec_.bundleId : "",
+            spec_.version ? spec_.version : "1.0.0"
+        };
+        licensing::LicenseState licState{};
+        licenseAuthorized_ = licensing::invokeOnLoad(licCtx, licState) && licState.authorized;
+    }
 #endif
 }
 
@@ -172,6 +181,36 @@ void PlugitExportedProcessor::setStateInformation(const void* data, int sizeInBy
 {
     PlugitAudioProcessor::setStateInformation(data, sizeInBytes);
     hostStateRestored_ = true;
+}
+
+int PlugitExportedProcessor::getNumPrograms()
+{
+    return std::max(1, static_cast<int>(spec_.presets.size()));
+}
+
+int PlugitExportedProcessor::getCurrentProgram()
+{
+    if (spec_.presets.empty())
+        return 0;
+    const int idx = activePresetIndex_.load(std::memory_order_acquire);
+    return (idx >= 0 && static_cast<size_t>(idx) < spec_.presets.size()) ? idx : 0;
+}
+
+void PlugitExportedProcessor::setCurrentProgram(int index)
+{
+    if (index >= 0 && static_cast<size_t>(index) < spec_.presets.size())
+        (void)applyFactoryPresetByIndex(static_cast<size_t>(index));
+}
+
+const juce::String PlugitExportedProcessor::getProgramName(int index)
+{
+    if (spec_.presets.empty())
+        return (index == 0) ? juce::String("Default") : juce::String();
+    if (index >= 0 && static_cast<size_t>(index) < spec_.presets.size()) {
+        const char* nm = spec_.presets[static_cast<size_t>(index)].name;
+        return juce::String(nm ? nm : "");
+    }
+    return {};
 }
 
 std::vector<PlugitAudioProcessor::RuntimeFactoryPreset> PlugitExportedProcessor::runtimeFactoryPresets() const

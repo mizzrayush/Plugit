@@ -78,12 +78,24 @@ void HardwareSkinRenderer::paintSpectrumAnalyzerWidget(
     juce::Rectangle<float> r,
     juce::Colour accent,
     const core::VisualTelemetryFrame& tele,
-    const juce::String& label)
+    const juce::String& label,
+    uint32_t bgOverrideArgb,
+    bool drawCrtBezel)
 {
-    g.setColour(juce::Colour(0xff090f16));
+    const juce::Colour baseBg = (bgOverrideArgb != 0u && bgOverrideArgb != 0xff1c222eu)
+        ? juce::Colour(bgOverrideArgb)
+        : juce::Colour(0xff090f16);
+    g.setColour(baseBg);
     g.fillRoundedRectangle(r, 8.0f);
     g.setColour(accent.withAlpha(0.35f));
     g.drawRoundedRectangle(r, 8.0f, 1.2f);
+    if (drawCrtBezel) {
+        g.setColour(juce::Colour(0x16ffffff));
+        for (float sy = r.getY() + 3.0f; sy < r.getBottom() - 2.0f; sy += 4.0f)
+            g.drawHorizontalLine(static_cast<int>(sy), r.getX() + 2.0f, r.getRight() - 2.0f);
+        g.setColour(juce::Colour(0x36000000));
+        g.drawRoundedRectangle(r.reduced(1.5f), 7.0f, 1.5f);
+    }
 
     const auto plot = r.reduced(8.0f, 8.0f).withTrimmedTop(14.0f);
     g.setColour(juce::Colour(0xff14202e));

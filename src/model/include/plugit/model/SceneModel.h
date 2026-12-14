@@ -75,7 +75,15 @@ enum class SceneWidgetKind : uint8_t {
     RackCanvas = 35,
     ComboBox = 36,
     ChordStrip = 37,
-    StepLaneGrid = 38
+    StepLaneGrid = 38,
+    ShaderViewport = 39,
+    Viewport3D = 40,
+    ScriptCanvas = 41,
+    RadialStepSequencer = 42,
+    Stepper = 43,
+    LedReadout = 44,
+    AnalogVuDual = 45,
+    TapeReelMeter = 46
 };
 
 struct ShaderUniformBinding {
@@ -192,8 +200,15 @@ struct SceneWidgetModel {
     float shadowOffsetX = 4.0f;
     float shadowOffsetY = 6.0f;
     uint64_t parentWidgetId = 0;
-    std::string widgetStyle; // Empty = inherit scene style; or explicit override ("ceramic_3d", "segmented_bar", "hairline", "pixel_flat", etc.)
-    std::string itemsList{"Cmaj9|Am9|Fmaj9|Dm7|G6/9|Em7|C6|Fmaj9"}; // Used by ChordStrip / StepLaneGrid / ComboBox
+    std::string widgetStyle; // Empty = inherit scene style; or explicit override ("ceramic_3d", "led_ring_dotted", "luminous_arc", "chrome_conical", "metal_toggle", "beveled_3d", "segmented_bar", "hairline", "pixel_flat", etc.)
+    std::string itemsList{"Cmaj9|Am9|Fmaj9|Dm7|G6/9|Em7|C6|Fmaj9"}; // Used by ChordStrip / StepLaneGrid / RadialStepSequencer / ComboBox
+    std::string shaderPresetId;       // Used by inset ShaderViewport widget
+    std::string customFragmentShader; // Optional custom GLSL source for inset ShaderViewport widget
+    int stepCount = 16;               // Used by RadialStepSequencer (4..32 steps per ring)
+    int ringCount = 6;                // Used by RadialStepSequencer (1..10 concentric rings)
+    std::string stepperFormat{"< {val} >"}; // Used by Stepper widget
+    uint64_t pickParamNodeId = 0;     // 3D ray-pick DSP target node ID (Viewport3D / Scene3D)
+    std::string pickParamName;        // 3D ray-pick DSP target param ID
     RackCanvasState rackState{};
 };
 
@@ -249,6 +264,12 @@ struct SceneModel {
     bool noSectionBadges = false;
     bool singleAccentOnly = false;
     bool uppercaseLabels = false;
+    bool cornerScrews = false;
+    bool bevelChrome = false;
+    bool useWebViewUi = false;
+    std::string webUiHtml;
+    std::string webUiCss;
+    std::string webUiJs;
     std::string backgroundImageDataBase64;
     std::vector<ShaderUniformBinding> shaderUniformBindings;
     std::vector<SceneWidgetModel> widgets;
@@ -373,8 +394,16 @@ struct SceneModel {
     case SceneWidgetKind::JackOut:          return "JackOut";
     case SceneWidgetKind::RackCanvas:       return "RackCanvas";
     case SceneWidgetKind::ComboBox:         return "ComboBox";
-    case SceneWidgetKind::ChordStrip:       return "ChordStrip";
-    case SceneWidgetKind::StepLaneGrid:     return "StepLaneGrid";
+    case SceneWidgetKind::ChordStrip:          return "ChordStrip";
+    case SceneWidgetKind::StepLaneGrid:        return "StepLaneGrid";
+    case SceneWidgetKind::ShaderViewport:      return "ShaderViewport";
+    case SceneWidgetKind::Viewport3D:          return "Viewport3D";
+    case SceneWidgetKind::ScriptCanvas:        return "ScriptCanvas";
+    case SceneWidgetKind::RadialStepSequencer: return "RadialStepSequencer";
+    case SceneWidgetKind::Stepper:             return "Stepper";
+    case SceneWidgetKind::LedReadout:          return "LedReadout";
+    case SceneWidgetKind::AnalogVuDual:        return "AnalogVuDual";
+    case SceneWidgetKind::TapeReelMeter:       return "TapeReelMeter";
     }
     return "RotaryKnob";
 }
@@ -417,8 +446,16 @@ struct SceneModel {
     if (s == "JackOut")          return SceneWidgetKind::JackOut;
     if (s == "RackCanvas")       return SceneWidgetKind::RackCanvas;
     if (s == "ComboBox")         return SceneWidgetKind::ComboBox;
-    if (s == "ChordStrip")       return SceneWidgetKind::ChordStrip;
-    if (s == "StepLaneGrid")     return SceneWidgetKind::StepLaneGrid;
+    if (s == "ChordStrip")          return SceneWidgetKind::ChordStrip;
+    if (s == "StepLaneGrid")        return SceneWidgetKind::StepLaneGrid;
+    if (s == "ShaderViewport")      return SceneWidgetKind::ShaderViewport;
+    if (s == "Viewport3D")          return SceneWidgetKind::Viewport3D;
+    if (s == "ScriptCanvas")        return SceneWidgetKind::ScriptCanvas;
+    if (s == "RadialStepSequencer") return SceneWidgetKind::RadialStepSequencer;
+    if (s == "Stepper")             return SceneWidgetKind::Stepper;
+    if (s == "LedReadout")          return SceneWidgetKind::LedReadout;
+    if (s == "AnalogVuDual")        return SceneWidgetKind::AnalogVuDual;
+    if (s == "TapeReelMeter")       return SceneWidgetKind::TapeReelMeter;
     return SceneWidgetKind::RotaryKnob;
 }
 

@@ -35,6 +35,8 @@ add_library(plugit_editor STATIC
     SceneEditActions.cpp
     SceneLookStudioPanel.cpp
     SceneLookStudioActions.cpp
+    SceneWebUiEditorPanel.cpp
+    SceneWebUiTemplates.cpp
     MaterialBrowserDialog.cpp
     SceneShaderEditorModal.cpp
     SceneShaderIdeDialog.cpp

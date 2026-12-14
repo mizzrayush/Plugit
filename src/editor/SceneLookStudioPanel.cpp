@@ -240,6 +240,8 @@ void SceneLookStudioPanel::setupControls()
     content_.addAndMakeVisible(uppercaseToggle_);
     content_.addAndMakeVisible(woodCheeksToggle_);
     content_.addAndMakeVisible(gpuShaderToggle_);
+    content_.addAndMakeVisible(cornerScrewsToggle_);
+    content_.addAndMakeVisible(bevelChromeToggle_);
 
     addRowLbl("Radius");      // 3
     setupSlider(borderRadiusSlider_, 0.0, 24.0, 0.5, " px");
@@ -255,7 +257,10 @@ void SceneLookStudioPanel::setupControls()
 
     addSec("WIDGET STYLING TOKENS");
     addRowLbl("Knobs");       // 7
-    knobStyleCombo_.addItemList({"standard", "ceramic_3d", "brushed_cap", "minimal", "hardware_dial"}, 1);
+    knobStyleCombo_.addItemList({
+        "standard", "ceramic_3d", "brushed_cap", "minimal", "hardware_dial",
+        "led_ring_dotted", "luminous_arc", "chrome_conical"
+    }, 1);
     content_.addAndMakeVisible(knobStyleCombo_);
 
     addRowLbl("Sliders");     // 8
@@ -263,11 +268,11 @@ void SceneLookStudioPanel::setupControls()
     content_.addAndMakeVisible(sliderStyleCombo_);
 
     addRowLbl("Toggles");     // 9
-    toggleStyleCombo_.addItemList({"standard", "pill_switch", "pixel_btn"}, 1);
+    toggleStyleCombo_.addItemList({"standard", "pill_switch", "pixel_btn", "metal_toggle"}, 1);
     content_.addAndMakeVisible(toggleStyleCombo_);
 
     addRowLbl("Keyboard");    // 10
-    keyboardStyleCombo_.addItemList({"standard", "frosted_scale", "pixel_flat", "mini_scale"}, 1);
+    keyboardStyleCombo_.addItemList({"standard", "frosted_scale", "pixel_flat", "mini_scale", "beveled_3d"}, 1);
     content_.addAndMakeVisible(keyboardStyleCombo_);
 
     addRowLbl("Meters");      // 11
@@ -285,7 +290,7 @@ void SceneLookStudioPanel::setupControls()
     bgModeCombo_.addItemList({"Fill", "Fit", "Stretch", "Tile"}, 1);
     content_.addAndMakeVisible(bgModeCombo_);
 
-    addSec("LIVE GLSL SHADER & u_param0..3");
+    addSec("LIVE GLSL SHADER & u_param0..7");
     addRowLbl("Preset");      // 12
     const auto& shCat = runtime::ShaderPresets::catalog();
     for (int i = 0; i < static_cast<int>(shCat.size()); ++i)
@@ -325,8 +330,8 @@ void SceneLookStudioPanel::setupControls()
     shaderStatusLbl_.setColour(juce::Label::textColourId, juce::Colour(0xff34d399u));
     content_.addAndMakeVisible(shaderStatusLbl_);
 
-    for (size_t i = 0; i < 4; ++i) {
-        addRowLbl(i == 0 ? "u_param0" : (i == 1 ? "u_param1" : (i == 2 ? "u_param2" : "u_param3"))); // 13..16
+    for (size_t i = 0; i < 8; ++i) {
+        addRowLbl(("u_param" + juce::String(static_cast<int>(i))).toRawUTF8()); // 13..20
         content_.addAndMakeVisible(uParamCombos_[i]);
     }
 }
@@ -362,6 +367,8 @@ void SceneLookStudioPanel::refreshFromScene()
     uppercaseToggle_.setToggleState(sc.uppercaseLabels, juce::dontSendNotification);
     woodCheeksToggle_.setToggleState(sc.hasWoodCheeks, juce::dontSendNotification);
     gpuShaderToggle_.setToggleState(sc.gpuShaderEnabled, juce::dontSendNotification);
+    cornerScrewsToggle_.setToggleState(sc.cornerScrews, juce::dontSendNotification);
+    bevelChromeToggle_.setToggleState(sc.bevelChrome, juce::dontSendNotification);
 
     borderRadiusSlider_.setValue(sc.borderRadiusPx, juce::dontSendNotification);
     borderOpacitySlider_.setValue(sc.borderOpacity, juce::dontSendNotification);
@@ -392,7 +399,7 @@ void SceneLookStudioPanel::refreshFromScene()
     if (glslDoc_.getAllContent().toStdString() != shaderSource)
         glslDoc_.replaceAllContent(shaderSource);
 
-    for (size_t ui = 0; ui < 4; ++ui) {
+    for (size_t ui = 0; ui < 8; ++ui) {
         int selId = 1;
         for (const auto& ub : sc.shaderUniformBindings) {
             if (ub.uniformIndex == ui) {
@@ -479,6 +486,10 @@ void SceneLookStudioPanel::resized()
         uppercaseToggle_.setBounds(tw + 3, y, tw, 22);
         woodCheeksToggle_.setBounds((tw + 3) * 2, y, tw, 22);
         gpuShaderToggle_.setBounds((tw + 3) * 3, y, cw - (tw + 3) * 3, 22);
+        y += 25;
+        const int hw2 = std::max(80, (cw - 4) / 2);
+        cornerScrewsToggle_.setBounds(0, y, hw2, 22);
+        bevelChromeToggle_.setBounds(hw2 + 4, y, cw - hw2 - 4, 22);
         y += 27;
     }
     putRow(3, borderRadiusSlider_);
@@ -525,7 +536,7 @@ void SceneLookStudioPanel::resized()
         shaderStatusLbl_.setBounds(cb + 8, y, std::max(60, cw - cb - 8), 24);
         y += 29;
     }
-    for (size_t i = 0; i < 4; ++i)
+    for (size_t i = 0; i < 8; ++i)
         putRow(13 + i, uParamCombos_[i]);
 
     content_.setSize(cw, std::max(area.getHeight(), y + 10));

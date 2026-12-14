@@ -986,11 +986,23 @@ void OpenGl3DPbrEngine::renderPacket(
     int viewportW,
     int viewportH)
 {
+    renderPacketToRect(ctx, packet, 0, 0, viewportW, viewportH);
+}
+
+void OpenGl3DPbrEngine::renderPacketToRect(
+    juce::OpenGLContext& ctx,
+    const Scene3DRenderPacket& packet,
+    int dstX,
+    int dstY,
+    int dstW,
+    int dstH)
+{
     if (!initialized_.load(std::memory_order_acquire))
         return;
 
-    const int w = std::max(16, viewportW);
-    const int h = std::max(16, viewportH);
+    juce::gl::glDisable(juce::gl::GL_SCISSOR_TEST);
+    const int w = std::max(16, dstW);
+    const int h = std::max(16, dstH);
     ensureSceneFbos(w, h);
     ensureAuxFbos();
     ensureEnvMatchesPacket(packet);
@@ -1222,7 +1234,11 @@ void OpenGl3DPbrEngine::renderPacket(
     }
 
     juce::gl::glBindFramebuffer(juce::gl::GL_FRAMEBUFFER, ctx.getFrameBufferID());
-    juce::gl::glViewport(0, 0, w, h);
+    juce::gl::glViewport(dstX, dstY, w, h);
+    if (dstX != 0 || dstY != 0) {
+        juce::gl::glEnable(juce::gl::GL_SCISSOR_TEST);
+        juce::gl::glScissor(dstX, dstY, w, h);
+    }
     if (tonemapProg_) {
         tonemapProg_->use();
         juce::gl::glActiveTexture(juce::gl::GL_TEXTURE0);

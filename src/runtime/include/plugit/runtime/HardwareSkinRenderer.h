@@ -22,7 +22,8 @@ public:
         const juce::String& label,
         const juce::String& valueStr,
         float normVal,
-        const model::SceneModel* sceneOpt = nullptr);
+        const model::SceneModel* sceneOpt = nullptr,
+        std::string_view styleOverride = {});
 
     static void paintSkinnedSlider(
         juce::Graphics& g,
@@ -35,7 +36,8 @@ public:
         float normVal,
         bool vertical,
         const model::SceneModel* sceneOpt = nullptr,
-        const juce::String& valueStr = {});
+        const juce::String& valueStr = {},
+        std::string_view styleOverride = {});
 
     static void paintNeedleVuMeter(
         juce::Graphics& g,
@@ -63,7 +65,9 @@ public:
         juce::Rectangle<float> bounds,
         juce::Colour accent,
         const core::VisualTelemetryFrame& tele,
-        const juce::String& label);
+        const juce::String& label,
+        uint32_t bgOverrideArgb = 0,
+        bool drawCrtBezel = false);
 
     static void paintTabRackWidget(
         juce::Graphics& g,

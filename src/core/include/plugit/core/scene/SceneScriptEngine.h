@@ -42,7 +42,9 @@ enum class ScriptElemKind : uint8_t {
     Arc,
     Polygon,
     Knob,
-    Slider
+    Slider,
+    Bezier,
+    FrostedPanel
 };
 
 enum class TileShape : uint8_t {
@@ -89,6 +91,15 @@ struct ScriptElement {
     std::string revealFrom{"left"};
     float startAngleDeg = -135.0f;
     float endAngleDeg = 135.0f;
+    uint32_t gradientEndArgb = 0; // Non-zero enables gradient fill toward this color
+    float gradientAngleDeg = 90.0f;
+    bool radialGradient = false;
+    float glowRadius = 0.0f;
+    float blurRadius = 0.0f;
+    bool usePolarHitTest = false;
+    float innerRadius = 0.0f;
+    Vec2 bezierCp1{0.0f, 0.0f};
+    Vec2 bezierCp2{0.0f, 0.0f};
     std::string text;
     std::vector<Vec2> polyPts;
     std::shared_ptr<ScriptTilemap> tilemap;

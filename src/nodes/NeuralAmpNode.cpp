@@ -11,6 +11,7 @@
 #include <cmath>
 #include <condition_variable>
 #include <cstring>
+#include <deque>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -130,7 +131,9 @@ public:
         fadeRemain_ = 0;
         fadeTotal_ = 1;
         fadingSnapRaw_ = nullptr;
+        audioHeldFade_.store(nullptr, std::memory_order_release);
         lastActiveSnapRaw_ = activeSnap_.load(std::memory_order_acquire);
+        audioHeldMain_.store(lastActiveSnapRaw_, std::memory_order_release);
         if (lastActiveSnapRaw_) {
             if (lastActiveSnapRaw_->engL) lastActiveSnapRaw_->engL->reset();
             if (lastActiveSnapRaw_->engR) lastActiveSnapRaw_->engR->reset();
@@ -156,6 +159,7 @@ public:
             std::lock_guard<std::mutex> lock(configMutex_);
             configuredPath_ = std::string(source);
         }
+        configuredPathView_ = std::string(source);
         if (errOut) errOut->clear();
         queueModelLoad(source);
         return true;
@@ -163,8 +167,7 @@ public:
 
     std::string_view getProgramSource() const noexcept override
     {
-        std::lock_guard<std::mutex> lock(configMutex_);
-        return configuredPath_;
+        return configuredPathView_;
     }
 
     void setAllowedSandboxRoots(std::vector<std::string> roots) override
@@ -217,9 +220,11 @@ public:
         const double hostSr = hostSampleRate_.load(std::memory_order_relaxed);
 
         const NeuralAmpSnapshot* snap = activeSnap_.load(std::memory_order_acquire);
+        audioHeldMain_.store(snap, std::memory_order_release);
         if (snap != lastActiveSnapRaw_) {
             if (lastActiveSnapRaw_ != nullptr && fadingSnapRaw_ == nullptr) {
                 fadingSnapRaw_ = lastActiveSnapRaw_;
+                audioHeldFade_.store(fadingSnapRaw_, std::memory_order_release);
                 fadeTotal_ = std::max(64, static_cast<int>(hostSr * 0.01));
                 fadeRemain_ = fadeTotal_;
                 resampFadeL_ = resampL_;
@@ -251,8 +256,9 @@ public:
         for (size_t i = 0; i < n; ++i) {
             const float dl = sanitizeSample(inL[i]);
             const float dr = sanitizeSample(inR[i]);
-            const float xl = std::clamp(dl * inGain, -8.0f, 8.0f);
-            const float xr = std::clamp((doStereo ? dr : 0.5f * (dl + dr)) * inGain, -8.0f, 8.0f);
+            const float monoIn = 0.5f * (dl + dr);
+            const float xl = std::clamp((doStereo ? dl : monoIn) * inGain, -8.0f, 8.0f);
+            const float xr = std::clamp((doStereo ? dr : monoIn) * inGain, -8.0f, 8.0f);
             inPk = std::max(inPk, std::max(std::abs(xl), std::abs(xr)));
 
             float wl = 0.0f, wr = 0.0f;
@@ -267,8 +273,10 @@ public:
                 const float sn = std::sin(ang);
                 wl = fl * c + wl * sn;
                 wr = fr * c + wr * sn;
-                if (--fadeRemain_ == 0)
+                if (--fadeRemain_ == 0) {
                     fadingSnapRaw_ = nullptr;
+                    audioHeldFade_.store(nullptr, std::memory_order_release);
+                }
             }
 
             // Gentle post-amp tilt filter controlled by Tone [-1..+1]
@@ -301,21 +309,25 @@ public:
     {
         out.primaryValue = inPeakAtom_.load(std::memory_order_relaxed);
         out.secondaryValue = outPeakAtom_.load(std::memory_order_relaxed);
-        const auto* snap = activeSnap_.load(std::memory_order_acquire);
+        const double metaSr = metaSampleRateAtom_.load(std::memory_order_acquire);
         const double fallbackSr = hostSampleRate_.load(std::memory_order_relaxed);
-        out.packedColor = static_cast<uint32_t>(std::lround(snap ? snap->meta.sampleRate : fallbackSr));
-        out.stage = snap ? static_cast<int32_t>(snap->meta.archKind) : 0;
+        out.packedColor = static_cast<uint32_t>(std::lround(metaSr > 0.0 ? metaSr : fallbackSr));
+        out.stage = metaArchKindAtom_.load(std::memory_order_acquire);
         out.phase = hasError_.load(std::memory_order_acquire) ? 1.0f : 0.0f;
         return true;
     }
 
     std::string readTextOutput(uint32_t portIdx) const override
     {
+        if (portIdx == 3) {
+            std::lock_guard<std::mutex> lock(configMutex_);
+            return configuredPath_;
+        }
         std::lock_guard<std::mutex> lock(statusMutex_);
         if (portIdx == 0) return statusMeta_.modelName;
         if (portIdx == 1) return statusMeta_.architecture;
         if (portIdx == 2) return statusMessage_;
-        return configuredPath_;
+        return {};
     }
 
 private:
@@ -332,6 +344,9 @@ private:
 
     void publishSnapshot(std::shared_ptr<NeuralAmpSnapshot> next)
     {
+        std::lock_guard<std::mutex> lock(publishMutex_);
+        metaSampleRateAtom_.store(next ? next->meta.sampleRate : 0.0, std::memory_order_release);
+        metaArchKindAtom_.store(next ? static_cast<int32_t>(next->meta.archKind) : 0, std::memory_order_release);
         activeSnap_.store(next.get(), std::memory_order_seq_cst);
         const uint64_t epoch = audioEpoch_.load(std::memory_order_seq_cst);
         if ((epoch & 1u) != 0u) {
@@ -341,9 +356,24 @@ private:
                 std::this_thread::yield();
             }
         }
-        retiredRing_[retiredWriteIdx_] = std::move(ownedSnap_);
-        retiredWriteIdx_ = (retiredWriteIdx_ + 1u) % retiredRing_.size();
+        if (ownedSnap_)
+            retiredSnaps_.push_back(RetiredSnap{std::move(ownedSnap_), audioEpoch_.load(std::memory_order_seq_cst)});
         ownedSnap_ = std::move(next);
+
+        const auto* heldMain = audioHeldMain_.load(std::memory_order_acquire);
+        const auto* heldFade = audioHeldFade_.load(std::memory_order_acquire);
+        const auto* curActive = activeSnap_.load(std::memory_order_acquire);
+        const uint64_t curEpoch = audioEpoch_.load(std::memory_order_seq_cst);
+        const bool epochIdle = (curEpoch & 1u) == 0u;
+        for (auto it = retiredSnaps_.begin(); it != retiredSnaps_.end();) {
+            const auto* p = it->snap.get();
+            const bool referencedByAudio = (p == heldMain) || (p == heldFade) || (p == curActive);
+            const bool epochAdvanced = epochIdle && (curEpoch > it->retiredAtEpoch);
+            if (!referencedByAudio && (epochAdvanced || retiredSnaps_.size() > 64u))
+                it = retiredSnaps_.erase(it);
+            else
+                ++it;
+        }
     }
 
     void startWorker()
@@ -446,14 +476,22 @@ private:
         }
     }
 
+    struct RetiredSnap {
+        std::shared_ptr<NeuralAmpSnapshot> snap;
+        uint64_t retiredAtEpoch = 0;
+    };
+
     mutable std::mutex configMutex_;
     std::string configuredPath_;
+    std::string configuredPathView_;
     std::vector<std::string> allowedRoots_;
 
     mutable std::mutex statusMutex_;
     NeuralModelMetadata statusMeta_;
     std::string statusMessage_;
     std::atomic<bool> hasError_{false};
+    std::atomic<double> metaSampleRateAtom_{0.0};
+    std::atomic<int32_t> metaArchKindAtom_{0};
 
     std::atomic<float> inputGainDb_{0.0f};
     std::atomic<float> outputLevelDb_{0.0f};
@@ -472,9 +510,11 @@ private:
     const NeuralAmpSnapshot* fadingSnapRaw_ = nullptr;
 
     std::atomic<const NeuralAmpSnapshot*> activeSnap_{nullptr};
+    std::atomic<const NeuralAmpSnapshot*> audioHeldMain_{nullptr};
+    std::atomic<const NeuralAmpSnapshot*> audioHeldFade_{nullptr};
+    std::mutex publishMutex_;
     std::shared_ptr<NeuralAmpSnapshot> ownedSnap_;
-    std::array<std::shared_ptr<NeuralAmpSnapshot>, 4> retiredRing_{};
-    size_t retiredWriteIdx_ = 0;
+    std::deque<RetiredSnap> retiredSnaps_;
 
     std::atomic<uint64_t> audioEpoch_{0};
     std::atomic<float> inPeakAtom_{0.0f};

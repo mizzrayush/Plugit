@@ -74,7 +74,8 @@ public:
         juce::Colour bg,
         juce::Colour textCol,
         const core::VisualTelemetryFrame* tele,
-        const model::SceneModel* sceneOpt);
+        const model::SceneModel* sceneOpt,
+        int playStepOverride = -1);
 };
 
 } // namespace plugit::runtime

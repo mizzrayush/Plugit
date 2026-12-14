@@ -4,7 +4,9 @@
 #include "plugit/core/dsp/PathSandbox.h"
 #include <nlohmann/json.hpp>
 #include <algorithm>
+#include <cctype>
 #include <cmath>
+#include <cstdlib>
 #include <filesystem>
 
 namespace plugit::nodes {
@@ -106,6 +108,7 @@ void MultisamplerNode::processSubBlock(
     std::span<const PortView> inputs,
     std::span<PortView> outputs) noexcept
 {
+    const uint64_t enterEpoch = audioEpoch_.fetch_add(1u, std::memory_order_seq_cst);
     const size_t n = std::min(ctx.numSamples, kSubBlockSize);
     float* outL = outputs[0].audioOrCv.data();
     float* outR = outputs[1].audioOrCv.data();
@@ -185,6 +188,7 @@ void MultisamplerNode::processSubBlock(
         std::fill_n(outputs[2].audioOrCv.data(), n, voicesF);
     if (outputs.size() > 3 && outputs[3].audioOrCv.size() >= n)
         std::fill_n(outputs[3].audioOrCv.data(), n, urF);
+    audioEpoch_.store(enterEpoch + 2u, std::memory_order_seq_cst);
 }
 
 bool MultisamplerNode::readVisualTelemetry(NodeVisualTelemetry& out) const noexcept
@@ -213,25 +217,34 @@ bool MultisamplerNode::setProgramSource(std::string_view pathOrSfz, std::string*
         std::lock_guard<std::mutex> lock(stateMutex_);
         sourcePath_.clear();
         inlineSfzFallback_.clear();
+        engine_.setBank(nullptr, {});
+        activeBankPtr_.store(nullptr, std::memory_order_seq_cst);
+        const uint64_t epoch = audioEpoch_.load(std::memory_order_seq_cst);
+        waitAudioEpochIdle(epoch);
         if (ownedBank_) {
             auto holder = std::make_unique<RetiredBankHolder>();
             holder->ref = ownedBank_;
+            holder->retiredAtEpoch = epoch;
             retiredQueue_.push_back(std::move(holder));
-            while (retiredQueue_.size() > 8u) retiredQueue_.pop_front();
         }
         ownedBank_.reset();
-        engine_.setBank(nullptr, {});
-        activeBankPtr_.store(nullptr, std::memory_order_release);
+        const uint64_t curEpoch = audioEpoch_.load(std::memory_order_seq_cst);
+        const bool idle = (curEpoch & 1u) == 0u;
+        while (!retiredQueue_.empty() && idle && curEpoch > retiredQueue_.front()->retiredAtEpoch)
+            retiredQueue_.pop_front();
         loadState_.store(static_cast<uint8_t>(LoadState::Empty), std::memory_order_release);
         regionCountAtom_.store(0, std::memory_order_relaxed);
         ramBytesAtom_.store(0, std::memory_order_relaxed);
         return true;
     }
 
-    const std::string srcStr(pathOrSfz);
+    std::string srcStr(pathOrSfz);
     {
         std::lock_guard<std::mutex> lock(stateMutex_);
-        sourcePath_ = srcStr;
+        if (srcStr.rfind("authored:", 0) == 0 && !inlineSfzFallback_.empty())
+            srcStr = "sfz:" + inlineSfzFallback_;
+        else
+            sourcePath_ = srcStr;
     }
     loadState_.store(static_cast<uint8_t>(LoadState::Loading), std::memory_order_release);
     enqueueLoad(srcStr);
@@ -266,10 +279,12 @@ bool MultisamplerNode::applyNodeCustomDataJson(const std::string& jsonStr)
             std::lock_guard<std::mutex> lock(stateMutex_);
             inlineSfzFallback_ = sfz;
         }
-        if (!ap.empty())
+        if (!ap.empty() && ap.rfind("authored:", 0) != 0)
             return setProgramSource(ap, nullptr);
         if (!sfz.empty())
             return setProgramSource("sfz:" + sfz, nullptr);
+        if (!ap.empty())
+            return setProgramSource(ap, nullptr);
         return true;
     } catch (...) {
         return false;
@@ -399,9 +414,50 @@ bool MultisamplerNode::buildAndPublishBank(
             compiled->entries.push_back(CompiledRegionEntry{reg, std::move(clip)});
         }
     } else {
-        const std::string resolvedStr = PathSandbox::resolveRelativeAssetPath(source);
-        const std::filesystem::path p = utf8ToPath(resolvedStr);
+        std::string resolvedStr = PathSandbox::resolveRelativeAssetPath(source);
+        std::filesystem::path p = utf8ToPath(resolvedStr);
         std::error_code ec;
+        if (!std::filesystem::exists(p, ec)) {
+            const auto fileOnly = utf8ToPath(source).filename();
+            if (!fileOnly.empty()) {
+                std::vector<std::filesystem::path> probeDirs;
+#if defined(_WIN32)
+                char* envSamples = nullptr;
+                size_t envLen = 0;
+                if (_dupenv_s(&envSamples, &envLen, "PLUGIT_SAMPLES_DIR") == 0 && envSamples != nullptr) {
+                    probeDirs.push_back(utf8ToPath(envSamples));
+                    std::free(envSamples);
+                }
+#endif
+                probeDirs.push_back(std::filesystem::current_path() / "Samples");
+                probeDirs.push_back(std::filesystem::current_path() / "Resources");
+                probeDirs.push_back(utf8ToPath(PathSandbox::plugitUserDataDir()) / "Samples");
+                probeDirs.push_back(std::filesystem::path("C:/Program Files/Common Files/Plugit/Samples"));
+                for (const auto& dir : probeDirs) {
+                    if (dir.empty() || !std::filesystem::exists(dir, ec))
+                        continue;
+                    const auto direct = dir / fileOnly;
+                    if (std::filesystem::exists(direct, ec)) {
+                        p = direct;
+                        resolvedStr = pathToUtf8(p);
+                        break;
+                    }
+                    // Also check one subdirectory level (e.g., Common Files/Plugit/Samples/<Slug>/<pack>)
+                    for (const auto& sub : std::filesystem::directory_iterator(dir, ec)) {
+                        if (sub.is_directory(ec)) {
+                            const auto subCand = sub.path() / fileOnly;
+                            if (std::filesystem::exists(subCand, ec)) {
+                                p = subCand;
+                                resolvedStr = pathToUtf8(p);
+                                break;
+                            }
+                        }
+                    }
+                    if (std::filesystem::exists(p, ec))
+                        break;
+                }
+            }
+        }
         if (!std::filesystem::exists(p, ec)) {
             loadState_.store(static_cast<uint8_t>(LoadState::MissingLibrary), std::memory_order_release);
             if (errOut) *errOut = "Missing library: " + source;
@@ -410,7 +466,9 @@ bool MultisamplerNode::buildAndPublishBank(
             return false;
         }
 
-        const std::string ext = p.extension().string();
+        std::string ext = p.extension().string();
+        for (char& ch : ext)
+            ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
         if (ext == ".plugsamplepack") {
             SamplePackManifest mf;
             std::string packErr;
@@ -469,21 +527,26 @@ bool MultisamplerNode::buildAndPublishBank(
     const size_t ramBytes = compiled->totalRamBytes;
     const auto* rawPtr = compiled.get();
 
+    engine_.setBank(rawPtr, compiled);
+    activeBankPtr_.store(rawPtr, std::memory_order_seq_cst);
     {
         std::lock_guard<std::mutex> lock(stateMutex_);
+        const uint64_t retireEpoch = audioEpoch_.load(std::memory_order_seq_cst);
+        waitAudioEpochIdle(retireEpoch);
         if (ownedBank_) {
             auto holder = std::make_unique<RetiredBankHolder>();
             holder->ref = ownedBank_;
+            holder->retiredAtEpoch = retireEpoch;
             retiredQueue_.push_back(std::move(holder));
-            while (retiredQueue_.size() > 8u) retiredQueue_.pop_front();
         }
         ownedBank_ = compiled;
         cachedModel_ = compiled->rawModel;
         lastError_.clear();
+        const uint64_t curEpoch = audioEpoch_.load(std::memory_order_seq_cst);
+        const bool idle = (curEpoch & 1u) == 0u;
+        while (!retiredQueue_.empty() && idle && curEpoch > retiredQueue_.front()->retiredAtEpoch)
+            retiredQueue_.pop_front();
     }
-
-    engine_.setBank(rawPtr, compiled);
-    activeBankPtr_.store(rawPtr, std::memory_order_seq_cst);
     regionCountAtom_.store(static_cast<uint32_t>(regCount), std::memory_order_relaxed);
     ramBytesAtom_.store(static_cast<uint64_t>(ramBytes), std::memory_order_relaxed);
     loadState_.store(static_cast<uint8_t>(regCount > 0 ? LoadState::Loaded : LoadState::Empty), std::memory_order_release);

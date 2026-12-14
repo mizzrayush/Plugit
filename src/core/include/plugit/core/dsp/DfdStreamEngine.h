@@ -157,7 +157,7 @@ private:
     enum class EnvStage : uint8_t { Idle = 0, Attack, Hold, Decay, Sustain, Release, ChokeFade };
 
     struct alignas(64) VoiceSlot {
-        bool active = false;
+        std::atomic<bool> active{false};
         bool gate = false;
         bool sustained = false;
         bool inSustainLoop = false;
@@ -176,13 +176,13 @@ private:
         float envLevel = 0.0f;
         double stageElapsedSec = 0.0;
 
-        // Lock-free SPSC stream mailbox (Audio -> Worker)
+        // Audio -> Worker SPSC stream request mailbox
         std::atomic<uint64_t> requestSeq{0};
         std::atomic<uint64_t> streamStartFrame{0};
         std::atomic<uint64_t> audioReadFrame{0};
         std::atomic<size_t> reqRegionIdx{0};
 
-        // Worker -> Audio publish cursor
+        // Worker -> Audio exclusive publish state (worker ONLY writes streamEndFrame)
         std::atomic<uint64_t> servedSeq{0};
         std::atomic<uint64_t> streamEndFrame{0};
         std::array<float, kStreamRingCapacity> ringL{};

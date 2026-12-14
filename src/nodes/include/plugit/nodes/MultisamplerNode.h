@@ -76,7 +76,19 @@ public:
 private:
     struct RetiredBankHolder final : public core::RetiredResource {
         std::shared_ptr<const core::dsp::CompiledMultisampleBank> ref;
+        uint64_t retiredAtEpoch = 0;
     };
+
+    void waitAudioEpochIdle(uint64_t expectedEpoch) const noexcept
+    {
+        if ((expectedEpoch & 1u) != 0u) {
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(50);
+            while (audioEpoch_.load(std::memory_order_seq_cst) == expectedEpoch
+                   && std::chrono::steady_clock::now() < deadline) {
+                std::this_thread::yield();
+            }
+        }
+    }
 
     void enqueueLoad(std::string source);
     void workerLoop();
@@ -86,8 +98,9 @@ private:
 
     core::dsp::DfdStreamEngine engine_;
     std::atomic<const core::dsp::CompiledMultisampleBank*> activeBankPtr_{nullptr};
+    std::atomic<uint64_t> audioEpoch_{0};
     std::shared_ptr<const core::dsp::CompiledMultisampleBank> ownedBank_;
-    std::deque<std::unique_ptr<core::RetiredResource>> retiredQueue_;
+    std::deque<std::unique_ptr<RetiredBankHolder>> retiredQueue_;
 
     // Parameters (lock-free audio reads)
     std::atomic<float> gain_{0.85f};

@@ -8,6 +8,7 @@
 #include <cmath>
 #include <condition_variable>
 #include <cstring>
+#include <deque>
 #include <memory>
 #include <mutex>
 #include <thread>
@@ -52,8 +53,12 @@ public:
     static constexpr int kModeParamIdx = static_cast<int>(kNumBands) * kParamsPerBand;
     static constexpr int kOutGainParamIdx = kModeParamIdx + 1;
     static constexpr int kMixParamIdx = kModeParamIdx + 2;
+    static constexpr int kFirResParamIdx = kModeParamIdx + 3;
+    static constexpr size_t kDryDelayCap = 4096;
 
     LinearPhaseEqNode()
+        : dryDelayL_(kDryDelayCap, 0.0f)
+        , dryDelayR_(kDryDelayCap, 0.0f)
     {
         const auto defs = LinearPhaseEqKernel::defaultBands();
         for (size_t b = 0; b < kNumBands; ++b) {
@@ -132,9 +137,10 @@ public:
             {"b7_gain", "Band 8 Gain",   -24.0f, 24.0f,  0.0f,     1.0f, "dB"},
             {"b7_q",    "Band 8 Q",      0.2f, 12.0f,    0.707f,   0.5f, ""},
 
-            {"mode",    "Phase Mode",    0.0f, 2.0f,     2.0f,     1.0f, "",   "Zero-Latency|Natural|Linear-Phase", 1.0f},
-            {"outGain", "Output Gain",   -24.0f, 24.0f,  0.0f,     1.0f, "dB"},
-            {"mix",     "Mix",           0.0f, 1.0f,     1.0f,     1.0f, ""},
+            {"mode",    "Phase Mode",     0.0f, 2.0f,     2.0f,     1.0f, "",   "Zero-Latency|Natural|Linear-Phase", 1.0f},
+            {"outGain", "Output Gain",    -24.0f, 24.0f,  0.0f,     1.0f, "dB"},
+            {"mix",     "Mix",            0.0f, 1.0f,     1.0f,     1.0f, ""},
+            {"firRes",  "FIR Resolution", 0.0f, 2.0f,     0.0f,     1.0f, "",   "Standard (513t)|High (2049t)|Mastering (4097t)", 1.0f},
         };
         return kParams;
     }
@@ -142,12 +148,16 @@ public:
     void prepare(double sampleRate, size_t) override
     {
         sampleRate_.store(std::max(8000.0, sampleRate), std::memory_order_relaxed);
-        reset();
+        firDirty_.store(false, std::memory_order_release);
+        for (int w = 0; w < 200 && firWorking_.load(std::memory_order_acquire); ++w)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
         // Synchronously bake initial FIR snapshot during prepare so Linear-Phase mode is immediately ready
         auto snap = std::make_shared<LinearPhaseFirSnapshot>();
         const auto specs = snapshotBands();
-        LinearPhaseEqKernel::buildFirSnapshot(specs, sampleRate_.load(std::memory_order_relaxed), *snap);
+        LinearPhaseEqKernel::buildFirSnapshot(
+            specs, sampleRate_.load(std::memory_order_relaxed), *snap, tapsForRes(firRes_.load(std::memory_order_relaxed)));
         publishFirSnapshot(std::move(snap));
+        reset();
         rebuildBiquadCache();
         firDirty_.store(false, std::memory_order_release);
     }
@@ -158,10 +168,15 @@ public:
         oversampler_.reset();
         firMain_.reset();
         firFade_.reset();
+        std::fill(dryDelayL_.begin(), dryDelayL_.end(), 0.0f);
+        std::fill(dryDelayR_.begin(), dryDelayR_.end(), 0.0f);
+        dryDelayWrite_ = 0;
         fadeSamplesRemain_ = 0;
         fadeTotalSamples_ = 1;
         fadingFirRaw_ = nullptr;
-        lastObservedFir_ = activeFir_.load(std::memory_order_acquire);
+        audioHeldFade_.store(nullptr, std::memory_order_release);
+        lastObservedFir_ = nullptr;
+        audioHeldMain_.store(nullptr, std::memory_order_release);
     }
 
     void setParameter(uint32_t idx, float value) noexcept override
@@ -214,14 +229,20 @@ public:
             outGainDb_.store(std::clamp(value, -24.0f, 24.0f), std::memory_order_relaxed);
         } else if (idx == static_cast<uint32_t>(kMixParamIdx)) {
             mix_.store(std::clamp(value, 0.0f, 1.0f), std::memory_order_relaxed);
+        } else if (idx == static_cast<uint32_t>(kFirResParamIdx)) {
+            const int res = static_cast<int>(std::clamp(std::round(value), 0.0f, 2.0f));
+            if (firRes_.exchange(res, std::memory_order_relaxed) != res)
+                requestFirRebuild();
         }
     }
 
     uint32_t getLatencySamples() const noexcept override
     {
         const int m = mode_.load(std::memory_order_relaxed);
-        if (m == static_cast<int>(EqPhaseMode::LinearPhase))
-            return static_cast<uint32_t>(LinearPhaseEqKernel::kLinearLatencySamples);
+        if (m == static_cast<int>(EqPhaseMode::LinearPhase)) {
+            const size_t t = tapsForRes(firRes_.load(std::memory_order_relaxed));
+            return static_cast<uint32_t>((t - 1u) / 2u);
+        }
         if (m == static_cast<int>(EqPhaseMode::Natural))
             return static_cast<uint32_t>(StereoOversampler::latencySamples(2, OversampleFilterMode::MinimumPhaseIIR));
         return 0u;
@@ -258,29 +279,30 @@ public:
 
         if (m == static_cast<int>(EqPhaseMode::LinearPhase)) {
             const LinearPhaseFirSnapshot* fir = activeFir_.load(std::memory_order_acquire);
-            if (fir != nullptr && n == LinearPhaseFirSnapshot::kPartSize) {
+            audioHeldMain_.store(fir, std::memory_order_release);
+            if (fir != nullptr && n > 0) {
                 if (fir != lastObservedFir_) {
                     if (lastObservedFir_ != nullptr && !fadingFirRaw_) {
                         fadingFirRaw_ = lastObservedFir_;
+                        audioHeldFade_.store(fadingFirRaw_, std::memory_order_release);
                         fadeTotalSamples_ = std::max(64, static_cast<int>(sampleRate_.load(std::memory_order_relaxed) * 0.01));
                         fadeSamplesRemain_ = fadeTotalSamples_;
-                        firFade_ = firMain_;
+                        firFade_.copyStateFrom(firMain_);
                     }
                     lastObservedFir_ = fir;
                 }
 
-                firMain_.processBlock64(*fir, n, inL, inR, wetL_.data(), wetR_.data());
+                firMain_.processVariableBlock(*fir, n, inL, inR, wetL_.data(), wetR_.data());
                 if (fadeSamplesRemain_ > 0 && fadingFirRaw_ != nullptr) {
-                    firFade_.processBlock64(*fadingFirRaw_, n, inL, inR, fadeL_.data(), fadeR_.data());
+                    firFade_.processVariableBlock(*fadingFirRaw_, n, inL, inR, fadeL_.data(), fadeR_.data());
                     for (size_t s = 0; s < n; ++s) {
                         const float t = 1.0f - static_cast<float>(fadeSamplesRemain_) / static_cast<float>(fadeTotalSamples_);
-                        const float angle = t * 1.57079632679f;
-                        const float c = std::cos(angle);
-                        const float sn = std::sin(angle);
-                        wetL_[s] = fadeL_[s] * c + wetL_[s] * sn;
-                        wetR_[s] = fadeR_[s] * c + wetR_[s] * sn;
+                        const float invT = 1.0f - t;
+                        wetL_[s] = fadeL_[s] * invT + wetL_[s] * t;
+                        wetR_[s] = fadeR_[s] * invT + wetR_[s] * t;
                         if (--fadeSamplesRemain_ == 0) {
                             fadingFirRaw_ = nullptr;
+                            audioHeldFade_.store(nullptr, std::memory_order_release);
                             break;
                         }
                     }
@@ -290,6 +312,8 @@ public:
                 std::copy_n(inR, n, wetR_.data());
             }
         } else if (m == static_cast<int>(EqPhaseMode::Natural)) {
+            audioHeldMain_.store(nullptr, std::memory_order_release);
+            audioHeldFade_.store(nullptr, std::memory_order_release);
             oversampler_.processStereo(2, n, inL, inR, wetL_.data(), wetR_.data(),
                                        [&](size_t count2x, float* bL, float* bR) noexcept {
                 for (size_t s = 0; s < count2x; ++s) {
@@ -302,6 +326,8 @@ public:
                 }
             });
         } else {
+            audioHeldMain_.store(nullptr, std::memory_order_release);
+            audioHeldFade_.store(nullptr, std::memory_order_release);
             for (size_t s = 0; s < n; ++s) {
                 float l = inL[s];
                 float r = inR[s];
@@ -312,9 +338,21 @@ public:
             }
         }
 
+        const size_t dryLat = (m == static_cast<int>(EqPhaseMode::LinearPhase))
+            ? (activeFir_.load(std::memory_order_acquire) ? activeFir_.load(std::memory_order_acquire)->centerTap : static_cast<size_t>(getLatencySamples()))
+            : static_cast<size_t>(getLatencySamples());
+        const size_t clampedDelay = std::min(dryLat, kDryDelayCap - 1u);
+
         for (size_t s = 0; s < n; ++s) {
-            const float dl = sanitizeSample(inL[s]);
-            const float dr = sanitizeSample(inR[s]);
+            const float rawL = sanitizeSample(inL[s]);
+            const float rawR = sanitizeSample(inR[s]);
+            dryDelayL_[dryDelayWrite_] = rawL;
+            dryDelayR_[dryDelayWrite_] = rawR;
+            const size_t readPos = (dryDelayWrite_ + kDryDelayCap - clampedDelay) % kDryDelayCap;
+            const float dl = (clampedDelay == 0u) ? rawL : dryDelayL_[readPos];
+            const float dr = (clampedDelay == 0u) ? rawR : dryDelayR_[readPos];
+            dryDelayWrite_ = (dryDelayWrite_ + 1u) % kDryDelayCap;
+
             const float wl = wetL_[s] * outGain;
             const float wr = wetR_[s] * outGain;
             outL[s] = sanitizeSample(dl * (1.0f - mix) + wl * mix);
@@ -364,19 +402,27 @@ private:
         }
     }
 
+    static size_t tapsForRes(int res) noexcept
+    {
+        if (res >= 2) return 4097u;
+        if (res == 1) return 2049u;
+        return LinearPhaseFirSnapshot::kFirTaps;
+    }
+
     void requestFirRebuild() noexcept
     {
         firDirty_.store(true, std::memory_order_release);
         firSeq_.fetch_add(1u, std::memory_order_release);
-        workerCv_.notify_one();
+        // Zero OS syscalls on audio thread: worker wakes on a 2ms cadence when idle.
     }
 
     void publishFirSnapshot(std::shared_ptr<LinearPhaseFirSnapshot> next)
     {
+        std::lock_guard<std::mutex> lock(publishMutex_);
         auto* raw = next.get();
         activeFir_.store(raw, std::memory_order_seq_cst);
 
-        // Wait until any in-flight audio sub-block has exited AND fade window no longer references retired pointers
+        // Wait until any in-flight audio sub-block exits so activeFir_ / audioHeld pointers reflect current readers.
         const uint64_t publishEpoch = audioEpoch_.load(std::memory_order_seq_cst);
         if ((publishEpoch & 1u) != 0u) {
             const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(50);
@@ -386,10 +432,25 @@ private:
             }
         }
 
-        // Keep at most 4 recent snapshots alive in a small ring so crossfading old pointers stay valid past 10 ms fade.
-        retiredRing_[retiredWriteIdx_] = std::move(ownedFir_);
-        retiredWriteIdx_ = (retiredWriteIdx_ + 1u) % retiredRing_.size();
+        if (ownedFir_)
+            retiredFirs_.push_back(RetiredFir{std::move(ownedFir_), audioEpoch_.load(std::memory_order_seq_cst)});
         ownedFir_ = std::move(next);
+
+        const auto* heldMain = audioHeldMain_.load(std::memory_order_acquire);
+        const auto* heldFade = audioHeldFade_.load(std::memory_order_acquire);
+        const auto* curActive = activeFir_.load(std::memory_order_acquire);
+        const uint64_t curEpoch = audioEpoch_.load(std::memory_order_seq_cst);
+        const bool epochIdle = (curEpoch & 1u) == 0u;
+        for (auto it = retiredFirs_.begin(); it != retiredFirs_.end();) {
+            const auto* p = it->snap.get();
+            const bool referencedByAudio = (p == heldMain) || (p == heldFade) || (p == curActive);
+            const bool epochAdvanced = epochIdle && (curEpoch > it->retiredAtEpoch);
+            if (!referencedByAudio && (epochAdvanced || retiredFirs_.size() > 64u)) {
+                it = retiredFirs_.erase(it);
+            } else {
+                ++it;
+            }
+        }
     }
 
     void startWorker()
@@ -417,27 +478,37 @@ private:
         for (;;) {
             {
                 std::unique_lock<std::mutex> lock(workerMutex_);
-                workerCv_.wait(lock, [&]() {
+                workerCv_.wait_for(lock, std::chrono::milliseconds(2), [&]() {
                     return quitWorker_ || firSeq_.load(std::memory_order_acquire) != seenSeq;
                 });
                 if (quitWorker_) return;
             }
-            seenSeq = firSeq_.load(std::memory_order_acquire);
+            const uint64_t curSeq = firSeq_.load(std::memory_order_acquire);
+            if (curSeq == seenSeq)
+                continue;
+            seenSeq = curSeq;
             firWorking_.store(true, std::memory_order_release);
             firDirty_.store(false, std::memory_order_release);
 
             auto snap = std::make_shared<LinearPhaseFirSnapshot>();
             const auto specs = snapshotBands();
             const double sr = sampleRate_.load(std::memory_order_relaxed);
-            LinearPhaseEqKernel::buildFirSnapshot(specs, sr, *snap);
+            const size_t taps = tapsForRes(firRes_.load(std::memory_order_relaxed));
+            LinearPhaseEqKernel::buildFirSnapshot(specs, sr, *snap, taps);
             publishFirSnapshot(std::move(snap));
 
             firWorking_.store(false, std::memory_order_release);
         }
     }
 
+    struct RetiredFir {
+        std::shared_ptr<LinearPhaseFirSnapshot> snap;
+        uint64_t retiredAtEpoch = 0;
+    };
+
     std::array<AtomicBand, kNumBands> bands_{};
     std::atomic<int> mode_{static_cast<int>(EqPhaseMode::LinearPhase)};
+    std::atomic<int> firRes_{0};
     std::atomic<float> outGainDb_{0.0f};
     std::atomic<float> mix_{1.0f};
     std::atomic<double> sampleRate_{48000.0};
@@ -451,14 +522,20 @@ private:
     LinearPhaseFirConvolverState firMain_;
     LinearPhaseFirConvolverState firFade_;
     std::atomic<const LinearPhaseFirSnapshot*> activeFir_{nullptr};
+    std::atomic<const LinearPhaseFirSnapshot*> audioHeldMain_{nullptr};
+    std::atomic<const LinearPhaseFirSnapshot*> audioHeldFade_{nullptr};
     const LinearPhaseFirSnapshot* lastObservedFir_ = nullptr;
     const LinearPhaseFirSnapshot* fadingFirRaw_ = nullptr;
     int fadeSamplesRemain_ = 0;
     int fadeTotalSamples_ = 1;
 
+    std::mutex publishMutex_;
     std::shared_ptr<LinearPhaseFirSnapshot> ownedFir_;
-    std::array<std::shared_ptr<LinearPhaseFirSnapshot>, 4> retiredRing_{};
-    size_t retiredWriteIdx_ = 0;
+    std::deque<RetiredFir> retiredFirs_;
+
+    std::vector<float> dryDelayL_;
+    std::vector<float> dryDelayR_;
+    size_t dryDelayWrite_ = 0;
 
     std::array<float, kSubBlockSize> wetL_{};
     std::array<float, kSubBlockSize> wetR_{};

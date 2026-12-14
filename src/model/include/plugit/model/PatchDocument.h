@@ -350,7 +350,8 @@ public:
 
     // Compiles root graph + any nested PolyContainer/MacroGroup subgraphs
     [[nodiscard]] core::CompileResult compile(double sampleRate, size_t maxSubBlockSize,
-                                              const nodes::NodeRegistry& registry);
+                                              const nodes::NodeRegistry& registry,
+                                              bool useDenseExportSlots = false);
 
     // Legacy 2-arg helper for existing unit tests without subgraph node instantiation
     [[nodiscard]] core::CompileResult compile(double sampleRate, size_t maxSubBlockSize);
@@ -403,7 +404,8 @@ private:
     void pushUndoSnapshot(std::string description = "Edit Patch");
     void applyParamsToProcessor(const NodeModel& node, core::NodeProcessor& proc) const;
     void compileNestedSubgraphs(double sampleRate, size_t maxSubBlockSize, const nodes::NodeRegistry& registry,
-                                const std::vector<ParameterBindingModel>* rootBindings = nullptr);
+                                const std::vector<ParameterBindingModel>* rootBindings = nullptr,
+                                bool useDenseExportSlots = false);
     void retireAllNodeProcessors(NodeModel& nm);
 
     PatchMetadata meta_{};

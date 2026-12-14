@@ -199,6 +199,7 @@ public:
 
     void prepareToPlay(double sampleRate, int samplesPerBlock) override;
     void releaseResources() override;
+    void setNonRealtime(bool isNonRealtime) noexcept override;
     bool isBusesLayoutSupported(const BusesLayout& layouts) const override;
     void processBlock(juce::AudioBuffer<float>&, juce::MidiBuffer&) noexcept override;
 
@@ -249,6 +250,8 @@ public:
     [[nodiscard]] float previewGain() const noexcept { return previewGain_.load(std::memory_order_relaxed); }
     void setMasterVolume(float vol) noexcept { masterVolume_.store(std::clamp(vol, 0.0f, 2.0f), std::memory_order_relaxed); }
     [[nodiscard]] float masterVolume() const noexcept { return masterVolume_.load(std::memory_order_relaxed); }
+    void setSoftSafetyLimiterEnabled(bool enabled) noexcept { softSafetyLimiterEnabled_.store(enabled, std::memory_order_relaxed); }
+    [[nodiscard]] bool softSafetyLimiterEnabled() const noexcept { return softSafetyLimiterEnabled_.load(std::memory_order_relaxed); }
     [[nodiscard]] size_t capturedMidiCount() const noexcept { return capturedMidiRing_.count(); }
     [[nodiscard]] std::vector<CapturedMidiEvent> snapshotCapturedMidi() const { return capturedMidiRing_.snapshot(); }
     void beginWidgetParamGesture(const model::ParameterBindingModel& binding);
@@ -433,16 +436,30 @@ private:
     std::array<core::UmpPacket, 512> blockUmpScratch_{};
     size_t blockUmpCount_ = 0;
     juce::MidiBuffer midiOutSwap_;
+    struct OversampleAuxScratch {
+        std::array<core::dsp::StereoOversampler, core::kMaxAuxOutputBuses> decimators;
+        std::array<std::array<float, core::kSubBlockSize * 8>, core::kMaxAuxOutputBuses> accumL{};
+        std::array<std::array<float, core::kSubBlockSize * 8>, core::kMaxAuxOutputBuses> accumR{};
+        std::array<std::array<float, core::kSubBlockSize>, core::kMaxAuxOutputBuses> chunkL{};
+        std::array<std::array<float, core::kSubBlockSize>, core::kMaxAuxOutputBuses> chunkR{};
+    };
+
     std::array<float, core::kSubBlockSize> subBlockAudioOutL_{};
     std::array<float, core::kSubBlockSize> subBlockAudioOutR_{};
     std::array<float, core::kSubBlockSize> osInL_{};
     std::array<float, core::kSubBlockSize> osInR_{};
+    std::array<std::array<float, core::kSubBlockSize>, 4> osSidechainInL_{};
+    std::array<std::array<float, core::kSubBlockSize>, 4> osSidechainInR_{};
+    std::array<std::array<float, core::kSubBlockSize>, 6> osExtraIn_{};
     std::array<float, core::kSubBlockSize> osChunkOutL_{};
     std::array<float, core::kSubBlockSize> osChunkOutR_{};
+    std::unique_ptr<OversampleAuxScratch> auxOversampleScratch_;
     std::vector<core::MidiEvent> osMidiScratch_;
     core::dsp::StereoOversampler graphOversampler_;
     std::atomic<int> realtimeOsFactor_{1};
     std::atomic<int> offlineOsFactor_{1};
+    std::atomic<bool> pendingNonRealtimeRecompile_{false};
+    std::atomic<bool> softSafetyLimiterEnabled_{true};
     std::atomic<core::dsp::OversampleFilterMode> osFilterMode_{core::dsp::OversampleFilterMode::MinimumPhaseIIR};
     std::array<std::array<float, core::kSubBlockSize>, 6> subBlockAudioOutExtra_{};
     std::array<std::array<float, core::kSubBlockSize>, core::kMaxAuxOutputBuses> subBlockAuxOutL_{};

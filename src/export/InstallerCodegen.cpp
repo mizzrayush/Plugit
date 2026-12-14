@@ -239,7 +239,7 @@ std::string InstallerCodegen::renderIssScript(const InstallerRenderInput& input)
     }
     if (hasSamples) {
         os << "Source: \"" << escapeIssQuoted(normalizeWinPath(ic.samplePackPath)) << "\"; "
-           << "DestDir: \"" << escapeIssQuoted(hasVst3 ? (vst3Dst + "\\" + name + ".vst3\\Contents\\Resources") : "{app}\\Samples") << "\"; "
+           << "DestDir: \"" << escapeIssQuoted("{commoncf64}\\Plugit\\Samples\\" + slug) << "\"; "
            << "Components: samples; Flags: ignoreversion\n";
     }
 

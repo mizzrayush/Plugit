@@ -197,6 +197,24 @@ std::vector<core::scene::GlslCompileDiagnostic> SceneGpuRenderer::lastMultipassD
     return multipassFbo_.lastDiagnostics();
 }
 
+void SceneGpuRenderer::updateGpuInsets(std::vector<GpuInsetDescriptor> insets)
+{
+    std::lock_guard<std::mutex> lock(insetMutex_);
+    gpuInsets_ = std::move(insets);
+}
+
+size_t SceneGpuRenderer::activeGpuInsetCountForTest() const
+{
+    std::lock_guard<std::mutex> lock(insetMutex_);
+    return gpuInsets_.size();
+}
+
+std::vector<GpuInsetDescriptor> SceneGpuRenderer::gpuInsetsForTest() const
+{
+    std::lock_guard<std::mutex> lock(insetMutex_);
+    return gpuInsets_;
+}
+
 void SceneGpuRenderer::newOpenGLContextCreated()
 {
     glContext_.setSwapInterval(0);
@@ -263,6 +281,7 @@ void SceneGpuRenderer::newOpenGLContextCreated()
 
 void SceneGpuRenderer::openGLContextClosing()
 {
+    insetPrograms_.clear();
     gl3dEngine_.release(glContext_);
     multipassFbo_.release(glContext_);
     posAttr_.reset();
@@ -489,6 +508,189 @@ void SceneGpuRenderer::compositeUiOverlay(int w, int h)
     juce::gl::glUseProgram(0);
 }
 
+SceneGpuRenderer::CachedInsetProgram* SceneGpuRenderer::resolveInsetProgram(const GpuInsetDescriptor& ins)
+{
+    std::string fragSrc;
+    if (!ins.customGlsl.empty()) {
+        fragSrc = ins.customGlsl;
+    } else if (!ins.presetId.empty() && ins.presetId != "custom") {
+        if (const auto* p = ShaderPresets::find(ins.presetId))
+            fragSrc = p->fragmentSource;
+    }
+    if (fragSrc.empty()) {
+        if (const auto* def = ShaderPresets::find(defaultShaderIdForSkin(desiredSkin_)))
+            fragSrc = def->fragmentSource;
+        else
+            fragSrc = ShaderPresets::catalog().front().fragmentSource;
+    }
+
+    auto safeGlStr = [](GLenum name) -> std::string {
+        const auto* s = juce::gl::glGetString(name);
+        return s ? reinterpret_cast<const char*>(s) : "unknown";
+    };
+    const std::string vertSrc = ShaderPresets::sharedVertexShader();
+    const std::string key = ShaderCache::computeKey(
+        vertSrc, fragSrc,
+        safeGlStr(juce::gl::GL_VENDOR),
+        safeGlStr(juce::gl::GL_RENDERER),
+        safeGlStr(juce::gl::GL_VERSION));
+
+    if (const auto it = insetPrograms_.find(key); it != insetPrograms_.end())
+        return it->second.get();
+
+    auto prog = std::make_unique<juce::OpenGLShaderProgram>(glContext_);
+    const ShaderCache diskCache;
+    bool loadedFromBinary = false;
+    {
+        uint32_t binFmt = 0;
+        std::vector<uint8_t> binBytes;
+        if (diskCache.tryLoad(key, binFmt, binBytes) && !binBytes.empty()) {
+            const auto pid = prog->getProgramID();
+            if (pid != 0 && juce::gl::glProgramBinary != nullptr) {
+                juce::gl::glProgramBinary(pid, static_cast<GLenum>(binFmt),
+                                          binBytes.data(), static_cast<GLsizei>(binBytes.size()));
+                GLint linkOk = 0;
+                glContext_.extensions.glGetProgramiv(pid, juce::gl::GL_LINK_STATUS, &linkOk);
+                loadedFromBinary = (linkOk == juce::gl::GL_TRUE);
+            }
+        }
+    }
+    if (!loadedFromBinary) {
+        if (!prog->addVertexShader(vertSrc) || !prog->addFragmentShader(fragSrc) || !prog->link()) {
+            lastError_ = prog->getLastError().toStdString();
+            return nullptr;
+        }
+        const auto pid = prog->getProgramID();
+        if (pid != 0 && juce::gl::glGetProgramBinary != nullptr) {
+            GLint binLen = 0;
+            glContext_.extensions.glGetProgramiv(pid, juce::gl::GL_PROGRAM_BINARY_LENGTH, &binLen);
+            if (binLen > 0 && binLen < 16 * 1024 * 1024) {
+                std::vector<uint8_t> binBytes(static_cast<size_t>(binLen));
+                GLsizei outLen = 0;
+                GLenum outFmt = 0;
+                juce::gl::glGetProgramBinary(pid, binLen, &outLen, &outFmt, binBytes.data());
+                if (outLen > 0)
+                    diskCache.store(key, static_cast<uint32_t>(outFmt), binBytes.data(), static_cast<size_t>(outLen));
+            }
+        }
+    }
+
+    auto entry = std::make_unique<CachedInsetProgram>();
+    entry->prog = std::move(prog);
+    entry->posAttr = std::make_unique<juce::OpenGLShaderProgram::Attribute>(*entry->prog, "position");
+    entry->uRes    = std::make_unique<juce::OpenGLShaderProgram::Uniform>(*entry->prog, "u_resolution");
+    entry->uTime   = std::make_unique<juce::OpenGLShaderProgram::Uniform>(*entry->prog, "u_time");
+    entry->uRms    = std::make_unique<juce::OpenGLShaderProgram::Uniform>(*entry->prog, "u_rms");
+    entry->uPeak   = std::make_unique<juce::OpenGLShaderProgram::Uniform>(*entry->prog, "u_peak");
+    entry->uAccent = std::make_unique<juce::OpenGLShaderProgram::Uniform>(*entry->prog, "u_accent");
+    entry->uXy     = std::make_unique<juce::OpenGLShaderProgram::Uniform>(*entry->prog, "u_xy");
+    entry->uMouse  = std::make_unique<juce::OpenGLShaderProgram::Uniform>(*entry->prog, "u_mouse");
+    entry->uSpec   = std::make_unique<juce::OpenGLShaderProgram::Uniform>(*entry->prog, "u_spectrum");
+    static constexpr const char* kParamNames[8] = {
+        "u_param0", "u_param1", "u_param2", "u_param3",
+        "u_param4", "u_param5", "u_param6", "u_param7"
+    };
+    for (size_t i = 0; i < 8; ++i)
+        entry->uParams[i] = std::make_unique<juce::OpenGLShaderProgram::Uniform>(*entry->prog, kParamNames[i]);
+
+    if (insetPrograms_.size() >= 16)
+        insetPrograms_.clear();
+    auto* rawPtr = entry.get();
+    insetPrograms_[key] = std::move(entry);
+    return rawPtr;
+}
+
+void SceneGpuRenderer::renderGpuInsets(const std::vector<GpuInsetDescriptor>& insets, int fullW, int fullH)
+{
+    if (insets.empty() || fullW <= 0 || fullH <= 0)
+        return;
+
+    float specBins[32]{};
+    for (size_t i = 0; i < 32; ++i)
+        specBins[i] = spec_[i].load(std::memory_order_relaxed);
+    const float tSec = timeSec_.load(std::memory_order_relaxed);
+    const float rmsV = rms_.load(std::memory_order_relaxed);
+    const float peakV = peak_.load(std::memory_order_relaxed);
+
+    for (const auto& ins : insets) {
+        const int gx = std::clamp(static_cast<int>(std::floor(ins.normX * static_cast<float>(fullW))), 0, fullW);
+        const int gw = std::clamp(static_cast<int>(std::ceil(ins.normW * static_cast<float>(fullW))), 0, fullW - gx);
+        const int topPx = static_cast<int>(std::floor(ins.normY * static_cast<float>(fullH)));
+        const int gh = std::clamp(static_cast<int>(std::ceil(ins.normH * static_cast<float>(fullH))), 0, fullH);
+        const int gy = std::clamp(fullH - (topPx + gh), 0, fullH);
+        const int clampedGh = std::min(gh, fullH - gy);
+        if (gw < 2 || clampedGh < 2)
+            continue;
+
+        if (ins.kind == GpuInsetKind::Scene3D) {
+            if (gl3dEngine_.isInitialized() && processor_.liveSceneRuntime().has3DContent()
+                && processor_.liveSceneRuntime().copy3DRenderSnapshot(glSnapshot_))
+            {
+                gl3dEngine_.renderPacketToRect(glContext_, glSnapshot_.packet, gx, gy, gw, clampedGh);
+            }
+            continue;
+        }
+        if (ins.kind == GpuInsetKind::ScriptView3D) {
+            if (gl3dEngine_.isInitialized() && ins.script3DPacket.has_value()
+                && !ins.script3DPacket->objects.empty())
+            {
+                gl3dEngine_.renderPacketToRect(glContext_, *ins.script3DPacket, gx, gy, gw, clampedGh);
+            }
+            continue;
+        }
+
+        CachedInsetProgram* cp = resolveInsetProgram(ins);
+        if (!cp || !cp->prog || !cp->posAttr || vbo_ == 0)
+            continue;
+
+        juce::gl::glBindFramebuffer(juce::gl::GL_FRAMEBUFFER, glContext_.getFrameBufferID());
+        juce::gl::glDisable(juce::gl::GL_DEPTH_TEST);
+        juce::gl::glDisable(juce::gl::GL_CULL_FACE);
+        juce::gl::glDisable(juce::gl::GL_BLEND);
+        juce::gl::glEnable(juce::gl::GL_SCISSOR_TEST);
+        juce::gl::glScissor(gx, gy, gw, clampedGh);
+        juce::gl::glViewport(gx, gy, gw, clampedGh);
+
+        cp->prog->use();
+        if (cp->uRes)  cp->uRes->set(static_cast<float>(gw), static_cast<float>(clampedGh));
+        if (cp->uTime) cp->uTime->set(tSec);
+        if (cp->uRms)  cp->uRms->set(rmsV);
+        if (cp->uPeak) cp->uPeak->set(peakV);
+        if (cp->uXy)   cp->uXy->set(ins.mouseNormX, ins.mouseNormY);
+        if (cp->uMouse) {
+            cp->uMouse->set(
+                ins.mouseNormX * static_cast<float>(gw),
+                (1.0f - ins.mouseNormY) * static_cast<float>(clampedGh),
+                ins.mouseDown ? 1.0f : 0.0f,
+                ins.mouseHover ? 1.0f : 0.0f);
+        }
+        if (cp->uAccent) {
+            const juce::Colour ac(ins.accentArgb);
+            cp->uAccent->set(ac.getFloatRed(), ac.getFloatGreen(), ac.getFloatBlue());
+        }
+        if (cp->uSpec)
+            cp->uSpec->set(specBins, 32);
+        for (size_t i = 0; i < 8; ++i) {
+            if (cp->uParams[i])
+                cp->uParams[i]->set(paramUniforms_[i].load(std::memory_order_relaxed));
+        }
+
+        if (quadVao_ != 0 && juce::gl::glBindVertexArray != nullptr)
+            juce::gl::glBindVertexArray(quadVao_);
+        glContext_.extensions.glBindBuffer(juce::gl::GL_ARRAY_BUFFER, vbo_);
+        glContext_.extensions.glVertexAttribPointer(cp->posAttr->attributeID, 2, juce::gl::GL_FLOAT, juce::gl::GL_FALSE, 0, nullptr);
+        glContext_.extensions.glEnableVertexAttribArray(cp->posAttr->attributeID);
+        juce::gl::glDrawArrays(juce::gl::GL_TRIANGLE_STRIP, 0, 4);
+        glContext_.extensions.glDisableVertexAttribArray(cp->posAttr->attributeID);
+        if (juce::gl::glBindVertexArray != nullptr)
+            juce::gl::glBindVertexArray(0);
+    }
+
+    juce::gl::glDisable(juce::gl::GL_SCISSOR_TEST);
+    juce::gl::glViewport(0, 0, fullW, fullH);
+    juce::gl::glUseProgram(0);
+}
+
 void SceneGpuRenderer::renderOpenGL()
 {
     if (shuttingDown_.load(std::memory_order_acquire))
@@ -498,8 +700,17 @@ void SceneGpuRenderer::renderOpenGL()
     const int w = std::max(1, static_cast<int>(std::lround(static_cast<float>(viewportW_.load(std::memory_order_relaxed)) * scale)));
     const int h = std::max(1, static_cast<int>(std::lround(static_cast<float>(viewportH_.load(std::memory_order_relaxed)) * scale)));
 
+    std::vector<GpuInsetDescriptor> localInsets;
+    {
+        std::lock_guard<std::mutex> lock(insetMutex_);
+        localInsets = gpuInsets_;
+    }
+    const bool hasScene3DInset = std::any_of(localInsets.begin(), localInsets.end(), [](const GpuInsetDescriptor& d) {
+        return d.kind == GpuInsetKind::Scene3D;
+    });
+
     bool drewBackdrop = false;
-    if (processor_.liveSceneRuntime().has3DContent() && gl3dEngine_.isInitialized()) {
+    if (!hasScene3DInset && processor_.liveSceneRuntime().has3DContent() && gl3dEngine_.isInitialized()) {
         if (processor_.liveSceneRuntime().copy3DRenderSnapshot(glSnapshot_)) {
             gl3dEngine_.renderPacket(glContext_, glSnapshot_.packet, w, h);
             drewBackdrop = true;
@@ -512,6 +723,9 @@ void SceneGpuRenderer::renderOpenGL()
     }
     if (!drewBackdrop)
         renderPresetShader(w, h);
+
+    if (!localInsets.empty())
+        renderGpuInsets(localInsets, w, h);
 
     compositeUiOverlay(w, h);
 }

@@ -257,6 +257,11 @@ void main() {
 
 const GlslShaderPreset* ShaderPresets::find(std::string_view id) noexcept
 {
+    if (id == "radio_cosmos") id = "nebula_starfield";
+    else if (id == "analog_grid_pulse") id = "obsidian_grid";
+    else if (id == "nacre_pearl_waves") id = "nacre_pearl";
+    else if (id == "pendulum_phase_arcs") id = "aurora_ribbon";
+
     for (const auto& p : catalog()) {
         if (p.id == id) return &p;
     }

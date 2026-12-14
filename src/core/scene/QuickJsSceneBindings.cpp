@@ -126,7 +126,7 @@ JSValue js_addElem(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv)
 
     ScriptElement el;
     el.id = QuickJsBindingsHelper::allocElemId(sb);
-    el.kind = static_cast<ScriptElemKind>(std::clamp(kindInt, 0, static_cast<int>(ScriptElemKind::Slider)));
+    el.kind = static_cast<ScriptElemKind>(std::clamp(kindInt, 0, static_cast<int>(ScriptElemKind::FrostedPanel)));
     el.x = evalCssOrNumber(ctx, argv[2], c.width, c.height, 0.0f);
     el.y = evalCssOrNumber(ctx, argv[3], c.width, c.height, 0.0f);
     el.w = evalCssOrNumber(ctx, argv[4], c.width, c.height, 80.0f);
@@ -195,6 +195,17 @@ JSValue js_setElemProp(JSContext* ctx, JSValueConst, int argc, JSValueConst* arg
     else if (prop == "startDeg") el->startAngleDeg = static_cast<float>(jsToNumber(ctx, argv[3], el->startAngleDeg));
     else if (prop == "endDeg") el->endAngleDeg = static_cast<float>(jsToNumber(ctx, argv[3], el->endAngleDeg));
     else if (prop == "fill") el->fillArgb = parseColorVal(ctx, argv[3], el->fillArgb);
+    else if (prop == "fillEnd") el->gradientEndArgb = parseColorVal(ctx, argv[3], el->gradientEndArgb);
+    else if (prop == "gradAngle") el->gradientAngleDeg = static_cast<float>(jsToNumber(ctx, argv[3], el->gradientAngleDeg));
+    else if (prop == "radial") el->radialGradient = (jsToNumber(ctx, argv[3], 0.0) >= 0.5);
+    else if (prop == "glow") el->glowRadius = std::clamp(static_cast<float>(jsToNumber(ctx, argv[3], 0.0)), 0.0f, 48.0f);
+    else if (prop == "blur") el->blurRadius = std::clamp(static_cast<float>(jsToNumber(ctx, argv[3], 0.0)), 0.0f, 48.0f);
+    else if (prop == "polar") el->usePolarHitTest = (jsToNumber(ctx, argv[3], 0.0) >= 0.5);
+    else if (prop == "innerR") el->innerRadius = std::max(0.0f, static_cast<float>(jsToNumber(ctx, argv[3], 0.0)));
+    else if (prop == "cp1x") el->bezierCp1.x = evalCssOrNumber(ctx, argv[3], c.width, c.height, el->bezierCp1.x);
+    else if (prop == "cp1y") el->bezierCp1.y = evalCssOrNumber(ctx, argv[3], c.width, c.height, el->bezierCp1.y);
+    else if (prop == "cp2x") el->bezierCp2.x = evalCssOrNumber(ctx, argv[3], c.width, c.height, el->bezierCp2.x);
+    else if (prop == "cp2y") el->bezierCp2.y = evalCssOrNumber(ctx, argv[3], c.width, c.height, el->bezierCp2.y);
     else if (prop == "stroke") el->strokeArgb = parseColorVal(ctx, argv[3], el->strokeArgb);
     else if (prop == "text") el->text = jsToStdString(ctx, argv[3]);
     else if (prop == "tag") el->tag = jsToStdString(ctx, argv[3]);
@@ -224,6 +235,10 @@ JSValue js_getElemProp(JSContext* ctx, JSValueConst, int argc, JSValueConst* arg
     if (prop == "reveal") return JS_NewFloat64(ctx, el->revealFrac);
     if (prop == "startDeg") return JS_NewFloat64(ctx, el->startAngleDeg);
     if (prop == "endDeg") return JS_NewFloat64(ctx, el->endAngleDeg);
+    if (prop == "gradAngle") return JS_NewFloat64(ctx, el->gradientAngleDeg);
+    if (prop == "glow") return JS_NewFloat64(ctx, el->glowRadius);
+    if (prop == "blur") return JS_NewFloat64(ctx, el->blurRadius);
+    if (prop == "innerR") return JS_NewFloat64(ctx, el->innerRadius);
     if (prop == "text") return JS_NewStringLen(ctx, el->text.data(), el->text.size());
     if (prop == "tag") return JS_NewStringLen(ctx, el->tag.data(), el->tag.size());
     return JS_UNDEFINED;
@@ -808,7 +823,8 @@ void QuickJsBindingsHelper::installJsApiBootstrap(QuickJsSceneSandbox&, JSContex
     const KIND = {
         group: 0, rect: 1, circle: 2, polyline: 3, triangle: 4, star: 5,
         ngon: 6, text: 7, image: 8, meter: 9, steps: 10, select: 11,
-        tilemap: 12, view3d: 13, arc: 14, polygon: 15, knob: 16, slider: 17
+        tilemap: 12, view3d: 13, arc: 14, polygon: 15, knob: 16, slider: 17,
+        bezier: 18, frosted: 19
     };
 
     function makeElem(cIdx, id) {
@@ -903,6 +919,17 @@ void QuickJsBindingsHelper::installJsApiBootstrap(QuickJsSceneSandbox&, JSContex
                 for (let i = 0; i < o.pts.length; ++i)
                     h.addPolyPoint(cIdx, id, o.pts[i][0], o.pts[i][1]);
             }
+            if (o.fillEnd !== undefined) h.setElemProp(cIdx, id, "fillEnd", o.fillEnd);
+            if (o.gradAngle !== undefined) h.setElemProp(cIdx, id, "gradAngle", o.gradAngle);
+            if (o.radial !== undefined) h.setElemProp(cIdx, id, "radial", o.radial ? 1 : 0);
+            if (o.glow !== undefined) h.setElemProp(cIdx, id, "glow", o.glow);
+            if (o.blur !== undefined) h.setElemProp(cIdx, id, "blur", o.blur);
+            if (o.polar !== undefined) h.setElemProp(cIdx, id, "polar", o.polar ? 1 : 0);
+            if (o.innerR !== undefined) h.setElemProp(cIdx, id, "innerR", o.innerR);
+            if (o.cp1x !== undefined) h.setElemProp(cIdx, id, "cp1x", o.cp1x);
+            if (o.cp1y !== undefined) h.setElemProp(cIdx, id, "cp1y", o.cp1y);
+            if (o.cp2x !== undefined) h.setElemProp(cIdx, id, "cp2x", o.cp2x);
+            if (o.cp2y !== undefined) h.setElemProp(cIdx, id, "cp2y", o.cp2y);
             return makeElem(cIdx, id);
         }
         if (kind === KIND.tilemap) {
@@ -971,6 +998,16 @@ void QuickJsBindingsHelper::installJsApiBootstrap(QuickJsSceneSandbox&, JSContex
                 if (pts !== null && typeof pts === "object" && !Array.isArray(pts)) return createShape(cIdx, KIND.polygon, pts);
                 return createShape(cIdx, KIND.polygon, { pts: Array.isArray(pts) ? pts : [], tag: tag || "", fill: fill });
             },
+            bezier(x1, y1, cx1, cy1, cx2, cy2, x2, y2, tag) {
+                if (x1 !== null && typeof x1 === "object") return createShape(cIdx, KIND.bezier, x1);
+                return createShape(cIdx, KIND.bezier, {
+                    x: Math.min(x1, x2), y: Math.min(y1, y2),
+                    w: Math.max(2, Math.abs(x2 - x1)), h: Math.max(2, Math.abs(y2 - y1)),
+                    cp1x: cx1, cp1y: cy1, cp2x: cx2, cp2y: cy2,
+                    pts: [[x1, y1], [x2, y2]], tag: tag || ""
+                });
+            },
+            frosted(a0, a1, a2, a3, a4) { return createShape(cIdx, KIND.frosted, a0, a1, a2, a3, a4); },
             knob(a0, a1, a2, a3, a4) {
                 if (a0 !== null && typeof a0 === "object") return createShape(cIdx, KIND.knob, a0);
                 const sz = typeof a2 === "number" ? a2 : 64;

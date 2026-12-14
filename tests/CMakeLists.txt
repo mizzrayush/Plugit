@@ -160,6 +160,9 @@ add_executable(plugit_runtime_tests
     test_phase7_clap_polymod.cpp
     test_phase7_cpp_node_sdk.cpp
     test_phase7_installer_packaging.cpp
+    test_phase7_hardening.cpp
+    test_phase7_mnodes_ui.cpp
+    test_phase7_webview_ui.cpp
     ${CMAKE_SOURCE_DIR}/sdk/examples/CustomSaturatorNode.cpp
     ${CMAKE_SOURCE_DIR}/sdk/examples/CustomFilterNode.cpp
 )
@@ -176,7 +179,6 @@ set_source_files_properties(test_phase7_licensing_stub.cpp
 target_compile_definitions(plugit_runtime_tests
     PRIVATE
         JUCE_STANDALONE_APPLICATION=0
-        JUCE_WEB_BROWSER=0
         JUCE_USE_CURL=0
         JUCE_DISPLAY_SPLASH_SCREEN=0
         PLUGIT_FONTS_DIR="${CMAKE_SOURCE_DIR}/assets/fonts"

@@ -101,6 +101,8 @@ PlugitAudioProcessor::PlugitAudioProcessor(RuntimeConfig config)
     registerJuceAudioCodecs();
     subBlockMidiScratch_.reserve(core::kMaxEventsPerSubBlock);
     osMidiScratch_.reserve(core::kMaxEventsPerSubBlock);
+    auxOversampleScratch_ = std::make_unique<OversampleAuxScratch>();
+    softSafetyLimiterEnabled_.store(config_.useStudio128Slots, std::memory_order_relaxed);
     realtimeOsFactor_.store(clampOversampleFactor(config_.realtimeOversampling), std::memory_order_relaxed);
     offlineOsFactor_.store(clampOversampleFactor(config_.offlineOversampling), std::memory_order_relaxed);
     midiOutSwap_.ensureSize(4096);
@@ -213,6 +215,13 @@ void PlugitAudioProcessor::prepareToPlay(double sampleRate, int)
     midiOutSwap_.ensureSize(4096);
     graphOversampler_.setFilterMode(osFilterMode_.load(std::memory_order_acquire));
     graphOversampler_.reset();
+    if (auxOversampleScratch_) {
+        const auto m = osFilterMode_.load(std::memory_order_acquire);
+        for (auto& d : auxOversampleScratch_->decimators) {
+            d.setFilterMode(m);
+            d.reset();
+        }
+    }
     if (globalBusBank_)
         globalBusBank_->reset();
     visualTelemetry_.prepare(currentSampleRate_);
@@ -238,7 +247,22 @@ void PlugitAudioProcessor::setOversampleFilterMode(core::dsp::OversampleFilterMo
 {
     if (osFilterMode_.exchange(mode, std::memory_order_release) != mode) {
         graphOversampler_.setFilterMode(mode);
+        if (auxOversampleScratch_) {
+            for (auto& d : auxOversampleScratch_->decimators)
+                d.setFilterMode(mode);
+        }
         recompileGraph();
+    }
+}
+
+void PlugitAudioProcessor::setNonRealtime(bool nonRealtime) noexcept
+{
+    const bool prev = isNonRealtime();
+    juce::AudioProcessor::setNonRealtime(nonRealtime);
+    if (prev != nonRealtime
+        && realtimeOsFactor_.load(std::memory_order_relaxed) != offlineOsFactor_.load(std::memory_order_relaxed))
+    {
+        pendingNonRealtimeRecompile_.store(true, std::memory_order_release);
     }
 }
 
@@ -318,7 +342,7 @@ void PlugitAudioProcessor::recompileGraph()
             vst3Supervisor_->syncWithPatchDocument(patchDoc_, compileSr, static_cast<int>(core::kSubBlockSize));
         }
 
-        auto res = patchDoc_.compile(compileSr, core::kSubBlockSize, registry_);
+        auto res = patchDoc_.compile(compileSr, core::kSubBlockSize, registry_, !config_.useStudio128Slots);
         if (res.success && res.tape) {
             appendCustomTapeBindings(*res.tape);
             res.tape->oversamplingFactor = static_cast<uint32_t>(osFactor);
@@ -432,25 +456,8 @@ void PlugitAudioProcessor::syncRuntimeFileLinks()
 {
     std::lock_guard<std::mutex> lock(modelMutex_);
 
-    std::vector<std::string> sandboxRoots;
-    if (!config_.useStudio128Slots && config_.runtimeAssetPolicy == "embed") {
-        const auto exeDir = juce::File::getSpecialLocation(juce::File::currentExecutableFile)
-                                .getParentDirectory().getFullPathName().toStdString();
-        if (!exeDir.empty())
-            sandboxRoots.push_back(exeDir);
-        const auto plugData = defaultUserPresetDir().parent_path();
-        const auto u8 = plugData.u8string();
-        if (!u8.empty())
-            sandboxRoots.emplace_back(reinterpret_cast<const char*>(u8.data()), u8.size());
-        const auto userDir = core::dsp::PathSandbox::plugitUserDataDir();
-        if (!userDir.empty())
-            sandboxRoots.push_back(userDir);
-    }
-
     auto visitNodes = [&](auto& self, const std::vector<model::NodeModel>& nodes) -> void {
         for (const auto& nm : nodes) {
-            if (nm.processor && !sandboxRoots.empty())
-                nm.processor->setAllowedSandboxRoots(sandboxRoots);
             if (nm.typeId == "util.folder_list") {
                 if (auto* fl = dynamic_cast<nodes::FolderListNode*>(nm.processor.get())) {
                     if (nm.state.contains("filter") && nm.state["filter"].is_string()) {
@@ -522,15 +529,29 @@ void PlugitAudioProcessor::timerCallback()
     syncRuntimeFileLinks();
     pollMidiLearnUpdates();
     spatialAudioEngine_.tick30Hz(1.0f / 30.0f, &physicsWorld_);
+    bool needRecompile = pendingNonRealtimeRecompile_.exchange(false, std::memory_order_acq_rel);
     if (vst3Supervisor_) {
         {
             std::lock_guard<std::mutex> lock(modelMutex_);
             vst3Supervisor_->tick30Hz(patchDoc_, currentSampleRate_, static_cast<int>(core::kSubBlockSize));
         }
-        if (pendingVst3Recompile_.exchange(false, std::memory_order_acq_rel)) {
-            recompileGraph();
+        if (pendingVst3Recompile_.exchange(false, std::memory_order_acq_rel))
+            needRecompile = true;
+    }
+    if (!needRecompile) {
+        std::lock_guard<std::mutex> lock(modelMutex_);
+        std::lock_guard<std::mutex> lLock(latencySnapshotMutex_);
+        for (const auto& info : nodeLatencySnapshot_) {
+            if (const auto* nm = patchDoc_.findNodeRecursive(info.nodeId); nm && nm->processor) {
+                if (nm->processor->getLatencySamples() != info.addsSamples) {
+                    needRecompile = true;
+                    break;
+                }
+            }
         }
     }
+    if (needRecompile)
+        recompileGraph();
 }
 
 void PlugitAudioProcessor::syncDawParameters(const core::CompiledExecutionTape& tape) noexcept
@@ -549,9 +570,11 @@ void PlugitAudioProcessor::syncDawParameters(const core::CompiledExecutionTape& 
 
         const float norm = slotParam->convertTo0to1(slotParam->get());
         polyModTable_.setSlotBaseNormalized(b.dawSlot, norm);
-        if (forceResync || norm != lastAppliedSlotValues_[b.dawSlot]) {
-            lastAppliedSlotValues_[b.dawSlot] = norm;
-            const float plain = normToPlain(norm, b.minValue, b.maxValue, b.skew);
+        const float monoMod = polyModTable_.monoModOffset(b.dawSlot);
+        const float effNorm = std::clamp(norm + monoMod, 0.0f, 1.0f);
+        if (forceResync || effNorm != lastAppliedSlotValues_[b.dawSlot]) {
+            lastAppliedSlotValues_[b.dawSlot] = effNorm;
+            const float plain = normToPlain(effNorm, b.minValue, b.maxValue, b.skew);
             for (size_t i = 0; i < b.targetCount; ++i) {
                 if (auto* target = tape.paramTargetNodes[b.targetStart + i])
                     target->setParameter(b.targetParamIndex, plain);
@@ -850,6 +873,31 @@ void PlugitAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
             else
                 osInR_.fill(0.0f);
 
+            // Pad extra main inputs & sidechain buses to prevent OOB reads when sliceLen < 64
+            for (int b = 0; b < 4; ++b) {
+                osSidechainInL_[static_cast<size_t>(b)].fill(0.0f);
+                osSidechainInR_[static_cast<size_t>(b)].fill(0.0f);
+                if (ctx.hostSidechainInLeft[b])
+                    std::copy_n(ctx.hostSidechainInLeft[b], sliceLen, osSidechainInL_[static_cast<size_t>(b)].data());
+                if (ctx.hostSidechainInRight[b])
+                    std::copy_n(ctx.hostSidechainInRight[b], sliceLen, osSidechainInR_[static_cast<size_t>(b)].data());
+            }
+            for (size_t ch = 2; ch < 8; ++ch) {
+                auto& dst = osExtraIn_[ch - 2];
+                dst.fill(0.0f);
+                if (ctx.hostAudioIn[ch])
+                    std::copy_n(ctx.hostAudioIn[ch], sliceLen, dst.data());
+            }
+            if (auxOversampleScratch_) {
+                for (int b = 0; b < auxCount; ++b) {
+                    const size_t bi = static_cast<size_t>(b);
+                    auxOversampleScratch_->accumL[bi].fill(0.0f);
+                    auxOversampleScratch_->accumR[bi].fill(0.0f);
+                    if (auxOversampleScratch_->decimators[bi].filterMode() != osMode)
+                        auxOversampleScratch_->decimators[bi].setFilterMode(osMode);
+                }
+            }
+
             const double osSr = currentSampleRate_ * static_cast<double>(tapeOs);
             graphOversampler_.processStereo(
                 static_cast<int>(tapeOs), sliceLen, osInL_.data(), osInR_.data(),
@@ -871,20 +919,71 @@ void PlugitAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
                         core::ProcessContext oCtx = ctx;
                         oCtx.sampleRate = osSr;
                         oCtx.numSamples = chunk;
+                        const size_t baseOff = osOff / tapeOs;
+                        oCtx.samplePosition = ctx.samplePosition + baseOff;
+                        oCtx.ppqPosition = ctx.ppqPosition
+                            + (static_cast<double>(baseOff) / std::max(8000.0, currentSampleRate_)) * (bpm / 60.0);
                         oCtx.hostAudioInLeft = bL + osOff;
                         oCtx.hostAudioInRight = bR + osOff;
                         oCtx.hostAudioIn[0] = bL + osOff;
                         oCtx.hostAudioIn[1] = bR + osOff;
+                        for (size_t ch = 2; ch < 8; ++ch)
+                            oCtx.hostAudioIn[ch] = ctx.hostAudioIn[ch] ? osExtraIn_[ch - 2].data() : nullptr;
+                        for (int b = 0; b < 4; ++b) {
+                            oCtx.hostSidechainInLeft[b] = ctx.hostSidechainInLeft[b]
+                                ? osSidechainInL_[static_cast<size_t>(b)].data() : nullptr;
+                            oCtx.hostSidechainInRight[b] = ctx.hostSidechainInRight[b]
+                                ? osSidechainInR_[static_cast<size_t>(b)].data() : nullptr;
+                        }
                         oCtx.hostAudioOutLeft = osChunkOutL_.data();
                         oCtx.hostAudioOutRight = osChunkOutR_.data();
                         oCtx.hostAudioOut[0] = osChunkOutL_.data();
                         oCtx.hostAudioOut[1] = osChunkOutR_.data();
+                        if (auxOversampleScratch_) {
+                            for (int b = 0; b < auxCount; ++b) {
+                                const size_t bi = static_cast<size_t>(b);
+                                auxOversampleScratch_->chunkL[bi].fill(0.0f);
+                                auxOversampleScratch_->chunkR[bi].fill(0.0f);
+                                oCtx.hostAuxOutLeft[b] = auxOversampleScratch_->chunkL[bi].data();
+                                oCtx.hostAuxOutRight[b] = auxOversampleScratch_->chunkR[bi].data();
+                            }
+                        }
                         oCtx.hostMidiIn = osMidiScratch_;
+                        const uint32_t prevMidiOut = subBlockMidiOutCount_;
+                        const uint32_t prevUmpOut = subBlockUmpCount_;
                         tape->executeSubBlock(oCtx);
+                        for (uint32_t mi = prevMidiOut; mi < subBlockMidiOutCount_ && mi < subBlockMidiOutScratch_.size(); ++mi) {
+                            subBlockMidiOutScratch_[mi].sampleOffset =
+                                static_cast<uint32_t>((osOff + subBlockMidiOutScratch_[mi].sampleOffset) / tapeOs);
+                        }
+                        for (uint32_t ui = prevUmpOut; ui < subBlockUmpCount_ && ui < subBlockUmpScratch_.size(); ++ui) {
+                            subBlockUmpScratch_[ui].sampleOffset =
+                                static_cast<uint32_t>((osOff + subBlockUmpScratch_[ui].sampleOffset) / tapeOs);
+                        }
                         std::memcpy(bL + osOff, osChunkOutL_.data(), chunk * sizeof(float));
                         std::memcpy(bR + osOff, osChunkOutR_.data(), chunk * sizeof(float));
+                        if (auxOversampleScratch_) {
+                            for (int b = 0; b < auxCount; ++b) {
+                                const size_t bi = static_cast<size_t>(b);
+                                std::memcpy(auxOversampleScratch_->accumL[bi].data() + osOff,
+                                            auxOversampleScratch_->chunkL[bi].data(), chunk * sizeof(float));
+                                std::memcpy(auxOversampleScratch_->accumR[bi].data() + osOff,
+                                            auxOversampleScratch_->chunkR[bi].data(), chunk * sizeof(float));
+                            }
+                        }
                     }
                 });
+            if (auxOversampleScratch_) {
+                for (int b = 0; b < auxCount; ++b) {
+                    const size_t bi = static_cast<size_t>(b);
+                    auxOversampleScratch_->decimators[bi].decimateStereo(
+                        static_cast<int>(tapeOs), sliceLen,
+                        auxOversampleScratch_->accumL[bi].data(),
+                        auxOversampleScratch_->accumR[bi].data(),
+                        subBlockAuxOutL_[bi].data(),
+                        subBlockAuxOutR_[bi].data());
+                }
+            }
         }
 
         if (config_.producesMidi && subBlockMidiOutCount_ > 0) {
@@ -954,8 +1053,11 @@ void PlugitAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
             sliceLen,
             previewGain_.load(std::memory_order_relaxed));
 
-        auto softSafetyCeiling = [](float raw) noexcept -> float {
+        const bool softLim = softSafetyLimiterEnabled_.load(std::memory_order_relaxed);
+        auto finalizeSample = [softLim](float raw) noexcept -> float {
             const float s = core::dsp::sanitizeSample(raw);
+            if (!softLim)
+                return std::clamp(s, -16.0f, 16.0f); // Bit-transparent up to +/-16.0 (+24 dBFS fuse)
             const float a = std::abs(s);
             if (a <= 0.94f)
                 return s;
@@ -966,14 +1068,14 @@ void PlugitAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
 
         if (hostOutL != nullptr) {
             for (size_t s = 0; s < sliceLen; ++s) {
-                const float v = softSafetyCeiling(subBlockAudioOutL_[s]);
+                const float v = finalizeSample(subBlockAudioOutL_[s]);
                 hostOutL[offset + static_cast<int>(s)] = v;
                 blockPeakL = std::max(blockPeakL, std::abs(v));
             }
         }
         if (hostOutR != nullptr) {
             for (size_t s = 0; s < sliceLen; ++s) {
-                const float v = softSafetyCeiling(subBlockAudioOutR_[s]);
+                const float v = finalizeSample(subBlockAudioOutR_[s]);
                 hostOutR[offset + static_cast<int>(s)] = v;
                 blockPeakR = std::max(blockPeakR, std::abs(v));
             }
@@ -1484,6 +1586,7 @@ void PlugitAudioProcessor::handleDirectEvent(const clap_event_header_t* event, i
         const uint8_t key = static_cast<uint8_t>(std::clamp<int>(ne->key, 0, 127));
         const uint8_t vel7 = static_cast<uint8_t>(
             std::clamp(static_cast<int>(std::lround(ne->velocity * 127.0)), 0, 127));
+        polyModTable_.queueIncomingNoteOffId(ch, key, ne->note_id);
         if (clapDirectMidiCount_ < clapDirectMidiScratch_.size()) {
             clapDirectMidiScratch_[clapDirectMidiCount_++] = core::MidiEvent{
                 static_cast<uint8_t>(0x80u | ch),
@@ -1532,6 +1635,24 @@ void PlugitAudioProcessor::addOutboundEventsToQueue(const clap_output_events* ou
         noteEnd.key = ev.key;
         noteEnd.velocity = 0.0;
         out_events->try_push(out_events, reinterpret_cast<const clap_event_header_t*>(&noteEnd));
+    }
+
+    if (config_.producesMidi && config_.supportsMidi2 && blockUmpCount_ > 0) {
+        for (size_t ui = 0; ui < blockUmpCount_; ++ui) {
+            const auto& pkt = blockUmpScratch_[ui];
+            clap_event_midi2_t midi2Evt{};
+            midi2Evt.header.size = sizeof(clap_event_midi2_t);
+            midi2Evt.header.type = static_cast<uint16_t>(CLAP_EVENT_MIDI2);
+            midi2Evt.header.time = static_cast<uint32_t>(std::max(0, static_cast<int>(pkt.sampleOffset) + sampleOffset));
+            midi2Evt.header.space_id = CLAP_CORE_EVENT_SPACE_ID;
+            midi2Evt.header.flags = 0;
+            midi2Evt.port_index = 0;
+            midi2Evt.data[0] = pkt.word0;
+            midi2Evt.data[1] = pkt.word1;
+            midi2Evt.data[2] = 0;
+            midi2Evt.data[3] = 0;
+            out_events->try_push(out_events, reinterpret_cast<const clap_event_header_t*>(&midi2Evt));
+        }
     }
 
     if (config_.producesMidi) {

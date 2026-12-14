@@ -125,15 +125,15 @@ public:
 
     std::string_view getProgramSource() const noexcept override
     {
-        std::lock_guard<std::mutex> lock(configMutex_);
-        return folderPath_;
+        return cachedFolderPathView_;
     }
 
     bool setFolder(std::string_view folderPath, std::string* errOut = nullptr)
     {
+        cachedFolderPathView_ = std::string(folderPath);
         {
             std::lock_guard<std::mutex> lock(configMutex_);
-            folderPath_ = std::string(folderPath);
+            folderPath_ = cachedFolderPathView_;
         }
         if (errOut)
             errOut->clear();
@@ -597,6 +597,7 @@ private:
 
     mutable std::mutex configMutex_;
     std::string folderPath_;
+    std::string cachedFolderPathView_;
     std::string filterSpec_{"wav;aif;aiff;flac"};
     std::vector<std::string> allowedRoots_;
     ScanBackendFn scanBackend_;

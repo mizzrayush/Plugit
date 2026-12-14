@@ -7,13 +7,41 @@
 #include "plugit/runtime/OpenGl3DPbrEngine.h"
 #include "plugit/runtime/OpenGlMultipassFbo.h"
 #include <atomic>
+#include <cstdint>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
+#include <unordered_map>
+#include <vector>
 
 namespace plugit::runtime {
 
 class PlugitAudioProcessor;
+
+enum class GpuInsetKind : uint8_t {
+    Shader = 0,
+    Scene3D = 1,
+    ScriptView3D = 2
+};
+
+struct GpuInsetDescriptor {
+    uint64_t widgetId = 0;
+    GpuInsetKind kind = GpuInsetKind::Shader;
+    float normX = 0.0f;
+    float normY = 0.0f;
+    float normW = 0.0f;
+    float normH = 0.0f;
+    float cornerRadiusPx = 8.0f;
+    std::string presetId;
+    std::string customGlsl;
+    uint32_t accentArgb = 0xff38bdf8u;
+    float mouseNormX = 0.5f;
+    float mouseNormY = 0.5f;
+    bool mouseDown = false;
+    bool mouseHover = false;
+    std::optional<Scene3DRenderPacket> script3DPacket;
+};
 
 // Hardware-accelerated JUCE OpenGLContext backdrop with graceful deterministic software parity.
 // Attaches OpenGL ONLY when component has a real native peer and GPU mode is enabled, guaranteeing
@@ -33,6 +61,9 @@ public:
                             model::SceneSkinPreset skin = model::SceneSkinPreset::ObsidianCyan);
     void updateParamUniforms(const std::array<float, 8>& paramValues) noexcept;
     void updateTelemetry(const core::VisualTelemetryFrame& frame);
+    void updateGpuInsets(std::vector<GpuInsetDescriptor> insets);
+    [[nodiscard]] size_t activeGpuInsetCountForTest() const;
+    [[nodiscard]] std::vector<GpuInsetDescriptor> gpuInsetsForTest() const;
     [[nodiscard]] static const char* defaultShaderIdForSkin(model::SceneSkinPreset skin) noexcept;
 
     [[nodiscard]] bool isContextActive() const noexcept { return attached_; }
@@ -51,11 +82,20 @@ public:
         float phaseSec);
 
 private:
+    struct CachedInsetProgram {
+        std::unique_ptr<juce::OpenGLShaderProgram> prog;
+        std::unique_ptr<juce::OpenGLShaderProgram::Attribute> posAttr;
+        std::unique_ptr<juce::OpenGLShaderProgram::Uniform> uRes, uTime, uRms, uPeak, uAccent, uXy, uMouse, uSpec;
+        std::array<std::unique_ptr<juce::OpenGLShaderProgram::Uniform>, 8> uParams;
+    };
+
     void newOpenGLContextCreated() override;
     void renderOpenGL() override;
     void openGLContextClosing() override;
     void rebuildShaderLocked();
+    CachedInsetProgram* resolveInsetProgram(const GpuInsetDescriptor& ins);
     void renderPresetShader(int w, int h);
+    void renderGpuInsets(const std::vector<GpuInsetDescriptor>& insets, int fullW, int fullH);
     void compositeUiOverlay(int w, int h);
 
     PlugitAudioProcessor& processor_;
@@ -100,6 +140,9 @@ private:
     std::array<std::atomic<float>, 8> paramUniforms_{};
     std::atomic<bool> useMultipass_{false};
     core::VisualTelemetryFrame latestTelemetry_{};
+    mutable std::mutex insetMutex_;
+    std::vector<GpuInsetDescriptor> gpuInsets_;
+    std::unordered_map<std::string, std::unique_ptr<CachedInsetProgram>> insetPrograms_;
     OpenGl3DPbrEngine gl3dEngine_;
     OpenGlMultipassFbo multipassFbo_;
     Scene3DRenderSnapshot glSnapshot_{};

@@ -59,6 +59,12 @@ struct ExportedPluginSpec {
     std::vector<ExportedPresetDesc> presets;
     int defaultPresetIndex = -1; // -1 = host state wins (7.41)
     const char* companyName = "Plugit";
+    const char* bundleId = "";
+    const char* version = "1.0.0";
+    bool (*onLicenseLoadFn)(const char* pluginName,
+                            const char* companyName,
+                            const char* bundleId,
+                            const char* version) noexcept = nullptr;
     int auxOutputBusCount = 0;
     bool auxOutputStereoFallback = true;
     bool supportsMidi2 = false;
@@ -80,6 +86,13 @@ public:
     void prepareToPlay(double sampleRate, int samplesPerBlock) override;
     void setStateInformation(const void* data, int sizeInBytes) override;
 
+    int getNumPrograms() override;
+    int getCurrentProgram() override;
+    void setCurrentProgram(int index) override;
+    const juce::String getProgramName(int index) override;
+
+    [[nodiscard]] bool isLicenseAuthorized() const noexcept { return licenseAuthorized_; }
+
     [[nodiscard]] std::vector<RuntimeFactoryPreset> runtimeFactoryPresets() const override;
     [[nodiscard]] std::string activeFactoryPresetName() const override;
     [[nodiscard]] int defaultRuntimeFactoryPresetIndex() const noexcept override { return spec_.defaultPresetIndex; }
@@ -96,6 +109,7 @@ private:
     ExportedPluginSpec spec_;
     bool hostStateRestored_ = false;
     bool defaultPresetApplied_ = false;
+    bool licenseAuthorized_ = true;
     std::atomic<int> activePresetIndex_{-1};
 };
 

@@ -1123,6 +1123,8 @@ nlohmann::json PatchDocument::exportLookBundleJson() const
         {"noSectionBadges", scene_.noSectionBadges},
         {"singleAccentOnly", scene_.singleAccentOnly},
         {"uppercaseLabels", scene_.uppercaseLabels},
+        {"cornerScrews", scene_.cornerScrews},
+        {"bevelChrome", scene_.bevelChrome},
         {"backgroundImagePath", scene_.backgroundImagePath},
         {"backgroundImageMode", scene_.backgroundImageMode},
         {"backgroundImageDataBase64", scene_.backgroundImageDataBase64},
@@ -1170,6 +1172,8 @@ bool PatchDocument::applyLookBundleJson(const nlohmann::json& look, bool recordU
     scene_.noSectionBadges = look.value("noSectionBadges", scene_.noSectionBadges);
     scene_.singleAccentOnly = look.value("singleAccentOnly", scene_.singleAccentOnly);
     scene_.uppercaseLabels = look.value("uppercaseLabels", scene_.uppercaseLabels);
+    scene_.cornerScrews = look.value("cornerScrews", scene_.cornerScrews);
+    scene_.bevelChrome = look.value("bevelChrome", scene_.bevelChrome);
     if (look.contains("backgroundImagePath"))
         scene_.backgroundImagePath = look.value("backgroundImagePath", "");
     if (look.contains("backgroundImageMode"))

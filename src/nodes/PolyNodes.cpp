@@ -127,8 +127,7 @@ void PolyContainerNode::processSubBlock(
     std::memcpy(parentCvScratch_.data() + kSubBlockSize, inputs[4].audioOrCv.data(), n * sizeof(float));
 
     const float polyGain = gainParam_.load(std::memory_order_relaxed);
-    const int osChoice = oversampleParam_.load(std::memory_order_relaxed);
-    const int osFactor = (osChoice >= 3) ? 8 : (osChoice == 2 ? 4 : (osChoice == 1 ? 2 : 1));
+    const int osFactor = std::max(1, snap->bakedOsFactor);
 
     auto applyVoicePolyMod = [&](size_t v) noexcept {
         if (ctx.polyModTable == nullptr || snap->polyModBindings.empty())
@@ -354,8 +353,7 @@ void MacroGroupNode::processSubBlock(
         mCtx.hostAudioOutLeft = outL_.data();
         mCtx.hostAudioOutRight = outR_.data();
         mCtx.subgraphBridge = &bridge;
-        const int osCh = oversampleParam_.load(std::memory_order_relaxed);
-    const int osFactor = (osCh >= 3) ? 8 : (osCh == 2 ? 4 : (osCh == 1 ? 2 : 1));
+        const int osFactor = std::max(1, snap->bakedOsFactor);
     if (osFactor == 1) {
         snap->tape->executeSubBlock(mCtx);
     } else {
@@ -413,8 +411,7 @@ void MacroGroupNode::processSubBlock(
     mCtx.parentCvInputs = parentCvScratch_;
     mCtx.subgraphBridge = &bridge;
 
-    const int osCh = oversampleParam_.load(std::memory_order_relaxed);
-    const int osFactor = (osCh >= 3) ? 8 : (osCh == 2 ? 4 : (osCh == 1 ? 2 : 1));
+    const int osFactor = std::max(1, snap->bakedOsFactor);
     if (osFactor == 1) {
         snap->tape->executeSubBlock(mCtx);
     } else {

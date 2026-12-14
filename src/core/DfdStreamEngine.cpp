@@ -357,7 +357,7 @@ void DfdStreamEngine::reset() noexcept
 void DfdStreamEngine::allNotesOff() noexcept
 {
     for (auto& v : voices_) {
-        v.active = false;
+        v.active.store(false, std::memory_order_release);
         v.gate = false;
         v.sustained = false;
         v.envStage = EnvStage::Idle;
@@ -369,7 +369,7 @@ void DfdStreamEngine::allNotesOff() noexcept
 size_t DfdStreamEngine::allocateVoiceSlot() noexcept
 {
     for (size_t i = 0; i < kMaxVoices; ++i) {
-        if (!voices_[i].active)
+        if (!voices_[i].active.load(std::memory_order_relaxed))
             return i;
     }
     // Prefer releasing/quietest voice before stealing gated voices
@@ -403,7 +403,7 @@ void DfdStreamEngine::startVoice(
     // Choke any active voices belonging to z.offBy group
     if (z.offBy > 0) {
         for (size_t i = 0; i < kMaxVoices; ++i) {
-            if (i != slotIdx && voices_[i].active && voices_[i].group == z.offBy) {
+            if (i != slotIdx && voices_[i].active.load(std::memory_order_relaxed) && voices_[i].group == z.offBy) {
                 voices_[i].gate = false;
                 voices_[i].sustained = false;
                 voices_[i].envStage = EnvStage::ChokeFade;
@@ -411,7 +411,7 @@ void DfdStreamEngine::startVoice(
         }
     }
 
-    v.active = true;
+    v.active.store(true, std::memory_order_release);
     v.gate = true;
     v.sustained = false;
     v.inSustainLoop = (z.loopMode == MultisampleLoopMode::LoopSustain || z.loopMode == MultisampleLoopMode::LoopContinuous);
@@ -445,16 +445,13 @@ void DfdStreamEngine::startVoice(
         v.envLevel = 0.0f;
     }
 
-    // Issue lock-free DFD stream prefetch starting at preloadFrames (0 heap allocations)
-    v.audioReadFrame.store(std::max<uint64_t>(clip->preloadFrames, startF), std::memory_order_release);
+    // Issue lock-free DFD stream prefetch starting at max(preloadFrames, startF) with 0 audio-thread syscalls
+    const uint64_t reqStart = std::max<uint64_t>(clip->preloadFrames, startF);
+    v.audioReadFrame.store(reqStart, std::memory_order_release);
     v.reqRegionIdx.store(regionIdx, std::memory_order_release);
-    const uint64_t reqStart = clip->preloadFrames;
     v.streamStartFrame.store(reqStart, std::memory_order_release);
-    v.streamEndFrame.store(reqStart, std::memory_order_release);
     v.requestSeq.fetch_add(1u, std::memory_order_release);
-
     wakeCounter_.fetch_add(1u, std::memory_order_release);
-    wakeCounter_.notify_one();
 }
 
 void DfdStreamEngine::noteOn(uint8_t note, float velocity01, const CompiledMultisampleBank* bank, float velCurve) noexcept
@@ -495,7 +492,7 @@ void DfdStreamEngine::noteOff(uint8_t note, const CompiledMultisampleBank* bank)
     heldNotes_[note] = 0;
     uint8_t releaseVel = 100;
     for (auto& v : voices_) {
-        if (!v.active || v.note != note)
+        if (!v.active.load(std::memory_order_relaxed) || v.note != note)
             continue;
         releaseVel = v.velocity127;
         const bool isOneShot = (bank && v.regionIdx < bank->entries.size()
@@ -531,7 +528,7 @@ void DfdStreamEngine::setSustainPedal(bool down, const CompiledMultisampleBank* 
 {
     if (sustainPedal_ && !down) {
         for (auto& v : voices_) {
-            if (v.active && v.sustained) {
+            if (v.active.load(std::memory_order_relaxed) && v.sustained) {
                 v.sustained = false;
                 v.gate = false;
                 if (bank && v.regionIdx < bank->entries.size()
@@ -575,6 +572,12 @@ void DfdStreamEngine::readStereoFrame(
         return;
     }
 
+    if (slot.servedSeq.load(std::memory_order_acquire) != slot.requestSeq.load(std::memory_order_acquire)) {
+        outL = 0.0f;
+        outR = 0.0f;
+        return;
+    }
+
     const uint64_t availEnd = slot.streamEndFrame.load(std::memory_order_acquire);
     const uint64_t availStart = (availEnd > kStreamRingCapacity) ? (availEnd - kStreamRingCapacity) : clip.preloadFrames;
     if (frameIdx >= availStart && frameIdx < availEnd) {
@@ -605,8 +608,9 @@ float DfdStreamEngine::sampleRegionChannel(
     const uint64_t i1 = static_cast<uint64_t>(framePos);
     const float frac = static_cast<float>(framePos - static_cast<double>(i1));
     if (clip.wavEncoding != WavStreamEncoding::NoneFullRam && i1 >= clip.preloadFrames) {
-        const uint64_t availEnd = slot.streamEndFrame.load(std::memory_order_acquire);
-        if (i1 >= availEnd)
+        const bool seqReady = (slot.servedSeq.load(std::memory_order_acquire) == slot.requestSeq.load(std::memory_order_acquire));
+        const uint64_t availEnd = seqReady ? slot.streamEndFrame.load(std::memory_order_acquire) : 0ull;
+        if (!seqReady || i1 >= availEnd)
             underrunCount_.fetch_add(1u, std::memory_order_relaxed);
     }
 
@@ -678,10 +682,10 @@ void DfdStreamEngine::processSubBlock(
     // Trim excess voices if polyphony cap shrunk
     for (size_t vi = 0; vi < kMaxVoices; ++vi) {
         auto& v = voices_[vi];
-        if (!v.active)
+        if (!v.active.load(std::memory_order_relaxed))
             continue;
         if (v.regionIdx >= bank->entries.size()) {
-            v.active = false;
+            v.active.store(false, std::memory_order_release);
             continue;
         }
         if (activeCount >= voiceCap && v.envStage != EnvStage::ChokeFade) {
@@ -694,7 +698,7 @@ void DfdStreamEngine::processSubBlock(
         const auto& zone = entry.zone;
         const auto& clip = entry.clip;
         if (!clip || !clip->valid) {
-            v.active = false;
+            v.active.store(false, std::memory_order_release);
             continue;
         }
 
@@ -747,7 +751,7 @@ void DfdStreamEngine::processSubBlock(
                 v.envLevel -= static_cast<float>(dt / relT) * std::max(0.15f, v.envLevel + 0.05f);
                 if (v.envLevel <= 0.0001f) {
                     v.envLevel = 0.0f;
-                    v.active = false;
+                    v.active.store(false, std::memory_order_release);
                     v.envStage = EnvStage::Idle;
                     break;
                 }
@@ -755,14 +759,14 @@ void DfdStreamEngine::processSubBlock(
                 v.envLevel -= static_cast<float>(dt / 0.005); // 5ms choke fadeout
                 if (v.envLevel <= 0.0001f) {
                     v.envLevel = 0.0f;
-                    v.active = false;
+                    v.active.store(false, std::memory_order_release);
                     v.envStage = EnvStage::Idle;
                     break;
                 }
             }
 
             if (v.samplePos >= static_cast<double>(endFrame)) {
-                v.active = false;
+                v.active.store(false, std::memory_order_release);
                 v.envStage = EnvStage::Idle;
                 break;
             }
@@ -780,36 +784,34 @@ void DfdStreamEngine::processSubBlock(
                 v.samplePos -= span;
                 if (v.samplePos < static_cast<double>(zone.loopStart))
                     v.samplePos = static_cast<double>(zone.loopStart);
-                // If loop wrapped back behind ring buffer start, notify worker to stream from loopStart
+                // If loop wrapped back behind ring buffer start, ask worker to stream from loopStart (worker writes streamEndFrame)
                 if (clip->wavEncoding != WavStreamEncoding::NoneFullRam && static_cast<uint64_t>(v.samplePos) >= clip->preloadFrames) {
                     const uint64_t availEnd = v.streamEndFrame.load(std::memory_order_acquire);
                     const uint64_t availStart = (availEnd > kStreamRingCapacity) ? (availEnd - kStreamRingCapacity) : clip->preloadFrames;
                     const uint64_t fPos = static_cast<uint64_t>(v.samplePos);
-                    if (fPos < availStart || fPos >= availEnd) {
+                    if (v.servedSeq.load(std::memory_order_acquire) == v.requestSeq.load(std::memory_order_acquire)
+                        && (fPos < availStart || fPos >= availEnd))
+                    {
                         v.streamStartFrame.store(fPos, std::memory_order_release);
-                        v.streamEndFrame.store(fPos, std::memory_order_release);
                         v.requestSeq.fetch_add(1u, std::memory_order_release);
                     }
                 }
             }
         }
 
-        if (v.active) {
+        if (v.active.load(std::memory_order_relaxed)) {
             v.audioReadFrame.store(static_cast<uint64_t>(v.samplePos), std::memory_order_release);
         }
     }
 
-    if (activeCount > 0) {
+    if (activeCount > 0)
         wakeCounter_.fetch_add(1u, std::memory_order_release);
-        wakeCounter_.notify_one();
-    }
     activeVoicesAtom_.store(activeCount, std::memory_order_relaxed);
 }
 
 bool DfdStreamEngine::waitForStreamsReady(int timeoutMs)
 {
     wakeCounter_.fetch_add(1u, std::memory_order_release);
-    wakeCounter_.notify_one();
 
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(std::max(1, timeoutMs));
     while (std::chrono::steady_clock::now() < deadline) {
@@ -822,7 +824,7 @@ bool DfdStreamEngine::waitForStreamsReady(int timeoutMs)
         bool allReady = true;
         if (bank != nullptr) {
             for (const auto& v : voices_) {
-                if (!v.active) continue;
+                if (!v.active.load(std::memory_order_acquire)) continue;
                 const size_t ri = v.reqRegionIdx.load(std::memory_order_acquire);
                 if (ri >= bank->entries.size()) continue;
                 const auto& clip = bank->entries[ri].clip;
@@ -880,12 +882,13 @@ void DfdStreamEngine::workerLoop()
                 uint64_t writeCursor = v.streamEndFrame.load(std::memory_order_relaxed);
                 if (srvSeq != reqSeq) {
                     writeCursor = v.streamStartFrame.load(std::memory_order_acquire);
+                    v.streamEndFrame.store(writeCursor, std::memory_order_release);
                     v.servedSeq.store(reqSeq, std::memory_order_release);
                 }
 
                 const uint64_t readAt = v.audioReadFrame.load(std::memory_order_acquire);
-                const uint64_t desiredEnd = std::min<uint64_t>(clip->totalFrames, readAt + 4096ull);
-                if (writeCursor >= desiredEnd || (!v.active && srvSeq == reqSeq))
+                const uint64_t desiredEnd = std::min<uint64_t>(clip->totalFrames, readAt + 6144ull);
+                if (writeCursor >= desiredEnd || (!v.active.load(std::memory_order_acquire) && srvSeq == reqSeq))
                     continue;
 
                 auto it = openFiles.find(clip->sourceFilePath);
@@ -909,6 +912,10 @@ void DfdStreamEngine::workerLoop()
                                      tmpR.data(),
                                      scratchBytes);
 
+                // If voice was stolen or retriggered while disk read was in flight, discard stale audio
+                if (v.requestSeq.load(std::memory_order_acquire) != reqSeq)
+                    continue;
+
                 for (size_t k = 0; k < chunk; ++k) {
                     const size_t idx = static_cast<size_t>((writeCursor + k) & kRingMask);
                     v.ringL[idx] = tmpL[k];
@@ -923,8 +930,12 @@ void DfdStreamEngine::workerLoop()
 
         if (!didWork) {
             const uint32_t curWake = wakeCounter_.load(std::memory_order_acquire);
-            if (curWake == lastWake && !quitWorker_.load(std::memory_order_acquire))
-                wakeCounter_.wait(curWake, std::memory_order_acquire);
+            if (curWake == lastWake && !quitWorker_.load(std::memory_order_acquire)) {
+                if (activeVoicesAtom_.load(std::memory_order_relaxed) > 0u)
+                    std::this_thread::yield();
+                else
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
             lastWake = wakeCounter_.load(std::memory_order_acquire);
         }
     }

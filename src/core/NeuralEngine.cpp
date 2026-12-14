@@ -17,9 +17,29 @@ namespace {
 
 using Json = nlohmann::json;
 
+enum class NeuralActivation : uint8_t {
+    Tanh = 0,
+    FastTanh,
+    Sigmoid,
+    ReLU,
+    LeakyReLU,
+    Hardtanh,
+    SiLU,
+    GELU,
+    PReLU,
+    Linear,
+};
+
 inline float fastTanhApprox(float x) noexcept
 {
     return std::tanh(std::clamp(x, -12.0f, 12.0f));
+}
+
+inline float padeTanhApprox(float x) noexcept
+{
+    const float c = std::clamp(x, -4.97f, 4.97f);
+    const float x2 = c * c;
+    return c * (27.0f + x2) / (27.0f + 9.0f * x2);
 }
 
 inline float fastSigmoid(float x) noexcept
@@ -28,19 +48,40 @@ inline float fastSigmoid(float x) noexcept
     return 1.0f / (1.0f + std::exp(-c));
 }
 
-inline float applyNamedActivation(float x, const std::string& act) noexcept
+[[nodiscard]] inline NeuralActivation parseNeuralActivation(const std::string& act) noexcept
 {
-    if (act == "Tanh" || act == "tanh")
-        return fastTanhApprox(x);
-    if (act == "Sigmoid" || act == "sigmoid")
-        return fastSigmoid(x);
-    if (act == "ReLU" || act == "relu")
-        return x > 0.0f ? x : 0.0f;
-    if (act == "LeakyReLU" || act == "leaky_relu")
-        return x > 0.0f ? x : 0.01f * x;
-    if (act == "Hardtanh")
-        return std::clamp(x, -1.0f, 1.0f);
-    return x;
+    if (act == "Tanh" || act == "tanh") return NeuralActivation::Tanh;
+    if (act == "FastTanh" || act == "fast_tanh" || act == "Fasttanh") return NeuralActivation::FastTanh;
+    if (act == "Sigmoid" || act == "sigmoid") return NeuralActivation::Sigmoid;
+    if (act == "ReLU" || act == "relu") return NeuralActivation::ReLU;
+    if (act == "LeakyReLU" || act == "leaky_relu") return NeuralActivation::LeakyReLU;
+    if (act == "Hardtanh" || act == "hardtanh" || act == "HardTanh") return NeuralActivation::Hardtanh;
+    if (act == "SiLU" || act == "silu" || act == "Swish" || act == "swish") return NeuralActivation::SiLU;
+    if (act == "GELU" || act == "gelu") return NeuralActivation::GELU;
+    if (act == "PReLU" || act == "prelu") return NeuralActivation::PReLU;
+    return NeuralActivation::Linear;
+}
+
+inline float applyActivationEnum(float x, NeuralActivation act, float negativeSlope = 0.25f) noexcept
+{
+    switch (act) {
+    case NeuralActivation::Tanh:      return fastTanhApprox(x);
+    case NeuralActivation::FastTanh:  return padeTanhApprox(x);
+    case NeuralActivation::Sigmoid:   return fastSigmoid(x);
+    case NeuralActivation::ReLU:      return x > 0.0f ? x : 0.0f;
+    case NeuralActivation::LeakyReLU: return x > 0.0f ? x : 0.01f * x;
+    case NeuralActivation::Hardtanh:  return std::clamp(x, -1.0f, 1.0f);
+    case NeuralActivation::SiLU:      return x * fastSigmoid(x);
+    case NeuralActivation::GELU: {
+        constexpr float kSqrt2OverPi = 0.7978845608f;
+        const float c = std::clamp(x, -12.0f, 12.0f);
+        const float inner = kSqrt2OverPi * (c + 0.044715f * c * c * c);
+        return 0.5f * x * (1.0f + std::tanh(std::clamp(inner, -12.0f, 12.0f)));
+    }
+    case NeuralActivation::PReLU:     return x > 0.0f ? x : negativeSlope * x;
+    case NeuralActivation::Linear:
+    default:                          return x;
+    }
 }
 
 bool extractAndValidateWeights(const Json& jWeights, std::vector<float>& out, std::string& errOut)
@@ -113,10 +154,10 @@ public:
         int kernelSize = 1;
         int dilation = 1;
         bool gated = false;
-        std::string activation{"Tanh"};
+        NeuralActivation activation = NeuralActivation::Tanh;
 
-        // Pre-allocated flat weights + circular ring buffer [dilation * kernelSize][channels]
-        std::vector<float> convW;   // [convOutCh][kernelSize][channels]
+        // Reordered on load from PyTorch [convOutCh][channels][kernelSize] -> [kernelSize][convOutCh][channels]
+        std::vector<float> convW;   // [kernelSize][convOutCh][channels]
         std::vector<float> convB;   // [convOutCh]
         std::vector<float> condW;   // [convOutCh][conditionSize]
         std::vector<float> oneXoneW;// [channels][channels]
@@ -225,10 +266,23 @@ public:
                 ly.kernelSize = kernelSize;
                 ly.dilation = d;
                 ly.gated = gated;
-                ly.activation = act;
+                ly.activation = parseNeuralActivation(act);
 
-                if (!consume(ly.convW, static_cast<size_t>(convOutCh * kernelSize * arr.channels), "convW"))
+                std::vector<float> rawConvW;
+                if (!consume(rawConvW, static_cast<size_t>(convOutCh * kernelSize * arr.channels), "convW"))
                     return false;
+                // PyTorch Conv1d serializes [convOutCh][channels][kernelSize]; transpose once to [kernelSize][convOutCh][channels].
+                ly.convW.resize(rawConvW.size(), 0.0f);
+                const size_t chSz = static_cast<size_t>(arr.channels);
+                const size_t kSz = static_cast<size_t>(kernelSize);
+                const size_t ocSz = static_cast<size_t>(convOutCh);
+                for (size_t oc = 0; oc < ocSz; ++oc) {
+                    for (size_t ic = 0; ic < chSz; ++ic) {
+                        for (size_t k = 0; k < kSz; ++k) {
+                            ly.convW[(k * ocSz + oc) * chSz + ic] = rawConvW[(oc * chSz + ic) * kSz + k];
+                        }
+                    }
+                }
                 if (!consume(ly.convB, static_cast<size_t>(convOutCh), "convB"))
                     return false;
                 if (!consume(ly.condW, static_cast<size_t>(convOutCh * arr.conditionSize), "condW"))
@@ -328,9 +382,9 @@ public:
                     const size_t delay = static_cast<size_t>((ly.kernelSize - 1 - k) * ly.dilation);
                     const size_t rIdx = (ly.writePos + ly.ringStride - delay) % ly.ringStride;
                     const float* tapIn = &ly.ring[rIdx * ch];
+                    const float* wK = &ly.convW[static_cast<size_t>(k) * static_cast<size_t>(convOutCh) * ch];
                     for (int oc = 0; oc < convOutCh; ++oc) {
-                        const float* wRow = &ly.convW[(static_cast<size_t>(oc) * static_cast<size_t>(ly.kernelSize)
-                                                       + static_cast<size_t>(k)) * ch];
+                        const float* wRow = &wK[static_cast<size_t>(oc) * ch];
                         float dot = 0.0f;
                         for (size_t ic = 0; ic < ch; ++ic)
                             dot += wRow[ic] * tapIn[ic];
@@ -342,10 +396,10 @@ public:
 
                 if (ly.gated) {
                     for (size_t c = 0; c < ch; ++c)
-                        ly.actBuf[c] = applyNamedActivation(ly.zBuf[c], ly.activation) * fastSigmoid(ly.zBuf[ch + c]);
+                        ly.actBuf[c] = applyActivationEnum(ly.zBuf[c], ly.activation) * fastSigmoid(ly.zBuf[ch + c]);
                 } else {
                     for (size_t c = 0; c < ch; ++c)
-                        ly.actBuf[c] = applyNamedActivation(ly.zBuf[c], ly.activation);
+                        ly.actBuf[c] = applyActivationEnum(ly.zBuf[c], ly.activation);
                 }
 
                 // Accumulate into head sum + 1x1 residual projection -> next layer
@@ -508,8 +562,8 @@ public:
         int outCh = 1;
         int kernelSize = 1;
         int dilation = 1;
-        std::string activation{"Tanh"};
-        std::vector<float> weight; // [outCh][kernelSize][inCh]
+        NeuralActivation activation = NeuralActivation::Tanh;
+        std::vector<float> weight; // [kernelSize][outCh][inCh]
         std::vector<float> bias;   // [outCh]
         size_t ringStride = 1;
         std::vector<float> ring;
@@ -557,16 +611,23 @@ public:
             blk.outCh = channels;
             blk.kernelSize = kernelSize;
             blk.dilation = dilations[i];
-            blk.activation = act;
+            blk.activation = parseNeuralActivation(act);
             const size_t wn = static_cast<size_t>(blk.outCh * blk.kernelSize * blk.inCh);
             const size_t bn = static_cast<size_t>(blk.outCh);
             if (cursor + wn + bn > weights.size()) {
                 errOut = "Conv1D .nam weight underflow.";
                 return false;
             }
-            blk.weight.assign(weights.begin() + static_cast<std::ptrdiff_t>(cursor),
-                              weights.begin() + static_cast<std::ptrdiff_t>(cursor + wn));
-            cursor += wn;
+            blk.weight.assign(wn, 0.0f);
+            for (int oc = 0; oc < blk.outCh; ++oc) {
+                for (int ic = 0; ic < blk.inCh; ++ic) {
+                    for (int k = 0; k < blk.kernelSize; ++k) {
+                        blk.weight[(static_cast<size_t>(k * blk.outCh + oc)) * static_cast<size_t>(blk.inCh)
+                                   + static_cast<size_t>(ic)]
+                            = weights[cursor++];
+                    }
+                }
+            }
             blk.bias.assign(weights.begin() + static_cast<std::ptrdiff_t>(cursor),
                             weights.begin() + static_cast<std::ptrdiff_t>(cursor + bn));
             cursor += bn;
@@ -609,11 +670,11 @@ public:
                     const size_t delay = static_cast<size_t>((b.kernelSize - 1 - k) * b.dilation);
                     const size_t rIdx = (b.wr + b.ringStride - delay) % b.ringStride;
                     const float* tap = &b.ring[rIdx * static_cast<size_t>(b.inCh)];
-                    const float* wr = &b.weight[(static_cast<size_t>(oc * b.kernelSize + k)) * static_cast<size_t>(b.inCh)];
+                    const float* wr = &b.weight[(static_cast<size_t>(k * b.outCh + oc)) * static_cast<size_t>(b.inCh)];
                     for (int ic = 0; ic < b.inCh; ++ic)
                         acc += wr[ic] * tap[ic];
                 }
-                b.outBuf[static_cast<size_t>(oc)] = applyNamedActivation(acc, b.activation);
+                b.outBuf[static_cast<size_t>(oc)] = applyActivationEnum(acc, b.activation);
             }
             b.wr = (b.wr + 1u) % b.ringStride;
             inPtr = b.outBuf.data();

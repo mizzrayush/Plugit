@@ -64,6 +64,13 @@ public:
         const Scene3DRenderPacket& packet,
         int viewportW,
         int viewportH);
+    void renderPacketToRect(
+        juce::OpenGLContext& ctx,
+        const Scene3DRenderPacket& packet,
+        int dstX,
+        int dstY,
+        int dstW,
+        int dstH);
 
     [[nodiscard]] bool isInitialized() const noexcept { return initialized_.load(std::memory_order_acquire); }
     [[nodiscard]] uint32_t drawCallCountLastFrame() const noexcept { return drawCallCount_.load(std::memory_order_relaxed); }

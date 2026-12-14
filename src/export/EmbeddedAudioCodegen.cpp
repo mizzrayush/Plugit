@@ -90,6 +90,12 @@ bool collectEmbeddedAudioAssets(
                     rawPath = jn["state"]["source"].get<std::string>();
                 if (rawPath.empty() && jn["state"].contains("assetPath") && jn["state"]["assetPath"].is_string())
                     rawPath = jn["state"]["assetPath"].get<std::string>();
+                if (rawPath.empty() && tid == "gen.multisampler"
+                    && jn["state"].contains("sfzText") && jn["state"]["sfzText"].is_string()) {
+                    const auto sfzRaw = jn["state"]["sfzText"].get<std::string>();
+                    if (!sfzRaw.empty())
+                        rawPath = (sfzRaw.rfind("sfz:", 0) == 0) ? sfzRaw : ("sfz:" + sfzRaw);
+                }
 
                 if (!rawPath.empty() && tid == "gen.multisampler") {
                     const std::string extLower = [&]() {

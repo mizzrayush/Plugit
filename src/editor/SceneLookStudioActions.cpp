@@ -317,8 +317,10 @@ void SceneLookStudioPanel::wireCallbacks()
     };
     bindToggle(showPlatesToggle_,  [](model::SceneModel& s, bool v) { s.showSectionPlates = v; });
     bindToggle(uppercaseToggle_,   [](model::SceneModel& s, bool v) { s.uppercaseLabels = v; });
-    bindToggle(woodCheeksToggle_,  [](model::SceneModel& s, bool v) { s.hasWoodCheeks = v; });
-    bindToggle(gpuShaderToggle_,   [](model::SceneModel& s, bool v) { s.gpuShaderEnabled = v; });
+    bindToggle(woodCheeksToggle_,   [](model::SceneModel& s, bool v) { s.hasWoodCheeks = v; });
+    bindToggle(gpuShaderToggle_,    [](model::SceneModel& s, bool v) { s.gpuShaderEnabled = v; });
+    bindToggle(cornerScrewsToggle_, [](model::SceneModel& s, bool v) { s.cornerScrews = v; });
+    bindToggle(bevelChromeToggle_,  [](model::SceneModel& s, bool v) { s.bevelChrome = v; });
 
     auto bindSlider = [this](juce::Slider& sl, auto fn) {
         sl.onValueChange = [this, &sl, fn]() {
@@ -403,7 +405,7 @@ void SceneLookStudioPanel::wireCallbacks()
 
     compileShaderBtn_.onClick = [this]() { compileAndApplyGlslFromEditor(); };
 
-    for (uint32_t ui = 0; ui < 4; ++ui) {
+    for (uint32_t ui = 0; ui < 8; ++ui) {
         uParamCombos_[ui].onChange = [this, ui]() {
             if (!syncing_)
                 writeUniformBinding(ui, uParamCombos_[ui].getSelectedId());

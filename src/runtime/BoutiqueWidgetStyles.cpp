@@ -371,7 +371,8 @@ void BoutiqueWidgetStyles::paintStepLaneGridWidget(
     juce::Colour bg,
     juce::Colour textCol,
     const core::VisualTelemetryFrame* tele,
-    const model::SceneModel* sceneOpt)
+    const model::SceneModel* sceneOpt,
+    int playStepOverride)
 {
     const juce::Rectangle<float> r(w.x, w.y, w.w, w.h);
     const float rad = sceneOpt ? sceneOpt->borderRadiusPx : w.cornerRadius;
@@ -394,7 +395,9 @@ void BoutiqueWidgetStyles::paintStepLaneGridWidget(
                                  && w.itemsList.find('|') == std::string::npos)
         ? w.itemsList
         : std::string(static_cast<size_t>(steps * lanes), '1');
-    const int playStep = (tele != nullptr) ? (static_cast<int>(std::floor(tele->elapsedSeconds * 4.0)) % steps) : -1;
+    const int playStep = (playStepOverride >= 0)
+        ? (playStepOverride % steps)
+        : ((tele != nullptr) ? (static_cast<int>(std::floor(tele->elapsedSeconds * 4.0)) % steps) : -1);
 
     for (int lane = 0; lane < lanes; ++lane) {
         for (int st = 0; st < steps; ++st) {

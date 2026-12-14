@@ -64,6 +64,8 @@ SceneEditComponent::SceneEditComponent(runtime::PlugitAudioProcessor& processor)
         m.addSeparator();
         m.addItem(14, "Chord Strip (8-Pad Chords)");
         m.addItem(15, "Step Lane Grid (16 Steps)");
+        m.addItem(16, "Radial Step Sequencer");
+        m.addItem(17, "Stepper (< Val >)");
         juce::Component::SafePointer<SceneEditComponent> safeThis(this);
         m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&addControlsMenuBtn_), [safeThis](int r) {
             if (!safeThis || r <= 0) return;
@@ -71,9 +73,9 @@ SceneEditComponent::SceneEditComponent(runtime::PlugitAudioProcessor& processor)
                 K::RotaryKnob, K::VerticalSlider, K::HorizontalSlider, K::SliderThumbV,
                 K::SliderThumbH, K::RangeSlider, K::ToggleButton, K::ComboBox,
                 K::RadioGroup, K::XYPad, K::ShaderOrb, K::Keyboard, K::MomentaryButton,
-                K::ChordStrip, K::StepLaneGrid
+                K::ChordStrip, K::StepLaneGrid, K::RadialStepSequencer, K::Stepper
             };
-            if (r >= 1 && r <= 15) safeThis->spawnWidget(kMap[r - 1]);
+            if (r >= 1 && r <= 17) safeThis->spawnWidget(kMap[r - 1]);
         });
     };
 
@@ -97,15 +99,25 @@ SceneEditComponent::SceneEditComponent(runtime::PlugitAudioProcessor& processor)
         m.addSeparator();
         m.addItem(11, "Image Display");
         m.addItem(12, "FilmStrip (Frames)");
+        m.addSeparator();
+        m.addSectionHeader("MNodes Displays & Viewports");
+        m.addItem(13, "7-Seg LED Readout");
+        m.addItem(14, "Analog Dual VU Meter");
+        m.addItem(15, "Tape Reel + Triode Meter");
+        m.addItem(16, "Inset Shader Viewport");
+        m.addItem(17, "Inset 3D Viewport");
+        m.addItem(18, "Inset Script Canvas");
         juce::Component::SafePointer<SceneEditComponent> safeThis(this);
         m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&addDisplaysMenuBtn_), [safeThis](int r) {
             if (!safeThis || r <= 0) return;
             static constexpr K kMap[] = {
                 K::ScopeDisplay, K::SpectrumAnalyzer, K::LevelMeter, K::MseEditor,
                 K::EnvelopeView, K::SampleView, K::Sampler, K::LoopRing,
-                K::FileDrop, K::MidiDragExporter, K::Image, K::FilmStrip
+                K::FileDrop, K::MidiDragExporter, K::Image, K::FilmStrip,
+                K::LedReadout, K::AnalogVuDual, K::TapeReelMeter,
+                K::ShaderViewport, K::Viewport3D, K::ScriptCanvas
             };
-            if (r >= 1 && r <= 12) safeThis->spawnWidget(kMap[r - 1]);
+            if (r >= 1 && r <= 18) safeThis->spawnWidget(kMap[r - 1]);
         });
     };
 
@@ -481,6 +493,11 @@ SceneEditComponent::SceneEditComponent(runtime::PlugitAudioProcessor& processor)
     lookStudioModeBtn_.onClick = [this]() { setLookStudioActive(true); };
     addAndMakeVisible(lookStudioModeBtn_);
 
+    styleMenuBtn(webUiModeBtn_, 0xff1e242eu, 0xffc9d1d9u);
+    webUiModeBtn_.setTooltip("WebView2 HTML/CSS/JS Front Panel Editor + Starter Templates");
+    webUiModeBtn_.onClick = [this]() { setWebUiActive(true); };
+    addAndMakeVisible(webUiModeBtn_);
+
     zoomFitBtn_.setTooltip("Fit Front Panel to View");
     zoomFitBtn_.onClick = [this]() { resetPanelViewToFit(); };
     addAndMakeVisible(zoomFitBtn_);
@@ -745,13 +762,35 @@ SceneEditComponent::SceneEditComponent(runtime::PlugitAudioProcessor& processor)
     widgetStyleCombo_.addItemList({
         "(Inherit Scene Style)", "ceramic_3d", "segmented_bar", "hairline", "fader_cap",
         "pill_switch", "pixel_btn", "frosted_scale", "pixel_flat", "mini_scale",
-        "needle_vu", "seg_led", "minimal", "brushed_cap", "hardware_dial"
+        "needle_vu", "seg_led", "minimal", "brushed_cap", "hardware_dial",
+        "led_ring_dotted", "luminous_arc", "chrome_conical", "metal_toggle",
+        "beveled_3d", "crt_bezel"
     }, 1);
     widgetStyleCombo_.setSelectedId(1, juce::dontSendNotification);
     widgetStyleCombo_.onChange = [this]() { applyInspectorChanges(); };
     inspectorContent_.addAndMakeVisible(widgetStyleCombo_);
 
     styleEditor(itemsListEdit_, "Items List (Cmaj9|Am9|Fmaj9|Dm7)");
+    styleEditor(shaderPresetEdit_, "Inset Shader Preset ID");
+    styleEditor(stepCountEdit_, "Steps (16)");
+    styleEditor(ringCountEdit_, "Rings (6)");
+    styleEditor(stepperFormatEdit_, "Stepper Format (< {val} >)");
+    pickParamCombo_.onChange = [this]() { applyInspectorChanges(); };
+    inspectorContent_.addAndMakeVisible(pickParamCombo_);
+    for (int i = 0; i < 5; ++i) {
+        bgButtons_[i].setColour(juce::TextButton::buttonColourId, juce::Colour(bgPaletteColors_[i]));
+        bgButtons_[i].setTooltip("Widget Background Color");
+        bgButtons_[i].onClick = [this, i]() {
+            if (selectedWidgetId_ == 0) return;
+            {
+                std::lock_guard<std::mutex> lock(processor_.modelMutex());
+                if (auto* w = processor_.patchDocument().scene().findWidget(selectedWidgetId_))
+                    w->bgColor = bgPaletteColors_[i];
+            }
+            canvasArea_.repaint();
+        };
+        inspectorContent_.addAndMakeVisible(bgButtons_[i]);
+    }
 
     lookStudioPanel_ = std::make_unique<SceneLookStudioPanel>(processor_);
     lookStudioPanel_->onLookChanged = [this]() {
@@ -760,6 +799,14 @@ SceneEditComponent::SceneEditComponent(runtime::PlugitAudioProcessor& processor)
         if (onSceneChanged) onSceneChanged();
     };
     addChildComponent(*lookStudioPanel_);
+
+    webUiPanel_ = std::make_unique<SceneWebUiEditorPanel>(processor_);
+    webUiPanel_->onWebUiChanged = [this]() {
+        refreshInspector(false);
+        canvasArea_.repaint();
+        if (onSceneChanged) onSceneChanged();
+    };
+    addChildComponent(*webUiPanel_);
 
     setLookStudioActive(false);
     refreshInspector();
@@ -772,15 +819,34 @@ void SceneEditComponent::setUserLooksDirectory(std::filesystem::path dir)
         lookStudioPanel_->setUserLooksDirectory(std::move(dir));
 }
 
+static void applyModeTabStyle(juce::TextButton& b, bool active, uint32_t activeFg)
+{
+    b.setColour(juce::TextButton::buttonColourId, juce::Colour(active ? 0xff103d52u : 0xff1e242eu));
+    b.setColour(juce::TextButton::textColourOffId, juce::Colour(active ? activeFg : 0xff9ca3afu));
+}
+
 void SceneEditComponent::setLookStudioActive(bool active)
 {
     lookStudioMode_ = active;
-    layoutModeBtn_.setColour(juce::TextButton::buttonColourId, juce::Colour(active ? 0xff1e242eu : 0xff103d52u));
-    layoutModeBtn_.setColour(juce::TextButton::textColourOffId, juce::Colour(active ? 0xff9ca3afu : 0xff38bdf8u));
-    lookStudioModeBtn_.setColour(juce::TextButton::buttonColourId, juce::Colour(active ? 0xff103d52u : 0xff1e242eu));
-    lookStudioModeBtn_.setColour(juce::TextButton::textColourOffId, juce::Colour(active ? 0xff22d3eeu : 0xffc9d1d9u));
-    if (active && lookStudioPanel_)
+    if (active) webUiMode_ = false;
+    applyModeTabStyle(layoutModeBtn_, !lookStudioMode_ && !webUiMode_, 0xff38bdf8u);
+    applyModeTabStyle(lookStudioModeBtn_, lookStudioMode_, 0xff22d3eeu);
+    applyModeTabStyle(webUiModeBtn_, webUiMode_, 0xff22d3eeu);
+    if (lookStudioMode_ && lookStudioPanel_)
         lookStudioPanel_->refreshFromScene();
+    resized();
+    repaint();
+}
+
+void SceneEditComponent::setWebUiActive(bool active)
+{
+    webUiMode_ = active;
+    if (active) lookStudioMode_ = false;
+    applyModeTabStyle(layoutModeBtn_, !lookStudioMode_ && !webUiMode_, 0xff38bdf8u);
+    applyModeTabStyle(lookStudioModeBtn_, lookStudioMode_, 0xff22d3eeu);
+    applyModeTabStyle(webUiModeBtn_, webUiMode_, 0xff22d3eeu);
+    if (webUiMode_ && webUiPanel_)
+        webUiPanel_->refreshFromScene();
     resized();
     repaint();
 }
@@ -795,6 +861,8 @@ void SceneEditComponent::populateParamChoices()
     paramChoices_.clear();
     targetParamCombo_.clear(juce::dontSendNotification);
     targetParamCombo_.addItem("(Unbound)", 1);
+    pickParamCombo_.clear(juce::dontSendNotification);
+    pickParamCombo_.addItem("3D Pick Target: None", 1);
 
     std::function<void(const model::PatchDocument&, const std::string&)> collectDocs;
     collectDocs = [&](const model::PatchDocument& d, const std::string& prefix) {
@@ -812,6 +880,7 @@ void SceneEditComponent::populateParamChoices()
                     pc.unit = p.unit;
                     paramChoices_.push_back(std::move(pc));
                     targetParamCombo_.addItem(paramChoices_.back().displayLabel, static_cast<int>(paramChoices_.size()) + 1);
+                    pickParamCombo_.addItem("Pick: " + paramChoices_.back().displayLabel, static_cast<int>(paramChoices_.size()) + 1);
                 }
             }
             if (n.subgraph)
@@ -882,6 +951,11 @@ void SceneEditComponent::refreshInspector(bool syncLookStudio)
         shapeTypeCombo_.setSelectedId(1, juce::dontSendNotification);
         widgetStyleCombo_.setSelectedId(1, juce::dontSendNotification);
         itemsListEdit_.setText("", juce::dontSendNotification);
+        shaderPresetEdit_.setText("", juce::dontSendNotification);
+        stepCountEdit_.setText("", juce::dontSendNotification);
+        ringCountEdit_.setText("", juce::dontSendNotification);
+        stepperFormatEdit_.setText("", juce::dontSendNotification);
+        pickParamCombo_.setSelectedId(1, juce::dontSendNotification);
         modRingToggle_.setToggleState(false, juce::dontSendNotification);
         relDepthToggle_.setToggleState(false, juce::dontSendNotification);
         targetParamCombo_.setSelectedId(1, juce::dontSendNotification);
@@ -920,6 +994,18 @@ void SceneEditComponent::refreshInspector(bool syncLookStudio)
         widgetStyleCombo_.setSelectedId(wsId, juce::dontSendNotification);
     }
     itemsListEdit_.setText(w->itemsList, juce::dontSendNotification);
+    shaderPresetEdit_.setText(w->shaderPresetId, juce::dontSendNotification);
+    stepCountEdit_.setText(juce::String(w->stepCount), juce::dontSendNotification);
+    ringCountEdit_.setText(juce::String(w->ringCount), juce::dontSendNotification);
+    stepperFormatEdit_.setText(w->stepperFormat, juce::dontSendNotification);
+    int pickId = 1;
+    for (size_t i = 0; i < paramChoices_.size(); ++i) {
+        if (paramChoices_[i].nodeId == w->pickParamNodeId && paramChoices_[i].paramName == w->pickParamName) {
+            pickId = static_cast<int>(i) + 2;
+            break;
+        }
+    }
+    pickParamCombo_.setSelectedId(pickId, juce::dontSendNotification);
     modRingToggle_.setToggleState(w->modulationDisplay, juce::dontSendNotification);
     relDepthToggle_.setToggleState(w->knobRelativeDepth, juce::dontSendNotification);
     tabGroupCombo_.setSelectedId(w->tabGroupIndex >= 0 ? (w->tabGroupIndex + 2) : 1, juce::dontSendNotification);
@@ -984,6 +1070,22 @@ void SceneEditComponent::applyInspectorChanges()
         w->shapeType = std::clamp(shapeTypeCombo_.getSelectedId() - 1, 0, 5);
         w->widgetStyle = (widgetStyleCombo_.getSelectedId() <= 1) ? std::string{} : widgetStyleCombo_.getText().toStdString();
         w->itemsList = itemsListEdit_.getText().toStdString();
+        w->shaderPresetId = shaderPresetEdit_.getText().trim().toStdString();
+        if (stepCountEdit_.getText().isNotEmpty())
+            w->stepCount = std::clamp(stepCountEdit_.getText().getIntValue(), 4, 32);
+        if (ringCountEdit_.getText().isNotEmpty())
+            w->ringCount = std::clamp(ringCountEdit_.getText().getIntValue(), 1, 10);
+        w->stepperFormat = stepperFormatEdit_.getText().toStdString();
+        {
+            const int pIdx = pickParamCombo_.getSelectedId() - 2;
+            if (pIdx >= 0 && pIdx < static_cast<int>(paramChoices_.size())) {
+                w->pickParamNodeId = paramChoices_[static_cast<size_t>(pIdx)].nodeId;
+                w->pickParamName = paramChoices_[static_cast<size_t>(pIdx)].paramName;
+            } else {
+                w->pickParamNodeId = 0;
+                w->pickParamName.clear();
+            }
+        }
         w->modulationDisplay = modRingToggle_.getToggleState();
         w->knobRelativeDepth = relDepthToggle_.getToggleState();
         w->stereoPairGroup = stereoGroupEdit_.getText().trim().toStdString();
@@ -1070,9 +1172,17 @@ void SceneEditComponent::spawnWidget(model::SceneWidgetKind kind)
         case model::SceneWidgetKind::StateMorpher:     w.label = "Morpher"; w.w = 200; w.h = 38; break;
         case model::SceneWidgetKind::JackIn:           w.label = "CV In"; w.w = 56; w.h = 64; w.jackSignalType = 1; break;
         case model::SceneWidgetKind::JackOut:          w.label = "CV Out"; w.w = 56; w.h = 64; w.jackSignalType = 1; w.jackOutput = true; break;
-        case model::SceneWidgetKind::ChordStrip:       w.label = "HARMONY"; w.w = 560; w.h = 46; break;
-        case model::SceneWidgetKind::StepLaneGrid:     w.label = "SEQ LANE"; w.w = 480; w.h = 34; break;
-        default:                                       w.label = model::widgetKindToStr(kind); w.w = 150; w.h = 84; break;
+        case model::SceneWidgetKind::ChordStrip:          w.label = "HARMONY"; w.w = 560; w.h = 46; break;
+        case model::SceneWidgetKind::StepLaneGrid:        w.label = "SEQ LANE"; w.w = 480; w.h = 34; break;
+        case model::SceneWidgetKind::RadialStepSequencer: w.label = "RADIAL"; w.w = 240; w.h = 240; w.ringCount = 6; w.stepCount = 16; break;
+        case model::SceneWidgetKind::Stepper:             w.label = "STEPPER"; w.w = 132; w.h = 40; break;
+        case model::SceneWidgetKind::LedReadout:          w.label = "READOUT"; w.w = 140; w.h = 46; break;
+        case model::SceneWidgetKind::AnalogVuDual:        w.label = "STEREO VU"; w.w = 240; w.h = 110; break;
+        case model::SceneWidgetKind::TapeReelMeter:       w.label = "TAPE METER"; w.w = 260; w.h = 132; break;
+        case model::SceneWidgetKind::ShaderViewport:      w.label = "SHADER"; w.w = 260; w.h = 168; w.shaderPresetId = "obsidian_grid"; break;
+        case model::SceneWidgetKind::Viewport3D:          w.label = "3D VIEW"; w.w = 280; w.h = 180; break;
+        case model::SceneWidgetKind::ScriptCanvas:        w.label = "CANVAS"; w.w = 280; w.h = 180; break;
+        default:                                          w.label = model::widgetKindToStr(kind); w.w = 150; w.h = 84; break;
         }
         newId = doc.addSceneWidget(std::move(w), true);
     }
@@ -1609,6 +1719,8 @@ void SceneEditComponent::resized()
     layoutModeBtn_.setBounds(row1.removeFromLeft(62));
     row1.removeFromLeft(3);
     lookStudioModeBtn_.setBounds(row1.removeFromLeft(96));
+    row1.removeFromLeft(3);
+    webUiModeBtn_.setBounds(row1.removeFromLeft(74));
     row1.removeFromLeft(6);
     deleteWidgetBtn_.setBounds(row1.removeFromRight(56));
     row1.removeFromRight(6);
@@ -1677,8 +1789,13 @@ void SceneEditComponent::resized()
         if (lookStudioMode_)
             lookStudioPanel_->setBounds(rightPaneFull);
     }
-    inspectorHeader_.setVisible(!lookStudioMode_);
-    inspectorViewport_.setVisible(!lookStudioMode_);
+    if (webUiPanel_) {
+        webUiPanel_->setVisible(webUiMode_);
+        if (webUiMode_)
+            webUiPanel_->setBounds(rightPaneFull);
+    }
+    inspectorHeader_.setVisible(!lookStudioMode_ && !webUiMode_);
+    inspectorViewport_.setVisible(!lookStudioMode_ && !webUiMode_);
 
     auto rightPane = rightPaneFull.reduced(10, 8);
     inspectorHeader_.setBounds(rightPane.removeFromTop(22));
@@ -1719,6 +1836,15 @@ void SceneEditComponent::resized()
     placeRow(shapeTypeCombo_, 22);
     placeRow(widgetStyleCombo_, 22);
     placeRow(itemsListEdit_, 22);
+    placeRow(shaderPresetEdit_, 22);
+    {
+        const int hw = std::max(40, (contentW - 4) / 2);
+        stepCountEdit_.setBounds(0, y, hw, 22);
+        ringCountEdit_.setBounds(hw + 4, y, hw, 22);
+        y += 26;
+    }
+    placeRow(stepperFormatEdit_, 22);
+    placeRow(pickParamCombo_, 22);
     placeRow(pickImageBtn_, 22);
     placeRow(modRingToggle_, 20, 3);
     placeRow(relDepthToggle_, 20, 6);
@@ -1726,7 +1852,10 @@ void SceneEditComponent::resized()
         const int swW = std::max(26, (contentW - 24) / 5);
         for (int i = 0; i < 5; ++i)
             accentButtons_[i].setBounds(i * (swW + 6), y, swW, 22);
-        y += 28;
+        y += 26;
+        for (int i = 0; i < 5; ++i)
+            bgButtons_[i].setBounds(i * (swW + 6), y, swW, 18);
+        y += 24;
     }
     if (rackInspector_.isVisible()) {
         rackInspector_.setBounds(0, y, contentW, rackInspector_.preferredHeight());

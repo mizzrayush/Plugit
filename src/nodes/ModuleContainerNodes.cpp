@@ -219,7 +219,7 @@ void ModuleContainerNode::processSubBlock(
     mCtx.subgraphBridge = &bridge;
     mCtx.localBusBank = localBusBank_.get();
 
-    const int osFactor = oversampleChoiceToFactor(oversampleParam_.load(std::memory_order_relaxed));
+    const int osFactor = std::max(1, snap->bakedOsFactor);
     if (osFactor == 1) {
         snap->tape->executeSubBlock(mCtx);
     } else {
@@ -425,6 +425,8 @@ std::span<const ParameterDescriptor> PolyModuleNode::getParameters() const noexc
         {"spread", "Voice Spread", 0.0f, 1.0f, 0.0f, 1.0f, ""},
         {"panic", "MIDI Panic", 0.0f, 1.0f, 0.0f, 1.0f, "", "Ready|Panic", 1.0f},
         {"showPanel", "Show Panel", 0.0f, 1.0f, 0.0f, 1.0f, "", "Hide|Show", 1.0f},
+        {"mpeMode", "MPE Mode", 0.0f, 2.0f, 0.0f, 1.0f, "", "Off|Lower Zone|Upper Zone", 1.0f},
+        {"mpeBendRange", "MPE Bend Range", 1.0f, 96.0f, 48.0f, 1.0f, "st", "", 1.0f},
     };
     return kParams;
 }
@@ -462,6 +464,8 @@ void PolyModuleNode::setParameter(uint32_t idx, float value) noexcept
     case 5: unisonSpreadParam_.store(std::clamp(value, 0.0f, 1.0f), std::memory_order_relaxed); break;
     case 6: if (value >= 0.5f) panicRequested_.store(true, std::memory_order_release); break;
     case 7: showPanelParam_.store(value >= 0.5f ? 1 : 0, std::memory_order_relaxed); break;
+    case 8: mpeModeParam_.store(static_cast<int>(std::clamp(std::round(value), 0.0f, 2.0f)), std::memory_order_relaxed); break;
+    case 9: mpeBendRangeParam_.store(std::clamp(value, 1.0f, 96.0f), std::memory_order_relaxed); break;
     default: break;
     }
 }
@@ -523,6 +527,8 @@ void PolyModuleNode::processSubBlock(
     allocator_.setNumVoices(vCount);
     allocator_.setStealMode(static_cast<VoiceStealMode>(stealModeParam_.load(std::memory_order_relaxed)));
     allocator_.setMonoPriority(static_cast<MonoNotePriority>(monoPriorityParam_.load(std::memory_order_relaxed)));
+    const int mpeMode = mpeModeParam_.load(std::memory_order_relaxed);
+    allocator_.setMpeConfig(mpeMode > 0, mpeMode == 2 ? 15u : 0u, mpeBendRangeParam_.load(std::memory_order_relaxed));
 
     const size_t mCount = (inputs[0].midiCount != nullptr) ? *inputs[0].midiCount : 0;
     allocator_.processSubBlockMidi(std::span<const MidiEvent>(inputs[0].midiEvents.data(), mCount),
@@ -536,7 +542,7 @@ void PolyModuleNode::processSubBlock(
 
     const float polyGain = gainParam_.load(std::memory_order_relaxed);
     const float spread = unisonSpreadParam_.load(std::memory_order_relaxed);
-    const int osFactor = oversampleChoiceToFactor(oversampleParam_.load(std::memory_order_relaxed));
+    const int osFactor = std::max(1, snap->bakedOsFactor);
 
     auto applyVoicePolyMod = [&](size_t v) noexcept {
         if (ctx.polyModTable == nullptr || snap->polyModBindings.empty())
@@ -605,7 +611,7 @@ void PolyModuleNode::processSubBlock(
             vCtx.voiceGate = vs.gate ? 1.0f : 0.0f;
             vCtx.voiceAftertouch = std::max(vs.aftertouch, expr.pressure);
             vCtx.voiceSlide = vs.slide;
-            vCtx.voicePitchBendCv = (allocator_.pitchBendSemitones() + expr.tuningSemis) / 12.0f;
+            vCtx.voicePitchBendCv = (allocator_.voicePitchBendSemitones(v) + expr.tuningSemis) / 12.0f;
             vCtx.voiceModWheel = allocator_.modWheel();
             vCtx.voiceTriggerDip = sendMidi ? allocator_.consumeRetrigger(v) : 0.0f;
             vCtx.voiceExprTuningSemis = expr.tuningSemis;
@@ -800,7 +806,7 @@ void ParallelModuleNode::processSubBlock(
     sum.gatedVoices = static_cast<uint32_t>(copies);
     std::array<float, kMaxPolyVoices> copyPeaks{};
     const SubgraphIoBridge bridge{inputs, outputs};
-    const int osFactor = oversampleChoiceToFactor(oversampleParam_.load(std::memory_order_relaxed));
+    const int osFactor = std::max(1, snap->bakedOsFactor);
 
     auto renderCopiesSlice = [&](size_t sliceSamples, const float* sliceInL, const float* sliceInR,
                                  float* sliceOutL, float* sliceOutR, double sliceSr, bool sendMidi) noexcept {

@@ -1,5 +1,6 @@
 #include "plugit/runtime/HardwareSkinRenderer.h"
 #include "plugit/runtime/BoutiqueWidgetStyles.h"
+#include "plugit/runtime/MNodesWidgetPainters.h"
 #include "plugit/runtime/PlugitFontManager.h"
 #include <algorithm>
 #include <array>
@@ -87,6 +88,8 @@ void HardwareSkinRenderer::paintPanelHeaderAndChrome(
         g.setColour(juce::Colour(scene.accentColor).withAlpha(0.72f));
         g.drawRect(0.0f, 0.0f, w, h, 2.0f);
     }
+
+    MNodesWidgetPainters::paintPanelChromeAccents(g, w, h, scene);
 
     if (scene.headerStyle == "none" || scene.headerStyle == "minimal_pill") {
         if (!hasTopWidgets && scene.headerStyle == "minimal_pill") {
@@ -228,14 +231,24 @@ void HardwareSkinRenderer::paintSkinnedKnob(
     const juce::String& label,
     const juce::String& valueStr,
     float norm,
-    const model::SceneModel* sceneOpt)
+    const model::SceneModel* sceneOpt,
+    std::string_view styleOverride)
 {
     const juce::String fontChoice = (sceneOpt && !sceneOpt->fontName.empty()) ? juce::String(sceneOpt->fontName) : "Inter";
-    const juce::String styleMode = sceneOpt ? juce::String(sceneOpt->knobStyle) : "standard";
+    const juce::String styleMode = !styleOverride.empty()
+        ? juce::String(std::string(styleOverride))
+        : (sceneOpt ? juce::String(sceneOpt->knobStyle) : "standard");
     if (styleMode == "ceramic_3d") {
         const juce::Colour dialAccent = (sceneOpt && sceneOpt->knobsColor != 0u && !sceneOpt->singleAccentOnly)
             ? juce::Colour(sceneOpt->knobsColor) : accent;
         BoutiqueWidgetStyles::paintKnob3DCeramic(g, r, dialAccent, textCol, label, valueStr, norm, sceneOpt);
+        return;
+    }
+    const std::string styleStr = styleMode.toStdString();
+    if (MNodesWidgetPainters::isMNodesKnobStyle(styleStr)) {
+        const juce::Colour dialAccent = (sceneOpt && sceneOpt->knobsColor != 0u && !sceneOpt->singleAccentOnly)
+            ? juce::Colour(sceneOpt->knobsColor) : accent;
+        MNodesWidgetPainters::paintMNodesKnob(g, r, styleStr, norm, label, valueStr, dialAccent, bg, textCol, sceneOpt);
         return;
     }
     const bool isHardware = (styleMode == "brushed_cap" || styleMode == "hardware_dial"
@@ -410,9 +423,12 @@ void HardwareSkinRenderer::paintSkinnedSlider(
     float norm,
     bool vertical,
     const model::SceneModel* sceneOpt,
-    const juce::String& valueStr)
+    const juce::String& valueStr,
+    std::string_view styleOverride)
 {
-    const juce::String sMode = sceneOpt ? juce::String(sceneOpt->sliderStyle) : "standard";
+    const juce::String sMode = !styleOverride.empty()
+        ? juce::String(std::string(styleOverride))
+        : (sceneOpt ? juce::String(sceneOpt->sliderStyle) : "standard");
     if (sMode == "segmented_bar") {
         BoutiqueWidgetStyles::paintSegmentedBarSlider(g, r, accent, textCol, label, valueStr, norm, vertical, sceneOpt);
         return;
@@ -425,28 +441,91 @@ void HardwareSkinRenderer::paintSkinnedSlider(
     const juce::String drawLbl = (sceneOpt && sceneOpt->uppercaseLabels) ? label.toUpperCase() : label;
     const bool light = (skin == model::SceneSkinPreset::GlassLight);
     const bool hasVal = valueStr.isNotEmpty();
+    const bool isFaderCap = (sMode == "fader_cap");
     g.setColour(light ? juce::Colour(0x90ffffff) : bg.withAlpha(0.78f));
     g.fillRoundedRectangle(r, 6.0f);
+    if (isFaderCap) {
+        g.setColour(accent.withAlpha(0.28f));
+        g.drawRoundedRectangle(r, 6.0f, 1.0f);
+    }
 
     auto track = r.reduced(10.0f, 10.0f);
     track.removeFromBottom(vertical ? (hasVal ? 28.0f : 20.0f) : 16.0f);
-    g.setColour(light ? juce::Colour(0xffcbd5e1) : juce::Colour(0xff090e14));
-    g.fillRoundedRectangle(track, 4.0f);
-
-    g.setColour(accent.withAlpha(0.75f));
-    if (vertical) {
-        const float fy = track.getBottom() - track.getHeight() * norm;
-        g.fillRoundedRectangle(track.withTop(fy), 4.0f);
-        // Hardware T-cap fader thumb (Radio / console look)
-        const auto cap = juce::Rectangle<float>(track.getX() - 3.0f, fy - 4.0f, track.getWidth() + 6.0f, 8.0f);
-        g.setColour(juce::Colours::white);
-        g.fillRoundedRectangle(cap, 2.5f);
+    if (isFaderCap) {
+        // Console channel slot + calibration ticks + sculpted metallic fader cap with center scribe
+        g.setColour(juce::Colour(0xff070a0f));
+        if (vertical) {
+            const float slotX = track.getCentreX() - 2.5f;
+            const juce::Rectangle<float> slot(slotX, track.getY(), 5.0f, track.getHeight());
+            g.fillRoundedRectangle(slot, 2.5f);
+            g.setColour(textCol.withAlpha(0.25f));
+            for (int t = 0; t <= 8; ++t) {
+                const float ty = track.getY() + (static_cast<float>(t) / 8.0f) * track.getHeight();
+                const float tw = (t % 2 == 0) ? 7.0f : 4.0f;
+                g.drawLine(slotX - tw - 2.0f, ty, slotX - 2.0f, ty, 0.9f);
+                g.drawLine(slot.getRight() + 2.0f, ty, slot.getRight() + tw + 2.0f, ty, 0.9f);
+            }
+            const float fy = track.getBottom() - track.getHeight() * std::clamp(norm, 0.0f, 1.0f);
+            g.setColour(accent.withAlpha(0.78f));
+            g.fillRoundedRectangle(slot.withTop(fy), 2.5f);
+            const auto cap = juce::Rectangle<float>(track.getCentreX() - 12.0f, fy - 9.0f, 24.0f, 18.0f);
+            g.setColour(juce::Colour(0x70000000));
+            g.fillRoundedRectangle(cap.translated(0.0f, 2.0f), 3.0f);
+            juce::ColourGradient metal(juce::Colour(0xffcbd5e1), cap.getX(), cap.getY(),
+                                       juce::Colour(0xff334155), cap.getX(), cap.getBottom(), false);
+            metal.addColour(0.45, juce::Colour(0xff64748b));
+            metal.addColour(0.55, juce::Colour(0xff94a3b8));
+            g.setGradientFill(metal);
+            g.fillRoundedRectangle(cap, 3.0f);
+            g.setColour(juce::Colour(0x55ffffff));
+            g.drawRoundedRectangle(cap, 3.0f, 0.9f);
+            g.setColour(accent);
+            g.drawLine(cap.getX() + 3.0f, fy, cap.getRight() - 3.0f, fy, 1.8f);
+        } else {
+            const float slotY = track.getCentreY() - 2.5f;
+            const juce::Rectangle<float> slot(track.getX(), slotY, track.getWidth(), 5.0f);
+            g.fillRoundedRectangle(slot, 2.5f);
+            g.setColour(textCol.withAlpha(0.25f));
+            for (int t = 0; t <= 8; ++t) {
+                const float tx = track.getX() + (static_cast<float>(t) / 8.0f) * track.getWidth();
+                const float th = (t % 2 == 0) ? 7.0f : 4.0f;
+                g.drawLine(tx, slotY - th - 2.0f, tx, slotY - 2.0f, 0.9f);
+                g.drawLine(tx, slot.getBottom() + 2.0f, tx, slot.getBottom() + th + 2.0f, 0.9f);
+            }
+            const float fx = track.getX() + track.getWidth() * std::clamp(norm, 0.0f, 1.0f);
+            g.setColour(accent.withAlpha(0.78f));
+            g.fillRoundedRectangle(slot.withWidth(std::max(2.0f, fx - track.getX())), 2.5f);
+            const auto cap = juce::Rectangle<float>(fx - 9.0f, track.getCentreY() - 12.0f, 18.0f, 24.0f);
+            g.setColour(juce::Colour(0x70000000));
+            g.fillRoundedRectangle(cap.translated(0.0f, 2.0f), 3.0f);
+            juce::ColourGradient metal(juce::Colour(0xffcbd5e1), cap.getX(), cap.getY(),
+                                       juce::Colour(0xff334155), cap.getRight(), cap.getY(), false);
+            g.setGradientFill(metal);
+            g.fillRoundedRectangle(cap, 3.0f);
+            g.setColour(juce::Colour(0x55ffffff));
+            g.drawRoundedRectangle(cap, 3.0f, 0.9f);
+            g.setColour(accent);
+            g.drawLine(fx, cap.getY() + 3.0f, fx, cap.getBottom() - 3.0f, 1.8f);
+        }
     } else {
-        const float fw = track.getWidth() * norm;
-        g.fillRoundedRectangle(track.withWidth(fw), 4.0f);
-        const auto cap = juce::Rectangle<float>(track.getX() + fw - 4.0f, track.getY() - 2.0f, 8.0f, track.getHeight() + 4.0f);
-        g.setColour(juce::Colours::white);
-        g.fillRoundedRectangle(cap, 2.5f);
+        g.setColour(light ? juce::Colour(0xffcbd5e1) : juce::Colour(0xff090e14));
+        g.fillRoundedRectangle(track, 4.0f);
+
+        g.setColour(accent.withAlpha(0.75f));
+        if (vertical) {
+            const float fy = track.getBottom() - track.getHeight() * norm;
+            g.fillRoundedRectangle(track.withTop(fy), 4.0f);
+            // Hardware T-cap fader thumb (Radio / console look)
+            const auto cap = juce::Rectangle<float>(track.getX() - 3.0f, fy - 4.0f, track.getWidth() + 6.0f, 8.0f);
+            g.setColour(juce::Colours::white);
+            g.fillRoundedRectangle(cap, 2.5f);
+        } else {
+            const float fw = track.getWidth() * norm;
+            g.fillRoundedRectangle(track.withWidth(fw), 4.0f);
+            const auto cap = juce::Rectangle<float>(track.getX() + fw - 4.0f, track.getY() - 2.0f, 8.0f, track.getHeight() + 4.0f);
+            g.setColour(juce::Colours::white);
+            g.fillRoundedRectangle(cap, 2.5f);
+        }
     }
 
     g.setColour(light ? juce::Colour(0xff0f172a) : textCol);

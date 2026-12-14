@@ -88,7 +88,10 @@ bool forwardPointerToScripts(
     juce::Point<float> localPt,
     juce::Rectangle<float> bounds,
     std::string_view eventName,
-    float wheelDelta = 0.0f)
+    float wheelDelta = 0.0f,
+    uint64_t* outHitScriptNodeId = nullptr,
+    uint32_t* outHitCanvasIdx = nullptr,
+    uint64_t* outHitElemId = nullptr)
 {
     if (scriptNodeIds.empty() || !bounds.contains(localPt)) return false;
     std::lock_guard<std::mutex> lock(proc.modelMutex());
@@ -106,6 +109,9 @@ bool forwardPointerToScripts(
             if (canvas.elements.empty()) continue;
             const uint64_t hitId = ScriptCanvasRenderer::hitTestElement(canvas, localPt, bounds);
             if (hitId != 0) {
+                if (outHitScriptNodeId) *outHitScriptNodeId = sid;
+                if (outHitCanvasIdx) *outHitCanvasIdx = ci;
+                if (outHitElemId) *outHitElemId = hitId;
                 const float lx = (localPt.x - bounds.getX()) * (canvas.width / std::max(1.0f, bounds.getWidth()));
                 const float ly = (localPt.y - bounds.getY()) * (canvas.height / std::max(1.0f, bounds.getHeight()));
                 if (eng.dispatchPointerEvent(ci, hitId, eventName, lx, ly, wheelDelta))
@@ -116,6 +122,29 @@ bool forwardPointerToScripts(
         }
     }
     return handled;
+}
+
+bool forwardCapturedPointerToScript(
+    PlugitAudioProcessor& proc,
+    uint64_t scriptNodeId,
+    uint32_t canvasIdx,
+    uint64_t elemId,
+    juce::Point<float> localPt,
+    juce::Rectangle<float> bounds,
+    std::string_view eventName)
+{
+    if (scriptNodeId == 0 || elemId == 0) return false;
+    std::lock_guard<std::mutex> lock(proc.modelMutex());
+    const auto* n = proc.patchDocument().findNode(scriptNodeId);
+    if (n == nullptr || n->bypassed) return false;
+    auto* sn = dynamic_cast<nodes::SceneGraphNodeBase*>(n->processor.get());
+    auto* worker = sn ? sn->asScriptWorker() : nullptr;
+    if (worker == nullptr || worker->isBusy()) return false;
+    auto& eng = worker->engine();
+    const auto& canvas = eng.canvas(canvasIdx);
+    const float lx = (localPt.x - bounds.getX()) * (canvas.width / std::max(1.0f, bounds.getWidth()));
+    const float ly = (localPt.y - bounds.getY()) * (canvas.height / std::max(1.0f, bounds.getHeight()));
+    return eng.dispatchPointerEvent(canvasIdx, elemId, eventName, lx, ly, 0.0f);
 }
 
 } // namespace
@@ -1086,10 +1115,12 @@ void LiveSceneRuntime::tickAndRender(
                 for (uint32_t ci = 1; ci <= kMaxScriptCanvases; ++ci) {
                     const auto& c = eng.canvas(ci);
                     if (c.elements.empty()) continue;
-                    ScriptCanvasRenderer::paintCanvas(gs, fBounds, c, &tele, firstLayer);
+                    const juce::Image* bgOpt = has3DPkt ? &img : nullptr;
+                    ScriptCanvasRenderer::paintCanvas(gs, fBounds, c, &tele, firstLayer, bgOpt, false);
                     if (isPrimary) {
                         juce::Graphics gso(overlay2DImage_);
-                        ScriptCanvasRenderer::paintCanvas(gso, fBounds, c, &tele, false);
+                        ScriptCanvasRenderer::paintCanvas(
+                            gso, fBounds, c, &tele, false, bgOpt, skipSoftware3DRaster);
                         drewOverlayOnPrimary = true;
                     }
                     firstLayer = false;
@@ -1293,9 +1324,46 @@ bool LiveSceneRuntime::handleMouseDown(PlugitAudioProcessor& proc, juce::Point<f
         }
         return true;
     }
-    if (forwardPointerToScripts(proc, activeScriptNodeIds_, localPt, bounds, "pointerDown"))
+    capturedScriptNodeId_ = 0;
+    capturedScriptCanvasIdx_ = 1;
+    capturedScriptElemId_ = 0;
+    uint64_t hitSid = 0, hitEid = 0;
+    uint32_t hitCid = 1;
+    if (forwardPointerToScripts(proc, activeScriptNodeIds_, localPt, bounds, "pointerDown", 0.0f,
+                                &hitSid, &hitCid, &hitEid))
+    {
+        capturedScriptNodeId_ = hitSid;
+        capturedScriptCanvasIdx_ = hitCid;
+        capturedScriptElemId_ = hitEid;
         return true;
+    }
+    if (hitEid != 0) {
+        capturedScriptNodeId_ = hitSid;
+        capturedScriptCanvasIdx_ = hitCid;
+        capturedScriptElemId_ = hitEid;
+    }
     const float topNormY = (localPt.y - bounds.getY()) / std::max(1.0f, bounds.getHeight());
+
+    // Runtime 3D Object Ray-Pick -> DSP Parameter Binding (MNodes / Viewport3D)
+    if (!editObjectsMode_ && !lastPacket_.objects.empty()) {
+        size_t hitIdx = 0;
+        float hitDist = 0.0f;
+        if (pbrRenderer_.pickObjectRay(lastPacket_, nx, topNormY, hitIdx, hitDist) && hitIdx < lastPacketObjNodeIds_.size()) {
+            const uint64_t pickedNodeId = lastPacketObjNodeIds_[hitIdx];
+            lastPicked3DNodeId_ = pickedNodeId;
+            ++pickTriggerCount_;
+            std::lock_guard<std::mutex> lock(proc.modelMutex());
+            auto& doc = proc.patchDocument();
+            for (const auto& sw : doc.scene().widgets) {
+                if (sw.pickParamNodeId != 0 && !sw.pickParamName.empty()) {
+                    const float nextVal = (lastPacketObjNodeIds_.size() > 1)
+                        ? static_cast<float>(hitIdx) / static_cast<float>(lastPacketObjNodeIds_.size() - 1)
+                        : 1.0f;
+                    doc.setNodeParam(sw.pickParamNodeId, sw.pickParamName, nextVal, true);
+                }
+            }
+        }
+    }
 
     if (editObjectsMode_ && !lastPacket_.objects.empty()) {
         size_t hitIdx = 0;
@@ -1378,8 +1446,15 @@ bool LiveSceneRuntime::handleMouseDrag(PlugitAudioProcessor& proc, juce::Point<f
         return true;
     }
 
-    if (forwardPointerToScripts(proc, activeScriptNodeIds_, localPt, bounds, "drag"))
+    if (capturedScriptNodeId_ != 0 && capturedScriptElemId_ != 0) {
+        if (forwardCapturedPointerToScript(proc, capturedScriptNodeId_, capturedScriptCanvasIdx_, capturedScriptElemId_,
+                                           localPt, bounds, "drag"))
+        {
+            return true;
+        }
+    } else if (forwardPointerToScripts(proc, activeScriptNodeIds_, localPt, bounds, "drag")) {
         return true;
+    }
 
     const float fine = shiftDown ? 0.2f : 1.0f;
     if (editObjectsMode_ && selected3DNodeId_ != 0) {
@@ -1401,6 +1476,14 @@ bool LiveSceneRuntime::handleMouseDrag(PlugitAudioProcessor& proc, juce::Point<f
             doc.setNodeParam(selected3DNodeId_, "y", cy, false);
         }
         return true;
+    }
+
+    if (capturedScriptNodeId_ != 0 && capturedScriptElemId_ != 0) {
+        (void)forwardCapturedPointerToScript(
+            proc, capturedScriptNodeId_, capturedScriptCanvasIdx_, capturedScriptElemId_,
+            lastDragPt_, lastViewportBounds_, "pointerUp");
+        capturedScriptNodeId_ = 0;
+        capturedScriptElemId_ = 0;
     }
 
     if (grabbedBodyId_ != 0) {
@@ -1449,6 +1532,14 @@ void LiveSceneRuntime::handleMouseUp(PlugitAudioProcessor& proc, bool cancelEsca
         doc.setNodeParam(selected3DNodeId_, "scale", editStartScale_, false);
     }
     editDragActive_ = false;
+
+    if (capturedScriptNodeId_ != 0 && capturedScriptElemId_ != 0) {
+        (void)forwardCapturedPointerToScript(
+            proc, capturedScriptNodeId_, capturedScriptCanvasIdx_, capturedScriptElemId_,
+            lastDragPt_, lastViewportBounds_, "pointerUp");
+        capturedScriptNodeId_ = 0;
+        capturedScriptElemId_ = 0;
+    }
 
     if (grabbedBodyId_ != 0) {
         const float velLen = std::hypot(lastDragVel_.x, lastDragVel_.y);

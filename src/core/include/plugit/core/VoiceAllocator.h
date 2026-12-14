@@ -158,10 +158,13 @@ public:
                         continue;
                     }
                 }
+                const int32_t offNoteId = polyModTable_ ? polyModTable_->consumeIncomingNoteOffId(ch, ev.data1) : -1;
                 for (size_t v = 0; v < numVoices_; ++v) {
+                    const bool idMatches = (offNoteId < 0) || (voices_[v].noteId == offNoteId);
                     if (voices_[v].allocated && voices_[v].gate
                         && voices_[v].note == static_cast<int>(ev.data1)
-                        && (!mpeMode_ || voices_[v].channel == ch))
+                        && (!mpeMode_ || voices_[v].channel == ch)
+                        && idMatches)
                     {
                         if (sustainPedal_) {
                             voices_[v].sustained = true;
@@ -169,6 +172,8 @@ public:
                             voices_[v].gate = false;
                             pushVoiceEvent(v, ev, perVoiceEvents, perVoiceCounts);
                         }
+                        if (offNoteId >= 0)
+                            break;
                     }
                 }
             } else if (kind == 0xB0u) {
@@ -388,11 +393,13 @@ private:
 
     size_t allocateVoice(uint8_t note, uint8_t ch, uint8_t vel) noexcept
     {
-        // 1. Retrigger existing voice playing the same note (and same channel when MPE is enabled)
+        const int32_t incomingId = polyModTable_ ? polyModTable_->peekIncomingNoteId(ch, note) : -1;
+        // 1. Retrigger existing voice playing the same note only when note_id matches (or no overlapping CLAP note_id)
         for (size_t i = 0; i < numVoices_; ++i) {
             if (voices_[i].allocated
                 && voices_[i].note == static_cast<int>(note)
-                && (!mpeMode_ || voices_[i].channel == ch))
+                && (!mpeMode_ || voices_[i].channel == ch)
+                && (incomingId < 0 || voices_[i].noteId == incomingId))
             {
                 assignVoice(i, note, ch, vel);
                 return i;

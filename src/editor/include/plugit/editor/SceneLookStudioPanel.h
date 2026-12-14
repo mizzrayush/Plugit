@@ -107,6 +107,8 @@ private:
     juce::ToggleButton uppercaseToggle_{"Uppercase"};
     juce::ToggleButton woodCheeksToggle_{"Wood"};
     juce::ToggleButton gpuShaderToggle_{"GPU"};
+    juce::ToggleButton cornerScrewsToggle_{"Screws"};
+    juce::ToggleButton bevelChromeToggle_{"Bevel"};
 
     juce::Slider borderRadiusSlider_;
     juce::Slider borderOpacitySlider_;
@@ -134,7 +136,7 @@ private:
     juce::Label shaderStatusLbl_{"", "GLSL Ready"};
 
     std::vector<ParamRef> paramRefs_;
-    std::array<juce::ComboBox, 4> uParamCombos_;
+    std::array<juce::ComboBox, 8> uParamCombos_;
 
     std::vector<std::unique_ptr<juce::Label>> rowLabels_;
     std::vector<std::unique_ptr<juce::Label>> sectionHeaders_;

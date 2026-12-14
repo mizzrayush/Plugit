@@ -62,30 +62,33 @@ public:
         umpCount_ = 0;
         lastBlockUsedMidi2_ = false;
         pendingConfigRpn_ = false;
-        hasProcessedBlock_ = false;
+        hasProcessedBlock_.store(false, std::memory_order_release);
     }
 
-    void queueMpeConfigRpn() noexcept { pendingConfigRpn_ = true; }
+    void queueMpeConfigRpn() noexcept { pendingConfigRpn_.store(true, std::memory_order_release); }
 
     void setParameter(uint32_t idx, float value) noexcept override
     {
         switch (idx) {
         case 0: {
             const bool next = (value >= 0.5f);
-            if (next != upperZone_.exchange(next, std::memory_order_relaxed) && hasProcessedBlock_)
-                pendingConfigRpn_ = true;
+            if (next != upperZone_.exchange(next, std::memory_order_relaxed)
+                && hasProcessedBlock_.load(std::memory_order_acquire))
+                pendingConfigRpn_.store(true, std::memory_order_release);
             break;
         }
         case 1: {
             const int next = static_cast<int>(std::clamp(std::round(value), 1.0f, 15.0f));
-            if (next != memberCount_.exchange(next, std::memory_order_relaxed) && hasProcessedBlock_)
-                pendingConfigRpn_ = true;
+            if (next != memberCount_.exchange(next, std::memory_order_relaxed)
+                && hasProcessedBlock_.load(std::memory_order_acquire))
+                pendingConfigRpn_.store(true, std::memory_order_release);
             break;
         }
         case 2: {
             const int next = static_cast<int>(std::clamp(std::round(value), 1.0f, 96.0f));
-            if (next != bendRangeSemis_.exchange(next, std::memory_order_relaxed) && hasProcessedBlock_)
-                pendingConfigRpn_ = true;
+            if (next != bendRangeSemis_.exchange(next, std::memory_order_relaxed)
+                && hasProcessedBlock_.load(std::memory_order_acquire))
+                pendingConfigRpn_.store(true, std::memory_order_release);
             break;
         }
         case 3: stealReleaseFirst_.store(value >= 0.5f, std::memory_order_relaxed); break;
@@ -136,8 +139,7 @@ public:
 
         // Emit standard MPE Configuration Message (RPN 00 06) + Pitch Bend Sensitivity (RPN 00 00)
         // when zone/members/bendRange changes dynamically (without altering default initial setup streams).
-        if (pendingConfigRpn_) {
-            pendingConfigRpn_ = false;
+        if (pendingConfigRpn_.exchange(false, std::memory_order_acq_rel)) {
             emitEvent(core::MidiEvent{static_cast<uint8_t>(0xB0u | masterCh), 101u, 0u, 0u});
             emitEvent(core::MidiEvent{static_cast<uint8_t>(0xB0u | masterCh), 100u, 6u, 0u});
             emitEvent(core::MidiEvent{static_cast<uint8_t>(0xB0u | masterCh), 6u, static_cast<uint8_t>(members), 0u});
@@ -292,7 +294,7 @@ public:
             }
             prevGateCv_ = gateCv;
         }
-        hasProcessedBlock_ = true;
+        hasProcessedBlock_.store(true, std::memory_order_release);
     }
 
     [[nodiscard]] bool isUpperZone() const noexcept { return upperZone_.load(std::memory_order_relaxed); }
@@ -412,8 +414,8 @@ private:
     std::array<core::UmpPacket, kMaxUmpPerBlock> umpOut_{};
     size_t umpCount_ = 0;
     bool lastBlockUsedMidi2_ = false;
-    bool pendingConfigRpn_ = false;
-    bool hasProcessedBlock_ = false;
+    std::atomic<bool> pendingConfigRpn_{false};
+    std::atomic<bool> hasProcessedBlock_{false};
 };
 
 } // namespace plugit::nodes

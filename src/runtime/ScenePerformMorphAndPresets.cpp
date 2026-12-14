@@ -80,9 +80,10 @@ void ScenePerformComponent::handleStatesWidgetClick(const model::SceneWidgetMode
 {
     const float saveW = 42.0f;
     const float recW = 38.0f;
-    const float rightZonesStart = w.x + w.w - saveW - recW - 6.0f;
+    const float recLeft = w.x + w.w - saveW - recW - 5.0f;
+    const float savLeft = w.x + w.w - saveW - 3.0f;
 
-    if (!rightClick && sp.x >= w.x + w.w - saveW - 6.0f) {
+    if (!rightClick && sp.x >= savLeft) {
         {
             std::lock_guard<std::mutex> lock(processor_.modelMutex());
             auto& doc = processor_.patchDocument();
@@ -91,7 +92,7 @@ void ScenePerformComponent::handleStatesWidgetClick(const model::SceneWidgetMode
         refreshUiNow();
         return;
     }
-    if (!rightClick && sp.x >= rightZonesStart) {
+    if (!rightClick && sp.x >= recLeft) {
         bool recalled = false;
         {
             std::lock_guard<std::mutex> lock(processor_.modelMutex());
@@ -112,8 +113,8 @@ void ScenePerformComponent::handleStatesWidgetClick(const model::SceneWidgetMode
         std::lock_guard<std::mutex> lock(processor_.modelMutex());
         count = std::max(4, static_cast<int>(processor_.patchDocument().scene().states.size()));
     }
-    const float pillsW = std::max(40.0f, w.w - saveW - recW - 14.0f);
-    const int idx = std::clamp(static_cast<int>(((sp.x - (w.x + 6.0f)) / pillsW) * static_cast<float>(count)), 0, count - 1);
+    const float pillsW = std::max(40.0f, w.w - saveW - recW - 10.0f);
+    const int idx = std::clamp(static_cast<int>(((sp.x - (w.x + 4.0f)) / pillsW) * static_cast<float>(count)), 0, count - 1);
 
     if (rightClick) {
         juce::PopupMenu m;
@@ -181,7 +182,9 @@ void ScenePerformComponent::handleStateMorpherInteraction(const model::SceneWidg
                                   std::max(16.0f, r.getRight() - lockR.getRight() - 9.0f),
                                   std::max(10.0f, r.getHeight() - 8.0f))
         : r.reduced(8.0f, 8.0f).withTrimmedTop(14.0f);
-    const float nx = std::clamp((sp.x - pad.getX()) / std::max(10.0f, pad.getWidth()), 0.0f, 1.0f);
+    const float nx = compactStrip
+        ? std::clamp((sp.x - (pad.getX() + 5.0f)) / std::max(4.0f, pad.getWidth() - 10.0f), 0.0f, 1.0f)
+        : std::clamp((sp.x - pad.getX()) / std::max(10.0f, pad.getWidth()), 0.0f, 1.0f);
     const float ny = compactStrip
         ? 0.5f
         : std::clamp((pad.getBottom() - sp.y) / std::max(10.0f, pad.getHeight()), 0.0f, 1.0f);

@@ -24,6 +24,8 @@ add_library(plugit_runtime STATIC
     PlugitEmbeddedFontsData.cpp
     PlugitFontManager.cpp
     BoutiqueWidgetStyles.cpp
+    MNodesWidgetPainters.cpp
+    MNodesWidgetMetersAndInsets.cpp
     XInputGamepadPoller.cpp
     LiveSceneZones.cpp
     LiveScene2DRenderer.cpp
@@ -32,6 +34,7 @@ add_library(plugit_runtime STATIC
     OpenGlMultipassFbo.cpp
     OpenGl3DPbrEngine.cpp
     ScriptCanvasRenderer.cpp
+    WebViewSceneHost.cpp
     GameRuntimeSession.cpp
     Vst3WorkerSupervisor.cpp
     Vst3PluginScanner.cpp
@@ -42,11 +45,24 @@ target_include_directories(plugit_runtime
         ${CMAKE_CURRENT_SOURCE_DIR}/include
 )
 
-target_compile_definitions(plugit_runtime
-    PUBLIC
-        JUCE_WEB_BROWSER=0
-        JUCE_VST3_CAN_REPLACE_VST2=0
-)
+if(PLUGIT_HAS_WEBVIEW2)
+    target_compile_definitions(plugit_runtime
+        PUBLIC
+            JUCE_WEB_BROWSER=1
+            JUCE_USE_WIN_WEBVIEW2_WITH_STATIC_LINKING=1
+            JUCE_USE_WIN_WEBVIEW2=1
+            PLUGIT_HAS_WEBVIEW2=1
+            JUCE_VST3_CAN_REPLACE_VST2=0
+    )
+    target_link_libraries(plugit_runtime PUBLIC juce::juce_webview2)
+else()
+    target_compile_definitions(plugit_runtime
+        PUBLIC
+            JUCE_WEB_BROWSER=0
+            PLUGIT_HAS_WEBVIEW2=0
+            JUCE_VST3_CAN_REPLACE_VST2=0
+    )
+endif()
 if(UNIX AND NOT APPLE)
     target_compile_definitions(plugit_runtime PUBLIC JUCE_USE_CURL=1)
 else()

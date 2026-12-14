@@ -4,6 +4,7 @@
 #include "plugit/runtime/PlugitAudioProcessor.h"
 #include "plugit/runtime/RackCanvasRuntime.h"
 #include "plugit/runtime/SceneGpuRenderer.h"
+#include "plugit/runtime/WebViewSceneHost.h"
 #include "plugit/runtime/WidgetRenderer.h"
 
 namespace plugit::runtime {
@@ -43,6 +44,7 @@ public:
     void dismissNumericEntryPopover();
     void refreshUiNow();
     void notifyPatchReloaded();
+    [[nodiscard]] const SceneGpuRenderer& gpuRendererForTest() const noexcept { return gpuRenderer_; }
 
     std::unique_ptr<juce::AccessibilityHandler> createAccessibilityHandler() override;
 
@@ -74,9 +76,21 @@ public:
     std::function<void(uint64_t widgetId, uint64_t boundNodeId)> onWidgetClicked;
 
 private:
+    struct InsetMouseState {
+        float normX = 0.5f;
+        float normY = 0.5f;
+        bool down = false;
+        bool hover = false;
+    };
+
+    [[nodiscard]] std::vector<GpuInsetDescriptor> collectGpuInsets(
+        const model::PatchDocument& doc, const model::SceneModel& scene) const;
+    void syncInsetHover(uint64_t hoveredShaderWid, juce::Point<float> scenePt, const model::SceneModel& scene);
+
     void timerCallback() override;
     void paintOverlayLocked(juce::Graphics& g, const model::PatchDocument& doc, const model::SceneModel& scene, bool gpuBackdropActive);
     void paintOverlayAndUpload();
+    void syncWebViewHost(bool wantWebUi, const std::string& html, const std::string& css, const std::string& js, uint32_t bgArgb);
     void endActiveGestures();
     void loadCachedBgImage(const std::string& path, const std::string& base64Data = {});
     void applyLiveAppearanceChangers();
@@ -95,6 +109,7 @@ private:
     bool handleRackMouseDrag(const model::SceneWidgetModel& w, const juce::MouseEvent& e, juce::Point<float> sp);
     bool handleRackMouseUp(const model::SceneWidgetModel& w, juce::Point<float> sp);
     [[nodiscard]] juce::Point<float> toSceneCoords(juce::Point<float> p) const noexcept;
+    [[nodiscard]] juce::Point<float> sceneToComponentCoords(juce::Point<float> sp) const noexcept;
     void triggerKeyboardAt(const model::SceneWidgetModel& w, juce::Point<float> scenePt);
     void randomizeSceneParameters();
 
@@ -146,10 +161,13 @@ private:
     float rackKnobStartVal_ = 0.0f;
     std::unique_ptr<DevicePresetBrowserOverlay> devicePresetOverlay_;
     std::unique_ptr<juce::Component> rackBrowserOverlay_;
+    std::unique_ptr<WebViewSceneHost> webViewHost_;
     std::unique_ptr<juce::FileChooser> fileDropChooser_;
     std::unique_ptr<juce::TextEditor> numericEntryEditor_;
     uint64_t numericEntryWidgetId_ = 0;
+    int activeRangeThumb_ = 0; // 0 = none, 1 = low (binding), 2 = high (bindingY)
     bool gestureUndoArmed_ = false;
+    std::unordered_map<uint64_t, InsetMouseState> insetMouseStates_;
 };
 
 } // namespace plugit::runtime

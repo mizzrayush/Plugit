@@ -79,6 +79,7 @@ add_library(plugit_nodes STATIC
     MultisamplerNode.cpp
     FlagshipParityNodes6B.cpp
     FlagshipParityNodes6B_Part2.cpp
+    CustomCppStubNode.cpp
 )
 
 target_include_directories(plugit_nodes

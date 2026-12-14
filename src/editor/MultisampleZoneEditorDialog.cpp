@@ -157,7 +157,9 @@ void MultisampleZoneEditorDialog::pushToNode()
                 (void)ms->applyAuthoredBank(bank_, &err);
                 if (!nm->state.is_object())
                     nm->state = nlohmann::json::object();
-                nm->state["sfzText"] = bank_.exportToSfz();
+                const auto sfzStr = bank_.exportToSfz();
+                nm->state["sfzText"] = sfzStr;
+                nm->state["source"] = "sfz:" + sfzStr;
             }
         }
     }

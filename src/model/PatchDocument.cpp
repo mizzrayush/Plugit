@@ -432,7 +432,8 @@ std::vector<std::unique_ptr<core::RetiredResource>> PatchDocument::takePendingRe
 }
 
 void PatchDocument::compileNestedSubgraphs(double sampleRate, size_t maxSubBlockSize, const nodes::NodeRegistry& registry,
-                                          const std::vector<ParameterBindingModel>* rootBindings)
+                                          const std::vector<ParameterBindingModel>* rootBindings,
+                                          bool useDenseExportSlots)
 {
     auto readOversampleFactor = [](const NodeModel& node) -> int {
         const auto it = node.params.find("oversample");
@@ -477,8 +478,14 @@ void PatchDocument::compileNestedSubgraphs(double sampleRate, size_t maxSubBlock
 
         auto snap = isPool6B ? nullptr : std::make_unique<nodes::PolyVoiceSnapshot>();
         auto snap6B = isPool6B ? std::make_unique<nodes::PolyVoiceSnapshot6B>() : nullptr;
-        if (snap) snap->voiceCount = core::kMaxPolyVoices;
-        if (snap6B) snap6B->voiceCount = core::kMaxPolyVoices;
+        if (snap) {
+            snap->voiceCount = core::kMaxPolyVoices;
+            snap->bakedOsFactor = osFactor;
+        }
+        if (snap6B) {
+            snap6B->voiceCount = core::kMaxPolyVoices;
+            snap6B->bakedOsFactor = osFactor;
+        }
 
         std::unordered_set<uint64_t> activeSubIds;
         for (const auto& sn : containerNode.subgraph->nodes_) activeSubIds.insert(sn.id);
@@ -610,16 +617,19 @@ void PatchDocument::compileNestedSubgraphs(double sampleRate, size_t maxSubBlock
                                 if (auto* macroNode = dynamic_cast<nodes::MacroGroupNode*>(entry.processor.get())) {
                                     auto ms = std::make_unique<nodes::MacroSnapshot>();
                                     ms->tape = std::move(mRes.tape);
+                                    ms->bakedOsFactor = nestedOs;
                                     if (auto oldS = macroNode->swapSnapshot(std::move(ms)))
                                         pendingRetiredResources_.push_back(std::move(oldS));
                                 } else if (auto* modNode = dynamic_cast<nodes::ModuleContainerNode*>(entry.processor.get())) {
                                     auto ms = std::make_unique<nodes::MacroSnapshot6B>();
                                     ms->tape = std::move(mRes.tape);
+                                    ms->bakedOsFactor = nestedOs;
                                     if (auto oldS = modNode->swapSnapshot(std::move(ms)))
                                         pendingRetiredResources_.push_back(std::move(oldS));
                                 } else if (auto* subNode = dynamic_cast<nodes::SubgraphContainerNode*>(entry.processor.get())) {
                                     auto ms = std::make_unique<nodes::MacroSnapshot6B>();
                                     ms->tape = std::move(mRes.tape);
+                                    ms->bakedOsFactor = nestedOs;
                                     if (auto oldS = subNode->swapSnapshot(std::move(ms)))
                                         pendingRetiredResources_.push_back(std::move(oldS));
                                 }
@@ -645,7 +655,9 @@ void PatchDocument::compileNestedSubgraphs(double sampleRate, size_t maxSubBlock
             if (rootBindings != nullptr) {
                 for (size_t bi = 0; bi < rootBindings->size(); ++bi) {
                     const auto& b = (*rootBindings)[bi];
-                    const uint32_t effSlot = (b.dawSlotIndex >= 0) ? static_cast<uint32_t>(b.dawSlotIndex) : static_cast<uint32_t>(bi);
+                    const uint32_t effSlot = useDenseExportSlots
+                        ? static_cast<uint32_t>(bi)
+                        : ((b.dawSlotIndex >= 0) ? static_cast<uint32_t>(b.dawSlotIndex) : static_cast<uint32_t>(bi));
                     if (effSlot >= core::kMaxClapModSlots)
                         continue;
                     if (const auto* snModel = containerNode.subgraph->findNode(b.targetNodeId); snModel && snModel->processor) {
@@ -677,7 +689,9 @@ void PatchDocument::compileNestedSubgraphs(double sampleRate, size_t maxSubBlock
             if (rootBindings != nullptr) {
                 for (size_t bi = 0; bi < rootBindings->size(); ++bi) {
                     const auto& b = (*rootBindings)[bi];
-                    const uint32_t effSlot = (b.dawSlotIndex >= 0) ? static_cast<uint32_t>(b.dawSlotIndex) : static_cast<uint32_t>(bi);
+                    const uint32_t effSlot = useDenseExportSlots
+                        ? static_cast<uint32_t>(bi)
+                        : ((b.dawSlotIndex >= 0) ? static_cast<uint32_t>(b.dawSlotIndex) : static_cast<uint32_t>(bi));
                     if (effSlot >= core::kMaxClapModSlots)
                         continue;
                     if (const auto* snModel = containerNode.subgraph->findNode(b.targetNodeId); snModel && snModel->processor) {
@@ -737,7 +751,7 @@ void PatchDocument::compileNestedSubgraphs(double sampleRate, size_t maxSubBlock
         const double containerSr = sampleRate * static_cast<double>(containerOs);
 
         // Compile any deeper nested subgraphs first
-        n.subgraph->compileNestedSubgraphs(containerSr, maxSubBlockSize, registry, rootBindings);
+        n.subgraph->compileNestedSubgraphs(containerSr, maxSubBlockSize, registry, rootBindings, useDenseExportSlots);
 
         if (n.typeId == "core.poly_container" || n.typeId == "mod.poly_module" || n.typeId == "mod.parallel_module") {
             compileVoicePoolNode(compileVoicePoolNode, n, n.processor.get(), n.voicePools, sampleRate);
@@ -753,16 +767,19 @@ void PatchDocument::compileNestedSubgraphs(double sampleRate, size_t maxSubBlock
                 if (auto* macroNode = dynamic_cast<nodes::MacroGroupNode*>(n.processor.get())) {
                     auto snap = std::make_unique<nodes::MacroSnapshot>();
                     snap->tape = std::move(mRes.tape);
+                    snap->bakedOsFactor = containerOs;
                     if (auto oldSnap = macroNode->swapSnapshot(std::move(snap)))
                         pendingRetiredResources_.push_back(std::move(oldSnap));
                 } else if (auto* modNode = dynamic_cast<nodes::ModuleContainerNode*>(n.processor.get())) {
                     auto snap = std::make_unique<nodes::MacroSnapshot6B>();
                     snap->tape = std::move(mRes.tape);
+                    snap->bakedOsFactor = containerOs;
                     if (auto oldSnap = modNode->swapSnapshot(std::move(snap)))
                         pendingRetiredResources_.push_back(std::move(oldSnap));
                 } else if (auto* subNode = dynamic_cast<nodes::SubgraphContainerNode*>(n.processor.get())) {
                     auto snap = std::make_unique<nodes::MacroSnapshot6B>();
                     snap->tape = std::move(mRes.tape);
+                    snap->bakedOsFactor = containerOs;
                     if (auto oldSnap = subNode->swapSnapshot(std::move(snap)))
                         pendingRetiredResources_.push_back(std::move(oldSnap));
                 }
@@ -827,11 +844,13 @@ core::CompileResult PatchDocument::compile(double sampleRate, size_t maxSubBlock
     return compile(sampleRate, maxSubBlockSize, empty);
 }
 
-core::CompileResult PatchDocument::compile(double sampleRate, size_t maxSubBlockSize, const nodes::NodeRegistry& registry)
+core::CompileResult PatchDocument::compile(double sampleRate, size_t maxSubBlockSize,
+                                           const nodes::NodeRegistry& registry,
+                                           bool useDenseExportSlots)
 {
     if (registry.count() > 0) {
         const auto expCol = collectExposedParameterBindings(*this);
-        compileNestedSubgraphs(sampleRate, maxSubBlockSize, registry, &expCol.parameters);
+        compileNestedSubgraphs(sampleRate, maxSubBlockSize, registry, &expCol.parameters, useDenseExportSlots);
     }
 
     std::vector<core::GraphNodeDesc> nodeDescs;

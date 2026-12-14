@@ -10,6 +10,7 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 option(PLUGIT_BUILD_TESTS "Build Catch2 unit tests" ON)
 option(PLUGIT_BUILD_STUDIO "Build PlugitStudio plugin & standalone app" ON)
 option(PLUGIT_CUSTOM_LICENSING "Enable custom maker licensing hooks in exported plugins" OFF)
+option(PLUGIT_ENABLE_WEBVIEW2 "Enable opt-in JUCE 8 WebView2 UI when WebView2 SDK is available" ON)
 
 include(FetchContent)
 
@@ -103,6 +104,18 @@ FetchContent_Declare(
 FetchContent_MakeAvailable(JUCE nlohmann_json JoltPhysics quickjs signalsmith_linear)
 FetchContent_MakeAvailable(clap_juce_extensions signalsmith_stretch RTNeural)
 
+set(PLUGIT_HAS_WEBVIEW2 0)
+if(WIN32 AND PLUGIT_ENABLE_WEBVIEW2)
+    if(EXISTS "${juce_SOURCE_DIR}/extras/Build/CMake/FindWebView2.cmake")
+        list(APPEND CMAKE_MODULE_PATH "${juce_SOURCE_DIR}/extras/Build/CMake")
+        find_package(WebView2 QUIET)
+        if(WebView2_FOUND AND TARGET juce::juce_webview2)
+            set(PLUGIT_HAS_WEBVIEW2 1)
+            message(STATUS "Plugit: WebView2 SDK detected (${WebView2_INCLUDE_DIRS}); opt-in WebView2 UI enabled")
+        endif()
+    endif()
+endif()
+
 # ------------------------------------------------------------------------------
 # 6-Layer Strict DAG Libraries (Lower layers NEVER depend on higher layers)
 # ------------------------------------------------------------------------------
@@ -162,7 +175,6 @@ if(PLUGIT_BUILD_STUDIO)
 
     target_compile_definitions(PlugitStudio
         PRIVATE
-            JUCE_WEB_BROWSER=0
             JUCE_USE_CURL=0
             JUCE_VST3_CAN_REPLACE_VST2=0
             JUCE_DISPLAY_SPLASH_SCREEN=0

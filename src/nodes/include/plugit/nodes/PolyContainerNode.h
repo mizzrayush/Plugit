@@ -16,11 +16,13 @@ namespace plugit::nodes {
 struct PolyVoiceSnapshot final : public core::RetiredResource {
     std::array<std::unique_ptr<core::CompiledExecutionTape>, core::kMaxPolyVoices> voiceTapes;
     size_t voiceCount = core::kMaxPolyVoices;
+    int bakedOsFactor = 1;
     std::vector<core::PolyVoiceParamModBinding> polyModBindings;
 };
 
 struct MacroSnapshot final : public core::RetiredResource {
     std::unique_ptr<core::CompiledExecutionTape> tape;
+    int bakedOsFactor = 1;
 };
 
 // Encapsulates a subgraph into up to 16 polyphonic voices with automatic voice stealing and idle culling.

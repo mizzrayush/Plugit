@@ -114,6 +114,7 @@ ExportValidationReport ExportValidator::validate(
     const ExportRequest& request)
 {
     ExportValidationReport report;
+    report.useWebViewUi = doc.scene().useWebViewUi;
     report.resolvedConfig = request.overrideConfig.value_or(doc.exportConfig());
     if (report.resolvedConfig.pluginName.empty())
         report.resolvedConfig.pluginName = doc.name().empty() ? "PlugitPlugin" : doc.name();

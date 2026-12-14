@@ -18,11 +18,13 @@ namespace plugit::nodes {
 struct PolyVoiceSnapshot6B : public core::RetiredResource {
     std::array<std::unique_ptr<core::CompiledExecutionTape>, core::kMaxPolyVoices> voiceTapes;
     size_t voiceCount = core::kMaxPolyVoices;
+    int bakedOsFactor = 1;
     std::vector<core::PolyVoiceParamModBinding> polyModBindings;
 };
 
 struct MacroSnapshot6B : public core::RetiredResource {
     std::unique_ptr<core::CompiledExecutionTape> tape;
+    int bakedOsFactor = 1;
 };
 
 // Lock-free telemetry reader interface implemented by Poly/Parallel containers
@@ -156,6 +158,8 @@ private:
     std::atomic<int> oversampleParam_{0};
     std::atomic<float> unisonSpreadParam_{0.0f};
     std::atomic<int> showPanelParam_{0};
+    std::atomic<int> mpeModeParam_{0}; // 0=Off, 1=MPE Lower, 2=MPE Upper
+    std::atomic<float> mpeBendRangeParam_{48.0f};
     std::atomic<bool> panicRequested_{false};
     std::atomic<size_t> lastActiveVoices_{0};
     std::atomic<uint32_t> cachedLatencySamples_{0};

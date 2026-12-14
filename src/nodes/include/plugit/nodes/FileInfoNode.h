@@ -67,16 +67,16 @@ public:
 
     std::string_view getProgramSource() const noexcept override
     {
-        std::lock_guard<std::mutex> lock(pathMutex_);
-        return filePath_;
+        return cachedFilePathView_;
     }
 
     bool setFilePath(std::string_view path, std::string* errOut = nullptr)
     {
         const uint64_t nextGen = ++probeGen_;
+        cachedFilePathView_ = std::string(path);
         {
             std::lock_guard<std::mutex> lock(pathMutex_);
-            filePath_ = std::string(path);
+            filePath_ = cachedFilePathView_;
         }
         {
             std::lock_guard<std::mutex> lock(workerMutex_);
@@ -269,6 +269,7 @@ private:
 
     mutable std::mutex pathMutex_;
     std::string filePath_;
+    std::string cachedFilePathView_;
     std::vector<std::string> allowedRoots_;
 
     mutable std::mutex statusMutex_;

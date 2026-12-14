@@ -69,8 +69,10 @@ public:
             clearVoiceSlot(v);
         noteEndHead_.store(0, std::memory_order_relaxed);
         noteEndTail_.store(0, std::memory_order_relaxed);
-        for (auto& p : pendingNoteIds_)
-            p.store(-1, std::memory_order_relaxed);
+        for (auto& b : pendingNoteIds_)
+            b.reset();
+        for (auto& b : pendingNoteOffIds_)
+            b.reset();
     }
 
     void setSlotBaseNormalized(uint32_t slot, float baseNorm) noexcept
@@ -133,15 +135,64 @@ public:
     {
         const size_t idx = (static_cast<size_t>(channel & 0x0Fu) << 7) | static_cast<size_t>(key & 0x7Fu);
         if (idx < pendingNoteIds_.size())
-            pendingNoteIds_[idx].store(noteId, std::memory_order_release);
+            pendingNoteIds_[idx].push(noteId);
+    }
+
+    [[nodiscard]] int32_t peekIncomingNoteId(uint8_t channel, uint8_t key) const noexcept
+    {
+        const size_t idx = (static_cast<size_t>(channel & 0x0Fu) << 7) | static_cast<size_t>(key & 0x7Fu);
+        if (idx < pendingNoteIds_.size())
+            return pendingNoteIds_[idx].peek();
+        return -1;
     }
 
     [[nodiscard]] int32_t consumeIncomingNoteId(uint8_t channel, uint8_t key) noexcept
     {
         const size_t idx = (static_cast<size_t>(channel & 0x0Fu) << 7) | static_cast<size_t>(key & 0x7Fu);
         if (idx < pendingNoteIds_.size())
-            return pendingNoteIds_[idx].exchange(-1, std::memory_order_acq_rel);
+            return pendingNoteIds_[idx].pop();
         return -1;
+    }
+
+    void queueIncomingNoteOffId(uint8_t channel, uint8_t key, int32_t noteId) noexcept
+    {
+        const size_t idx = (static_cast<size_t>(channel & 0x0Fu) << 7) | static_cast<size_t>(key & 0x7Fu);
+        if (idx < pendingNoteOffIds_.size())
+            pendingNoteOffIds_[idx].push(noteId);
+    }
+
+    [[nodiscard]] int32_t consumeIncomingNoteOffId(uint8_t channel, uint8_t key) noexcept
+    {
+        const size_t idx = (static_cast<size_t>(channel & 0x0Fu) << 7) | static_cast<size_t>(key & 0x7Fu);
+        if (idx < pendingNoteOffIds_.size())
+            return pendingNoteOffIds_[idx].pop();
+        return -1;
+    }
+
+    [[nodiscard]] bool findActiveVoiceByNoteId(int32_t noteId, int16_t channel, int16_t key, size_t& outVoiceIdx) const noexcept
+    {
+        if (noteId >= 0) {
+            for (size_t i = 0; i < kMaxPolyVoices; ++i) {
+                const auto& v = voices_[i];
+                if (v.active.load(std::memory_order_acquire)
+                    && v.noteId.load(std::memory_order_relaxed) == noteId)
+                {
+                    outVoiceIdx = i;
+                    return true;
+                }
+            }
+        }
+        for (size_t i = 0; i < kMaxPolyVoices; ++i) {
+            const auto& v = voices_[i];
+            if (v.active.load(std::memory_order_acquire)
+                && (channel < 0 || v.channel.load(std::memory_order_relaxed) == channel)
+                && (key < 0 || v.key.load(std::memory_order_relaxed) == key))
+            {
+                outVoiceIdx = i;
+                return true;
+            }
+        }
+        return false;
     }
 
     void setPolyModOffset(int32_t noteId, int16_t /*portIndex*/, int16_t channel, int16_t key,
@@ -281,10 +332,51 @@ private:
         return (key >= 0 || ch >= 0 || noteId < 0);
     }
 
+    struct PendingIdBucket {
+        std::array<std::atomic<int32_t>, 4> ids{};
+        std::atomic<uint8_t> head{0};
+        std::atomic<uint8_t> tail{0};
+
+        void reset() noexcept
+        {
+            for (auto& x : ids) x.store(-1, std::memory_order_relaxed);
+            head.store(0, std::memory_order_relaxed);
+            tail.store(0, std::memory_order_relaxed);
+        }
+
+        void push(int32_t noteId) noexcept
+        {
+            const uint8_t h = head.load(std::memory_order_relaxed);
+            ids[h & 3u].store(noteId, std::memory_order_relaxed);
+            head.store(static_cast<uint8_t>(h + 1u), std::memory_order_release);
+        }
+
+        int32_t peek() const noexcept
+        {
+            const uint8_t t = tail.load(std::memory_order_relaxed);
+            const uint8_t h = head.load(std::memory_order_acquire);
+            if (t == h)
+                return -1;
+            return ids[t & 3u].load(std::memory_order_relaxed);
+        }
+
+        int32_t pop() noexcept
+        {
+            const uint8_t t = tail.load(std::memory_order_relaxed);
+            const uint8_t h = head.load(std::memory_order_acquire);
+            if (t == h)
+                return -1;
+            const int32_t id = ids[t & 3u].exchange(-1, std::memory_order_relaxed);
+            tail.store(static_cast<uint8_t>(t + 1u), std::memory_order_release);
+            return id;
+        }
+    };
+
     std::array<std::atomic<float>, kMaxClapModSlots> monoOffsets_{};
     std::array<std::atomic<float>, kMaxClapModSlots> slotBaseNorm_{};
     std::array<VoiceBucket, kMaxPolyVoices> voices_{};
-    std::array<std::atomic<int32_t>, 2048> pendingNoteIds_{};
+    std::array<PendingIdBucket, 2048> pendingNoteIds_{};
+    std::array<PendingIdBucket, 2048> pendingNoteOffIds_{};
     std::array<NoteEndEvent, kNoteEndCapacity> noteEnds_{};
     std::atomic<uint32_t> noteEndHead_{0};
     std::atomic<uint32_t> noteEndTail_{0};

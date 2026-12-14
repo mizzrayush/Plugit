@@ -289,9 +289,16 @@ public:
     // ---------------------------------------------------------------- config
     void setDestination(std::filesystem::path folder, std::string baseName)
     {
-        std::lock_guard<std::mutex> lock(configMutex_);
-        requestedFolder_ = std::move(folder);
-        baseName_ = baseName.empty() ? std::string("recording") : std::move(baseName);
+        {
+            std::lock_guard<std::mutex> lock(configMutex_);
+            requestedFolder_ = std::move(folder);
+            baseName_ = baseName.empty() ? std::string("recording") : std::move(baseName);
+        }
+        {
+            std::lock_guard<std::mutex> lock(pathMutex_);
+            lastPath_.clear();
+            hasTake_ = false;
+        }
     }
 
     [[nodiscard]] std::filesystem::path lastFilePath() const
@@ -341,7 +348,6 @@ private:
     void wakeWorker() noexcept
     {
         wakeSeq_.fetch_add(1u, std::memory_order_release);
-        wakeSeq_.notify_one();
     }
 
     void requestStart() noexcept
@@ -432,11 +438,11 @@ private:
                 endTake();
 
             if (!writer_.isOpen()) {
-                const uint32_t observed = wakeSeq_.load(std::memory_order_acquire);
+                (void)wakeSeq_.load(std::memory_order_acquire);
                 if (request_.load(std::memory_order_acquire) == static_cast<int>(Request::None)
                     && !quit_.load(std::memory_order_acquire)) {
                     idle_.store(true, std::memory_order_release);
-                    wakeSeq_.wait(observed, std::memory_order_acquire);
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
                 }
                 continue;
             }

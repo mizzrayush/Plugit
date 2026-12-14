@@ -253,10 +253,16 @@ inline void paintExtraSceneWidget(
     case model::SceneWidgetKind::SampleView:
     case model::SceneWidgetKind::Sampler:
     case model::SceneWidgetKind::EnvelopeView: {
-        g.setColour(juce::Colour(0xff0b1118));
+        const juce::Colour sampBg = (w.bgColor != 0xff1c222eu) ? juce::Colour(w.bgColor) : juce::Colour(0xff0b1118);
+        g.setColour(sampBg);
         g.fillRoundedRectangle(r, cornerRadius);
         g.setColour(accent.withAlpha(0.45f));
         g.drawRoundedRectangle(r, cornerRadius, 1.2f);
+        if (ctx.doc.scene().bevelChrome || w.widgetStyle == "crt_bezel") {
+            g.setColour(juce::Colour(0x16ffffff));
+            for (float sy = r.getY() + 3.0f; sy < r.getBottom() - 2.0f; sy += 4.0f)
+                g.drawHorizontalLine(static_cast<int>(sy), r.getX() + 2.0f, r.getRight() - 2.0f);
+        }
         const auto inner = r.reduced(8.0f, 12.0f);
         const uint64_t nid = (w.scopeNodeId != 0) ? w.scopeNodeId : w.binding.targetNodeId;
         const auto* nm = ctx.doc.findNodeRecursive(nid);
@@ -485,9 +491,13 @@ inline void paintExtraSceneWidget(
     case model::SceneWidgetKind::ChordStrip:
         BoutiqueWidgetStyles::paintChordStripWidget(g, w, resolvedNorm, accent, bg, txt, &ctx.doc.scene());
         break;
-    case model::SceneWidgetKind::StepLaneGrid:
-        BoutiqueWidgetStyles::paintStepLaneGridWidget(g, w, accent, bg, txt, ctx.telemetry, &ctx.doc.scene());
+    case model::SceneWidgetKind::StepLaneGrid: {
+        const int liveStep = ctx.processor.livePlaying()
+            ? std::max(0, static_cast<int>(std::floor(std::max(0.0, ctx.processor.liveBeat()) * 4.0)))
+            : -1;
+        BoutiqueWidgetStyles::paintStepLaneGridWidget(g, w, accent, bg, txt, ctx.telemetry, &ctx.doc.scene(), liveStep);
         break;
+    }
     case model::SceneWidgetKind::RackCanvas: {
         RackInteractionOverlay ov = ctx.rackOverlay ? *ctx.rackOverlay : RackInteractionOverlay{};
         ov.showToolbar = !ctx.editMode;

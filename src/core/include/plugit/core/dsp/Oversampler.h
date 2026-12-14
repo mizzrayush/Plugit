@@ -231,7 +231,67 @@ public:
         }
     }
 
+    // Decimate an already-oversampled buffer (length baseCount * factor) back to 1x (length baseCount).
+    void decimateStereo(int requestedFactor, size_t baseCount, const float* osL, const float* osR,
+                        float* outL, float* outR) noexcept
+    {
+        const size_t count = std::min(baseCount, kSubBlockSize);
+        const size_t factor = clampFactor(requestedFactor);
+        if (factor == 1) {
+            std::copy_n(osL, count, outL);
+            std::copy_n(osR, count, outR);
+            return;
+        }
+        if (filterMode_ == OversampleFilterMode::LinearPhaseFIR) {
+            decimateWithStages(firL_, firR_, factor, count, osL, osR, outL, outR);
+        } else {
+            decimateWithStages(stageL_, stageR_, factor, count, osL, osR, outL, outR);
+        }
+    }
+
 private:
+    template <typename StageT>
+    void decimateWithStages(
+        std::array<StageT, 3>& sL,
+        std::array<StageT, 3>& sR,
+        size_t factor,
+        size_t count,
+        const float* osL,
+        const float* osR,
+        float* outL,
+        float* outR) noexcept
+    {
+        if (factor == 2) {
+            for (size_t i = 0; i < count; ++i) {
+                outL[i] = sL[0].processDown2(osL[2 * i], osL[2 * i + 1]);
+                outR[i] = sR[0].processDown2(osR[2 * i], osR[2 * i + 1]);
+            }
+            return;
+        }
+        if (factor == 4) {
+            for (size_t i = 0; i < count * 2; ++i) {
+                bufL1_[i] = sL[1].processDown2(osL[2 * i], osL[2 * i + 1]);
+                bufR1_[i] = sR[1].processDown2(osR[2 * i], osR[2 * i + 1]);
+            }
+            for (size_t i = 0; i < count; ++i) {
+                outL[i] = sL[0].processDown2(bufL1_[2 * i], bufL1_[2 * i + 1]);
+                outR[i] = sR[0].processDown2(bufR1_[2 * i], bufR1_[2 * i + 1]);
+            }
+            return;
+        }
+        for (size_t i = 0; i < count * 4; ++i) {
+            bufL2_[i] = sL[2].processDown2(osL[2 * i], osL[2 * i + 1]);
+            bufR2_[i] = sR[2].processDown2(osR[2 * i], osR[2 * i + 1]);
+        }
+        for (size_t i = 0; i < count * 2; ++i) {
+            bufL1_[i] = sL[1].processDown2(bufL2_[2 * i], bufL2_[2 * i + 1]);
+            bufR1_[i] = sR[1].processDown2(bufR2_[2 * i], bufR2_[2 * i + 1]);
+        }
+        for (size_t i = 0; i < count; ++i) {
+            outL[i] = sL[0].processDown2(bufL1_[2 * i], bufL1_[2 * i + 1]);
+            outR[i] = sR[0].processDown2(bufR1_[2 * i], bufR1_[2 * i + 1]);
+        }
+    }
     template <typename StageT, typename Fn>
     void processWithStages(
         std::array<StageT, 3>& sL,

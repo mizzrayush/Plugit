@@ -13,7 +13,7 @@ juce::ComboBox* findWidgetStyleCombo(juce::Component& root)
 {
     for (auto* c : root.getChildren()) {
         if (auto* cb = dynamic_cast<juce::ComboBox*>(c))
-            if (cb->getNumItems() == 15 && cb->getItemText(0) == "(Inherit Scene Style)")
+            if (cb->getNumItems() >= 15 && cb->getItemText(0) == "(Inherit Scene Style)")
                 return cb;
         if (auto* r = findWidgetStyleCombo(*c))
             return r;

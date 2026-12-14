@@ -1,6 +1,9 @@
 #include "plugit/runtime/ScenePerformComponent.h"
+#include "plugit/nodes/SceneNodes.h"
 #include "plugit/runtime/LiveSceneRuntime.h"
+#include "plugit/runtime/MNodesWidgetPainters.h"
 #include "plugit/runtime/ParameterFormatting.h"
+#include "plugit/runtime/ScriptCanvasRenderer.h"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -21,6 +24,10 @@ ScenePerformComponent::~ScenePerformComponent()
 {
     stopTimer();
     endActiveGestures();
+    if (webViewHost_) {
+        removeChildComponent(webViewHost_.get());
+        webViewHost_.reset();
+    }
     rackBrowserOverlay_.reset();
     devicePresetOverlay_.reset();
     gpuRenderer_.detach();
@@ -37,6 +44,8 @@ void ScenePerformComponent::resized()
 {
     const float scale = resolveEffectiveScaleFactor();
     gpuRenderer_.updateViewportSize(getWidth(), getHeight(), scale);
+    if (webViewHost_)
+        webViewHost_->setBounds(getLocalBounds());
     if (devicePresetOverlay_ && devicePresetOverlay_->isVisible()) {
         devicePresetOverlay_->setBounds(getLocalBounds());
         devicePresetOverlay_->toFront(false);
@@ -46,6 +55,28 @@ void ScenePerformComponent::resized()
         rackBrowserOverlay_->toFront(false);
     }
     refreshUiNow();
+}
+
+void ScenePerformComponent::syncWebViewHost(
+    bool wantWebUi, const std::string& html, const std::string& css, const std::string& js, uint32_t bgArgb)
+{
+    const bool showWeb = wantWebUi && isShowing() && getPeer() != nullptr && !hasOverlayModal();
+    if (!showWeb) {
+        if (webViewHost_) {
+            removeChildComponent(webViewHost_.get());
+            webViewHost_.reset();
+        }
+        return;
+    }
+    if (gpuRenderer_.isContextActive())
+        gpuRenderer_.detach();
+    if (!webViewHost_) {
+        webViewHost_ = std::make_unique<WebViewSceneHost>(processor_);
+        addAndMakeVisible(*webViewHost_);
+        webViewHost_->setBounds(getLocalBounds());
+    }
+    webViewHost_->syncContent(html, css, js, bgArgb);
+    webViewHost_->pushTelemetry(latestTelemetry_, processor_.liveBeat(), processor_.liveBpm(), processor_.livePlaying());
 }
 
 void ScenePerformComponent::parentHierarchyChanged()
@@ -62,13 +93,30 @@ void ScenePerformComponent::visibilityChanged()
 {
     if (!isShowing() || getPeer() == nullptr || hasOverlayModal()) {
         endActiveGestures();
+        if (webViewHost_) {
+            removeChildComponent(webViewHost_.get());
+            webViewHost_.reset();
+        }
         gpuRenderer_.detach();
         return;
     }
     bool wantGpu = false;
+    bool hasGpuInsetWidget = false;
     {
         std::lock_guard<std::mutex> lock(processor_.modelMutex());
-        wantGpu = processor_.patchDocument().scene().gpuShaderEnabled;
+        const auto& sc = processor_.patchDocument().scene();
+        wantGpu = sc.gpuShaderEnabled;
+        for (const auto& w : sc.widgets) {
+            if (!sc.isWidgetEffectivelyVisible(w)) continue;
+            if (w.kind == model::SceneWidgetKind::ShaderViewport
+                || w.kind == model::SceneWidgetKind::Viewport3D
+                || w.kind == model::SceneWidgetKind::ScriptCanvas)
+            {
+                hasGpuInsetWidget = true;
+                break;
+            }
+        }
+        wantGpu = (wantGpu || hasGpuInsetWidget) && !sc.useWebViewUi;
     }
     if (wantGpu) {
         const float scale = resolveEffectiveScaleFactor();
@@ -100,8 +148,9 @@ void ScenePerformComponent::timerCallback()
     int desiredHz = liveScene.wants60Fps() ? 60 : 30;
 
     bool wantGpu = false;
-    std::string presetId, customGlsl;
-    uint32_t acc = 0xff38bdf8u;
+    bool wantWeb = false;
+    std::string presetId, customGlsl, webHtml, webCss, webJs;
+    uint32_t acc = 0xff38bdf8u, webBg = 0xff0d1117u;
     auto skin = model::SceneSkinPreset::ObsidianCyan;
     float orbX = 0.5f, orbY = 0.5f;
     std::array<float, 8> paramUniformVals{0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f};
@@ -109,7 +158,46 @@ void ScenePerformComponent::timerCallback()
         std::lock_guard<std::mutex> lock(processor_.modelMutex());
         const auto& doc = processor_.patchDocument();
         const auto& sc = doc.scene();
-        wantGpu = sc.gpuShaderEnabled;
+        wantWeb = sc.useWebViewUi;
+        if (wantWeb) {
+            webHtml = sc.webUiHtml;
+            webCss = sc.webUiCss;
+            webJs = sc.webUiJs;
+            webBg = sc.backgroundColor;
+        }
+        wantGpu = sc.gpuShaderEnabled && !wantWeb;
+        if (!wantWeb && !wantGpu) {
+            for (const auto& w : sc.widgets) {
+                if (!sc.isWidgetEffectivelyVisible(w)) continue;
+                if (w.kind == model::SceneWidgetKind::ShaderViewport
+                    || (w.kind == model::SceneWidgetKind::Viewport3D && liveScene.has3DContent()))
+                {
+                    wantGpu = true;
+                    break;
+                }
+                if (w.kind == model::SceneWidgetKind::ScriptCanvas) {
+                    const uint64_t sid = w.scopeNodeId;
+                    const auto* snNode = (sid != 0) ? doc.findNodeRecursive(sid) : nullptr;
+                    if (snNode && snNode->processor) {
+                        if (auto* sn = dynamic_cast<nodes::SceneGraphNodeBase*>(snNode->processor.get())) {
+                            if (auto* sw = sn->asScriptWorker(); sw != nullptr && !sw->isBusy()) {
+                                const auto& eng = sw->engine();
+                                for (uint32_t ci = 1; ci <= 8u; ++ci) {
+                                    for (const auto& el : eng.canvas(ci).elements) {
+                                        if (el.kind == core::scene::ScriptElemKind::View3D && !el.scene3dPrims.empty()) {
+                                            wantGpu = true;
+                                            break;
+                                        }
+                                    }
+                                    if (wantGpu) break;
+                                }
+                            }
+                        }
+                    }
+                    if (wantGpu) break;
+                }
+            }
+        }
         presetId = sc.shaderPresetId;
         customGlsl = sc.customFragmentShader;
         acc = sc.accentColor;
@@ -142,13 +230,22 @@ void ScenePerformComponent::timerCallback()
     }
 
     if (hasOverlayModal()) {
+        syncWebViewHost(false, {}, {}, {}, 0xff0d1117u);
         if (gpuRenderer_.isContextActive())
             gpuRenderer_.detach();
         repaint();
         return;
     }
 
+    syncWebViewHost(wantWeb, webHtml, webCss, webJs, webBg);
+
     if (wantGpu && isShowing() && getPeer() != nullptr) {
+        std::vector<GpuInsetDescriptor> insets;
+        {
+            std::lock_guard<std::mutex> lock(processor_.modelMutex());
+            insets = collectGpuInsets(processor_.patchDocument(), processor_.patchDocument().scene());
+        }
+        gpuRenderer_.updateGpuInsets(std::move(insets));
         gpuRenderer_.attachIfReady(*this);
         const float scale = resolveEffectiveScaleFactor();
         gpuRenderer_.updateViewportSize(getWidth(), getHeight(), scale);
@@ -189,6 +286,22 @@ juce::Point<float> ScenePerformComponent::toSceneCoords(juce::Point<float> p) co
     const float offX = (static_cast<float>(getWidth()) - sw * scale) * 0.5f;
     const float offY = (static_cast<float>(getHeight()) - sh * scale) * 0.5f;
     return {(p.x - offX) / scale, (p.y - offY) / scale};
+}
+
+juce::Point<float> ScenePerformComponent::sceneToComponentCoords(juce::Point<float> sp) const noexcept
+{
+    float sw = 920.0f, sh = 520.0f;
+    {
+        std::lock_guard<std::mutex> lock(processor_.modelMutex());
+        sw = std::max(100.0f, processor_.patchDocument().scene().width);
+        sh = std::max(100.0f, processor_.patchDocument().scene().height);
+    }
+    const float sx = static_cast<float>(std::max(1, getWidth())) / sw;
+    const float sy = static_cast<float>(std::max(1, getHeight())) / sh;
+    const float scale = std::min(sx, sy);
+    const float offX = (static_cast<float>(getWidth()) - sw * scale) * 0.5f;
+    const float offY = (static_cast<float>(getHeight()) - sh * scale) * 0.5f;
+    return {sp.x * scale + offX, sp.y * scale + offY};
 }
 
 void ScenePerformComponent::loadCachedBgImage(const std::string& path, const std::string& base64Data)
@@ -286,10 +399,14 @@ void ScenePerformComponent::paintOverlayLocked(
     const auto title = scene.panelTitle.empty() ? juce::String(doc.name()) : juce::String(scene.panelTitle);
     HardwareSkinRenderer::paintPanelHeaderAndChrome(g, scene, title);
 
+    const float ovScale = resolveEffectiveScaleFactor();
     ScenePaintContext ctx{
         processor_, doc, false, activeWidgetId_, activeMidiNote_,
         &latestTelemetry_, animPhaseSec_, activeKind_ == model::SceneWidgetKind::DiceButton,
-        nullptr, focusedTabWidgetId_, focusedTabAxis_, &heldMidiNotes_
+        nullptr, focusedTabWidgetId_, focusedTabAxis_, &heldMidiNotes_,
+        gpuBackdropActive ? &uiOverlayImage_ : nullptr,
+        juce::AffineTransform::scale(scale).translated(offX, offY).followedBy(juce::AffineTransform::scale(ovScale)),
+        gpuBackdropActive
     };
     for (const auto& w : scene.widgets) {
         if (!scene.isWidgetEffectivelyVisible(w))
@@ -414,7 +531,7 @@ void ScenePerformComponent::paintOverlayAndUpload()
     const int pxH = std::clamp(static_cast<int>(std::lround(static_cast<float>(h) * scale)), 1, 4096);
 
     if (!uiOverlayImage_.isValid() || uiOverlayImage_.getWidth() != pxW || uiOverlayImage_.getHeight() != pxH)
-        uiOverlayImage_ = juce::Image(juce::Image::ARGB, pxW, pxH, true);
+        uiOverlayImage_ = juce::Image(juce::Image::ARGB, pxW, pxH, true, juce::SoftwareImageType());
     else
         uiOverlayImage_.clear(uiOverlayImage_.getBounds(), juce::Colours::transparentBlack);
 
@@ -425,6 +542,123 @@ void ScenePerformComponent::paintOverlayAndUpload()
         paintOverlayLocked(og, processor_.patchDocument(), processor_.patchDocument().scene(), true);
     }
     gpuRenderer_.uploadUiOverlay(uiOverlayImage_);
+}
+
+std::vector<GpuInsetDescriptor> ScenePerformComponent::collectGpuInsets(
+    const model::PatchDocument& doc, const model::SceneModel& scene) const
+{
+    std::vector<GpuInsetDescriptor> out;
+    const int compW = std::max(1, getWidth());
+    const int compH = std::max(1, getHeight());
+    const float sx = static_cast<float>(compW) / std::max(100.0f, scene.width);
+    const float sy = static_cast<float>(compH) / std::max(100.0f, scene.height);
+    const float sc = std::min(sx, sy);
+    const float offX = (static_cast<float>(compW) - scene.width * sc) * 0.5f;
+    const float offY = (static_cast<float>(compH) - scene.height * sc) * 0.5f;
+
+    auto pushRect = [&](GpuInsetDescriptor& d, juce::Rectangle<float> sr, float radiusScene) {
+        d.normX = (sr.getX() * sc + offX) / static_cast<float>(compW);
+        d.normY = (sr.getY() * sc + offY) / static_cast<float>(compH);
+        d.normW = (sr.getWidth() * sc) / static_cast<float>(compW);
+        d.normH = (sr.getHeight() * sc) / static_cast<float>(compH);
+        d.cornerRadiusPx = radiusScene * sc;
+    };
+
+    auto findFirstScript = [&]() -> const model::NodeModel* {
+        for (const auto& n : doc.nodes()) {
+            if (!n.processor) continue;
+            if (auto* sn = dynamic_cast<nodes::SceneGraphNodeBase*>(n.processor.get())) {
+                if (sn->asScriptWorker() != nullptr)
+                    return &n;
+            }
+        }
+        return nullptr;
+    };
+
+    const bool hasLive3D = processor_.liveSceneRuntime().has3DContent();
+    for (const auto& w : scene.widgets) {
+        if (!scene.isWidgetEffectivelyVisible(w))
+            continue;
+        if (w.kind == model::SceneWidgetKind::ShaderViewport) {
+            GpuInsetDescriptor d;
+            d.widgetId = w.id;
+            d.kind = GpuInsetKind::Shader;
+            d.presetId = w.shaderPresetId;
+            d.customGlsl = w.customFragmentShader;
+            d.accentArgb = (w.accentColor != 0u) ? w.accentColor : scene.accentColor;
+            if (const auto it = insetMouseStates_.find(w.id); it != insetMouseStates_.end()) {
+                d.mouseNormX = it->second.normX;
+                d.mouseNormY = it->second.normY;
+                d.mouseDown = it->second.down;
+                d.mouseHover = it->second.hover;
+            }
+            pushRect(d, juce::Rectangle<float>(w.x, w.y, w.w, w.h), w.cornerRadius);
+            out.push_back(std::move(d));
+        } else if (w.kind == model::SceneWidgetKind::Viewport3D && hasLive3D) {
+            GpuInsetDescriptor d;
+            d.widgetId = w.id;
+            d.kind = GpuInsetKind::Scene3D;
+            d.accentArgb = (w.accentColor != 0u) ? w.accentColor : scene.accentColor;
+            pushRect(d, juce::Rectangle<float>(w.x, w.y, w.w, w.h), w.cornerRadius);
+            out.push_back(std::move(d));
+        } else if (w.kind == model::SceneWidgetKind::ScriptCanvas) {
+            const auto* nm = (w.scopeNodeId != 0) ? doc.findNodeRecursive(w.scopeNodeId) : findFirstScript();
+            if (!nm || !nm->processor)
+                continue;
+            auto* sn = dynamic_cast<nodes::SceneGraphNodeBase*>(nm->processor.get());
+            auto* sw = sn ? sn->asScriptWorker() : nullptr;
+            if (sw == nullptr || sw->isBusy())
+                continue;
+            const auto& eng = sw->engine();
+            for (uint32_t ci = 1; ci <= 8u; ++ci) {
+                const auto& c = eng.canvas(ci);
+                if (c.elements.empty())
+                    continue;
+                const float csx = w.w / std::max(16.0f, c.width);
+                const float csy = w.h / std::max(16.0f, c.height);
+                for (const auto& el : c.elements) {
+                    if (el.kind != core::scene::ScriptElemKind::View3D || el.alpha <= 1.0e-3f)
+                        continue;
+                    const bool hasGeo = std::any_of(el.scene3dPrims.begin(), el.scene3dPrims.end(),
+                        [](const auto& p) { return p.kind != "cam" && p.kind != "light"; });
+                    if (!hasGeo)
+                        continue;
+                    const float esc = std::max(0.05f, el.scale);
+                    juce::Rectangle<float> elRect(w.x + el.x * csx, w.y + el.y * csy, el.w * csx, el.h * csy);
+                    if (std::abs(esc - 1.0f) >= 1.0e-4f) {
+                        const float nw = elRect.getWidth() * esc;
+                        const float nh = elRect.getHeight() * esc;
+                        elRect = juce::Rectangle<float>(
+                            elRect.getCentreX() - nw * 0.5f, elRect.getCentreY() - nh * 0.5f, nw, nh);
+                    }
+                    GpuInsetDescriptor d;
+                    d.widgetId = w.id ^ (el.id * 0x9e3779b97f4a7c15ull);
+                    d.kind = GpuInsetKind::ScriptView3D;
+                    d.accentArgb = el.fillArgb;
+                    pushRect(d, elRect, 6.0f);
+                    const int pw = std::clamp(static_cast<int>(std::lround(elRect.getWidth() * sc)), 32, 1024);
+                    const int ph = std::clamp(static_cast<int>(std::lround(elRect.getHeight() * sc)), 32, 1024);
+                    d.script3DPacket = ScriptCanvasRenderer::buildView3DPacket(el, pw, ph);
+                    out.push_back(std::move(d));
+                }
+            }
+        }
+    }
+    return out;
+}
+
+void ScenePerformComponent::syncInsetHover(uint64_t hoveredShaderWid, juce::Point<float> scenePt, const model::SceneModel& scene)
+{
+    for (auto& kv : insetMouseStates_)
+        kv.second.hover = (kv.first == hoveredShaderWid);
+    if (hoveredShaderWid != 0) {
+        if (const auto* w = scene.findWidget(hoveredShaderWid)) {
+            auto& st = insetMouseStates_[hoveredShaderWid];
+            st.normX = std::clamp((scenePt.x - w->x) / std::max(1.0f, w->w), 0.0f, 1.0f);
+            st.normY = std::clamp((scenePt.y - w->y) / std::max(1.0f, w->h), 0.0f, 1.0f);
+            st.hover = true;
+        }
+    }
 }
 
 void ScenePerformComponent::notifyPatchReloaded()
@@ -453,7 +687,32 @@ void ScenePerformComponent::notifyPatchReloaded()
 
 void ScenePerformComponent::refreshUiNow()
 {
+    std::vector<GpuInsetDescriptor> insets;
+    {
+        std::lock_guard<std::mutex> lock(processor_.modelMutex());
+        insets = collectGpuInsets(processor_.patchDocument(), processor_.patchDocument().scene());
+    }
+    gpuRenderer_.updateGpuInsets(std::move(insets));
+
     if (gpuRenderer_.isContextActive()) {
+        std::array<float, 8> paramUniformVals{0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f};
+        {
+            std::lock_guard<std::mutex> lock(processor_.modelMutex());
+            const auto& doc = processor_.patchDocument();
+            for (const auto& ub : doc.scene().shaderUniformBindings) {
+                if (ub.uniformIndex < 8 && ub.targetNodeId != 0 && !ub.targetParamName.empty()) {
+                    model::ParameterBindingModel tmp{};
+                    tmp.targetNodeId = ub.targetNodeId;
+                    tmp.targetParamName = ub.targetParamName;
+                    tmp.minValue = ub.minValue;
+                    tmp.maxValue = ub.maxValue;
+                    tmp.skew = ub.skew;
+                    tmp.defaultValue = ub.minValue + 0.5f * (ub.maxValue - ub.minValue);
+                    paramUniformVals[ub.uniformIndex] = resolveBindingNormalized(processor_, doc, tmp);
+                }
+            }
+        }
+        gpuRenderer_.updateParamUniforms(paramUniformVals);
         paintOverlayAndUpload();
         gpuRenderer_.updateTelemetry(latestTelemetry_);
     } else {
@@ -553,9 +812,15 @@ void ScenePerformComponent::mouseMove(const juce::MouseEvent& e)
                     tip = "Live Time-Domain Oscilloscope — Play notes or pass audio to visualize";
                 }
                 hovId = it->id;
+                if (it->kind == model::SceneWidgetKind::ShaderViewport)
+                    syncInsetHover(it->id, sp, scene);
+                else
+                    syncInsetHover(0, sp, scene);
                 break;
             }
         }
+        if (hovId == 0)
+            syncInsetHover(0, sp, scene);
     }
     bool liveHoverDirty = false;
     if (hovId == 0 && processor_.liveSceneRuntime().hasLiveSceneContent()) {
@@ -572,7 +837,14 @@ void ScenePerformComponent::mouseMove(const juce::MouseEvent& e)
 
 void ScenePerformComponent::mouseExit(const juce::MouseEvent&)
 {
-    if (hoverPerformHeader_ || hoveredTooltip_.isNotEmpty()) {
+    bool insetDirty = false;
+    for (auto& kv : insetMouseStates_) {
+        if (kv.second.hover) {
+            kv.second.hover = false;
+            insetDirty = true;
+        }
+    }
+    if (hoverPerformHeader_ || hoveredTooltip_.isNotEmpty() || insetDirty) {
         hoverPerformHeader_ = false;
         hoveredTooltip_.clear();
         refreshUiNow();
@@ -581,7 +853,12 @@ void ScenePerformComponent::mouseExit(const juce::MouseEvent&)
 
 void ScenePerformComponent::triggerKeyboardAt(const model::SceneWidgetModel& w, juce::Point<float> scenePt)
 {
-    const int note = pianoHitTestNote(juce::Rectangle<float>(w.x, w.y, w.w, w.h), scenePt);
+    std::string effKb = w.widgetStyle;
+    if (effKb.empty()) {
+        std::lock_guard<std::mutex> lock(processor_.modelMutex());
+        effKb = processor_.patchDocument().scene().keyboardStyle;
+    }
+    const int note = pianoHitTestNote(juce::Rectangle<float>(w.x, w.y, w.w, w.h), scenePt, effKb);
     if (note != activeMidiNote_) {
         if (activeMidiNote_ >= 0 && activeMidiNote_ < 128) {
             heldMidiNotes_[static_cast<size_t>(activeMidiNote_)] = false;
@@ -799,12 +1076,14 @@ void ScenePerformComponent::mouseDown(const juce::MouseEvent& e)
          || hitWidget.kind == model::SceneWidgetKind::HorizontalSlider
          || hitWidget.kind == model::SceneWidgetKind::SliderThumbH
          || hitWidget.kind == model::SceneWidgetKind::SliderThumbV
+         || hitWidget.kind == model::SceneWidgetKind::FilmStrip
          || hitWidget.kind == model::SceneWidgetKind::LoopRing
          || hitWidget.kind == model::SceneWidgetKind::StateMorpher
          || hitWidget.kind == model::SceneWidgetKind::RangeSlider
          || hitWidget.kind == model::SceneWidgetKind::XYPad
          || hitWidget.kind == model::SceneWidgetKind::ShaderOrb
          || hitWidget.kind == model::SceneWidgetKind::SampleView);
+    activeRangeThumb_ = 0;
     if (isContinuousGesture) {
         processor_.paramUndoStack().beginGesture(
             hitWidget.label.empty() ? hitWidget.binding.targetParamName : hitWidget.label,
@@ -836,9 +1115,27 @@ void ScenePerformComponent::mouseDown(const juce::MouseEvent& e)
         juce::StringArray opts;
         opts.addTokens(hitWidget.tabLabels.empty() ? "Sine|Tri|Saw|Square" : juce::String(hitWidget.tabLabels), "|", "");
         const int n = std::max(1, opts.size());
-        const int idx = std::clamp(static_cast<int>(((sp.x - hitWidget.x) / std::max(1.0f, hitWidget.w)) * static_cast<float>(n)), 0, n - 1);
+        const float pillsW = std::max(4.0f, hitWidget.w - 8.0f);
+        const int idx = std::clamp(static_cast<int>(((sp.x - (hitWidget.x + 4.0f)) / pillsW) * static_cast<float>(n)), 0, n - 1);
         const float norm = (n > 1) ? (static_cast<float>(idx) / static_cast<float>(n - 1)) : 0.0f;
         processor_.applyWidgetParamChange(hitWidget.binding, normalizedToPlainWithSkew(norm, hitWidget.binding));
+    } else if (hitWidget.kind == model::SceneWidgetKind::RangeSlider) {
+        const auto track = juce::Rectangle<float>(hitWidget.x, hitWidget.y, hitWidget.w, hitWidget.h).reduced(12.0f, 10.0f);
+        const float nx = std::clamp((sp.x - track.getX()) / std::max(10.0f, track.getWidth()), 0.0f, 1.0f);
+        activeRangeThumb_ = (std::abs(nx - startNormY_) < std::abs(nx - startNormX_)) ? 2 : 1;
+        if (activeRangeThumb_ == 2) {
+            const float qy = quantizeBindingNormalized(nx, hitWidget.bindingY);
+            processor_.setWidgetParamValueDuringGesture(hitWidget.bindingY, normalizedToPlainWithSkew(qy, hitWidget.bindingY));
+        } else {
+            const float qx = quantizeBindingNormalized(nx, hitWidget.binding);
+            processor_.setWidgetParamValueDuringGesture(hitWidget.binding, normalizedToPlainWithSkew(qx, hitWidget.binding));
+        }
+    } else if (hitWidget.kind == model::SceneWidgetKind::XYPad) {
+        const auto pad = juce::Rectangle<float>(hitWidget.x, hitWidget.y, hitWidget.w, hitWidget.h).reduced(8.0f, 8.0f).withTrimmedBottom(18.0f);
+        const float nx = quantizeBindingNormalized(std::clamp((sp.x - pad.getX()) / std::max(10.0f, pad.getWidth()), 0.0f, 1.0f), hitWidget.binding);
+        const float ny = quantizeBindingNormalized(std::clamp(1.0f - (sp.y - pad.getY()) / std::max(10.0f, pad.getHeight()), 0.0f, 1.0f), hitWidget.bindingY);
+        processor_.setWidgetParamValueDuringGesture(hitWidget.binding, normalizedToPlainWithSkew(nx, hitWidget.binding));
+        processor_.setWidgetParamValueDuringGesture(hitWidget.bindingY, normalizedToPlainWithSkew(ny, hitWidget.bindingY));
     } else if (hitWidget.kind == model::SceneWidgetKind::FileDrop) {
         if (!e.mods.isRightButtonDown()) {
             const uint64_t nid = hitWidget.scopeNodeId != 0 ? hitWidget.scopeNodeId : hitWidget.binding.targetNodeId;
@@ -975,15 +1272,111 @@ void ScenePerformComponent::mouseDown(const juce::MouseEvent& e)
                 }
                 rw->itemsList[idx] = (rw->itemsList[idx] == '1') ? '0' : '1';
                 if (rw->binding.targetNodeId != 0) {
-                    const std::string pName = "step" + std::to_string(st % 8);
+                    std::string pName = "step" + std::to_string(st % 8);
+                    if (const auto* nm = processor_.patchDocument().findNodeRecursive(rw->binding.targetNodeId);
+                        nm && nm->processor)
+                    {
+                        const auto pDescs = nm->processor->getParameters();
+                        const std::string pFull = "step" + std::to_string(idx);
+                        const std::string pStep = "step" + std::to_string(st);
+                        bool matched = false;
+                        for (const auto& pd : pDescs) {
+                            if (pFull == pd.id) { pName = pFull; matched = true; break; }
+                        }
+                        if (!matched) {
+                            for (const auto& pd : pDescs) {
+                                if (pStep == pd.id) { pName = pStep; break; }
+                            }
+                        }
+                    }
                     processor_.patchDocument().setNodeParam(
                         rw->binding.targetNodeId, pName, (rw->itemsList[idx] == '1') ? 1.0f : 0.0f, false);
                 }
             }
         }
+    } else if (hitWidget.kind == model::SceneWidgetKind::RadialStepSequencer) {
+        int rIdx = 0, sIdx = 0;
+        const juce::Rectangle<float> wr(hitWidget.x, hitWidget.y, hitWidget.w, hitWidget.h);
+        if (MNodesWidgetPainters::hitTestRadialStepSequencer(wr, sp, hitWidget.ringCount, hitWidget.stepCount, rIdx, sIdx)) {
+            const int rings = std::clamp(hitWidget.ringCount, 1, 10);
+            const int steps = std::clamp(hitWidget.stepCount, 4, 32);
+            const size_t total = static_cast<size_t>(rings * steps);
+            const size_t bitIdx = static_cast<size_t>(rIdx * steps + sIdx);
+            std::lock_guard<std::mutex> lock(processor_.modelMutex());
+            if (auto* rw = processor_.patchDocument().scene().findWidget(hitWidget.id)) {
+                if (rw->itemsList.size() < total || rw->itemsList.find('|') != std::string::npos) {
+                    std::string initBits(total, '0');
+                    for (int rr = 0; rr < rings; ++rr) {
+                        for (int ss = 0; ss < steps; ++ss) {
+                            if ((ss + rr * 3) % 4 == 0)
+                                initBits[static_cast<size_t>(rr * steps + ss)] = '1';
+                        }
+                    }
+                    rw->itemsList = std::move(initBits);
+                }
+                rw->itemsList[bitIdx] = (rw->itemsList[bitIdx] == '1') ? '0' : '1';
+                if (rw->binding.targetNodeId != 0) {
+                    std::string pName = "step" + std::to_string(sIdx % 8);
+                    if (const auto* nm = processor_.patchDocument().findNodeRecursive(rw->binding.targetNodeId);
+                        nm && nm->processor)
+                    {
+                        const auto pDescs = nm->processor->getParameters();
+                        const std::string pFull = "ring" + std::to_string(rIdx) + "_step" + std::to_string(sIdx);
+                        const std::string pFlat = "step" + std::to_string(bitIdx);
+                        const std::string pStep = "step" + std::to_string(sIdx);
+                        auto hasP = [&](const std::string& id) {
+                            for (const auto& pd : pDescs) if (id == pd.id) return true;
+                            return false;
+                        };
+                        if (hasP(pFull)) pName = pFull;
+                        else if (hasP(pFlat)) pName = pFlat;
+                        else if (hasP(pStep)) pName = pStep;
+                    }
+                    processor_.patchDocument().setNodeParam(
+                        rw->binding.targetNodeId, pName, (rw->itemsList[bitIdx] == '1') ? 1.0f : 0.0f, false);
+                }
+            }
+        }
+    } else if (hitWidget.kind == model::SceneWidgetKind::Stepper) {
+        const float topLabH = hitWidget.label.empty() ? 0.0f : 14.0f;
+        const auto pill = juce::Rectangle<float>(hitWidget.x, hitWidget.y, hitWidget.w, hitWidget.h)
+            .withTrimmedTop(topLabH).reduced(1.0f, 1.0f);
+        const float arrowW = std::min(26.0f, pill.getWidth() * 0.24f);
+        float dir = 0.0f;
+        if (sp.x < pill.getX() + arrowW) dir = -1.0f;
+        else if (sp.x > pill.getRight() - arrowW) dir = 1.0f;
+        if (dir != 0.0f && hitWidget.binding.targetNodeId != 0 && !hitWidget.binding.targetParamName.empty()) {
+            const float curPlain = normalizedToPlainWithSkew(startNormX_, hitWidget.binding);
+            const float span = std::max(1.0e-5f, hitWidget.binding.maxValue - hitWidget.binding.minValue);
+            const float deltaPlain = (hitWidget.binding.step > 0.0f) ? hitWidget.binding.step : (span / 16.0f);
+            const float nextPlain = std::clamp(curPlain + dir * deltaPlain, hitWidget.binding.minValue, hitWidget.binding.maxValue);
+            const auto before = processor_.captureRuntimeSnapshot();
+            processor_.applyWidgetParamChange(hitWidget.binding, nextPlain);
+            processor_.paramUndoStack().pushEdit(
+                hitWidget.label.empty() ? hitWidget.binding.targetParamName : hitWidget.label,
+                before, processor_.captureRuntimeSnapshot());
+        } else if (hitWidget.binding.targetNodeId != 0 && !hitWidget.binding.targetParamName.empty()) {
+            openNumericEntryPopover(hitWidget.id, {hitWidget.x + hitWidget.w * 0.5f, hitWidget.y + hitWidget.h * 0.5f});
+        }
+    } else if (hitWidget.kind == model::SceneWidgetKind::ShaderViewport) {
+        auto& st = insetMouseStates_[hitWidget.id];
+        st.normX = std::clamp((sp.x - hitWidget.x) / std::max(1.0f, hitWidget.w), 0.0f, 1.0f);
+        st.normY = std::clamp((sp.y - hitWidget.y) / std::max(1.0f, hitWidget.h), 0.0f, 1.0f);
+        st.down = true;
+        st.hover = true;
+        if (hitWidget.binding.targetNodeId != 0 && !hitWidget.binding.targetParamName.empty())
+            processor_.setWidgetParamValueDuringGesture(hitWidget.binding, normalizedToPlainWithSkew(st.normX, hitWidget.binding));
+        if (hitWidget.bindingY.targetNodeId != 0 && !hitWidget.bindingY.targetParamName.empty())
+            processor_.setWidgetParamValueDuringGesture(hitWidget.bindingY, normalizedToPlainWithSkew(1.0f - st.normY, hitWidget.bindingY));
+    } else if (hitWidget.kind == model::SceneWidgetKind::Viewport3D
+               || hitWidget.kind == model::SceneWidgetKind::ScriptCanvas)
+    {
+        processor_.liveSceneRuntime().handleMouseDown(
+            processor_, sp, juce::Rectangle<float>(hitWidget.x, hitWidget.y, hitWidget.w, hitWidget.h),
+            e.mods.isRightButtonDown(), e.mods.isShiftDown());
     } else if (hitWidget.kind == model::SceneWidgetKind::ShaderOrb) {
-        const float dia = std::max(36.0f, std::min(hitWidget.w, hitWidget.h - 18.0f));
-        const float left = hitWidget.x + (hitWidget.w - dia) * 0.5f;
+        const float dia = std::max(36.0f, std::min(hitWidget.w - 4.0f, hitWidget.h - 24.0f));
+        const float left = (hitWidget.x + hitWidget.w * 0.5f) - dia * 0.5f;
         const float top = hitWidget.y + 2.0f;
         const float nx = std::clamp(((sp.x - left) / dia - 0.15f) / 0.70f, 0.0f, 1.0f);
         const float ny = std::clamp((((top + dia) - sp.y) / dia - 0.15f) / 0.70f, 0.0f, 1.0f);
@@ -1131,6 +1524,15 @@ void ScenePerformComponent::mouseDrag(const juce::MouseEvent& e)
             return;
     }
 
+    if (w.kind == model::SceneWidgetKind::Viewport3D || w.kind == model::SceneWidgetKind::ScriptCanvas) {
+        if (processor_.liveSceneRuntime().handleMouseDrag(
+                processor_, sp, juce::Rectangle<float>(w.x, w.y, w.w, w.h), e.mods.isShiftDown()))
+        {
+            refreshUiNow();
+        }
+        return;
+    }
+
     if (w.kind == model::SceneWidgetKind::Keyboard) {
         triggerKeyboardAt(w, sp);
         return;
@@ -1162,9 +1564,14 @@ void ScenePerformComponent::mouseDrag(const juce::MouseEvent& e)
         if (auto* mw = processor_.patchDocument().scene().findWidget(w.id))
             mw->knobModAmount = nextMod;
     } else if (w.kind == model::SceneWidgetKind::RotaryKnob || w.kind == model::SceneWidgetKind::VerticalSlider
-               || w.kind == model::SceneWidgetKind::SliderThumbV || w.kind == model::SceneWidgetKind::LoopRing) {
+               || w.kind == model::SceneWidgetKind::SliderThumbV || w.kind == model::SceneWidgetKind::LoopRing
+               || w.kind == model::SceneWidgetKind::FilmStrip) {
         const float delta = (dragStartScene_.y - sp.y) / 140.0f * sens;
-        const float norm = quantizeBindingNormalized(startNormX_ + delta, w.binding);
+        float norm = quantizeBindingNormalized(startNormX_ + delta, w.binding);
+        if (w.kind == model::SceneWidgetKind::FilmStrip && w.binding.step <= 0.0f && w.filmstripFrames > 1) {
+            const float fMax = static_cast<float>(w.filmstripFrames - 1);
+            norm = std::round(std::clamp(norm, 0.0f, 1.0f) * fMax) / fMax;
+        }
         processor_.setWidgetParamValueDuringGesture(w.binding, normalizedToPlainWithSkew(norm, w.binding));
     } else if (w.kind == model::SceneWidgetKind::HorizontalSlider || w.kind == model::SceneWidgetKind::SliderThumbH) {
         const float delta = (sp.x - dragStartScene_.x) / std::max(40.0f, w.w) * sens;
@@ -1173,8 +1580,11 @@ void ScenePerformComponent::mouseDrag(const juce::MouseEvent& e)
     } else if (w.kind == model::SceneWidgetKind::StateMorpher) {
         handleStateMorpherInteraction(w, sp, true, e.mods.isAltDown());
     } else if (w.kind == model::SceneWidgetKind::RangeSlider) {
-        const float nx = std::clamp((sp.x - w.x) / std::max(20.0f, w.w), 0.0f, 1.0f);
-        if (std::abs(nx - startNormY_) < std::abs(nx - startNormX_)) {
+        const auto track = juce::Rectangle<float>(w.x, w.y, w.w, w.h).reduced(12.0f, 10.0f);
+        const float nx = std::clamp((sp.x - track.getX()) / std::max(10.0f, track.getWidth()), 0.0f, 1.0f);
+        const bool useHigh = (activeRangeThumb_ == 2)
+            || (activeRangeThumb_ == 0 && std::abs(nx - startNormY_) < std::abs(nx - startNormX_));
+        if (useHigh) {
             const float qy = quantizeBindingNormalized(nx, w.bindingY);
             processor_.setWidgetParamValueDuringGesture(w.bindingY, normalizedToPlainWithSkew(qy, w.bindingY));
         } else {
@@ -1182,16 +1592,27 @@ void ScenePerformComponent::mouseDrag(const juce::MouseEvent& e)
             processor_.setWidgetParamValueDuringGesture(w.binding, normalizedToPlainWithSkew(qx, w.binding));
         }
     } else if (w.kind == model::SceneWidgetKind::XYPad) {
-        const float nx = quantizeBindingNormalized((sp.x - w.x) / std::max(10.0f, w.w), w.binding);
-        const float ny = quantizeBindingNormalized(1.0f - (sp.y - w.y) / std::max(10.0f, w.h - 18.0f), w.bindingY);
+        const auto pad = juce::Rectangle<float>(w.x, w.y, w.w, w.h).reduced(8.0f, 8.0f).withTrimmedBottom(18.0f);
+        const float nx = quantizeBindingNormalized(std::clamp((sp.x - pad.getX()) / std::max(10.0f, pad.getWidth()), 0.0f, 1.0f), w.binding);
+        const float ny = quantizeBindingNormalized(std::clamp(1.0f - (sp.y - pad.getY()) / std::max(10.0f, pad.getHeight()), 0.0f, 1.0f), w.bindingY);
         processor_.setWidgetParamValueDuringGesture(w.binding, normalizedToPlainWithSkew(nx, w.binding));
         processor_.setWidgetParamValueDuringGesture(w.bindingY, normalizedToPlainWithSkew(ny, w.bindingY));
+    } else if (w.kind == model::SceneWidgetKind::ShaderViewport) {
+        auto& st = insetMouseStates_[w.id];
+        st.normX = std::clamp((sp.x - w.x) / std::max(1.0f, w.w), 0.0f, 1.0f);
+        st.normY = std::clamp((sp.y - w.y) / std::max(1.0f, w.h), 0.0f, 1.0f);
+        st.down = true;
+        st.hover = true;
+        if (w.binding.targetNodeId != 0 && !w.binding.targetParamName.empty())
+            processor_.setWidgetParamValueDuringGesture(w.binding, normalizedToPlainWithSkew(st.normX, w.binding));
+        if (w.bindingY.targetNodeId != 0 && !w.bindingY.targetParamName.empty())
+            processor_.setWidgetParamValueDuringGesture(w.bindingY, normalizedToPlainWithSkew(1.0f - st.normY, w.bindingY));
     } else if (w.kind == model::SceneWidgetKind::ShaderOrb) {
-        const float dia = std::max(36.0f, std::min(w.w, w.h - 18.0f));
-        const float left = w.x + (w.w - dia) * 0.5f;
+        const float dia = std::max(36.0f, std::min(w.w - 4.0f, w.h - 24.0f));
+        const float left = (w.x + w.w * 0.5f) - dia * 0.5f;
         const float top = w.y + 2.0f;
-        const float nx = quantizeBindingNormalized(((sp.x - left) / dia - 0.15f) / 0.70f, w.binding);
-        const float ny = quantizeBindingNormalized((((top + dia) - sp.y) / dia - 0.15f) / 0.70f, w.bindingY);
+        const float nx = quantizeBindingNormalized(std::clamp(((sp.x - left) / dia - 0.15f) / 0.70f, 0.0f, 1.0f), w.binding);
+        const float ny = quantizeBindingNormalized(std::clamp((((top + dia) - sp.y) / dia - 0.15f) / 0.70f, 0.0f, 1.0f), w.bindingY);
         processor_.setWidgetParamValueDuringGesture(w.binding, normalizedToPlainWithSkew(nx, w.binding));
         processor_.setWidgetParamValueDuringGesture(w.bindingY, normalizedToPlainWithSkew(ny, w.bindingY));
     } else if (w.kind == model::SceneWidgetKind::MseEditor) {
@@ -1319,11 +1740,16 @@ void ScenePerformComponent::mouseUp(const juce::MouseEvent& e)
         }
         processor_.applyWidgetParamChange(b, normalizedToPlainWithSkew(0.0f, b));
     }
+    if (activeKind_ == model::SceneWidgetKind::ShaderViewport && activeWidgetId_ != 0) {
+        if (auto it = insetMouseStates_.find(activeWidgetId_); it != insetMouseStates_.end())
+            it->second.down = false;
+    }
     if (gestureUndoArmed_) {
         gestureUndoArmed_ = false;
         processor_.paramUndoStack().commitGesture(processor_.captureRuntimeSnapshot());
     }
     activeWidgetId_ = 0;
+    activeRangeThumb_ = 0;
     processor_.liveSceneRuntime().handleMouseUp(processor_, false);
     refreshUiNow();
 }
@@ -1346,6 +1772,8 @@ void ScenePerformComponent::mouseDoubleClick(const juce::MouseEvent& e)
                     || w.kind == model::SceneWidgetKind::HorizontalSlider
                     || w.kind == model::SceneWidgetKind::SliderThumbV
                     || w.kind == model::SceneWidgetKind::SliderThumbH
+                    || w.kind == model::SceneWidgetKind::FilmStrip
+                    || w.kind == model::SceneWidgetKind::LoopRing
                     || w.kind == model::SceneWidgetKind::XYPad
                     || w.kind == model::SceneWidgetKind::ShaderOrb))
             {
@@ -1486,9 +1914,12 @@ void ScenePerformComponent::openNumericEntryPopover(uint64_t widgetId, juce::Poi
         dismissNumericEntryPopover();
     };
 
-    const int cx = std::clamp(static_cast<int>(scenePt.x), 56, std::max(56, getWidth() - 56));
-    const int cy = std::clamp(static_cast<int>(scenePt.y), 18, std::max(18, getHeight() - 18));
-    numericEntryEditor_->setBounds(cx - 52, cy - 13, 104, 26);
+    const auto compPt = sceneToComponentCoords(scenePt);
+    const int popW = 104;
+    const int popH = 26;
+    const int cx = std::clamp(static_cast<int>(std::round(compPt.x)), popW / 2 + 4, std::max(popW / 2 + 4, getWidth() - popW / 2 - 4));
+    const int cy = std::clamp(static_cast<int>(std::round(compPt.y)), popH / 2 + 4, std::max(popH / 2 + 4, getHeight() - popH / 2 - 4));
+    numericEntryEditor_->setBounds(cx - popW / 2, cy - popH / 2, popW, popH);
     addAndMakeVisible(*numericEntryEditor_);
     numericEntryEditor_->grabKeyboardFocus();
 }
@@ -1537,20 +1968,71 @@ void ScenePerformComponent::showBoundWidgetContextMenu(const model::SceneWidgetM
 void ScenePerformComponent::mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel)
 {
     const auto sp = toSceneCoords(e.position);
+    model::SceneWidgetModel wheelWidget{};
+    bool foundWheelParam = false;
+    float curNorm = 0.0f;
     {
         std::lock_guard<std::mutex> lock(processor_.modelMutex());
-        for (auto it = processor_.patchDocument().scene().widgets.rbegin();
-             it != processor_.patchDocument().scene().widgets.rend(); ++it)
-        {
-            if (it->kind == model::SceneWidgetKind::RackCanvas
-                && juce::Rectangle<float>(it->x, it->y, it->w, it->h).contains(sp))
-            {
+        auto& doc = processor_.patchDocument();
+        auto& scene = doc.scene();
+        for (auto it = scene.widgets.rbegin(); it != scene.widgets.rend(); ++it) {
+            if (!scene.isWidgetEffectivelyVisible(*it))
+                continue;
+            if (!juce::Rectangle<float>(it->x, it->y, it->w, it->h).contains(sp))
+                continue;
+            if (it->kind == model::SceneWidgetKind::RackCanvas) {
                 const float dz = wheel.deltaY * 0.14f;
                 it->rackState.zoom = std::clamp(it->rackState.zoom + dz, 0.35f, 2.5f);
                 refreshUiNow();
                 return;
             }
+            if (it->kind == model::SceneWidgetKind::Viewport3D || it->kind == model::SceneWidgetKind::ScriptCanvas) {
+                if (processor_.liveSceneRuntime().handleMouseWheel(
+                        processor_, sp, juce::Rectangle<float>(it->x, it->y, it->w, it->h),
+                        wheel.deltaY, e.mods.isShiftDown()))
+                {
+                    refreshUiNow();
+                    return;
+                }
+            }
+            if ((it->kind == model::SceneWidgetKind::RotaryKnob
+                 || it->kind == model::SceneWidgetKind::VerticalSlider
+                 || it->kind == model::SceneWidgetKind::HorizontalSlider
+                 || it->kind == model::SceneWidgetKind::SliderThumbV
+                 || it->kind == model::SceneWidgetKind::SliderThumbH
+                 || it->kind == model::SceneWidgetKind::FilmStrip
+                 || it->kind == model::SceneWidgetKind::Stepper
+                 || it->kind == model::SceneWidgetKind::LoopRing)
+                && it->binding.targetNodeId != 0 && !it->binding.targetParamName.empty())
+            {
+                wheelWidget = *it;
+                curNorm = resolveBindingNormalized(processor_, doc, it->binding);
+                foundWheelParam = true;
+                break;
+            }
         }
+    }
+    if (foundWheelParam && std::abs(wheel.deltaY) > 1.0e-5f) {
+        const float dir = (wheel.deltaY > 0.0f) ? 1.0f : -1.0f;
+        const float stepNorm = e.mods.isShiftDown() ? 0.008f : 0.04f;
+        float nextNorm = curNorm + dir * stepNorm;
+        if (wheelWidget.binding.step > 0.0f) {
+            const float span = std::max(1.0e-6f, wheelWidget.binding.maxValue - wheelWidget.binding.minValue);
+            const float curPlain = normalizedToPlainWithSkew(curNorm, wheelWidget.binding);
+            const float targetPlain = std::clamp(curPlain + dir * wheelWidget.binding.step,
+                                                 wheelWidget.binding.minValue, wheelWidget.binding.maxValue);
+            const float ratio = std::clamp((targetPlain - wheelWidget.binding.minValue) / span, 0.0f, 1.0f);
+            nextNorm = std::pow(ratio, std::max(0.05f, wheelWidget.binding.skew));
+        } else {
+            nextNorm = quantizeBindingNormalized(nextNorm, wheelWidget.binding);
+        }
+        const auto before = processor_.captureRuntimeSnapshot();
+        processor_.applyWidgetParamChange(wheelWidget.binding, normalizedToPlainWithSkew(nextNorm, wheelWidget.binding));
+        processor_.paramUndoStack().pushEdit(
+            wheelWidget.label.empty() ? wheelWidget.binding.targetParamName : wheelWidget.label,
+            before, processor_.captureRuntimeSnapshot());
+        refreshUiNow();
+        return;
     }
     if (processor_.liveSceneRuntime().hasLiveSceneContent()
         && processor_.liveSceneRuntime().handleMouseWheel(
@@ -1726,9 +2208,22 @@ void ScenePerformComponent::closeRackBrowserOverlay()
     }
 
     bool wantGpu = false;
+    bool hasGpuInsetWidget = false;
     {
         std::lock_guard<std::mutex> lock(processor_.modelMutex());
-        wantGpu = processor_.patchDocument().scene().gpuShaderEnabled;
+        const auto& sc = processor_.patchDocument().scene();
+        wantGpu = sc.gpuShaderEnabled;
+        for (const auto& w : sc.widgets) {
+            if (!sc.isWidgetEffectivelyVisible(w)) continue;
+            if (w.kind == model::SceneWidgetKind::ShaderViewport
+                || w.kind == model::SceneWidgetKind::Viewport3D
+                || w.kind == model::SceneWidgetKind::ScriptCanvas)
+            {
+                hasGpuInsetWidget = true;
+                break;
+            }
+        }
+        wantGpu = (wantGpu || hasGpuInsetWidget) && !sc.useWebViewUi;
     }
     if (!processor_.liveSceneRuntime().getActiveShaderCode().empty())
         wantGpu = true;

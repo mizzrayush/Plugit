@@ -303,6 +303,9 @@ std::string ManifestCodegen::renderEntryCpp()
 #include "plugit/nodes/NodeRegistry.h"
 #include "plugit/runtime/JuceAudioCodecBridge.h"
 #include "plugit/runtime/PlugitExportedProcessor.h"
+#if defined(PLUGIT_CUSTOM_LICENSING) && PLUGIT_CUSTOM_LICENSING
+#include "plugit/runtime/PlugitLicensingHooks.h"
+#endif
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -330,6 +333,20 @@ juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
     plugit::runtime::ExportedPluginSpec spec;
     spec.pluginName = plugit::generated::kPluginName;
     spec.companyName = plugit::generated::kCompanyName;
+    spec.bundleId = plugit::generated::kBundleId;
+    spec.version = plugit::generated::kVersion;
+#if defined(PLUGIT_CUSTOM_LICENSING) && PLUGIT_CUSTOM_LICENSING
+    spec.onLicenseLoadFn = [](const char* pName, const char* cName, const char* bId, const char* ver) noexcept -> bool {
+        plugit::runtime::licensing::LicenseContext ctx{
+            pName ? pName : "",
+            cName ? cName : "",
+            bId ? bId : "",
+            ver ? ver : "1.0.0"
+        };
+        plugit::runtime::licensing::LicenseState st{};
+        return plugit::runtime::licensing::invokeOnLoad(ctx, st) && st.authorized;
+    };
+#endif
     spec.isSynth = plugit::generated::kIsSynth;
     spec.acceptsMidi = plugit::generated::kNeedsMidiInput;
     spec.producesMidi = plugit::generated::kNeedsMidiOutput;
@@ -388,11 +405,15 @@ std::string ManifestCodegen::renderCMakeLists(const ExportValidationReport& repo
         }
     }
 
+    std::string targetFormats;
+    if (wantStandalone) targetFormats += " Standalone";
+    if (wantVst3)       targetFormats += " VST3";
+    if (wantClap)       targetFormats += " CLAP";
+    if (targetFormats.empty()) targetFormats = " Standalone";
+
     std::string juceFormats;
     if (wantStandalone) juceFormats += " Standalone";
     if (wantVst3)       juceFormats += " VST3";
-    if (wantClap)       juceFormats += " CLAP";
-    if (juceFormats.empty()) juceFormats = " Standalone";
 
     std::ostringstream os;
     os << "cmake_minimum_required(VERSION 3.22)\n"
@@ -432,9 +453,11 @@ std::string ManifestCodegen::renderCMakeLists(const ExportValidationReport& repo
     const char* clapFeatures = cfg.isMidiEffect ? "note-effect utility"
                              : (cfg.isSynth ? "instrument synthesizer" : "audio-effect");
 
-    os << "set(PLUGIT_SDK_DIR \"" << sdkPath << "\" CACHE PATH \"Path to Plugit SDK root\")\n"
+    os << "set(PLUGIT_ENABLE_WEBVIEW2 " << (report.useWebViewUi ? "ON" : "OFF") << " CACHE BOOL \"\" FORCE)\n"
+       << "set(PLUGIT_SDK_DIR \"" << sdkPath << "\" CACHE PATH \"Path to Plugit SDK root\")\n"
        << "add_subdirectory(\"${PLUGIT_SDK_DIR}\" plugit_sdk EXCLUDE_FROM_ALL)\n\n"
-       << "set(TARGET_FORMATS" << juceFormats << ")\n\n"
+       << "set(TARGET_FORMATS" << targetFormats << ")\n"
+       << "set(JUCE_FORMATS" << juceFormats << ")\n\n"
        << "juce_add_plugin(" << slug << "\n"
        << "    COMPANY_NAME             \"" << cfg.companyName << "\"\n"
        << "    BUNDLE_ID                \"" << cfg.bundleId << "\"\n"
@@ -448,8 +471,9 @@ std::string ManifestCodegen::renderCMakeLists(const ExportValidationReport& repo
        << "    PRODUCES_MIDI_OUT        " << ((cfg.needsMidiOutput || cfg.isMidiEffect) ? "TRUE" : "FALSE") << "\n"
        << "    IS_MIDI_EFFECT           " << (cfg.isMidiEffect ? "TRUE" : "FALSE") << "\n"
        << "    EDITOR_WANTS_KEYBOARD_FOCUS " << ((cfg.isSynth || cfg.isMidiEffect) ? "TRUE" : "FALSE") << "\n"
+       << (report.useWebViewUi ? "    NEEDS_WEBVIEW2           TRUE\n" : "")
        << "    COPY_PLUGIN_AFTER_BUILD  FALSE\n"
-       << "    FORMATS                  ${TARGET_FORMATS}\n"
+       << "    FORMATS                  ${JUCE_FORMATS}\n"
        << ")\n\n";
 
     if (wantClap) {
@@ -466,19 +490,32 @@ std::string ManifestCodegen::renderCMakeLists(const ExportValidationReport& repo
        << "    EmbeddedPatchData.cpp\n";
     if (hasTranspiledDatit)
         os << "    TranspiledDatitNodes.cpp\n";
-    for (size_t ci = 0; ci < report.customCppNodes.size(); ++ci) {
-        const auto& cn = report.customCppNodes[ci];
-        const auto fname = std::filesystem::path(cn.sourcePath).filename().string();
-        if (!fname.empty())
-            os << "    custom_nodes/" << std::to_string(ci) << "_" << fname << "\n";
+    os << ")\n\n";
+
+    if (!report.customCppNodes.empty()) {
+        os << "add_library(" << slug << "_custom_nodes OBJECT\n";
+        for (size_t ci = 0; ci < report.customCppNodes.size(); ++ci) {
+            const auto& cn = report.customCppNodes[ci];
+            const auto fname = std::filesystem::path(cn.sourcePath).filename().string();
+            if (!fname.empty())
+                os << "    custom_nodes/" << std::to_string(ci) << "_" << fname << "\n";
+        }
+        os << ")\n"
+           << "target_include_directories(" << slug << "_custom_nodes PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} \"${PLUGIT_SDK_DIR}/sdk/include\")\n"
+           << "target_link_libraries(" << slug << "_custom_nodes PRIVATE plugit_core)\n"
+           << "foreach(_fmt_target " << slug << "_Standalone " << slug << "_VST3 " << slug << "_CLAP)\n"
+           << "    if(TARGET ${_fmt_target})\n"
+           << "        target_sources(${_fmt_target} PRIVATE $<TARGET_OBJECTS:" << slug << "_custom_nodes>)\n"
+           << "    endif()\n"
+           << "endforeach()\n\n";
     }
-    os << ")\n\n"
-       << "target_include_directories(" << slug << " PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}";
+
+    os << "target_include_directories(" << slug << " PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}";
     if (!report.customCppNodes.empty())
         os << " \"${PLUGIT_SDK_DIR}/sdk/include\"";
     os << ")\n"
        << "target_compile_definitions(" << slug << " PRIVATE\n"
-       << "    JUCE_WEB_BROWSER=0\n"
+       << (report.useWebViewUi ? "    PLUGIT_EXPORT_WEBVIEW=1\n" : "    JUCE_WEB_BROWSER=0\n")
        << "    JUCE_USE_CURL=0\n"
        << "    JUCE_VST3_CAN_REPLACE_VST2=0\n"
        << "    JUCE_DISPLAY_SPLASH_SCREEN=0\n"

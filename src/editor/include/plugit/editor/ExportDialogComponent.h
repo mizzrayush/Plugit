@@ -50,6 +50,7 @@ private:
     void refreshCustomNodesRow();
     void browseAddCustomNodeCpp();
     void scaffoldCustomNodeCpp();
+    void placeAttachedCustomNodesOnCanvas();
     void clearCustomNodeCpps();
     void updatePackagingSummaryLabel();
 
@@ -88,8 +89,10 @@ private:
     juce::ToggleButton fmtClap_{"CLAP"};
     juce::Label runtimeAssetPolicyLbl_{"", "Runtime Assets"};
     juce::ComboBox runtimeAssetPolicyBox_;
-    juce::Label hqOversampleLbl_{"", "HQ Oversample"};
+    juce::Label hqOversampleLbl_{"", "RT OS"};
     juce::ComboBox hqOversampleBox_;
+    juce::Label offlineOversampleLbl_{"", "Offline OS"};
+    juce::ComboBox offlineOversampleBox_;
     juce::ToggleButton exposeHqHeaderToggle_{"HQ Header"};
 
     // Phase 7 (7.30): factory preset bank row.
@@ -104,6 +107,7 @@ private:
     juce::Label customNodesLbl_{"", "Custom C++ Nodes: 0"};
     juce::TextButton addCustomNodeBtn_{"Add .cpp..."};
     juce::TextButton scaffoldCustomNodeBtn_{"Scaffold..."};
+    juce::TextButton placeCustomNodeBtn_{"+ Place on Canvas"};
     juce::TextButton clearCustomNodesBtn_{"Clear"};
     std::unique_ptr<juce::FileChooser> customNodeChooser_;
 
@@ -116,6 +120,14 @@ private:
     juce::TextEditor signCertEdit_;
     juce::Label signTimestampLbl_{"", "Timestamp"};
     juce::TextEditor signTimestampEdit_;
+    juce::Label pkgEulaLbl_{"", "EULA File"};
+    juce::TextEditor pkgEulaEdit_;
+    juce::Label pkgIconLbl_{"", "Icon (.ico)"};
+    juce::TextEditor pkgIconEdit_;
+    juce::Label pkgPubUrlLbl_{"", "Publisher URL"};
+    juce::TextEditor pkgPubUrlEdit_;
+    juce::Label pkgSamplePackLbl_{"", "SamplePack"};
+    juce::TextEditor pkgSamplePackEdit_;
     bool packagingPanelExpanded_ = false;
 
     juce::TextEditor diagnosticsBox_;

@@ -2,8 +2,10 @@
 #include "plugit/editor/FactoryPresetBankDialog.h"
 #include "plugit/editor/PlugitLookAndFeel.h"
 #include "plugit/editor/StudioAccessibility.h"
+#include "plugit/nodes/CustomCppStubNode.h"
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -133,10 +135,25 @@ ExportDialogComponent::ExportDialogComponent(runtime::PlugitAudioProcessor& proc
     hqOversampleBox_.onChange = [this]() { saveConfigToDocument(); refreshValidation(); };
     StudioAccessibility::configureControlMetadata(
         hqOversampleBox_,
-        "HQ Oversampling",
-        "Baked oversampling factor (1x, 2x, 4x, or 8x) for exported binaries",
+        "Realtime HQ Oversampling",
+        "Baked realtime oversampling factor (1x, 2x, 4x, or 8x) for exported binaries",
         true);
     addAndMakeVisible(hqOversampleBox_);
+    offlineOversampleLbl_.setColour(juce::Label::textColourId, theme::live(ThemeToken::SecondaryText));
+    offlineOversampleLbl_.setFont(juce::FontOptions(12.0f));
+    addAndMakeVisible(offlineOversampleLbl_);
+    offlineOversampleBox_.addItem("1x", 1);
+    offlineOversampleBox_.addItem("2x", 2);
+    offlineOversampleBox_.addItem("4x", 4);
+    offlineOversampleBox_.addItem("8x", 8);
+    offlineOversampleBox_.setSelectedId(1, juce::dontSendNotification);
+    offlineOversampleBox_.onChange = [this]() { saveConfigToDocument(); refreshValidation(); };
+    StudioAccessibility::configureControlMetadata(
+        offlineOversampleBox_,
+        "Offline Bounce Oversampling",
+        "Oversampling factor (1x, 2x, 4x, or 8x) used when DAW offline rendering/bouncing",
+        true);
+    addAndMakeVisible(offlineOversampleBox_);
     setupToggle(exposeHqHeaderToggle_, false);
     StudioAccessibility::configureButton(
         exposeHqHeaderToggle_,
@@ -176,6 +193,9 @@ ExportDialogComponent::ExportDialogComponent(runtime::PlugitAudioProcessor& proc
     scaffoldCustomNodeBtn_.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff21262d));
     scaffoldCustomNodeBtn_.onClick = [this]() { scaffoldCustomNodeCpp(); };
     addAndMakeVisible(scaffoldCustomNodeBtn_);
+    placeCustomNodeBtn_.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff1f6feb));
+    placeCustomNodeBtn_.onClick = [this]() { placeAttachedCustomNodesOnCanvas(); };
+    addAndMakeVisible(placeCustomNodeBtn_);
     clearCustomNodesBtn_.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff21262d));
     clearCustomNodesBtn_.onClick = [this]() { clearCustomNodeCpps(); };
     addAndMakeVisible(clearCustomNodesBtn_);
@@ -183,6 +203,8 @@ ExportDialogComponent::ExportDialogComponent(runtime::PlugitAudioProcessor& proc
                                          "Attach a custom C++20 SDK node .cpp file for Direct Export compilation");
     StudioAccessibility::configureButton(scaffoldCustomNodeBtn_, "Scaffold Custom C++ Node",
                                          "Generate a pure-C++20 PlugitNodeSdk template .cpp file");
+    StudioAccessibility::configureButton(placeCustomNodeBtn_, "Place Custom Node on Canvas",
+                                         "Register Studio stub and insert attached Custom C++ node on the patch canvas");
     StudioAccessibility::configureButton(clearCustomNodesBtn_, "Clear Custom C++ Nodes",
                                          "Detach all custom C++ node sources from this patch");
     refreshCustomNodesRow();
@@ -231,6 +253,18 @@ ExportDialogComponent::ExportDialogComponent(runtime::PlugitAudioProcessor& proc
     setupPackagingEdit(signTimestampLbl_, signTimestampEdit_, "RFC3161 Timestamp URL",
                        "Authenticode RFC3161 timestamp server URL",
                        "http://timestamp.digicert.com");
+    setupPackagingEdit(pkgEulaLbl_, pkgEulaEdit_, "Installer EULA Path",
+                       "Optional .txt/.rtf license file shown by Inno Setup",
+                       "Optional path/to/EULA.txt");
+    setupPackagingEdit(pkgIconLbl_, pkgIconEdit_, "Installer Icon (.ico)",
+                       "Optional Windows .ico icon for Setup.exe",
+                       "Optional path/to/icon.ico");
+    setupPackagingEdit(pkgPubUrlLbl_, pkgPubUrlEdit_, "Publisher Website URL",
+                       "Optional publisher/support URL embedded in Windows Add/Remove Programs",
+                       "https://example.com");
+    setupPackagingEdit(pkgSamplePackLbl_, pkgSamplePackEdit_, "External SamplePack Path",
+                       "Optional companion .plugsamplepack bundled cleanly beside the installer",
+                       "Optional path/to/pack.plugsamplepack");
     updatePackagingSummaryLabel();
 
     diagnosticsBox_.setMultiLine(true);
@@ -322,6 +356,7 @@ void ExportDialogComponent::loadFromDocument()
     runtimeAssetPolicyBox_.setSelectedId(cfg.runtimeAssetPolicy == "user_supplied" ? 2 : 1,
                                          juce::dontSendNotification);
     hqOversampleBox_.setSelectedId(std::clamp(cfg.realtimeOversampling, 1, 8), juce::dontSendNotification);
+    offlineOversampleBox_.setSelectedId(std::clamp(cfg.offlineOversampling, 1, 8), juce::dontSendNotification);
     exposeHqHeaderToggle_.setToggleState(cfg.exposeHqOversamplingHeader, juce::dontSendNotification);
     legacyFormatNotice_.clear();
     if (!selection.dropped.empty()) {
@@ -345,6 +380,10 @@ void ExportDialogComponent::loadFromDocument()
                               : cfg.signingConfig.pfxPath,
                           juce::dontSendNotification);
     signTimestampEdit_.setText(cfg.signingConfig.timestampUrl, juce::dontSendNotification);
+    pkgEulaEdit_.setText(cfg.installerConfig.eulaPath, juce::dontSendNotification);
+    pkgIconEdit_.setText(cfg.installerConfig.iconPath, juce::dontSendNotification);
+    pkgPubUrlEdit_.setText(cfg.installerConfig.publisherUrl, juce::dontSendNotification);
+    pkgSamplePackEdit_.setText(cfg.installerConfig.samplePackPath, juce::dontSendNotification);
     updatePackagingSummaryLabel();
     refreshCustomNodesRow();
 }
@@ -372,11 +411,16 @@ void ExportDialogComponent::saveConfigToDocument()
     cfg.auxOutputBusCount = std::clamp(totalStereo - 1, 0, 15);
     cfg.runtimeAssetPolicy = (runtimeAssetPolicyBox_.getSelectedId() == 2) ? "user_supplied" : "embed";
     const int osChoice = std::max(1, hqOversampleBox_.getSelectedId());
+    const int offlineOsChoice = std::max(1, offlineOversampleBox_.getSelectedId());
     cfg.realtimeOversampling = osChoice;
-    cfg.offlineOversampling = osChoice;
+    cfg.offlineOversampling = offlineOsChoice;
     cfg.exposeHqOversamplingHeader = exposeHqHeaderToggle_.getToggleState();
     cfg.installerConfig.generateIss = generateIssToggle_.getToggleState() || buildSetupExeToggle_.getToggleState();
     cfg.installerConfig.buildSetupExe = buildSetupExeToggle_.getToggleState();
+    cfg.installerConfig.eulaPath = pkgEulaEdit_.getText().trim().toStdString();
+    cfg.installerConfig.iconPath = pkgIconEdit_.getText().trim().toStdString();
+    cfg.installerConfig.publisherUrl = pkgPubUrlEdit_.getText().trim().toStdString();
+    cfg.installerConfig.samplePackPath = pkgSamplePackEdit_.getText().trim().toStdString();
     cfg.signingConfig.enabled = signBinariesToggle_.getToggleState();
     {
         const std::string certText = signCertEdit_.getText().trim().toStdString();
@@ -419,6 +463,8 @@ exporter::ExportRequest ExportDialogComponent::buildRequest() const
     if (fmtStandalone_.getToggleState()) req.formats.push_back(exporter::ExportFormat::Standalone);
     if (fmtVst3_.getToggleState()) req.formats.push_back(exporter::ExportFormat::VST3);
     if (fmtClap_.getToggleState()) req.formats.push_back(exporter::ExportFormat::CLAP);
+    if (const char* pfxPw = std::getenv("PLUGIT_SIGN_PFX_PASSWORD"))
+        req.signingPfxPassword = pfxPw;
     return req;
 }
 
@@ -531,6 +577,7 @@ void ExportDialogComponent::refreshCustomNodesRow()
     }
     customNodesLbl_.setText("Custom C++ Nodes: " + juce::String(static_cast<int>(count)),
                             juce::dontSendNotification);
+    placeCustomNodeBtn_.setEnabled(!building_.load() && count > 0);
     clearCustomNodesBtn_.setEnabled(!building_.load() && count > 0);
 }
 
@@ -592,7 +639,6 @@ void ExportDialogComponent::scaffoldCustomNodeCpp()
             if (!dest.hasFileExtension(".cpp;.cc;.cxx"))
                 dest = dest.withFileExtension(".cpp");
 
-            const std::string className = "CustomUserDspNode";
             std::string rawStem = dest.getFileNameWithoutExtension().toLowerCase().toStdString();
             std::string cleanStem;
             for (unsigned char c : rawStem) {
@@ -600,6 +646,7 @@ void ExportDialogComponent::scaffoldCustomNodeCpp()
                 else cleanStem.push_back('_');
             }
             if (cleanStem.empty()) cleanStem = "custom_node";
+            const std::string className = "CustomNode_" + cleanStem;
             const std::string typeId = "com.user." + cleanStem;
             const std::string dispName = dest.getFileNameWithoutExtension().toStdString();
 
@@ -653,6 +700,34 @@ void ExportDialogComponent::scaffoldCustomNodeCpp()
         });
 }
 
+void ExportDialogComponent::placeAttachedCustomNodesOnCanvas()
+{
+    size_t placedCount = 0;
+    {
+        std::lock_guard<std::mutex> lock(processor_.modelMutex());
+        auto& doc = processor_.patchDocument();
+        const auto specs = doc.customCppNodes();
+        for (size_t i = 0; i < specs.size(); ++i) {
+            const auto& spec = specs[i];
+            if (spec.typeId.empty())
+                continue;
+            nodes::registerCustomCppStubIfMissing(processor_.registry(), spec.typeId, spec.displayName);
+            const float x = 240.0f + static_cast<float>(i % 4) * 180.0f;
+            const float y = 140.0f + static_cast<float>(i / 4) * 120.0f;
+            if (doc.addNode(processor_.registry(), spec.typeId, x, y, true) != 0)
+                ++placedCount;
+        }
+    }
+    if (placedCount > 0) {
+        processor_.recompileGraph();
+        statusLabel_.setText("Placed " + juce::String(static_cast<int>(placedCount)) + " custom node stub(s) onto Patch Canvas.",
+                             juce::dontSendNotification);
+    } else {
+        statusLabel_.setText("No valid custom C++ nodes attached to place.", juce::dontSendNotification);
+    }
+    refreshValidation();
+}
+
 void ExportDialogComponent::clearCustomNodeCpps()
 {
     {
@@ -683,6 +758,14 @@ void ExportDialogComponent::setPackagingPanelExpanded(bool expanded)
     signCertEdit_.setVisible(expanded);
     signTimestampLbl_.setVisible(expanded);
     signTimestampEdit_.setVisible(expanded);
+    pkgEulaLbl_.setVisible(expanded);
+    pkgEulaEdit_.setVisible(expanded);
+    pkgIconLbl_.setVisible(expanded);
+    pkgIconEdit_.setVisible(expanded);
+    pkgPubUrlLbl_.setVisible(expanded);
+    pkgPubUrlEdit_.setVisible(expanded);
+    pkgSamplePackLbl_.setVisible(expanded);
+    pkgSamplePackEdit_.setVisible(expanded);
     updatePackagingSummaryLabel();
     resized();
     repaint();
@@ -976,6 +1059,7 @@ void ExportDialogComponent::setControlsEnabled(bool enabled)
     supportsMidi2Toggle_.setEnabled(enabled);
     auxBusesBox_.setEnabled(enabled);
     hqOversampleBox_.setEnabled(enabled);
+    offlineOversampleBox_.setEnabled(enabled);
     exposeHqHeaderToggle_.setEnabled(enabled);
     fmtStandalone_.setEnabled(enabled);
     fmtVst3_.setEnabled(enabled);
@@ -985,13 +1069,19 @@ void ExportDialogComponent::setControlsEnabled(bool enabled)
     factoryPresetsIncludeToggle_.setEnabled(enabled);
     addCustomNodeBtn_.setEnabled(enabled);
     scaffoldCustomNodeBtn_.setEnabled(enabled);
-    clearCustomNodesBtn_.setEnabled(enabled && !processor_.patchDocument().customCppNodes().empty());
+    const bool hasCustomNodes = !processor_.patchDocument().customCppNodes().empty();
+    placeCustomNodeBtn_.setEnabled(enabled && hasCustomNodes);
+    clearCustomNodesBtn_.setEnabled(enabled && hasCustomNodes);
     packagingExpandBtn_.setEnabled(enabled);
     generateIssToggle_.setEnabled(enabled);
     buildSetupExeToggle_.setEnabled(enabled);
     signBinariesToggle_.setEnabled(enabled);
     signCertEdit_.setEnabled(enabled);
     signTimestampEdit_.setEnabled(enabled);
+    pkgEulaEdit_.setEnabled(enabled);
+    pkgIconEdit_.setEnabled(enabled);
+    pkgPubUrlEdit_.setEnabled(enabled);
+    pkgSamplePackEdit_.setEnabled(enabled);
     validateBtn_.setEnabled(enabled);
     generateBtn_.setEnabled(enabled);
     buildBtn_.setEnabled(enabled);
@@ -1144,17 +1234,20 @@ void ExportDialogComponent::resized()
     card.removeFromTop(4);
 
     auto toggleRow2 = card.removeFromTop(24);
-    fmtStandalone_.setBounds(toggleRow2.removeFromLeft(105));
-    fmtVst3_.setBounds(toggleRow2.removeFromLeft(66));
-    fmtClap_.setBounds(toggleRow2.removeFromLeft(66));
-    toggleRow2.removeFromLeft(8);
-    runtimeAssetPolicyLbl_.setBounds(toggleRow2.removeFromLeft(88));
-    runtimeAssetPolicyBox_.setBounds(toggleRow2.removeFromLeft(116));
-    toggleRow2.removeFromLeft(8);
-    hqOversampleLbl_.setBounds(toggleRow2.removeFromLeft(86));
-    hqOversampleBox_.setBounds(toggleRow2.removeFromLeft(56));
-    toggleRow2.removeFromLeft(6);
-    exposeHqHeaderToggle_.setBounds(toggleRow2.removeFromLeft(std::min(96, toggleRow2.getWidth())));
+    fmtStandalone_.setBounds(toggleRow2.removeFromLeft(std::min(100, toggleRow2.getWidth())));
+    fmtVst3_.setBounds(toggleRow2.removeFromLeft(std::min(62, toggleRow2.getWidth())));
+    fmtClap_.setBounds(toggleRow2.removeFromLeft(std::min(62, toggleRow2.getWidth())));
+    toggleRow2.removeFromLeft(std::min(6, toggleRow2.getWidth()));
+    runtimeAssetPolicyLbl_.setBounds(toggleRow2.removeFromLeft(std::min(82, toggleRow2.getWidth())));
+    runtimeAssetPolicyBox_.setBounds(toggleRow2.removeFromLeft(std::min(106, toggleRow2.getWidth())));
+    toggleRow2.removeFromLeft(std::min(6, toggleRow2.getWidth()));
+    hqOversampleLbl_.setBounds(toggleRow2.removeFromLeft(std::min(42, toggleRow2.getWidth())));
+    hqOversampleBox_.setBounds(toggleRow2.removeFromLeft(std::min(52, toggleRow2.getWidth())));
+    toggleRow2.removeFromLeft(std::min(6, toggleRow2.getWidth()));
+    offlineOversampleLbl_.setBounds(toggleRow2.removeFromLeft(std::min(64, toggleRow2.getWidth())));
+    offlineOversampleBox_.setBounds(toggleRow2.removeFromLeft(std::min(52, toggleRow2.getWidth())));
+    toggleRow2.removeFromLeft(std::min(6, toggleRow2.getWidth()));
+    exposeHqHeaderToggle_.setBounds(toggleRow2.removeFromLeft(std::min(92, toggleRow2.getWidth())));
     card.removeFromTop(6);
 
     const bool showFactoryRow = (prefs_ == nullptr) || prefs_->phase7.factoryPresetBank;
@@ -1176,12 +1269,14 @@ void ExportDialogComponent::resized()
 
     {
         auto customRow = card.removeFromTop(24);
-        customNodesLbl_.setBounds(customRow.removeFromLeft(std::min(210, customRow.getWidth())));
-        addCustomNodeBtn_.setBounds(customRow.removeFromLeft(std::min(88, customRow.getWidth())));
+        customNodesLbl_.setBounds(customRow.removeFromLeft(std::min(196, customRow.getWidth())));
+        addCustomNodeBtn_.setBounds(customRow.removeFromLeft(std::min(86, customRow.getWidth())));
         customRow.removeFromLeft(std::min(6, customRow.getWidth()));
-        scaffoldCustomNodeBtn_.setBounds(customRow.removeFromLeft(std::min(88, customRow.getWidth())));
+        scaffoldCustomNodeBtn_.setBounds(customRow.removeFromLeft(std::min(86, customRow.getWidth())));
         customRow.removeFromLeft(std::min(6, customRow.getWidth()));
-        clearCustomNodesBtn_.setBounds(customRow.removeFromLeft(std::min(62, customRow.getWidth())));
+        placeCustomNodeBtn_.setBounds(customRow.removeFromLeft(std::min(126, customRow.getWidth())));
+        customRow.removeFromLeft(std::min(6, customRow.getWidth()));
+        clearCustomNodesBtn_.setBounds(customRow.removeFromLeft(std::min(60, customRow.getWidth())));
         card.removeFromTop(6);
     }
 
@@ -1199,13 +1294,21 @@ void ExportDialogComponent::resized()
         signBinariesToggle_.setBounds(pkgRow1.removeFromLeft(std::min(220, pkgRow1.getWidth())));
         card.removeFromTop(4);
 
-        auto pkgRow2 = card.removeFromTop(24);
-        auto leftP = pkgRow2.removeFromLeft(pkgRow2.getWidth() / 2 - 6);
-        pkgRow2.removeFromLeft(12);
-        signCertLbl_.setBounds(leftP.removeFromLeft(std::min(82, leftP.getWidth())));
-        signCertEdit_.setBounds(leftP);
-        signTimestampLbl_.setBounds(pkgRow2.removeFromLeft(std::min(78, pkgRow2.getWidth())));
-        signTimestampEdit_.setBounds(pkgRow2);
+        auto layoutPkgPair = [](juce::Rectangle<int> row,
+                                juce::Label& l1, juce::TextEditor& e1,
+                                juce::Label& l2, juce::TextEditor& e2) {
+            auto leftP = row.removeFromLeft(row.getWidth() / 2 - 6);
+            row.removeFromLeft(12);
+            l1.setBounds(leftP.removeFromLeft(std::min(82, leftP.getWidth())));
+            e1.setBounds(leftP);
+            l2.setBounds(row.removeFromLeft(std::min(86, row.getWidth())));
+            e2.setBounds(row);
+        };
+        layoutPkgPair(card.removeFromTop(24), signCertLbl_, signCertEdit_, signTimestampLbl_, signTimestampEdit_);
+        card.removeFromTop(4);
+        layoutPkgPair(card.removeFromTop(24), pkgEulaLbl_, pkgEulaEdit_, pkgIconLbl_, pkgIconEdit_);
+        card.removeFromTop(4);
+        layoutPkgPair(card.removeFromTop(24), pkgPubUrlLbl_, pkgPubUrlEdit_, pkgSamplePackLbl_, pkgSamplePackEdit_);
         card.removeFromTop(6);
     }
 

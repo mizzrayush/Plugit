@@ -1,15 +1,93 @@
 #include "plugit/runtime/ScriptCanvasRenderer.h"
+#include "plugit/runtime/MNodesWidgetPainters.h"
 #include "plugit/runtime/SceneSoftwareRasterizer.h"
 #include "plugit/core/scene/MeshGeometry.h"
 #include <algorithm>
 #include <cmath>
 #include <mutex>
 #include <unordered_map>
+#include <vector>
 
 namespace plugit::runtime {
 namespace {
 
 using namespace plugit::core::scene;
+
+const MeshData& unitShapeMesh(const std::string& kind)
+{
+    static const MeshData kSphere = MeshGenerator::createParametric(Shape3DKind::Sphere, 1.0f, 18);
+    static const MeshData kBox    = MeshGenerator::createParametric(Shape3DKind::Box, 1.0f, 4);
+    static const MeshData kCone   = MeshGenerator::createParametric(Shape3DKind::Cone, 1.0f, 18);
+    static const MeshData kTorus  = MeshGenerator::createParametric(Shape3DKind::Torus, 1.0f, 18);
+    if (kind == "box") return kBox;
+    if (kind == "cone") return kCone;
+    if (kind == "torus") return kTorus;
+    return kSphere;
+}
+
+uint64_t hashFrostedSource(const juce::Image& halfImg, uint64_t elId, int blurPx) noexcept
+{
+    uint64_t h = 14695981039346656037ull ^ (elId * 0x9e3779b97f4a7c15ull);
+    h = (h ^ static_cast<uint64_t>(halfImg.getWidth())) * 1099511628211ull;
+    h = (h ^ static_cast<uint64_t>(halfImg.getHeight())) * 1099511628211ull;
+    h = (h ^ static_cast<uint64_t>(blurPx)) * 1099511628211ull;
+    const juce::Image::BitmapData bd(halfImg, juce::Image::BitmapData::readOnly);
+    const int stepX = std::max(1, halfImg.getWidth() / 8);
+    const int stepY = std::max(1, halfImg.getHeight() / 8);
+    for (int y = 0; y < halfImg.getHeight(); y += stepY) {
+        const auto* line = bd.getLinePointer(y);
+        for (int x = 0; x < halfImg.getWidth(); x += stepX) {
+            const auto* px = reinterpret_cast<const juce::PixelARGB*>(line + x * bd.pixelStride);
+            const uint32_t pix = (static_cast<uint32_t>(px->getAlpha()) << 24)
+                               | (static_cast<uint32_t>(px->getRed()) << 16)
+                               | (static_cast<uint32_t>(px->getGreen()) << 8)
+                               | static_cast<uint32_t>(px->getBlue());
+            h = (h ^ static_cast<uint64_t>(pix)) * 1099511628211ull;
+        }
+    }
+    return h;
+}
+
+struct FrostedCacheSlot {
+    uint64_t key = 0;
+    juce::Image blurred;
+};
+
+juce::Image blurFrostedCropCached(const juce::Image& cropSrc, uint64_t elId, float blurRadius)
+{
+    const int halfW = std::max(2, cropSrc.getWidth() / 2);
+    const int halfH = std::max(2, cropSrc.getHeight() / 2);
+    const float effBlur = (blurRadius > 0.5f) ? blurRadius : 12.0f;
+    const int blurPx = std::clamp(static_cast<int>(std::lround(effBlur * 0.5f)), 2, 20);
+
+    juce::Image halfImg(juce::Image::ARGB, halfW, halfH, true, juce::SoftwareImageType());
+    {
+        juce::Graphics hg(halfImg);
+        hg.setImageResamplingQuality(juce::Graphics::mediumResamplingQuality);
+        hg.drawImage(cropSrc, halfImg.getBounds().toFloat(), juce::RectanglePlacement::stretchToFit, false);
+    }
+
+    const uint64_t key = hashFrostedSource(halfImg, elId, blurPx);
+    static std::mutex cacheMutex;
+    static std::vector<FrostedCacheSlot> cacheSlots;
+    {
+        std::lock_guard<std::mutex> lock(cacheMutex);
+        for (const auto& s : cacheSlots) {
+            if (s.key == key && s.blurred.isValid())
+                return s.blurred;
+        }
+    }
+
+    ScriptCanvasRenderer::applyFastGaussianBlur(halfImg, blurPx);
+
+    {
+        std::lock_guard<std::mutex> lock(cacheMutex);
+        if (cacheSlots.size() >= 16)
+            cacheSlots.erase(cacheSlots.begin());
+        cacheSlots.push_back({key, halfImg});
+    }
+    return halfImg;
+}
 
 juce::Image lookupCachedScriptImage(const std::string& path)
 {
@@ -32,66 +110,30 @@ void paintView3DElement(
     const ScriptElement& el,
     juce::Colour fillCol,
     juce::Colour,
-    float alpha)
+    float alpha,
+    bool gpuView3DActive)
 {
+    const bool hasGeo = std::any_of(el.scene3dPrims.begin(), el.scene3dPrims.end(), [](const auto& p) {
+        return p.kind != "cam" && p.kind != "light";
+    });
+    if (gpuView3DActive && hasGeo) {
+        // Interior is punched out by paintCanvas; keep crisp rounded bezel frame
+        g.setColour(fillCol.withAlpha(0.60f * alpha));
+        g.drawRoundedRectangle(rect, 6.0f, 1.3f);
+        return;
+    }
+
     g.setColour(juce::Colour(0xff0b1624).withMultipliedAlpha(alpha));
     g.fillRoundedRectangle(rect, 6.0f);
 
-    static const MeshData kSphere = MeshGenerator::createParametric(Shape3DKind::Sphere, 1.0f, 18);
-    static const MeshData kBox    = MeshGenerator::createParametric(Shape3DKind::Box, 1.0f, 4);
-    static const MeshData kCone   = MeshGenerator::createParametric(Shape3DKind::Cone, 1.0f, 18);
-    static const MeshData kTorus  = MeshGenerator::createParametric(Shape3DKind::Torus, 1.0f, 18);
-
-    Scene3DRenderPacket pkt;
-    pkt.width = std::clamp(static_cast<int>(std::round(rect.getWidth())), 32, 640);
-    pkt.height = std::clamp(static_cast<int>(std::round(rect.getHeight())), 32, 480);
-    pkt.cameraEye = {0.0f, 1.6f, 4.5f};
-    pkt.cameraTarget = {0.0f, 0.0f, 0.0f};
-    pkt.cameraUp = {0.0f, 1.0f, 0.0f};
-    pkt.fovDeg = 48.0f;
-
-    bool hasGeo = false;
-    bool hasCustomLight = false;
-    for (const auto& p : el.scene3dPrims) {
-        if (p.kind == "cam") {
-            pkt.cameraEye = {p.x, p.y, p.z};
-            pkt.fovDeg = std::clamp(p.r, 15.0f, 120.0f);
-        } else if (p.kind == "light") {
-            Light3DDesc l;
-            l.kind = Light3DKind::Point;
-            l.position = {p.x, p.y, p.z};
-            l.direction = (Vec3{0.0f, 0.0f, 0.0f} - l.position).normalized();
-            l.intensity = std::clamp(p.r, 0.1f, 20.0f);
-            l.color = ColorRgba::fromArgb(p.colorArgb);
-            pkt.lights.push_back(l);
-            hasCustomLight = true;
-        } else {
-            hasGeo = true;
-            Scene3DRenderObject obj;
-            if (p.kind == "box") obj.mesh = &kBox;
-            else if (p.kind == "cone") obj.mesh = &kCone;
-            else if (p.kind == "torus") obj.mesh = &kTorus;
-            else obj.mesh = &kSphere;
-            const float rad = std::max(0.05f, p.r);
-            obj.model = Mat4::fromTrs({p.x, p.y, p.z}, {0.0f, 0.0f, 0.0f}, {rad, rad, rad});
-            obj.material.albedo = ColorRgba::fromArgb(p.colorArgb);
-            obj.material.metallic = std::clamp(p.metallic, 0.0f, 1.0f);
-            obj.material.roughness = std::clamp(p.roughness, 0.04f, 1.0f);
-            pkt.objects.push_back(obj);
-        }
-    }
-    if (!hasCustomLight) {
-        Light3DDesc defL;
-        defL.kind = Light3DKind::Directional;
-        defL.direction = Vec3{-0.45f, -0.75f, -0.45f}.normalized();
-        defL.intensity = 2.6f;
-        pkt.lights.push_back(defL);
-    }
+    const int pw = std::clamp(static_cast<int>(std::round(rect.getWidth())), 32, 640);
+    const int ph = std::clamp(static_cast<int>(std::round(rect.getHeight())), 32, 480);
+    const Scene3DRenderPacket pkt = ScriptCanvasRenderer::buildView3DPacket(el, pw, ph);
 
     g.saveState();
     g.reduceClipRegion(rect.reduced(2.0f).toNearestInt());
-    if (hasGeo) {
-        juce::Image rasterImg(juce::Image::ARGB, pkt.width, pkt.height, true);
+    if (!pkt.objects.empty()) {
+        juce::Image rasterImg(juce::Image::ARGB, pkt.width, pkt.height, true, juce::SoftwareImageType());
         SceneSoftwareRasterizer::renderFrame(pkt, rasterImg);
         if (alpha < 0.999f)
             g.setOpacity(alpha);
@@ -222,7 +264,9 @@ void paintSingleElement(
     float sx,
     float sy,
     juce::Point<float> origin,
-    const core::VisualTelemetryFrame* tele)
+    const core::VisualTelemetryFrame* tele,
+    bool gpuView3DActive,
+    const juce::Image* frostedBlurImg)
 {
     const auto rect = mapElementBounds(el, sx, sy, origin);
     const float a = std::clamp(el.alpha, 0.0f, 1.0f);
@@ -267,22 +311,65 @@ void paintSingleElement(
 
     const juce::Colour fillCol = juce::Colour(el.fillArgb).withMultipliedAlpha(a);
     const juce::Colour strokeCol = juce::Colour(el.strokeArgb).withMultipliedAlpha(a);
+    const bool hasGrad = (el.gradientEndArgb & 0xff000000u) != 0u;
+    const juce::Colour gradEndCol = juce::Colour(el.gradientEndArgb).withMultipliedAlpha(a);
+    auto applyFillStyle = [&]() {
+        if (!hasGrad) {
+            g.setColour(fillCol);
+            return;
+        }
+        const auto c = rect.getCentre();
+        if (el.radialGradient) {
+            const float rad = std::max(4.0f, std::min(rect.getWidth(), rect.getHeight()) * 0.5f);
+            juce::ColourGradient grad(fillCol, c.x, c.y, gradEndCol, c.x + rad, c.y + rad, true);
+            g.setGradientFill(grad);
+        } else {
+            const float ang = el.gradientAngleDeg * kDegToRad;
+            const float dx = std::cos(ang) * rect.getWidth() * 0.5f;
+            const float dy = std::sin(ang) * rect.getHeight() * 0.5f;
+            juce::ColourGradient grad(fillCol, c.x - dx, c.y - dy, gradEndCol, c.x + dx, c.y + dy, false);
+            g.setGradientFill(grad);
+        }
+    };
+    auto drawShapeGlow = [&](const juce::Path& path, bool isStroke) {
+        if (el.glowRadius <= 0.5f) return;
+        const int passes = 3;
+        for (int p = passes; p >= 1; --p) {
+            const float width = (el.glowRadius / static_cast<float>(passes)) * static_cast<float>(p) * 1.4f;
+            g.setColour(fillCol.withAlpha(a * (0.20f / static_cast<float>(p))));
+            g.strokePath(path, juce::PathStrokeType(std::max(1.5f, isStroke ? width : (width * 0.8f)),
+                                                    juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        }
+    };
 
     switch (el.kind) {
     case ScriptElemKind::Group:
         break;
-    case ScriptElemKind::Rect:
-        g.setColour(fillCol);
+    case ScriptElemKind::Rect: {
+        if (el.glowRadius > 0.5f) {
+            juce::Path gp;
+            gp.addRoundedRectangle(rect, std::max(0.0f, el.cornerRadius));
+            drawShapeGlow(gp, false);
+        }
+        applyFillStyle();
         g.fillRoundedRectangle(rect, std::max(0.0f, el.cornerRadius));
         break;
-    case ScriptElemKind::Circle:
-        g.setColour(fillCol);
+    }
+    case ScriptElemKind::Circle: {
+        if (el.glowRadius > 0.5f) {
+            juce::Path gp;
+            gp.addEllipse(rect);
+            drawShapeGlow(gp, false);
+        }
+        applyFillStyle();
         g.fillEllipse(rect);
         break;
+    }
     case ScriptElemKind::Triangle: {
         juce::Path p;
         p.addTriangle(rect.getCentreX(), rect.getY(), rect.getX(), rect.getBottom(), rect.getRight(), rect.getBottom());
-        g.setColour(fillCol);
+        drawShapeGlow(p, false);
+        applyFillStyle();
         g.fillPath(p);
         break;
     }
@@ -395,7 +482,7 @@ void paintSingleElement(
         paintTilemapElement(g, rect, el, fillCol, strokeCol);
         break;
     case ScriptElemKind::View3D:
-        paintView3DElement(g, rect, el, fillCol, strokeCol, a);
+        paintView3DElement(g, rect, el, fillCol, strokeCol, a, gpuView3DActive);
         break;
     case ScriptElemKind::Arc: {
         juce::Path arcP;
@@ -404,6 +491,7 @@ void paintSingleElement(
         arcP.addCentredArc(
             rect.getCentreX(), rect.getCentreY(), rx, ry, 0.0f,
             el.startAngleDeg * kDegToRad, el.endAngleDeg * kDegToRad, true);
+        drawShapeGlow(arcP, true);
         g.setColour(fillCol);
         g.strokePath(arcP, juce::PathStrokeType(std::max(1.5f, el.cornerRadius), juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
         break;
@@ -421,12 +509,57 @@ void paintSingleElement(
         } else {
             polyP.addPolygon(rect.getCentre(), std::clamp(el.points, 3, 16), std::min(rect.getWidth(), rect.getHeight()) * 0.48f);
         }
-        g.setColour(fillCol);
+        drawShapeGlow(polyP, false);
+        applyFillStyle();
         g.fillPath(polyP);
         if ((el.strokeArgb & 0xff000000u) != 0u) {
             g.setColour(strokeCol);
             g.strokePath(polyP, juce::PathStrokeType(1.6f));
         }
+        break;
+    }
+    case ScriptElemKind::Bezier: {
+        juce::Path bp;
+        const float x1 = (!el.polyPts.empty()) ? (origin.x + el.polyPts.front().x * sx) : rect.getX();
+        const float y1 = (!el.polyPts.empty()) ? (origin.y + el.polyPts.front().y * sy) : rect.getBottom();
+        const float x2 = (el.polyPts.size() >= 2) ? (origin.x + el.polyPts.back().x * sx) : rect.getRight();
+        const float y2 = (el.polyPts.size() >= 2) ? (origin.y + el.polyPts.back().y * sy) : rect.getY();
+        const float cx1 = origin.x + el.bezierCp1.x * sx;
+        const float cy1 = origin.y + el.bezierCp1.y * sy;
+        const float cx2 = origin.x + el.bezierCp2.x * sx;
+        const float cy2 = origin.y + el.bezierCp2.y * sy;
+        bp.startNewSubPath(x1, y1);
+        bp.cubicTo(cx1, cy1, cx2, cy2, x2, y2);
+        drawShapeGlow(bp, true);
+        g.setColour(strokeCol.getAlpha() > 0 ? strokeCol : fillCol);
+        g.strokePath(bp, juce::PathStrokeType(std::max(1.5f, el.cornerRadius), juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        break;
+    }
+    case ScriptElemKind::FrostedPanel: {
+        const float rad = std::max(2.0f, el.cornerRadius);
+        const float frostOpacity = std::clamp(0.16f + (el.blurRadius * 0.012f), 0.14f, 0.56f);
+        g.setColour(juce::Colour(0x28080e18).withMultipliedAlpha(a));
+        g.fillRoundedRectangle(rect.translated(0.0f, 3.0f), rad);
+        if (frostedBlurImg != nullptr && frostedBlurImg->isValid()) {
+            g.saveState();
+            juce::Path clip;
+            clip.addRoundedRectangle(rect, rad);
+            g.reduceClipRegion(clip);
+            g.setOpacity(a);
+            g.setImageResamplingQuality(juce::Graphics::mediumResamplingQuality);
+            g.drawImage(*frostedBlurImg, rect, juce::RectanglePlacement::stretchToFit, false);
+            g.restoreState();
+        }
+        juce::ColourGradient frost(
+            fillCol.withAlpha(frostOpacity * a), rect.getX(), rect.getY(),
+            (hasGrad ? gradEndCol : fillCol.darker(0.35f)).withAlpha(frostOpacity * 0.85f * a), rect.getX(), rect.getBottom(), false);
+        g.setGradientFill(frost);
+        g.fillRoundedRectangle(rect, rad);
+        // Translucent frosted grain highlight band at top edge
+        g.setColour(juce::Colours::white.withAlpha(0.16f * a));
+        g.fillRoundedRectangle(rect.withHeight(std::min(rect.getHeight() * 0.38f, 24.0f)).reduced(1.5f, 1.0f), rad);
+        g.setColour(strokeCol.withAlpha(0.45f * a));
+        g.drawRoundedRectangle(rect, rad, 1.1f);
         break;
     }
     case ScriptElemKind::Knob: {
@@ -487,26 +620,236 @@ void paintSingleElement(
 
 } // namespace
 
+void ScriptCanvasRenderer::applyFastGaussianBlur(juce::Image& img, int radiusPx) noexcept
+{
+    if (!img.isValid() || img.getFormat() != juce::Image::ARGB)
+        return;
+    const int w = img.getWidth();
+    const int h = img.getHeight();
+    const int r = std::clamp(radiusPx, 1, 24);
+    if (w < 2 || h < 2)
+        return;
+
+    const int win = 2 * r + 1;
+    std::vector<juce::PixelARGB> rowBuf(static_cast<size_t>(w));
+    std::vector<juce::PixelARGB> colBuf(static_cast<size_t>(h));
+
+    juce::Image::BitmapData bd(img, juce::Image::BitmapData::readWrite);
+    for (int pass = 0; pass < 3; ++pass) {
+        // Horizontal sliding box pass
+        for (int y = 0; y < h; ++y) {
+            auto* line = bd.getLinePointer(y);
+            auto readX = [&](int x) noexcept {
+                const int cx = std::clamp(x, 0, w - 1);
+                return *reinterpret_cast<const juce::PixelARGB*>(line + cx * bd.pixelStride);
+            };
+            int sumA = 0, sumR = 0, sumG = 0, sumB = 0;
+            for (int dx = -r; dx <= r; ++dx) {
+                const auto p = readX(dx);
+                sumA += p.getAlpha();
+                sumR += p.getRed();
+                sumG += p.getGreen();
+                sumB += p.getBlue();
+            }
+            for (int x = 0; x < w; ++x) {
+                rowBuf[static_cast<size_t>(x)].setARGB(
+                    static_cast<uint8_t>((sumA + r) / win),
+                    static_cast<uint8_t>((sumR + r) / win),
+                    static_cast<uint8_t>((sumG + r) / win),
+                    static_cast<uint8_t>((sumB + r) / win));
+                const auto outP = readX(x - r);
+                const auto inP  = readX(x + r + 1);
+                sumA += static_cast<int>(inP.getAlpha()) - static_cast<int>(outP.getAlpha());
+                sumR += static_cast<int>(inP.getRed())   - static_cast<int>(outP.getRed());
+                sumG += static_cast<int>(inP.getGreen()) - static_cast<int>(outP.getGreen());
+                sumB += static_cast<int>(inP.getBlue())  - static_cast<int>(outP.getBlue());
+            }
+            for (int x = 0; x < w; ++x)
+                *reinterpret_cast<juce::PixelARGB*>(line + x * bd.pixelStride) = rowBuf[static_cast<size_t>(x)];
+        }
+        // Vertical sliding box pass
+        for (int x = 0; x < w; ++x) {
+            auto readY = [&](int y) noexcept {
+                const int cy = std::clamp(y, 0, h - 1);
+                return *reinterpret_cast<const juce::PixelARGB*>(bd.getLinePointer(cy) + x * bd.pixelStride);
+            };
+            int sumA = 0, sumR = 0, sumG = 0, sumB = 0;
+            for (int dy = -r; dy <= r; ++dy) {
+                const auto p = readY(dy);
+                sumA += p.getAlpha();
+                sumR += p.getRed();
+                sumG += p.getGreen();
+                sumB += p.getBlue();
+            }
+            for (int y = 0; y < h; ++y) {
+                colBuf[static_cast<size_t>(y)].setARGB(
+                    static_cast<uint8_t>((sumA + r) / win),
+                    static_cast<uint8_t>((sumR + r) / win),
+                    static_cast<uint8_t>((sumG + r) / win),
+                    static_cast<uint8_t>((sumB + r) / win));
+                const auto outP = readY(y - r);
+                const auto inP  = readY(y + r + 1);
+                sumA += static_cast<int>(inP.getAlpha()) - static_cast<int>(outP.getAlpha());
+                sumR += static_cast<int>(inP.getRed())   - static_cast<int>(outP.getRed());
+                sumG += static_cast<int>(inP.getGreen()) - static_cast<int>(outP.getGreen());
+                sumB += static_cast<int>(inP.getBlue())  - static_cast<int>(outP.getBlue());
+            }
+            for (int y = 0; y < h; ++y)
+                *reinterpret_cast<juce::PixelARGB*>(bd.getLinePointer(y) + x * bd.pixelStride) = colBuf[static_cast<size_t>(y)];
+        }
+    }
+}
+
+Scene3DRenderPacket ScriptCanvasRenderer::buildView3DPacket(
+    const ScriptElement& el,
+    int width,
+    int height)
+{
+    Scene3DRenderPacket pkt;
+    pkt.width = std::clamp(width, 16, 2048);
+    pkt.height = std::clamp(height, 16, 2048);
+    pkt.cameraEye = {0.0f, 1.6f, 4.5f};
+    pkt.cameraTarget = {0.0f, 0.0f, 0.0f};
+    pkt.cameraUp = {0.0f, 1.0f, 0.0f};
+    pkt.fovDeg = 48.0f;
+
+    bool hasCustomLight = false;
+    for (const auto& p : el.scene3dPrims) {
+        if (p.kind == "cam") {
+            pkt.cameraEye = {p.x, p.y, p.z};
+            pkt.fovDeg = std::clamp(p.r, 15.0f, 120.0f);
+        } else if (p.kind == "light") {
+            Light3DDesc l;
+            l.kind = Light3DKind::Point;
+            l.position = {p.x, p.y, p.z};
+            l.direction = (Vec3{0.0f, 0.0f, 0.0f} - l.position).normalized();
+            l.intensity = std::clamp(p.r, 0.1f, 20.0f);
+            l.color = ColorRgba::fromArgb(p.colorArgb);
+            pkt.lights.push_back(l);
+            hasCustomLight = true;
+        } else {
+            Scene3DRenderObject obj;
+            obj.mesh = &unitShapeMesh(p.kind);
+            const float rad = std::max(0.05f, p.r);
+            obj.model = Mat4::fromTrs({p.x, p.y, p.z}, {0.0f, 0.0f, 0.0f}, {rad, rad, rad});
+            obj.material.albedo = ColorRgba::fromArgb(p.colorArgb);
+            obj.material.metallic = std::clamp(p.metallic, 0.0f, 1.0f);
+            obj.material.roughness = std::clamp(p.roughness, 0.04f, 1.0f);
+            pkt.objects.push_back(obj);
+        }
+    }
+    if (!hasCustomLight) {
+        Light3DDesc defL;
+        defL.kind = Light3DKind::Directional;
+        defL.direction = Vec3{-0.45f, -0.75f, -0.45f}.normalized();
+        defL.intensity = 2.6f;
+        pkt.lights.push_back(defL);
+    }
+    return pkt;
+}
+
 void ScriptCanvasRenderer::paintCanvas(
     juce::Graphics& g,
     juce::Rectangle<float> bounds,
     const ScriptCanvasState& canvas,
     const core::VisualTelemetryFrame* tele,
-    bool fillBackground)
+    bool fillBackground,
+    const juce::Image* backdropImage,
+    bool gpuView3DActive,
+    juce::Image* overlayCutoutTarget,
+    juce::AffineTransform cutoutToOverlayPx)
 {
-    if (fillBackground) {
-        g.setColour(juce::Colour(canvas.bgArgb));
-        g.fillRect(bounds);
-    }
-    if (canvas.elements.empty())
-        return;
-
     const float sx = bounds.getWidth() / std::max(16.0f, canvas.width);
     const float sy = bounds.getHeight() / std::max(16.0f, canvas.height);
     const auto origin = bounds.getTopLeft();
 
-    for (const auto& el : canvas.elements)
-        paintSingleElement(g, canvas, el, sx, sy, origin, tele);
+    const bool hasFrosted = std::any_of(canvas.elements.begin(), canvas.elements.end(), [](const ScriptElement& el) {
+        return el.kind == ScriptElemKind::FrostedPanel && el.alpha > 1.0e-3f;
+    });
+
+    if (!hasFrosted) {
+        if (fillBackground) {
+            g.setColour(juce::Colour(canvas.bgArgb));
+            g.fillRect(bounds);
+        }
+        if (canvas.elements.empty())
+            return;
+
+        for (const auto& el : canvas.elements) {
+            paintSingleElement(g, canvas, el, sx, sy, origin, tele, gpuView3DActive, nullptr);
+            if (gpuView3DActive && el.kind == ScriptElemKind::View3D && el.alpha > 1.0e-3f
+                && overlayCutoutTarget != nullptr && overlayCutoutTarget->isValid())
+            {
+                const bool hasGeo = std::any_of(el.scene3dPrims.begin(), el.scene3dPrims.end(), [](const auto& p) {
+                    return p.kind != "cam" && p.kind != "light";
+                });
+                if (hasGeo) {
+                    const auto er = mapElementBounds(el, sx, sy, origin);
+                    const float pxScale = std::max(0.5f, std::hypot(cutoutToOverlayPx.mat00, cutoutToOverlayPx.mat10));
+                    MNodesWidgetPainters::punchRoundedRectCutout(
+                        *overlayCutoutTarget, er.transformedBy(cutoutToOverlayPx), 6.0f * pxScale);
+                }
+            }
+        }
+        return;
+    }
+
+    // Offscreen SoftwareImageType scratch pass so FrostedPanel blurs real underlying canvas & backdrop pixels
+    const int scratchW = std::clamp(static_cast<int>(std::lround(bounds.getWidth())), 2, 2048);
+    const int scratchH = std::clamp(static_cast<int>(std::lround(bounds.getHeight())), 2, 2048);
+    const float scSx = static_cast<float>(scratchW) / std::max(16.0f, canvas.width);
+    const float scSy = static_cast<float>(scratchH) / std::max(16.0f, canvas.height);
+    const juce::Point<float> scOrigin(0.0f, 0.0f);
+
+    juce::Image scratch(juce::Image::ARGB, scratchW, scratchH, true, juce::SoftwareImageType());
+    if (backdropImage != nullptr && backdropImage->isValid()) {
+        juce::Graphics bgG(scratch);
+        bgG.drawImage(*backdropImage, scratch.getBounds().toFloat(), juce::RectanglePlacement::stretchToFit, false);
+    }
+    if (fillBackground) {
+        juce::Graphics fgG(scratch);
+        fgG.setColour(juce::Colour(canvas.bgArgb));
+        fgG.fillRect(scratch.getBounds());
+    }
+
+    std::vector<juce::Rectangle<float>> gpu3dCutoutRects;
+    for (const auto& el : canvas.elements) {
+        if (el.kind == ScriptElemKind::FrostedPanel && el.alpha > 1.0e-3f) {
+            const auto scRect = mapElementBounds(el, scSx, scSy, scOrigin);
+            const auto cropRect = scRect.toNearestInt().getIntersection(scratch.getBounds());
+            juce::Image blurred;
+            if (!cropRect.isEmpty()) {
+                const juce::Image cropImg = scratch.getClippedImage(cropRect);
+                blurred = blurFrostedCropCached(cropImg, el.id, el.blurRadius);
+            }
+            juce::Graphics eg(scratch);
+            paintSingleElement(eg, canvas, el, scSx, scSy, scOrigin, tele, gpuView3DActive, blurred.isValid() ? &blurred : nullptr);
+        } else {
+            {
+                juce::Graphics eg(scratch);
+                paintSingleElement(eg, canvas, el, scSx, scSy, scOrigin, tele, gpuView3DActive, nullptr);
+            }
+            if (gpuView3DActive && el.kind == ScriptElemKind::View3D && el.alpha > 1.0e-3f) {
+                const bool hasGeo = std::any_of(el.scene3dPrims.begin(), el.scene3dPrims.end(), [](const auto& p) {
+                    return p.kind != "cam" && p.kind != "light";
+                });
+                if (hasGeo) {
+                    MNodesWidgetPainters::punchRoundedRectCutout(scratch, mapElementBounds(el, scSx, scSy, scOrigin), 6.0f);
+                    gpu3dCutoutRects.push_back(mapElementBounds(el, sx, sy, origin));
+                }
+            }
+        }
+    }
+
+    g.drawImage(scratch, bounds, juce::RectanglePlacement::stretchToFit, false);
+
+    if (overlayCutoutTarget != nullptr && overlayCutoutTarget->isValid()) {
+        const float pxScale = std::max(0.5f, std::hypot(cutoutToOverlayPx.mat00, cutoutToOverlayPx.mat10));
+        for (const auto& er : gpu3dCutoutRects) {
+            MNodesWidgetPainters::punchRoundedRectCutout(
+                *overlayCutoutTarget, er.transformedBy(cutoutToOverlayPx), 6.0f * pxScale);
+        }
+    }
 }
 
 uint64_t ScriptCanvasRenderer::hitTestElement(
@@ -522,9 +865,41 @@ uint64_t ScriptCanvasRenderer::hitTestElement(
     const auto origin = bounds.getTopLeft();
 
     for (auto it = canvas.elements.rbegin(); it != canvas.elements.rend(); ++it) {
-        if (it->kind == ScriptElemKind::Group)
+        if (it->kind == ScriptElemKind::Group || it->alpha <= 1.0e-3f)
             continue;
-        if (mapElementBounds(*it, sx, sy, origin).contains(localPt))
+        const auto rect = mapElementBounds(*it, sx, sy, origin);
+        juce::Point<float> testPt = localPt;
+        if (std::abs(it->rotationDeg) > 0.05f) {
+            const float rad = -it->rotationDeg * kDegToRad;
+            const auto c = rect.getCentre();
+            const float dx = localPt.x - c.x;
+            const float dy = localPt.y - c.y;
+            const float cs = std::cos(rad);
+            const float sn = std::sin(rad);
+            testPt = {c.x + dx * cs - dy * sn, c.y + dx * sn + dy * cs};
+        }
+        if (it->usePolarHitTest) {
+            const auto c = rect.getCentre();
+            const float dx = testPt.x - c.x;
+            const float dy = testPt.y - c.y;
+            const float dist = std::hypot(dx, dy);
+            const float outerR = std::max(2.0f, std::min(rect.getWidth(), rect.getHeight()) * 0.5f);
+            const float innerR = std::max(0.0f, it->innerRadius * std::min(sx, sy));
+            if (dist < innerR || dist > outerR)
+                continue;
+            // Polar clock angle matching JUCE addCentredArc (0 deg = 12 o'clock, +CW)
+            float deg = std::atan2(dx, -dy) * (180.0f / kPiF);
+            float a0 = it->startAngleDeg;
+            float a1 = it->endAngleDeg;
+            while (a1 < a0) a1 += 360.0f;
+            float dNorm = deg;
+            while (dNorm < a0) dNorm += 360.0f;
+            while (dNorm - 360.0f >= a0) dNorm -= 360.0f;
+            if (dNorm >= a0 && dNorm <= a1)
+                return it->id;
+            continue;
+        }
+        if (rect.contains(testPt))
             return it->id;
     }
     return 0;

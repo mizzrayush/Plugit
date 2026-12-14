@@ -97,6 +97,8 @@ public:
     void setEditObjectTool(EditObjectTool tool) noexcept { editTool_ = tool; }
     [[nodiscard]] EditObjectTool editObjectTool() const noexcept { return editTool_; }
     [[nodiscard]] uint64_t selected3DNodeId() const noexcept { return selected3DNodeId_; }
+    [[nodiscard]] uint64_t lastPicked3DNodeId() const noexcept { return lastPicked3DNodeId_; }
+    [[nodiscard]] uint64_t pickTriggerCount() const noexcept { return pickTriggerCount_; }
 
     void setPausedWhenHidden(bool paused) noexcept { pausedWhenHidden_ = paused; }
     [[nodiscard]] bool isPausedWhenHidden() const noexcept { return pausedWhenHidden_; }
@@ -215,6 +217,13 @@ private:
     std::string activeGameMenuSpec_;
     int gameMenuSelectedIdx_ = 0;
     std::vector<LiveScene2DRenderer::GameMenuItem> gameMenuItems_;
+
+    // QuickJS drag pointer capture & 3D object ray-pick DSP param binding state
+    uint64_t capturedScriptNodeId_ = 0;
+    uint32_t capturedScriptCanvasIdx_ = 1;
+    uint64_t capturedScriptElemId_ = 0;
+    uint64_t lastPicked3DNodeId_ = 0;
+    uint64_t pickTriggerCount_ = 0;
 };
 
 } // namespace plugit::runtime

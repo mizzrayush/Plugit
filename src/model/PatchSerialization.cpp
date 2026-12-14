@@ -200,6 +200,13 @@ nlohmann::json PatchDocument::toJson() const
                 {"tabOrder", w.tabOrder},
                 {"widgetStyle", w.widgetStyle},
                 {"itemsList", w.itemsList},
+                {"shaderPresetId", w.shaderPresetId},
+                {"customFragmentShader", w.customFragmentShader},
+                {"stepCount", w.stepCount},
+                {"ringCount", w.ringCount},
+                {"stepperFormat", w.stepperFormat},
+                {"pickParamNodeId", w.pickParamNodeId},
+                {"pickParamName", w.pickParamName},
             }},
             {"scopeNodeId", w.scopeNodeId},
             {"appearanceNodeId", w.appearanceNodeId},
@@ -392,6 +399,12 @@ nlohmann::json PatchDocument::toJson() const
             {"noSectionBadges", scene_.noSectionBadges},
             {"singleAccentOnly", scene_.singleAccentOnly},
             {"uppercaseLabels", scene_.uppercaseLabels},
+            {"cornerScrews", scene_.cornerScrews},
+            {"bevelChrome", scene_.bevelChrome},
+            {"useWebViewUi", scene_.useWebViewUi},
+            {"webUiHtml", scene_.webUiHtml},
+            {"webUiCss", scene_.webUiCss},
+            {"webUiJs", scene_.webUiJs},
             {"backgroundImageDataBase64", scene_.backgroundImageDataBase64},
             {"shaderUniformBindings", [&]() {
                 nlohmann::json ja = nlohmann::json::array();
@@ -659,6 +672,12 @@ bool PatchDocument::fromJson(const nlohmann::json& j, const nodes::NodeRegistry&
                         }
                     }
                 }
+            } else if (nm.state.is_object() && nm.state.contains("sfzText") && nm.state["sfzText"].is_string()
+                       && !nm.state["sfzText"].get<std::string>().empty()) {
+                std::string sfzErr;
+                const auto sfzRaw = nm.state["sfzText"].get<std::string>();
+                const auto sfzUri = (sfzRaw.rfind("sfz:", 0) == 0) ? sfzRaw : ("sfz:" + sfzRaw);
+                nm.processor->setProgramSource(sfzUri, &sfzErr);
             } else if (nm.state.is_object() && nm.state.contains("assetPath") && nm.state["assetPath"].is_string()) {
                 std::string assetErr;
                 nm.processor->setProgramSource(nm.state["assetPath"].get<std::string>(), &assetErr);
@@ -794,6 +813,12 @@ bool PatchDocument::fromJson(const nlohmann::json& j, const nodes::NodeRegistry&
         scene_.noSectionBadges = js.value("noSectionBadges", false);
         scene_.singleAccentOnly = js.value("singleAccentOnly", false);
         scene_.uppercaseLabels = js.value("uppercaseLabels", false);
+        scene_.cornerScrews = js.value("cornerScrews", false);
+        scene_.bevelChrome = js.value("bevelChrome", false);
+        scene_.useWebViewUi = js.value("useWebViewUi", false);
+        scene_.webUiHtml = js.value("webUiHtml", "");
+        scene_.webUiCss = js.value("webUiCss", "");
+        scene_.webUiJs = js.value("webUiJs", "");
         scene_.backgroundImageDataBase64 = js.value("backgroundImageDataBase64", "");
         scene_.shaderUniformBindings.clear();
         if (js.contains("shaderUniformBindings") && js["shaderUniformBindings"].is_array()) {
@@ -861,6 +886,13 @@ bool PatchDocument::fromJson(const nlohmann::json& j, const nodes::NodeRegistry&
                         w.tabOrder = jw["style"].value("tabOrder", 0);
                         w.widgetStyle = jw["style"].value("widgetStyle", "");
                         w.itemsList = jw["style"].value("itemsList", "Cmaj9|Am9|Fmaj9|Dm7|G6/9|Em7|C6|Fmaj9");
+                        w.shaderPresetId = jw["style"].value("shaderPresetId", "");
+                        w.customFragmentShader = jw["style"].value("customFragmentShader", "");
+                        w.stepCount = jw["style"].value("stepCount", 16);
+                        w.ringCount = jw["style"].value("ringCount", 6);
+                        w.stepperFormat = jw["style"].value("stepperFormat", "< {val} >");
+                        w.pickParamNodeId = jw["style"].value("pickParamNodeId", uint64_t{0});
+                        w.pickParamName = jw["style"].value("pickParamName", "");
                     }
                     if (jw.contains("binding") && jw["binding"].is_object())
                         w.binding = bindingFromJson(jw["binding"], w.id, w.label);

@@ -594,7 +594,7 @@ Every flagship showcase ships complete inside `assets/showcase/`, pre-wired with
 
 ## Section R: Phase 7 Verification & Exit Gate (`7.222` – `7.225`)
 
-- **7.222 `[DONE]` — Full Test Sweep (Non-`pluginval` Code & Unit Gates):** Full CTest **`391/391` (`100%`, `26.46s`, `0` failed)** and **`96/96` `[phase7]`** (`4.09s`) verified across all Phase 7 sections (`A–Q`) and `Phase 6D Matrix`.
-- **7.223 `[TODO]` — `pluginval` L10 Sweep:** Run the `.vst3`/`.clap` build & `pluginval --strictness-level 10` sweep over Waves 3–5 archetypes (`Oversampled Linear-Phase EQ`, `Pitch/Stretch`, `Neural Amp`, `SFZ Multisampler`, `CLAP Poly Mod`, `Custom C++ Node`) upon user go-ahead (`Wave 1–2` targets already passed).
+- **7.222 `[DONE]` — Full Test Sweep (Non-`pluginval` Code & Unit Gates):** Full CTest **`405/405` (`100%`, `28.63s`, `0` failed)** and **`110` `[phase7]`** verified across Sections `A–Q` + Wave H1–H3 (`Hardening`, `MNodes UI`, `WebView2 UI`).
+- **7.223 `[TODO]` — `pluginval` L10 Sweep:** Run the `.vst3`/`.clap` build & `pluginval --strictness-level 10` sweep over Waves 3–5 + Wave H1–H3 archetypes (`Oversampled Linear-Phase EQ`, `Pitch/Stretch`, `Neural Amp`, `SFZ Multisampler`, `CLAP Poly Mod`, `Custom C++ Node`, `MNodes/WebView2`) upon user go-ahead (`Wave 1–2` targets already passed).
 - **7.224 `[DONE]` — Doc Sync:** Updated `docs/STATUS.md`, `docs/04_NODE_TAXONOMY_AND_SPEC.md` (`609` nodes), and `docs/05_MASTER_ROADMAP.md` (`ADR-013`, `ADR-015`).
 - **7.225 `[TODO]` — Phase 7 Exit Review:** Final sign-off moving Phase 7 status from `In Progress` to `Done` once `7.223` `pluginval` L10 sweep passes (`grep` = `225` tasks `7.1..7.225` w/ zero gaps, `ADR-013` & `ADR-015` verified).
