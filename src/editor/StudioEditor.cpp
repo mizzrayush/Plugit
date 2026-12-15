@@ -976,6 +976,18 @@ StudioEditor::StudioEditor(runtime::PlugitAudioProcessor& processor)
 
     if (!prefs_.skipWelcomeOnStartup)
         showWelcomeModal();
+
+    if (juce::JUCEApplicationBase::isStandaloneApp()) {
+        juce::Component::SafePointer<StudioEditor> safeThis(this);
+        juce::MessageManager::callAsync([safeThis]() {
+            if (safeThis == nullptr)
+                return;
+            if (auto* tlw = dynamic_cast<juce::ResizableWindow*>(safeThis->getTopLevelComponent())) {
+                if (!tlw->isFullScreen())
+                    tlw->setFullScreen(true);
+            }
+        });
+    }
 }
 
 StudioEditor::~StudioEditor()

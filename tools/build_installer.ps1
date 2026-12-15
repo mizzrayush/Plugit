@@ -37,7 +37,7 @@ if (-not (Test-Path $IcoPath) -or -not (Test-Path $Png256)) {
 if (-not $SkipBuild) {
     Write-Banner "Building Plugit Studio, Host Worker, CLI & MCP Server"
     & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $RepoRoot "tools\build.ps1") `
-        -Targets "PlugitStudio_Standalone", "PlugitHostWorker", "plugit-cli", "plugit-mcp" -SkipTests
+        -AllTargets -SkipTests
     if ($LASTEXITCODE -ne 0) { throw "Build failed with exit code $LASTEXITCODE" }
 }
 
