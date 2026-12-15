@@ -936,6 +936,10 @@ StudioEditor::StudioEditor(runtime::PlugitAudioProcessor& processor)
         }
         processor_.recompileGraph();
     }
+    {
+        std::lock_guard<std::mutex> lock(processor_.modelMutex());
+        savedDocRevision_ = processor_.patchDocument().changeRevision();
+    }
     setWorkspaceMode(prefs_.openInPerformDefault ? WorkspaceMode::Perform : WorkspaceMode::Patch);
     updateStatusLabel();
     startTimerHz(60);
@@ -979,6 +983,13 @@ StudioEditor::StudioEditor(runtime::PlugitAudioProcessor& processor)
 
     if (juce::JUCEApplicationBase::isStandaloneApp()) {
         juce::Component::SafePointer<StudioEditor> safeThis(this);
+        StandaloneAudioBridge::setCloseConfirmHandler([safeThis](std::function<void()> proceedToClose) {
+            if (!safeThis) {
+                if (proceedToClose) proceedToClose();
+                return;
+            }
+            safeThis->confirmDiscardChangesThen(std::move(proceedToClose));
+        });
         juce::MessageManager::callAsync([safeThis]() {
             if (safeThis == nullptr)
                 return;
@@ -992,6 +1003,8 @@ StudioEditor::StudioEditor(runtime::PlugitAudioProcessor& processor)
 
 StudioEditor::~StudioEditor()
 {
+    if (juce::JUCEApplicationBase::isStandaloneApp())
+        StandaloneAudioBridge::setCloseConfirmHandler(nullptr);
     stopTimer();
     closeSettingsModal();
     closeWelcomeModal();
@@ -1391,6 +1404,9 @@ void StudioEditor::confirmDiscardChangesThen(std::function<void()> action)
         action();
         return;
     }
+    if (discardConfirmOpen_)
+        return;
+    discardConfirmOpen_ = true;
     juce::Component::SafePointer<StudioEditor> safeThis(this);
     juce::AlertWindow::showYesNoCancelBox(
         juce::MessageBoxIconType::QuestionIcon,
@@ -1400,10 +1416,15 @@ void StudioEditor::confirmDiscardChangesThen(std::function<void()> action)
         juce::ModalCallbackFunction::create([safeThis, act = std::move(action)](int res) mutable {
             if (!safeThis) return;
             if (res == 1) {
-                safeThis->savePatchInPlace();
-                if (!safeThis->isDocumentDirty()) act();
+                safeThis->savePatchInPlace([safeThis, act = std::move(act)]() mutable {
+                    if (safeThis && !safeThis->isDocumentDirty() && act)
+                        act();
+                });
             } else if (res == 2) {
+                safeThis->discardConfirmOpen_ = false;
                 act();
+            } else {
+                safeThis->discardConfirmOpen_ = false;
             }
         }));
 }
@@ -1431,10 +1452,10 @@ void StudioEditor::createNewProject()
     });
 }
 
-void StudioEditor::savePatchInPlace()
+void StudioEditor::savePatchInPlace(std::function<void()> onSaved)
 {
     if (currentPatchFile_ == juce::File{} || currentPatchFile_.isDirectory()) {
-        savePatchDialog();
+        savePatchDialog(std::move(onSaved));
         return;
     }
     std::string pName;
@@ -1460,20 +1481,28 @@ void StudioEditor::savePatchInPlace()
         prefs_.recordRecentPatch(false, currentPatchFile_.getFullPathName().toStdString(), pName, "Saved");
         presetBrowser_.refreshUserPresets();
         updateStatusLabel();
+        discardConfirmOpen_ = false;
+        if (onSaved)
+            onSaved();
+    } else {
+        discardConfirmOpen_ = false;
     }
 }
 
-void StudioEditor::savePatchDialog()
+void StudioEditor::savePatchDialog(std::function<void()> onSaved)
 {
     const auto initialTarget = (currentPatchFile_ != juce::File{})
         ? currentPatchFile_
         : juce::File::getSpecialLocation(juce::File::userDocumentsDirectory);
     fileChooser_ = std::make_unique<juce::FileChooser>("Save Plugit Patch", initialTarget, "*.plugit");
     juce::Component::SafePointer<StudioEditor> safeThis(this);
-    fileChooser_->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles, [safeThis](const juce::FileChooser& fc) {
+    fileChooser_->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles, [safeThis, cb = std::move(onSaved)](const juce::FileChooser& fc) mutable {
         if (safeThis == nullptr) return;
         auto file = fc.getResult();
-        if (file == juce::File{}) return;
+        if (file == juce::File{}) {
+            safeThis->discardConfirmOpen_ = false;
+            return;
+        }
         if (!file.hasFileExtension(".plugit")) file = file.withFileExtension(".plugit");
         std::string pName;
         bool ok = false;
@@ -1499,6 +1528,11 @@ void StudioEditor::savePatchDialog()
             safeThis->prefs_.recordRecentPatch(false, file.getFullPathName().toStdString(), pName, "Saved");
             safeThis->presetBrowser_.refreshUserPresets();
             safeThis->updateStatusLabel();
+            safeThis->discardConfirmOpen_ = false;
+            if (cb)
+                cb();
+        } else {
+            safeThis->discardConfirmOpen_ = false;
         }
     });
 }

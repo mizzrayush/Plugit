@@ -249,6 +249,10 @@ if(PLUGIT_BUILD_STUDIO)
             PRIVATE
                 src/app/StandaloneBridge.cpp
         )
+        target_compile_definitions(PlugitStudio_Standalone
+            PRIVATE
+                JUCE_USE_CUSTOM_PLUGIN_STANDALONE_APP=1
+        )
     endif()
 
     add_subdirectory(src/host_worker)

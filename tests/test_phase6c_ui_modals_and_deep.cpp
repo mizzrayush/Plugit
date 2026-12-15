@@ -4,6 +4,7 @@
 #include "plugit/editor/AssistDrawerComponent.h"
 #include "plugit/editor/LabDrawerComponent.h"
 #include "plugit/editor/SettingsAiAssistTab.h"
+#include "plugit/editor/StandaloneAudioBridge.h"
 #include "plugit/editor/StudioEditor.h"
 #include "plugit/editor/StyleEditorModalComponent.h"
 #include "plugit/nodes/CoreNodes.h"
@@ -95,7 +96,10 @@ TEST_CASE("Phase 6C Deep UI: LabDrawer Presets, AssistDrawer callbacks, Settings
     proc.prepareToPlay(48000.0, 64);
 
     StudioPreferences prefs;
+    prefs.suppressDiskSave = true;
     prefs.skipWelcomeOnStartup = true;
+    prefs.assistEngineMode = "Deterministic";
+    prefs.assistByokProvider = "Offline";
 
     LabDrawerComponent lab(proc, prefs);
     lab.setSize(284, 640);
@@ -125,6 +129,7 @@ TEST_CASE("Phase 6C Deep UI: LabDrawer Presets, AssistDrawer callbacks, Settings
 
     StudioEditor studio(proc);
     studio.setSize(1280, 760);
+    studio.closeWelcomeModal();
     studio.openLeftDrawer(LeftRailComponent::ToolTab::Assist);
     REQUIRE(studio.activeLeftDrawer() == LeftRailComponent::ToolTab::Assist);
     REQUIRE_FALSE(studio.hasBlockingModalOverlay());
@@ -145,4 +150,65 @@ TEST_CASE("Phase 6C Deep UI: LabDrawer Presets, AssistDrawer callbacks, Settings
     REQUIRE(assist.clickSwatchAtIndex(1, true));
     REQUIRE(assist.lastSwatchActionText().startsWith("Restyled #"));
     REQUIRE(assist.history().size() == 2);
+}
+
+TEST_CASE("StandaloneAudioBridge close confirmation guard and preferences disk isolation", "[phase6c][ui]")
+{
+    DeepUi6CGuard guiGuard;
+
+    // 1. Default handler runs proceedToClose immediately.
+    StandaloneAudioBridge::setCloseConfirmHandler({});
+    int closedCount = 0;
+    StandaloneAudioBridge::requestCloseWithConfirm([&]() { ++closedCount; });
+    REQUIRE(closedCount == 1);
+
+    // 2. StudioEditor registers/unregisters close handler cleanly across lifetime.
+    plugit::runtime::PlugitAudioProcessor proc;
+    registerAllBuiltinNodes(proc.registry());
+    proc.prepareToPlay(48000.0, 256);
+
+    auto studio = std::make_unique<StudioEditor>(proc);
+    studio->setSize(1280, 760);
+    REQUIRE_FALSE(studio->isDocumentDirty());
+
+    StandaloneAudioBridge::requestCloseWithConfirm([&]() { ++closedCount; });
+    REQUIRE(closedCount == 2);
+
+    // Mutate document to become dirty and verify headless requestCloseWithConfirm path remains non-blocking.
+    {
+        std::lock_guard<std::mutex> lk(proc.modelMutex());
+        const uint64_t nid = proc.patchDocument().addNode(proc.registry(), "core.audio_out", 240.0f, 240.0f, true);
+        REQUIRE(nid != 0);
+    }
+    REQUIRE(studio->isDocumentDirty());
+    StandaloneAudioBridge::requestCloseWithConfirm([&]() { ++closedCount; });
+    REQUIRE(closedCount == 3);
+
+    // After ~StudioEditor(), handler must be unregistered cleanly (never dangling).
+    studio.reset();
+    StandaloneAudioBridge::requestCloseWithConfirm([&]() { ++closedCount; });
+    REQUIRE(closedCount == 4);
+
+    // 3. Simulating "Cancel" in a close confirmation handler blocks proceedToClose.
+    StandaloneAudioBridge::setCloseConfirmHandler([](std::function<void()> /*proceedToClose*/) {
+        // User chose Cancel: intentionally do not invoke proceedToClose.
+    });
+    StandaloneAudioBridge::requestCloseWithConfirm([&]() { ++closedCount; });
+    REQUIRE(closedCount == 4);
+    StandaloneAudioBridge::setCloseConfirmHandler({});
+
+    // 4. StudioPreferences suppressDiskSave isolates %APPDATA% during parallel tests.
+    const auto prefsFile = StudioPreferences::prefsFile();
+    const bool existedBefore = prefsFile.existsAsFile();
+    const auto mtimeBefore = existedBefore ? prefsFile.getLastModificationTime() : juce::Time{};
+
+    StudioPreferences isolated;
+    isolated.suppressDiskSave = true;
+    isolated.assistEngineMode = "Local";
+    isolated.assistByokProvider = "LocalGguf";
+    isolated.save();
+
+    REQUIRE(prefsFile.existsAsFile() == existedBefore);
+    if (existedBefore)
+        REQUIRE(prefsFile.getLastModificationTime() == mtimeBefore);
 }

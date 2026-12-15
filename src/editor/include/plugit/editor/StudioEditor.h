@@ -65,6 +65,7 @@ public:
     [[nodiscard]] LeftRailComponent::ToolTab activeLeftDrawer() const noexcept { return leftDrawer_; }
     [[nodiscard]] int workspaceModeIndex() const noexcept { return static_cast<int>(mode_); }
     [[nodiscard]] const std::string& pendingCrashDumpNotice() const noexcept { return pendingCrashDumpNotice_; }
+    [[nodiscard]] bool isDocumentDirty() const noexcept;
 
 private:
     enum class WorkspaceMode { Patch = 0, SceneEdit = 1, Perform = 2, DatitIde = 3 };
@@ -90,14 +91,13 @@ private:
     void updateStatusLabel();
     void spawnNodeAtCanvasCenter(const std::string& typeId);
     void openPatchDialog();
-    void savePatchInPlace();
-    void savePatchDialog();
+    void savePatchInPlace(std::function<void()> onSaved = {});
+    void savePatchDialog(std::function<void()> onSaved = {});
     void createNewProject();
     void confirmDiscardChangesThen(std::function<void()> action);
     void exportBundleDialog();
     void importSubgraphDialog();
     void cycleFactoryPreset(int delta);
-    [[nodiscard]] bool isDocumentDirty() const noexcept;
     void openExportDialog();
     void closeExportDialog();
     void openModulePackDialog();
@@ -175,6 +175,7 @@ private:
     juce::File currentPatchFile_;
     std::string pendingCrashDumpNotice_;
     uint64_t savedDocRevision_ = 0;
+    bool discardConfirmOpen_ = false;
     int activeFactoryPresetIdx_ = 0;
     juce::Point<float> pendingSpawnWorld_{320.0f, 200.0f};
     struct PendingCableLink {

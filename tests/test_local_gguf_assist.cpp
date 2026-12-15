@@ -37,17 +37,11 @@ TEST_CASE("AssistDrawerComponent & SettingsAiAssistTab support Local/Det/Cloud a
           "[assist][local_llm]")
 {
     juce::ScopedJuceInitialiser_GUI gui;
-    StudioPreferences backupPrefs;
-    backupPrefs.load();
-    struct PrefsGuard {
-        StudioPreferences prev;
-        ~PrefsGuard() { prev.save(); }
-    } guard{backupPrefs};
-
     plugit::runtime::PlugitAudioProcessor proc;
     plugit::nodes::registerAllBuiltinNodes(proc.registry());
 
     StudioPreferences prefs;
+    prefs.suppressDiskSave = true;
     const auto repoModel = std::filesystem::path(PLUGIT_REPO_ROOT) / "assets" / "models" / "model.gguf";
     prefs.assistLocalModelPath = repoModel.string();
     prefs.assistEngineMode = "Local";

@@ -376,6 +376,8 @@ void StudioPreferences::load()
 
 void StudioPreferences::save() const
 {
+    if (suppressDiskSave)
+        return;
     const auto f = prefsFile();
     f.getParentDirectory().createDirectory();
 

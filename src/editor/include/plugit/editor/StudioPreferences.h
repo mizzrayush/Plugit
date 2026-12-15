@@ -167,6 +167,7 @@ public:
     std::string crashDumpDir;
 
     // 22 Appearance Colour Tokens + 14 Custom Swatches
+    bool suppressDiskSave = false; // Unit tests can keep mutations in-memory to avoid parallel disk races
     std::array<uint32_t, kThemeTokenCount> themeColors{};
     std::array<uint32_t, kCustomSwatchCount> customSwatches{};
     std::unordered_map<std::string, std::string> customShortcuts;
