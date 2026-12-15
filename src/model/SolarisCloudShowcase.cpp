@@ -21,6 +21,7 @@ uint64_t addSolarisSection(
     SceneWidgetModel card;
     card.id = doc.allocateId();
     card.kind = SceneWidgetKind::Shape;
+    card.label = title.empty() ? "Card" : title;
     card.shapeType = 0;
     card.x = x;
     card.y = y;
