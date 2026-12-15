@@ -166,6 +166,7 @@ add_executable(plugit_runtime_tests
     test_phase7_mnodes_ui.cpp
     test_phase7_webview_ui.cpp
     test_ara2_model_export_and_ui.cpp
+    test_cross_platform_export_and_wsl.cpp
     ${CMAKE_SOURCE_DIR}/sdk/examples/CustomSaturatorNode.cpp
     ${CMAKE_SOURCE_DIR}/sdk/examples/CustomFilterNode.cpp
 )

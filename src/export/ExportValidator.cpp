@@ -115,6 +115,7 @@ ExportValidationReport ExportValidator::validate(
 {
     ExportValidationReport report;
     report.useWebViewUi = doc.scene().useWebViewUi;
+    report.targetPlatform = request.targetPlatform;
     report.resolvedConfig = request.overrideConfig.value_or(doc.exportConfig());
     if (report.resolvedConfig.pluginName.empty())
         report.resolvedConfig.pluginName = doc.name().empty() ? "PlugitPlugin" : doc.name();
@@ -251,21 +252,72 @@ ExportValidationReport ExportValidator::validate(
         report.issues.push_back({
             ExportValidationIssue::Severity::Error,
             "NO_FORMATS",
-            "Select at least one export target format (Standalone, VST3, CLAP).",
+            "Select at least one export target format.",
             0,
         });
     }
 
-    // ADR-013: AAX, AU / AUv3 and VST2 are not built by this Windows-only product.
+    // Validate formats against the requested target platform.
+    // Windows obeys ADR-013 (Standalone, VST3, CLAP); Linux adds LV2; macOS source adds AU/AUv3.
     for (const auto fmt : request.formats) {
-        if (isSupportedExportFormat(fmt))
+        if (isSupportedExportFormat(fmt, request.targetPlatform))
             continue;
         report.issues.push_back({
             ExportValidationIssue::Severity::Error,
             unsupportedFormatCode(fmt),
-            unsupportedFormatMessage(fmt),
+            unsupportedFormatMessage(fmt, request.targetPlatform),
             0,
         });
+    }
+
+    if (request.targetPlatform == ExportTargetPlatform::MacOsSource) {
+        report.issues.push_back({
+            ExportValidationIssue::Severity::Warning,
+            "MACOS_CANNOT_COMPILE_ON_WINDOWS",
+            "macOS plugins (AU / AUv3 / VST3 / CLAP / .app) cannot be compiled on a Windows PC. "
+            "Exporting generates a portable C++20/CMake source bundle with build_macos.sh and "
+            "GitHub Actions CI (macos-latest) to compile on a Mac or macOS CI runner.",
+            0,
+        });
+        if (report.useWebViewUi) {
+            report.issues.push_back({
+                ExportValidationIssue::Severity::Warning,
+                "MACOS_WEBVIEW_UNSUPPORTED",
+                "Patch uses Windows WebView2 HTML UI; macOS source bundle sets PLUGIT_ENABLE_WEBVIEW2=OFF "
+                "and renders native shader/2D/3D GPU UI fallback unless WKWebView is integrated manually.",
+                0,
+            });
+        }
+        if (report.resolvedConfig.installerConfig.generateIss
+            || report.resolvedConfig.installerConfig.buildSetupExe
+            || report.resolvedConfig.signingConfig.enabled) {
+            report.issues.push_back({
+                ExportValidationIssue::Severity::Warning,
+                "WINDOWS_PACKAGING_IGNORED",
+                "Windows Inno Setup (.iss) and Authenticode signing settings are skipped for macOS source exports.",
+                0,
+            });
+        }
+    } else if (request.targetPlatform == ExportTargetPlatform::Linux) {
+        if (report.useWebViewUi) {
+            report.issues.push_back({
+                ExportValidationIssue::Severity::Warning,
+                "LINUX_WEBVIEW_UNSUPPORTED",
+                "Patch uses Windows WebView2 HTML UI; Linux exports set PLUGIT_ENABLE_WEBVIEW2=OFF "
+                "and fall back to native GPU/JUCE UI rendering.",
+                0,
+            });
+        }
+        if (report.resolvedConfig.installerConfig.generateIss
+            || report.resolvedConfig.installerConfig.buildSetupExe
+            || report.resolvedConfig.signingConfig.enabled) {
+            report.issues.push_back({
+                ExportValidationIssue::Severity::Warning,
+                "WINDOWS_PACKAGING_IGNORED",
+                "Windows Inno Setup (.iss) and Authenticode signing settings are skipped for Linux exports.",
+                0,
+            });
+        }
     }
 
     // Collect & validate unique exposed parameters from Scene widgets + legacy

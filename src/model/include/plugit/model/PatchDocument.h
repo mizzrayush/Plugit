@@ -99,8 +99,10 @@ struct ExportConfig {
     bool enableAra2 = false;                 // Enable ARA2 timeline clip analysis & random-access VST3 export
     std::string araFactoryId;
     std::string araDocumentArchiveId;
-    // ADR-013: only Standalone, VST3 and CLAP are exported. Older project files
-    // may list AU/AAX/AUv3/VST2; the export dialog drops those entries.
+    // windows | linux | macos-source
+    std::string targetPlatform{"windows"};
+    // ADR-013: Windows exports Standalone, VST3 and CLAP. Cross-platform targets
+    // also support LV2 (Linux) and AU / AUv3 source bundles (macOS).
     std::vector<std::string> exportFormats{"Standalone", "VST3", "CLAP"};
     WindowsInstallerConfig installerConfig{};
     CodeSigningConfig signingConfig{};

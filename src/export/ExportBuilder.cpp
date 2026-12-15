@@ -2,6 +2,7 @@
 #include "plugit/export/ExportValidator.h"
 #include "plugit/export/InstallerCodegen.h"
 #include "plugit/export/ManifestCodegen.h"
+#include "plugit/export/WslLinuxBuilder.h"
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
@@ -251,6 +252,22 @@ ExportBuildResult ExportBuilder::build(
         result.errorMessage = "Export cancelled by user.";
         emit(progressState.progress, "Cancelled", result.errorMessage);
         return result;
+    }
+
+    if (request.targetPlatform == ExportTargetPlatform::MacOsSource) {
+#ifndef __APPLE__
+        result.buildDir = result.generated.stagingDir;
+        result.success = false;
+        result.errorMessage =
+            "macOS plugins (AU / AUv3 / VST3 / CLAP / .app) cannot be compiled locally on a Windows PC. "
+            "Portable C++20/CMake source, build_macos.sh, and GitHub Actions workflow (.github/workflows/build_plugin.yml) "
+            "were generated in: " + result.generated.stagingDir.string();
+        result.packagingNotices.push_back(result.errorMessage);
+        emit(progressState.progress, "Failed", result.errorMessage, result.errorMessage);
+        return result;
+#endif
+    } else if (request.targetPlatform == ExportTargetPlatform::Linux) {
+        return WslLinuxBuilder::build(result, doc, request, onProgress, cancelRequested);
     }
 
     std::error_code ec;

@@ -323,7 +323,7 @@ void SettingsDialogComponent::buildAudioMidiAndLibraryTabs()
 
     sdkLbl_.setColour(juce::Label::textColourId, theme::live(ThemeToken::SecondaryText));
     addChildComponent(sdkLbl_);
-    sdkEdit_.setTextToShowWhenEmpty("Auto-detect D:/MyApps/Plugit", juce::Colour(theme::kTextMuted));
+    sdkEdit_.setTextToShowWhenEmpty("Auto-detect Plugit SDK root (or set PLUGIT_SDK_DIR)", juce::Colour(theme::kTextMuted));
     sdkEdit_.setText(prefs_.defaultSdkDir, juce::dontSendNotification);
     addChildComponent(sdkEdit_);
 

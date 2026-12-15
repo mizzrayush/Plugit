@@ -27,17 +27,18 @@ namespace {
 
 using namespace plugit;
 
-std::vector<exporter::ExportFormat> parseFormats(const std::string& csv)
+std::vector<exporter::ExportFormat> parseFormats(
+    const std::string& csv,
+    exporter::ExportTargetPlatform platform)
 {
     std::vector<std::string> tokens;
     std::stringstream ss(csv);
     std::string tok;
     while (std::getline(ss, tok, ','))
         tokens.push_back(tok);
-    // ADR-013: AU/AAX/AUv3/VST2 tokens are dropped on this Windows-only product.
-    auto selection = exporter::parseFormatTokens(tokens);
+    auto selection = exporter::parseFormatTokens(tokens, platform);
     for (const auto& dropped : selection.dropped)
-        std::cerr << "format not supported on Windows, ignored: " << dropped << "\n";
+        std::cerr << "format not supported for target '" << exporter::targetPlatformName(platform) << "', ignored: " << dropped << "\n";
     return selection.formats;
 }
 
@@ -58,7 +59,8 @@ void printUsage()
               << "  plugit-cli render (--preset <id> | --patch <file.plugit> | --batch-showcases) --out <path>\n"
               << "             [--seconds N] [--tail N] [--sr HZ] [--bits 16|24|32] [--bpm BPM] [--midi <file.mid>] [--seed N]\n"
               << "  plugit-cli export (--preset <id> | --patch <file.plugit>) --out <dir>\n"
-              << "             [--formats Standalone,VST3,CLAP] [--name MyPlugin] [--company MyCo]\n"
+              << "             [--target windows|linux|macos-source] [--wsl-distro <name>]\n"
+              << "             [--formats Standalone,VST3,CLAP[,LV2|AU,AUv3]] [--name MyPlugin] [--company MyCo]\n"
               << "             [--sdk <dir>] [--deps <dir>] [--build-type RelWithDebInfo|Release] [--codegen-only]\n"
               << "             [--installer] [--build-installer] [--eula <file.txt>] [--icon <icon.ico>] [--publisher-url <url>]\n"
               << "             [--sign-thumbprint <sha1> | --sign-pfx <cert.pfx>] [--sign-timestamp-url <url>]\n";
@@ -580,6 +582,8 @@ int main(int argc, char** argv)
     std::string patchPath;
     std::string outDir = "./exported";
     std::string formatsCsv = "Standalone,VST3,CLAP";
+    std::string targetRaw;
+    std::string wslDistro;
     std::string pluginName;
     std::string companyName;
     std::string sdkDir;
@@ -609,6 +613,8 @@ int main(int argc, char** argv)
         else if (arg == "--preset") nextVal(presetId);
         else if (arg == "--patch") nextVal(patchPath);
         else if (arg == "--out") nextVal(outDir);
+        else if (arg == "--target") nextVal(targetRaw);
+        else if (arg == "--wsl-distro") nextVal(wslDistro);
         else if (arg == "--formats") nextVal(formatsCsv);
         else if (arg == "--name") nextVal(pluginName);
         else if (arg == "--company") nextVal(companyName);
@@ -650,7 +656,11 @@ int main(int argc, char** argv)
     req.outputDir = outDir;
     req.sdkRootDir = sdkDir;
     req.depsCacheDir = depsDir;
-    req.formats = parseFormats(formatsCsv);
+    req.targetPlatform = targetRaw.empty()
+        ? exporter::parseTargetPlatform(doc.exportConfig().targetPlatform)
+        : exporter::parseTargetPlatform(targetRaw);
+    req.wslDistro = wslDistro;
+    req.formats = parseFormats(formatsCsv, req.targetPlatform);
     req.buildType = buildType;
     if (const char* pfxEnv = std::getenv("PLUGIT_SIGN_PFX_PASSWORD"))
         req.signingPfxPassword = pfxEnv;
@@ -710,6 +720,10 @@ int main(int argc, char** argv)
                 return 4;
             }
             std::cout << "Generated project at: " << gen.stagingDir.string() << "\n";
+            if (!gen.buildScriptPath.empty())
+                std::cout << "Generated portable build script: " << gen.buildScriptPath.string() << "\n";
+            if (!gen.ciWorkflowPath.empty())
+                std::cout << "Generated CI workflow: " << gen.ciWorkflowPath.string() << "\n";
             if (!gen.issScriptPath.empty())
                 std::cout << "Generated Inno Setup script: " << gen.issScriptPath.string() << "\n";
             return 0;

@@ -1,6 +1,7 @@
 #include "plugit/export/ManifestCodegen.h"
 #include "EmbeddedAudioCodegen.h"
 #include "plugit/export/InstallerCodegen.h"
+#include "plugit/export/PortableExportGen.h"
 #include "plugit/core/datit/DatitCppTranspiler.h"
 #include "plugit/nodes/SelectiveNodes.h"
 #include <algorithm>
@@ -405,6 +406,9 @@ const ARA::ARAFactory* JUCE_CALLTYPE createARAFactory()
 
 std::string ManifestCodegen::renderCMakeLists(const ExportValidationReport& report, const ExportRequest& request, bool hasTranspiledDatit)
 {
+    if (request.targetPlatform != ExportTargetPlatform::Windows)
+        return PortableExportGen::renderPortableCMakeLists(report, request, hasTranspiledDatit);
+
     const auto& cfg = report.resolvedConfig;
     const auto& slug = report.pluginSlug;
 
@@ -713,11 +717,33 @@ GeneratedExportProject ManifestCodegen::generate(
         std::filesystem::create_directories(wfDir, ec);
         if (!ec) {
             out.ciWorkflowPath = wfDir / "build_plugin.yml";
-            if (!writeTextFile(out.ciWorkflowPath, renderCiWorkflow(report), out.errorMessage)) return out;
+            const std::string wfText = (request.targetPlatform == ExportTargetPlatform::Windows)
+                ? renderCiWorkflow(report)
+                : PortableExportGen::renderPortableCiWorkflow(report, request.targetPlatform);
+            if (!writeTextFile(out.ciWorkflowPath, wfText, out.errorMessage)) return out;
         }
     }
 
-    if (report.resolvedConfig.installerConfig.generateIss || report.resolvedConfig.installerConfig.buildSetupExe) {
+    if (request.targetPlatform != ExportTargetPlatform::Windows) {
+        const char* scriptName = (request.targetPlatform == ExportTargetPlatform::MacOsSource)
+            ? "build_macos.sh"
+            : "build_linux.sh";
+        out.buildScriptPath = out.stagingDir / scriptName;
+        if (!writeTextFile(out.buildScriptPath, PortableExportGen::renderBuildScript(report, request), out.errorMessage))
+            return out;
+        std::filesystem::permissions(
+            out.buildScriptPath,
+            std::filesystem::perms::owner_exec | std::filesystem::perms::group_exec | std::filesystem::perms::others_exec,
+            std::filesystem::perm_options::add,
+            ec);
+
+        out.portableReadmePath = out.stagingDir / "PORTABLE_BUILD_README.txt";
+        if (!writeTextFile(out.portableReadmePath, PortableExportGen::renderPortableReadme(report, request), out.errorMessage))
+            return out;
+    }
+
+    if (request.targetPlatform == ExportTargetPlatform::Windows
+        && (report.resolvedConfig.installerConfig.generateIss || report.resolvedConfig.installerConfig.buildSetupExe)) {
         InstallerRenderInput ir;
         ir.report = report;
         ir.formats = request.formats;

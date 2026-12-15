@@ -45,6 +45,7 @@ private:
     void browseOutputDir();
     void openOutputFolder();
     void setControlsEnabled(bool enabled);
+    void updatePlatformUiState();
     void refreshFactoryPresetRow();
     void openFactoryPresetDialog();
     void refreshCustomNodesRow();
@@ -58,6 +59,8 @@ private:
     const StudioPreferences* prefs_ = nullptr;
 
     juce::Label headerLabel_;
+    juce::Label targetPlatformLbl_{"", "Target"};
+    juce::ComboBox targetPlatformBox_;
     juce::TextButton closeBtn_{"X"};
 
     juce::Label pluginNameLbl_{"", "Plugin Name"};
@@ -88,6 +91,9 @@ private:
     juce::ToggleButton fmtStandalone_{"Standalone"};
     juce::ToggleButton fmtVst3_{"VST3"};
     juce::ToggleButton fmtClap_{"CLAP"};
+    juce::ToggleButton fmtLv2_{"LV2"};
+    juce::ToggleButton fmtAu_{"AU"};
+    juce::ToggleButton fmtAuv3_{"AUv3"};
     juce::Label runtimeAssetPolicyLbl_{"", "Runtime Assets"};
     juce::ComboBox runtimeAssetPolicyBox_;
     juce::Label hqOversampleLbl_{"", "RT OS"};
@@ -142,6 +148,11 @@ private:
 
     std::unique_ptr<juce::FileChooser> folderChooser_;
 public:
+    void setSelectedTargetPlatform(exporter::ExportTargetPlatform platform);
+    [[nodiscard]] exporter::ExportTargetPlatform selectedTargetPlatform() const noexcept;
+    [[nodiscard]] bool isBuildButtonEnabled() const noexcept { return buildBtn_.isEnabled(); }
+    [[nodiscard]] juce::String buildButtonText() const { return buildBtn_.getButtonText(); }
+    [[nodiscard]] juce::String diagnosticsText() const { return diagnosticsBox_.getText(); }
     [[nodiscard]] juce::String customNodesSummaryText() const { return customNodesLbl_.getText(); }
     void setPackagingPanelExpanded(bool expanded);
     [[nodiscard]] bool isPackagingPanelExpanded() const noexcept { return packagingPanelExpanded_; }

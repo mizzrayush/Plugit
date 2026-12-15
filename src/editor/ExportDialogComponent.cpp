@@ -21,6 +21,31 @@ ExportDialogComponent::ExportDialogComponent(runtime::PlugitAudioProcessor& proc
     headerLabel_.setFont(juce::FontOptions(16.0f, juce::Font::bold));
     addAndMakeVisible(headerLabel_);
 
+    targetPlatformLbl_.setColour(juce::Label::textColourId, theme::live(ThemeToken::SecondaryText));
+    targetPlatformLbl_.setFont(juce::FontOptions(12.0f));
+    addAndMakeVisible(targetPlatformLbl_);
+    targetPlatformBox_.addItem("Windows (EXE / VST3 / CLAP)", 1);
+    targetPlatformBox_.addItem("Linux (WSL2 Build / Source)", 2);
+    targetPlatformBox_.addItem("macOS Source Bundle (Mac / CI Only)", 3);
+    targetPlatformBox_.setSelectedId(1, juce::dontSendNotification);
+    targetPlatformBox_.onChange = [this]() {
+        const auto plat = selectedTargetPlatform();
+        if (plat == exporter::ExportTargetPlatform::MacOsSource && !fmtAu_.getToggleState())
+            fmtAu_.setToggleState(true, juce::dontSendNotification);
+        if (plat == exporter::ExportTargetPlatform::Linux && !fmtLv2_.getToggleState())
+            fmtLv2_.setToggleState(true, juce::dontSendNotification);
+        saveConfigToDocument();
+        updatePlatformUiState();
+        resized();
+        refreshValidation();
+    };
+    StudioAccessibility::configureControlMetadata(
+        targetPlatformBox_,
+        "Export Target Platform",
+        "Select Windows native binaries, Linux (WSL2 compile / CMake source), or macOS portable CMake source bundle",
+        true);
+    addAndMakeVisible(targetPlatformBox_);
+
     closeBtn_.setColour(juce::TextButton::buttonColourId, theme::live(ThemeToken::NodeBody));
     closeBtn_.onClick = [this]() {
         if (!building_.load() && onClose)
@@ -107,6 +132,15 @@ ExportDialogComponent::ExportDialogComponent(runtime::PlugitAudioProcessor& proc
     setupToggle(fmtStandalone_, true);
     setupToggle(fmtVst3_, true);
     setupToggle(fmtClap_, true);
+    setupToggle(fmtLv2_, false);
+    setupToggle(fmtAu_, false);
+    setupToggle(fmtAuv3_, false);
+    StudioAccessibility::configureButton(fmtStandalone_, "Standalone Format", "Export Standalone app target");
+    StudioAccessibility::configureButton(fmtVst3_, "VST3 Format", "Export VST3 plugin bundle");
+    StudioAccessibility::configureButton(fmtClap_, "CLAP Format", "Export CLAP plugin binary");
+    StudioAccessibility::configureButton(fmtLv2_, "LV2 Format", "Export Linux LV2 plugin bundle");
+    StudioAccessibility::configureButton(fmtAu_, "Audio Unit Format", "Include macOS Audio Unit (.component) target in source bundle");
+    StudioAccessibility::configureButton(fmtAuv3_, "AUv3 Format", "Include macOS AUv3 app extension target in source bundle");
 
     runtimeAssetPolicyLbl_.setColour(juce::Label::textColourId, theme::live(ThemeToken::SecondaryText));
     runtimeAssetPolicyLbl_.setFont(juce::FontOptions(12.0f));
@@ -344,14 +378,22 @@ void ExportDialogComponent::loadFromDocument()
     supportsMidi2Toggle_.setToggleState(cfg.supportsMidi2, juce::dontSendNotification);
     enableAra2Toggle_.setToggleState(cfg.enableAra2, juce::dontSendNotification);
 
-    // ADR-013: an older saved config may list AU/macOS formats. Drop them with one log line.
-    const auto selection = exporter::parseFormatTokens(cfg.exportFormats);
+    // Select persisted target platform and resolve format tokens accordingly.
+    const auto platform = exporter::parseTargetPlatform(cfg.targetPlatform);
+    const int platId = (platform == exporter::ExportTargetPlatform::Linux) ? 2
+                     : (platform == exporter::ExportTargetPlatform::MacOsSource) ? 3 : 1;
+    targetPlatformBox_.setSelectedId(platId, juce::dontSendNotification);
+
+    const auto selection = exporter::parseFormatTokens(cfg.exportFormats, platform);
     auto selected = [&selection](exporter::ExportFormat f) {
         return std::find(selection.formats.begin(), selection.formats.end(), f) != selection.formats.end();
     };
     fmtStandalone_.setToggleState(selected(exporter::ExportFormat::Standalone), juce::dontSendNotification);
     fmtVst3_.setToggleState(selected(exporter::ExportFormat::VST3), juce::dontSendNotification);
     fmtClap_.setToggleState(selected(exporter::ExportFormat::CLAP), juce::dontSendNotification);
+    fmtLv2_.setToggleState(selected(exporter::ExportFormat::LV2), juce::dontSendNotification);
+    fmtAu_.setToggleState(selected(exporter::ExportFormat::AU), juce::dontSendNotification);
+    fmtAuv3_.setToggleState(selected(exporter::ExportFormat::AUv3), juce::dontSendNotification);
     const int totalStereo = 1 + std::clamp(cfg.auxOutputBusCount, 0, 15);
     const int chosenId = (totalStereo >= 16) ? 16 : (totalStereo >= 8) ? 8 : (totalStereo >= 4) ? 4 : (totalStereo >= 2) ? 2 : 1;
     auxBusesBox_.setSelectedId(chosenId, juce::dontSendNotification);
@@ -406,10 +448,17 @@ void ExportDialogComponent::saveConfigToDocument()
     cfg.supportsMidi2 = supportsMidi2Toggle_.getToggleState();
     cfg.enableAra2 = enableAra2Toggle_.getToggleState();
     cfg.isMidiEffect = false;
+    cfg.targetPlatform = exporter::targetPlatformName(selectedTargetPlatform());
     cfg.exportFormats.clear();
     if (fmtStandalone_.getToggleState()) cfg.exportFormats.emplace_back("Standalone");
     if (fmtVst3_.getToggleState())       cfg.exportFormats.emplace_back("VST3");
     if (fmtClap_.getToggleState())       cfg.exportFormats.emplace_back("CLAP");
+    if (selectedTargetPlatform() == exporter::ExportTargetPlatform::Linux && fmtLv2_.getToggleState())
+        cfg.exportFormats.emplace_back("LV2");
+    if (selectedTargetPlatform() == exporter::ExportTargetPlatform::MacOsSource) {
+        if (fmtAu_.getToggleState())   cfg.exportFormats.emplace_back("AU");
+        if (fmtAuv3_.getToggleState()) cfg.exportFormats.emplace_back("AUv3");
+    }
     const int totalStereo = std::max(1, auxBusesBox_.getSelectedId());
     cfg.auxOutputBusCount = std::clamp(totalStereo - 1, 0, 15);
     cfg.runtimeAssetPolicy = (runtimeAssetPolicyBox_.getSelectedId() == 2) ? "user_supplied" : "embed";
@@ -461,11 +510,18 @@ exporter::ExportRequest ExportDialogComponent::buildRequest() const
     else
         req.depsCacheDir = exporter::ExportBuilder::detectDepsCache(req.sdkRootDir);
 
-    req.generateCiWorkflow = true; // Generated workflow is Windows-only (ADR-013).
+    req.targetPlatform = selectedTargetPlatform();
+    req.generateCiWorkflow = true;
     req.formats.clear();
     if (fmtStandalone_.getToggleState()) req.formats.push_back(exporter::ExportFormat::Standalone);
     if (fmtVst3_.getToggleState()) req.formats.push_back(exporter::ExportFormat::VST3);
     if (fmtClap_.getToggleState()) req.formats.push_back(exporter::ExportFormat::CLAP);
+    if (req.targetPlatform == exporter::ExportTargetPlatform::Linux && fmtLv2_.getToggleState())
+        req.formats.push_back(exporter::ExportFormat::LV2);
+    if (req.targetPlatform == exporter::ExportTargetPlatform::MacOsSource) {
+        if (fmtAu_.getToggleState()) req.formats.push_back(exporter::ExportFormat::AU);
+        if (fmtAuv3_.getToggleState()) req.formats.push_back(exporter::ExportFormat::AUv3);
+    }
     if (const char* pfxPw = std::getenv("PLUGIT_SIGN_PFX_PASSWORD"))
         req.signingPfxPassword = pfxPw;
     return req;
@@ -484,6 +540,7 @@ void ExportDialogComponent::refreshValidation()
     if (!legacyFormatNotice_.empty())
         os << legacyFormatNotice_;
     os << "Status: " << (report.valid ? "READY TO EXPORT" : "VALIDATION BLOCKED") << "\n"
+       << "Target Platform: " << exporter::targetPlatformDisplayName(req.targetPlatform) << "\n"
        << "Plugin Slug: " << report.pluginSlug << "\n"
        << "SDK Root: " << (req.sdkRootDir.empty() ? "<not detected>" : req.sdkRootDir.string()) << "\n"
        << "Deps Cache: " << (req.depsCacheDir.empty() ? "<online FetchContent>" : req.depsCacheDir.string()) << "\n"
@@ -513,13 +570,94 @@ void ExportDialogComponent::refreshValidation()
     }
 
     refreshFactoryPresetRow();
+    updatePlatformUiState();
 
     diagnosticsBox_.setText(os.str(), juce::dontSendNotification);
-    statusLabel_.setText(
-        report.valid ? "Validation passed cleanly." : "Fix validation errors before exporting.",
-        juce::dontSendNotification);
+    if (!report.valid) {
+        statusLabel_.setText("Fix validation errors before exporting.", juce::dontSendNotification);
+    } else if (req.targetPlatform == exporter::ExportTargetPlatform::MacOsSource) {
+#ifndef __APPLE__
+        statusLabel_.setText(
+            "macOS plugins cannot compile on Windows PC — click 'Generate Mac Source' (build_macos.sh + GitHub Actions).",
+            juce::dontSendNotification);
+#else
+        statusLabel_.setText("Ready to generate or build macOS Universal binaries.", juce::dontSendNotification);
+#endif
+    } else if (req.targetPlatform == exporter::ExportTargetPlatform::Linux) {
+        statusLabel_.setText("Ready: click 'Build Linux (WSL2)' or 'Generate Linux Source'.", juce::dontSendNotification);
+    } else {
+        statusLabel_.setText("Validation passed cleanly.", juce::dontSendNotification);
+    }
     generateBtn_.setEnabled(report.valid && !building_.load());
-    buildBtn_.setEnabled(report.valid && !req.sdkRootDir.empty() && !building_.load());
+#ifndef __APPLE__
+    const bool canCompileLocally = (req.targetPlatform != exporter::ExportTargetPlatform::MacOsSource);
+#else
+    const bool canCompileLocally = true;
+#endif
+    buildBtn_.setEnabled(canCompileLocally && report.valid && !req.sdkRootDir.empty() && !building_.load());
+}
+
+exporter::ExportTargetPlatform ExportDialogComponent::selectedTargetPlatform() const noexcept
+{
+    switch (targetPlatformBox_.getSelectedId()) {
+    case 2: return exporter::ExportTargetPlatform::Linux;
+    case 3: return exporter::ExportTargetPlatform::MacOsSource;
+    default: return exporter::ExportTargetPlatform::Windows;
+    }
+}
+
+void ExportDialogComponent::setSelectedTargetPlatform(exporter::ExportTargetPlatform platform)
+{
+    const int id = (platform == exporter::ExportTargetPlatform::Linux) ? 2
+                 : (platform == exporter::ExportTargetPlatform::MacOsSource) ? 3 : 1;
+    targetPlatformBox_.setSelectedId(id, juce::dontSendNotification);
+    if (platform == exporter::ExportTargetPlatform::MacOsSource && !fmtAu_.getToggleState())
+        fmtAu_.setToggleState(true, juce::dontSendNotification);
+    if (platform == exporter::ExportTargetPlatform::Linux && !fmtLv2_.getToggleState())
+        fmtLv2_.setToggleState(true, juce::dontSendNotification);
+    saveConfigToDocument();
+    updatePlatformUiState();
+    resized();
+    refreshValidation();
+}
+
+void ExportDialogComponent::updatePlatformUiState()
+{
+    const auto plat = selectedTargetPlatform();
+    const bool isWin = (plat == exporter::ExportTargetPlatform::Windows);
+    const bool isLinux = (plat == exporter::ExportTargetPlatform::Linux);
+    const bool isMac = (plat == exporter::ExportTargetPlatform::MacOsSource);
+
+    fmtLv2_.setVisible(isLinux);
+    fmtAu_.setVisible(isMac);
+    fmtAuv3_.setVisible(isMac);
+
+    if (isMac) {
+        headerLabel_.setText("Direct Plugin Exporter (macOS Source Only)", juce::dontSendNotification);
+        generateBtn_.setButtonText("Generate Mac Source");
+        buildBtn_.setButtonText("Mac / CI Only");
+        buildBtn_.setTooltip("macOS plugins (AU/AUv3/VST3/CLAP/.app) cannot be compiled on a Windows PC. Export portable source and build on macOS or GitHub Actions.");
+    } else if (isLinux) {
+        headerLabel_.setText("Direct Plugin Exporter (Linux / WSL2)", juce::dontSendNotification);
+        generateBtn_.setButtonText("Generate Linux Source");
+        buildBtn_.setButtonText("Build Linux (WSL2)");
+        buildBtn_.setTooltip("Compile Linux VST3 / CLAP / LV2 / Standalone binaries via WSL2 or emit portable Linux CMake source.");
+    } else {
+        headerLabel_.setText("Direct Plugin Exporter (Standalone / VST3 / CLAP)", juce::dontSendNotification);
+        generateBtn_.setButtonText("Generate Project");
+        buildBtn_.setButtonText("Build Binaries");
+        buildBtn_.setTooltip("Compile Windows Standalone / VST3 / CLAP binaries locally.");
+    }
+
+    if (!isWin) {
+        if (packagingPanelExpanded_)
+            setPackagingPanelExpanded(false);
+        packagingExpandBtn_.setButtonText("> Windows Installer & Signing (Windows Target Only)");
+        packagingExpandBtn_.setEnabled(false);
+    } else {
+        packagingExpandBtn_.setEnabled(!building_.load());
+        updatePackagingSummaryLabel();
+    }
 }
 
 void ExportDialogComponent::refreshFactoryPresetRow()
@@ -1065,9 +1203,13 @@ void ExportDialogComponent::setControlsEnabled(bool enabled)
     hqOversampleBox_.setEnabled(enabled);
     offlineOversampleBox_.setEnabled(enabled);
     exposeHqHeaderToggle_.setEnabled(enabled);
+    targetPlatformBox_.setEnabled(enabled);
     fmtStandalone_.setEnabled(enabled);
     fmtVst3_.setEnabled(enabled);
     fmtClap_.setEnabled(enabled);
+    fmtLv2_.setEnabled(enabled);
+    fmtAu_.setEnabled(enabled);
+    fmtAuv3_.setEnabled(enabled);
     runtimeAssetPolicyBox_.setEnabled(enabled);
     factoryPresetsEditBtn_.setEnabled(enabled);
     factoryPresetsIncludeToggle_.setEnabled(enabled);
@@ -1200,6 +1342,10 @@ void ExportDialogComponent::resized()
     auto headerRow = card.removeFromTop(30);
     closeBtn_.setBounds(headerRow.removeFromRight(32));
     headerRow.removeFromRight(8);
+    targetPlatformBox_.setBounds(headerRow.removeFromRight(std::min(228, headerRow.getWidth())));
+    headerRow.removeFromRight(6);
+    targetPlatformLbl_.setBounds(headerRow.removeFromRight(std::min(46, headerRow.getWidth())));
+    headerRow.removeFromRight(8);
     headerLabel_.setBounds(headerRow);
     card.removeFromTop(10);
 
@@ -1239,20 +1385,33 @@ void ExportDialogComponent::resized()
     card.removeFromTop(4);
 
     auto toggleRow2 = card.removeFromTop(24);
-    fmtStandalone_.setBounds(toggleRow2.removeFromLeft(std::min(100, toggleRow2.getWidth())));
-    fmtVst3_.setBounds(toggleRow2.removeFromLeft(std::min(62, toggleRow2.getWidth())));
-    fmtClap_.setBounds(toggleRow2.removeFromLeft(std::min(62, toggleRow2.getWidth())));
-    toggleRow2.removeFromLeft(std::min(6, toggleRow2.getWidth()));
-    runtimeAssetPolicyLbl_.setBounds(toggleRow2.removeFromLeft(std::min(82, toggleRow2.getWidth())));
-    runtimeAssetPolicyBox_.setBounds(toggleRow2.removeFromLeft(std::min(106, toggleRow2.getWidth())));
-    toggleRow2.removeFromLeft(std::min(6, toggleRow2.getWidth()));
-    hqOversampleLbl_.setBounds(toggleRow2.removeFromLeft(std::min(42, toggleRow2.getWidth())));
-    hqOversampleBox_.setBounds(toggleRow2.removeFromLeft(std::min(52, toggleRow2.getWidth())));
-    toggleRow2.removeFromLeft(std::min(6, toggleRow2.getWidth()));
-    offlineOversampleLbl_.setBounds(toggleRow2.removeFromLeft(std::min(64, toggleRow2.getWidth())));
-    offlineOversampleBox_.setBounds(toggleRow2.removeFromLeft(std::min(52, toggleRow2.getWidth())));
-    toggleRow2.removeFromLeft(std::min(6, toggleRow2.getWidth()));
-    exposeHqHeaderToggle_.setBounds(toggleRow2.removeFromLeft(std::min(92, toggleRow2.getWidth())));
+    const auto activePlat = selectedTargetPlatform();
+    fmtStandalone_.setBounds(toggleRow2.removeFromLeft(std::min(92, toggleRow2.getWidth())));
+    fmtVst3_.setBounds(toggleRow2.removeFromLeft(std::min(56, toggleRow2.getWidth())));
+    fmtClap_.setBounds(toggleRow2.removeFromLeft(std::min(56, toggleRow2.getWidth())));
+    if (activePlat == exporter::ExportTargetPlatform::Linux) {
+        fmtLv2_.setBounds(toggleRow2.removeFromLeft(std::min(50, toggleRow2.getWidth())));
+    } else {
+        fmtLv2_.setBounds({});
+    }
+    if (activePlat == exporter::ExportTargetPlatform::MacOsSource) {
+        fmtAu_.setBounds(toggleRow2.removeFromLeft(std::min(46, toggleRow2.getWidth())));
+        fmtAuv3_.setBounds(toggleRow2.removeFromLeft(std::min(56, toggleRow2.getWidth())));
+    } else {
+        fmtAu_.setBounds({});
+        fmtAuv3_.setBounds({});
+    }
+    toggleRow2.removeFromLeft(std::min(4, toggleRow2.getWidth()));
+    runtimeAssetPolicyLbl_.setBounds(toggleRow2.removeFromLeft(std::min(74, toggleRow2.getWidth())));
+    runtimeAssetPolicyBox_.setBounds(toggleRow2.removeFromLeft(std::min(98, toggleRow2.getWidth())));
+    toggleRow2.removeFromLeft(std::min(4, toggleRow2.getWidth()));
+    hqOversampleLbl_.setBounds(toggleRow2.removeFromLeft(std::min(38, toggleRow2.getWidth())));
+    hqOversampleBox_.setBounds(toggleRow2.removeFromLeft(std::min(50, toggleRow2.getWidth())));
+    toggleRow2.removeFromLeft(std::min(4, toggleRow2.getWidth()));
+    offlineOversampleLbl_.setBounds(toggleRow2.removeFromLeft(std::min(58, toggleRow2.getWidth())));
+    offlineOversampleBox_.setBounds(toggleRow2.removeFromLeft(std::min(50, toggleRow2.getWidth())));
+    toggleRow2.removeFromLeft(std::min(4, toggleRow2.getWidth()));
+    exposeHqHeaderToggle_.setBounds(toggleRow2.removeFromLeft(std::min(86, toggleRow2.getWidth())));
     card.removeFromTop(6);
 
     const bool showFactoryRow = (prefs_ == nullptr) || prefs_->phase7.factoryPresetBank;

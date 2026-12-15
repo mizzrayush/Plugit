@@ -299,6 +299,7 @@ nlohmann::json PatchDocument::toJson() const
         {"enableAra2", exportConfig_.enableAra2},
         {"araFactoryId", exportConfig_.araFactoryId},
         {"araDocumentArchiveId", exportConfig_.araDocumentArchiveId},
+        {"targetPlatform", exportConfig_.targetPlatform},
         {"formats", exportConfig_.exportFormats},
     };
     if (!exportConfig_.installerConfig.isDefault()) {
@@ -539,6 +540,15 @@ bool PatchDocument::fromJson(const nlohmann::json& j, const nodes::NodeRegistry&
         exportConfig_.enableAra2 = e.value("enableAra2", false);
         exportConfig_.araFactoryId = e.value("araFactoryId", std::string{});
         exportConfig_.araDocumentArchiveId = e.value("araDocumentArchiveId", std::string{});
+        exportConfig_.targetPlatform = e.value("targetPlatform", std::string("windows"));
+        if (exportConfig_.targetPlatform != "linux"
+            && exportConfig_.targetPlatform != "macos-source"
+            && exportConfig_.targetPlatform != "macos_source"
+            && exportConfig_.targetPlatform != "macos") {
+            exportConfig_.targetPlatform = "windows";
+        } else if (exportConfig_.targetPlatform == "macos_source" || exportConfig_.targetPlatform == "macos") {
+            exportConfig_.targetPlatform = "macos-source";
+        }
         exportConfig_.exportFormats.clear();
         if (e.contains("formats") && e["formats"].is_array()) {
             for (const auto& f : e["formats"])

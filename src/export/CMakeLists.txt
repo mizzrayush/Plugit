@@ -3,6 +3,8 @@ add_library(plugit_export STATIC
     ExportValidator.cpp
     EmbeddedAudioCodegen.cpp
     ManifestCodegen.cpp
+    PortableExportGen.cpp
+    WslLinuxBuilder.cpp
     OfflineRenderer.cpp
     ExportBuilder.cpp
     InstallerCodegen.cpp
