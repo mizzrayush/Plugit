@@ -14,7 +14,10 @@ bool isClockType(std::string_view t) noexcept
     return t.rfind("seq.", 0) == 0 || t == "data.metro" || t == "data.euclidean" || t == "sys.impulse_gen";
 }
 
-bool repairPass(PatchDocument& doc, const nodes::NodeRegistry& registry, std::vector<PatchDiagnosticItem>& log)
+bool repairPass(PatchDocument& doc,
+                const nodes::NodeRegistry& registry,
+                std::vector<PatchDiagnosticItem>& log,
+                bool isRootDoc = true)
 {
     bool mutated = false;
 
@@ -214,7 +217,8 @@ bool repairPass(PatchDocument& doc, const nodes::NodeRegistry& registry, std::ve
         }
     }
 
-    // 4. Heal disconnected root core.audio_out
+    // 4. Heal disconnected root core.audio_out (only at root patch level; poly/macro subgraphs use poly.audio_out / sub.out_audio)
+    if (isRootDoc) {
     uint64_t outId = 0;
     for (const auto& n : doc.nodes()) {
         if (n.typeId == "core.audio_out") {
@@ -264,6 +268,7 @@ bool repairPass(PatchDocument& doc, const nodes::NodeRegistry& registry, std::ve
             }
         }
     }
+    }
 
     // 5. Connect orphaned Scene3D nodes / disconnected sub-chains to scene3d.view if present
     std::vector<uint64_t> viewIds;
@@ -304,10 +309,10 @@ bool repairPass(PatchDocument& doc, const nodes::NodeRegistry& registry, std::ve
         }
     }
 
-    // 6. Recurse into nested subgraphs
+    // 6. Recurse into nested subgraphs (subgraphs are not root audio outputs)
     for (const auto& n : doc.nodes()) {
         if (n.subgraph) {
-            if (repairPass(*n.subgraph, registry, log))
+            if (repairPass(*n.subgraph, registry, log, false))
                 mutated = true;
         }
     }

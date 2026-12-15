@@ -169,11 +169,7 @@ void buildVoiceArchitectureChain(
         pitchBusNodeId, pitchBusPort, voiceInfoId, "gateCv");
 
     uint64_t preFilterAudioId = oscId;
-    uint32_t preFilterPortIdx = 0;
-    for (const auto& p : registry.find(oscType)->ports) {
-        if (p.isOutput && p.type == core::SignalType::Audio) { break; }
-        ++preFilterPortIdx;
-    }
+    const uint32_t preFilterPortIdx = 0; // First Audio output of any primary oscillator/source
 
     // Dual Osc / Sub Osc / Wavefolder layering per architecture & WestCoast
     const bool needSub = (plan.architecture == LabVoiceArchitecture::Bass)

@@ -186,3 +186,72 @@ TEST_CASE("Phase 6C AssistEngine: offline Quick/Standard/Crafted + emerald style
     REQUIRE(rec3.appliedToDocument);
     REQUIRE(doc.scene().accentColor == 0xfff59e0bu);
 }
+
+TEST_CASE("AssistEngine dreamy bells synth releases cleanly to silence with zero stuck or recursive playback", "[phase6c][assist]")
+{
+    NodeRegistry reg;
+    registerAllBuiltinNodes(reg);
+
+    PatchDocument doc;
+    AssistExecutionOptions opts;
+    opts.effort = AssistEffortTier::Crafted;
+    opts.applyStyle = true;
+
+    const auto rec = AssistEngine::executeOffline(
+        doc, "Build a warm dreamy bells synth", opts, reg);
+    REQUIRE(rec.appliedToDocument);
+
+    auto compiled = doc.compile(48000.0, plugit::core::kSubBlockSize, reg);
+    REQUIRE(compiled.success);
+    REQUIRE(compiled.tape != nullptr);
+
+    std::array<float, 64> outL{}, outR{};
+    auto runSec = [&](float sec, bool sendOn, bool sendOff) -> float {
+        const int blocks = static_cast<int>(sec * 48000.0f / 64.0f);
+        float maxAbs = 0.0f;
+        for (int b = 0; b < blocks; ++b) {
+            outL.fill(0.0f);
+            outR.fill(0.0f);
+            std::array<plugit::core::MidiEvent, 1> ev{};
+            plugit::core::ProcessContext ctx{};
+            ctx.sampleRate = 48000.0;
+            ctx.numSamples = 64;
+            ctx.samplePosition = static_cast<uint64_t>(b) * 64u;
+            ctx.hostAudioOutLeft = outL.data();
+            ctx.hostAudioOutRight = outR.data();
+            ctx.hostAudioOut[0] = outL.data();
+            ctx.hostAudioOut[1] = outR.data();
+            ctx.hostNumAudioOutChannels = 2;
+            if (sendOn && b == 0) {
+                ev[0] = {0x90, 60, 100, 0};
+                ctx.hostMidiIn = ev;
+            } else if (sendOff && b == 80) {
+                ev[0] = {0x80, 60, 0, 0};
+                ctx.hostMidiIn = ev;
+            }
+            compiled.tape->executeSubBlock(ctx);
+            for (int i = 0; i < 64; ++i)
+                maxAbs = std::max(maxAbs, std::max(std::abs(outL[i]), std::abs(outR[i])));
+        }
+        return maxAbs;
+    };
+
+    const float idlePeak = runSec(0.5f, false, false);
+    INFO("idlePeak=" << idlePeak);
+    REQUIRE(idlePeak < 1.0e-5f);
+
+    const float notePeak = runSec(0.3f, true, true);
+    REQUIRE(notePeak > 0.01f);
+
+    for (const auto& n : doc.nodes()) {
+        if ((n.typeId == "mod.poly_module" || n.typeId == "core.poly_container") && n.subgraph) {
+            for (const auto& sn : n.subgraph->nodes())
+                REQUIRE(sn.typeId != "core.audio_out");
+        }
+    }
+
+    const float tail2s = runSec(2.0f, false, false);
+    const float tail6s = runSec(4.0f, false, false);
+    INFO("notePeak=" << notePeak << " tail2s=" << tail2s << " tail6s=" << tail6s);
+    REQUIRE(tail6s < 1.0e-3f);
+}
