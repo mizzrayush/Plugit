@@ -93,12 +93,6 @@ AssistDrawerComponent::AssistDrawerComponent(runtime::PlugitAudioProcessor& proc
     titleLbl_.setColour(juce::Label::textColourId, theme::live(ThemeToken::MainAccent));
     addAndMakeVisible(titleLbl_);
 
-    validateBtn_.getProperties().set("plugitStyle", "ghost");
-    validateBtn_.getProperties().set("plugitIcon", static_cast<int>(PlugitLookAndFeel::RailIcon::Check));
-    copyDiagBtn_.getProperties().set("plugitStyle", "ghost");
-    copyDiagBtn_.getProperties().set("plugitIcon", static_cast<int>(PlugitLookAndFeel::RailIcon::Copy));
-    clearHistBtn_.getProperties().set("plugitStyle", "ghost");
-    clearHistBtn_.getProperties().set("plugitIcon", static_cast<int>(PlugitLookAndFeel::RailIcon::Clear));
     validateBtn_.onClick = [this]() { validateCurrentPatch(); };
     copyDiagBtn_.setTooltip("Copy latest validator/AI diagnostics report to clipboard");
     copyDiagBtn_.onClick = [this]() { copyLastDiagnostics(); };
@@ -113,9 +107,6 @@ AssistDrawerComponent::AssistDrawerComponent(runtime::PlugitAudioProcessor& proc
     addAndMakeVisible(validateBtn_);
     addAndMakeVisible(copyDiagBtn_);
     addAndMakeVisible(clearHistBtn_);
-
-    styleTogglePill_.getProperties().set("plugitStyle", "pill");
-    styleMenuBtn_.getProperties().set("plugitStyle", "ghost");
 
     styleTogglePill_.onClick = [this]() { setStyleEnabled(!prefs_.assistStyleEnabled); };
     styleMenuBtn_.onClick = [this]() { showStyleFolderMenu(); };
@@ -137,9 +128,6 @@ AssistDrawerComponent::AssistDrawerComponent(runtime::PlugitAudioProcessor& proc
     engDetBtn_.setTooltip("Built-in instant deterministic DSP & patch planner");
     engLocalBtn_.setTooltip("Offline local LLM (assets/models/model.gguf) with GPU/CPU acceleration");
     engCloudBtn_.setTooltip("Cloud / Ollama BYOK API endpoint configured in Settings");
-    engDetBtn_.getProperties().set("plugitSegRole", "left");
-    engLocalBtn_.getProperties().set("plugitSegRole", "mid");
-    engCloudBtn_.getProperties().set("plugitSegRole", "right");
     engDetBtn_.onClick = [this]() { setEngineMode("Deterministic"); };
     engLocalBtn_.onClick = [this]() { setEngineMode("Local"); };
     engCloudBtn_.onClick = [this]() { setEngineMode("Cloud"); };
@@ -150,9 +138,6 @@ AssistDrawerComponent::AssistDrawerComponent(runtime::PlugitAudioProcessor& proc
     scopeNewBtn_.setTooltip("Create a complete new synth/FX patch from scratch");
     scopeEditBtn_.setTooltip("Modify nodes, params, or wiring on the open patch");
     scopeUiBtn_.setTooltip("Modify Scene colors, widgets, GLSL shaders, or WebView2 UI only");
-    scopeNewBtn_.getProperties().set("plugitSegRole", "left");
-    scopeEditBtn_.getProperties().set("plugitSegRole", "mid");
-    scopeUiBtn_.getProperties().set("plugitSegRole", "right");
     scopeNewBtn_.onClick = [this]() { setEditScope(model::AssistEditScope::CreateNew); };
     scopeEditBtn_.onClick = [this]() { setEditScope(model::AssistEditScope::ModifyCurrent); };
     scopeUiBtn_.onClick = [this]() { setEditScope(model::AssistEditScope::UiAndShaderOnly); };
@@ -160,21 +145,12 @@ AssistDrawerComponent::AssistDrawerComponent(runtime::PlugitAudioProcessor& proc
     addAndMakeVisible(scopeEditBtn_);
     addAndMakeVisible(scopeUiBtn_);
 
-    effQuickBtn_.getProperties().set("plugitSegRole", "left");
-    effStdBtn_.getProperties().set("plugitSegRole", "mid");
-    effCraftBtn_.getProperties().set("plugitSegRole", "right");
     effQuickBtn_.onClick = [this]() { setEffortTier(model::AssistEffortTier::Quick); };
     effStdBtn_.onClick = [this]() { setEffortTier(model::AssistEffortTier::Standard); };
     effCraftBtn_.onClick = [this]() { setEffortTier(model::AssistEffortTier::Crafted); };
     addAndMakeVisible(effQuickBtn_);
     addAndMakeVisible(effStdBtn_);
     addAndMakeVisible(effCraftBtn_);
-
-    restyleOpenBtn_.getProperties().set("plugitStyle", "pill");
-    restyleOpenBtn_.getProperties().set("plugitIcon", static_cast<int>(PlugitLookAndFeel::RailIcon::Assist));
-    promptsBtn_.getProperties().set("plugitStyle", "pill");
-    diffBtn_.getProperties().set("plugitStyle", "pill");
-    diffBtn_.getProperties().set("plugitIcon", static_cast<int>(PlugitLookAndFeel::RailIcon::Diff));
 
     restyleOpenBtn_.onClick = [this]() {
         setPromptText("Restyle this open project using active style");
@@ -272,13 +248,10 @@ void AssistDrawerComponent::setEffortTier(model::AssistEffortTier tier)
     prefs_.assistEffortTier = static_cast<int>(tier);
     prefs_.save();
     auto styleEff = [&](juce::TextButton& b, bool on) {
-        b.getProperties().set("plugitSegActive", on);
         b.setColour(juce::TextButton::buttonColourId,
                     on ? theme::live(ThemeToken::MainAccent).withAlpha(0.24f) : theme::live(ThemeToken::NodeBody));
-        b.setColour(juce::TextButton::textColourOnId, theme::live(ThemeToken::MainAccent));
         b.setColour(juce::TextButton::textColourOffId,
                     on ? theme::live(ThemeToken::MainAccent) : theme::live(ThemeToken::SecondaryText));
-        b.repaint();
     };
     styleEff(effQuickBtn_, effort_ == model::AssistEffortTier::Quick);
     styleEff(effStdBtn_, effort_ == model::AssistEffortTier::Standard);
@@ -335,14 +308,11 @@ void AssistDrawerComponent::refreshModeButtonsUi()
     const bool isCloud = (mode == "Cloud");
 
     auto stylePill = [&](juce::TextButton& b, bool on, bool dimmed = false) {
-        b.getProperties().set("plugitSegActive", on);
         b.setColour(juce::TextButton::buttonColourId,
                     on ? theme::live(ThemeToken::MainAccent).withAlpha(0.24f) : theme::live(ThemeToken::NodeBody));
-        b.setColour(juce::TextButton::textColourOnId, theme::live(ThemeToken::MainAccent));
         b.setColour(juce::TextButton::textColourOffId,
                     on ? theme::live(ThemeToken::MainAccent) : theme::live(ThemeToken::SecondaryText));
         b.setAlpha(dimmed ? 0.45f : 1.0f);
-        b.repaint();
     };
 
     stylePill(engDetBtn_, isDet);
@@ -618,37 +588,43 @@ void AssistDrawerComponent::resized()
 
     auto footer = b.removeFromBottom(146);
 
-    auto modeRow = footer.removeFromTop(23);
+    auto modeRow = footer.removeFromTop(22);
     const int gapW = 6;
     const int halfW = std::max(60, (modeRow.getWidth() - gapW) / 2);
     auto engArea = modeRow.removeFromLeft(halfW);
-    const int ew3 = std::max(28, engArea.getWidth() / 3);
+    const int ew3 = std::max(28, (engArea.getWidth() - 4) / 3);
     engDetBtn_.setBounds(engArea.removeFromLeft(ew3));
+    engArea.removeFromLeft(2);
     engLocalBtn_.setBounds(engArea.removeFromLeft(ew3));
+    engArea.removeFromLeft(2);
     engCloudBtn_.setBounds(engArea);
     modeRow.removeFromLeft(gapW);
-    const int sw3 = std::max(28, modeRow.getWidth() / 3);
+    const int sw3 = std::max(28, (modeRow.getWidth() - 4) / 3);
     scopeNewBtn_.setBounds(modeRow.removeFromLeft(sw3));
+    modeRow.removeFromLeft(2);
     scopeEditBtn_.setBounds(modeRow.removeFromLeft(sw3));
+    modeRow.removeFromLeft(2);
     scopeUiBtn_.setBounds(modeRow);
-    footer.removeFromTop(5);
+    footer.removeFromTop(4);
 
-    auto effRow = footer.removeFromTop(23);
-    const int ew = std::max(44, effRow.getWidth() / 3);
+    auto effRow = footer.removeFromTop(22);
+    const int ew = std::max(44, (effRow.getWidth() - 8) / 3);
     effQuickBtn_.setBounds(effRow.removeFromLeft(ew));
+    effRow.removeFromLeft(4);
     effStdBtn_.setBounds(effRow.removeFromLeft(ew));
+    effRow.removeFromLeft(4);
     effCraftBtn_.setBounds(effRow);
-    footer.removeFromTop(5);
+    footer.removeFromTop(4);
 
     auto utilRow = footer.removeFromTop(22);
-    const int restyleW = std::min(92, std::max(60, utilRow.getWidth() - 122));
-    const int promptsW = std::min(74, std::max(48, (utilRow.getWidth() - restyleW - 8) / 2));
+    const int restyleW = std::min(96, std::max(64, utilRow.getWidth() - 120));
+    const int promptsW = std::min(76, std::max(48, (utilRow.getWidth() - restyleW - 8) / 2));
     restyleOpenBtn_.setBounds(utilRow.removeFromLeft(restyleW));
     utilRow.removeFromLeft(4);
     promptsBtn_.setBounds(utilRow.removeFromLeft(promptsW));
     utilRow.removeFromLeft(4);
     diffBtn_.setBounds(utilRow);
-    footer.removeFromTop(5);
+    footer.removeFromTop(4);
 
     auto sendRow = footer;
     sendBtn_.setBounds(sendRow.removeFromRight(56));

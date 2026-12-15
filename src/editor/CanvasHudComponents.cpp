@@ -183,7 +183,6 @@ void CanvasMinimapComponent::mouseDrag(const juce::MouseEvent& e) { panToMinimap
 CanvasBottomDockComponent::CanvasBottomDockComponent(NodeCanvasComponent& canvas)
     : canvas_(canvas)
 {
-    collapseBtn_.getProperties().set("plugitStyle", "ghost");
     collapseBtn_.setTooltip("Collapse / Expand Canvas HUD Dock");
     collapseBtn_.onClick = [this]() {
         collapsed_ = !collapsed_;
@@ -193,15 +192,11 @@ CanvasBottomDockComponent::CanvasBottomDockComponent(NodeCanvasComponent& canvas
     };
     addAndMakeVisible(collapseBtn_);
 
-    gridBtn_.getProperties().set("plugitSegRole", "left");
-    gridBtn_.getProperties().set("plugitIcon", static_cast<int>(PlugitLookAndFeel::RailIcon::Grid));
     gridBtn_.setClickingTogglesState(true);
     gridBtn_.setToggleState(canvas_.gridLinesMode(), juce::dontSendNotification);
     gridBtn_.onClick = [this]() { canvas_.setGridLinesMode(gridBtn_.getToggleState()); if (onPrefsChanged) onPrefsChanged(); };
     addAndMakeVisible(gridBtn_);
 
-    snapBtn_.getProperties().set("plugitSegRole", "right");
-    snapBtn_.getProperties().set("plugitIcon", static_cast<int>(PlugitLookAndFeel::RailIcon::Magnet));
     snapBtn_.setClickingTogglesState(true);
     snapBtn_.setToggleState(canvas_.snapEnabled(), juce::dontSendNotification);
     snapBtn_.onClick = [this]() { canvas_.setSnapEnabled(snapBtn_.getToggleState()); if (onPrefsChanged) onPrefsChanged(); };
@@ -212,20 +207,14 @@ CanvasBottomDockComponent::CanvasBottomDockComponent(NodeCanvasComponent& canvas
     gridStepLbl_.setJustificationType(juce::Justification::centred);
     addAndMakeVisible(gridStepLbl_);
 
-    fitBtn_.getProperties().set("plugitSegRole", "left");
-    fitBtn_.getProperties().set("plugitIcon", static_cast<int>(PlugitLookAndFeel::RailIcon::Fit));
     fitBtn_.setTooltip("Fit all nodes in view (F)");
     fitBtn_.onClick = [this]() { canvas_.fitAllNodes(); };
     addAndMakeVisible(fitBtn_);
 
-    tidyBtn_.getProperties().set("plugitSegRole", "mid");
-    tidyBtn_.getProperties().set("plugitIcon", static_cast<int>(PlugitLookAndFeel::RailIcon::Layout));
     tidyBtn_.setTooltip("Auto-arrange graph topologically");
     tidyBtn_.onClick = [this]() { canvas_.autoArrangeGraph(); };
     addAndMakeVisible(tidyBtn_);
 
-    frameBtn_.getProperties().set("plugitSegRole", "right");
-    frameBtn_.getProperties().set("plugitIcon", static_cast<int>(PlugitLookAndFeel::RailIcon::Frame));
     frameBtn_.setTooltip("Wrap selection in Group Frame");
     frameBtn_.onClick = [this]() { canvas_.wrapSelectionInFrame(); };
     addAndMakeVisible(frameBtn_);
@@ -246,17 +235,14 @@ CanvasBottomDockComponent::CanvasBottomDockComponent(NodeCanvasComponent& canvas
     zoomPctLbl_.setInterceptsMouseClicks(false, false);
     addAndMakeVisible(zoomPctLbl_);
 
-    panelBtn_.getProperties().set("plugitSegRole", "left");
     panelBtn_.setClickingTogglesState(true);
     panelBtn_.onClick = [this]() { if (onToggleFrontPanel) onToggleFrontPanel(); };
     addAndMakeVisible(panelBtn_);
 
-    inspBtn_.getProperties().set("plugitSegRole", "mid");
     inspBtn_.setClickingTogglesState(true);
     inspBtn_.onClick = [this]() { if (onToggleInspector) onToggleInspector(); };
     addAndMakeVisible(inspBtn_);
 
-    mapBtn_.getProperties().set("plugitSegRole", "right");
     mapBtn_.setClickingTogglesState(true);
     mapBtn_.setToggleState(true, juce::dontSendNotification);
     mapBtn_.onClick = [this]() { if (onToggleMinimap) onToggleMinimap(); };
@@ -304,13 +290,10 @@ void CanvasBottomDockComponent::syncFromCanvas(bool frontPanelVisible, bool insp
 void CanvasBottomDockComponent::paint(juce::Graphics& g)
 {
     const auto r = getLocalBounds().toFloat().reduced(0.5f);
-    const auto bg = theme::live(ThemeToken::Chrome).withAlpha(0.95f);
-    g.setGradientFill(juce::ColourGradient::vertical(bg.brighter(0.06f), r.getY(), bg.darker(0.08f), r.getBottom()));
-    g.fillRoundedRectangle(r, 10.0f);
-    g.setColour(juce::Colours::white.withAlpha(0.06f));
-    g.drawHorizontalLine(static_cast<int>(r.getY() + 1.0f), r.getX() + 10.0f, r.getRight() - 10.0f);
-    g.setColour(theme::live(ThemeToken::Borders).withAlpha(0.75f));
-    g.drawRoundedRectangle(r, 10.0f, 1.0f);
+    g.setColour(theme::live(ThemeToken::Chrome).withAlpha(0.94f));
+    g.fillRoundedRectangle(r, 9.0f);
+    g.setColour(theme::live(ThemeToken::Borders));
+    g.drawRoundedRectangle(r, 9.0f, 1.0f);
 }
 
 void CanvasBottomDockComponent::mouseDown(const juce::MouseEvent& e)
@@ -365,22 +348,18 @@ void CanvasBottomDockComponent::resized()
         addBtn(panelBtn_, 44);
         addBtn(overflowBtn_, 28);
     } else {
-        auto addTightBtn = [&b](juce::Component& c, int w) {
-            c.setVisible(true);
-            c.setBounds(b.removeFromLeft(std::min(w, std::max(0, b.getWidth()))));
-        };
         overflowBtn_.setVisible(false);
-        addTightBtn(gridBtn_, 46);
-        addBtn(snapBtn_, 54);
-        addBtn(gridStepLbl_, 20);
-        addTightBtn(fitBtn_, 40);
-        addTightBtn(tidyBtn_, 46);
-        addBtn(frameBtn_, 58);
-        addBtn(zoomSlider_, 64);
-        addBtn(zoomPctLbl_, 36);
-        addTightBtn(panelBtn_, 46);
-        addTightBtn(inspBtn_, 42);
-        addTightBtn(mapBtn_, 40);
+        addBtn(gridBtn_, 40);
+        addBtn(snapBtn_, 52);
+        addBtn(gridStepLbl_, 22);
+        addBtn(fitBtn_, 32);
+        addBtn(tidyBtn_, 40);
+        addBtn(frameBtn_, 54);
+        addBtn(zoomSlider_, 72);
+        addBtn(zoomPctLbl_, 40);
+        addBtn(panelBtn_, 46);
+        addBtn(inspBtn_, 42);
+        addBtn(mapBtn_, 38);
     }
 }
 

@@ -392,11 +392,7 @@ void DatitIdeComponent::setOutputTab(OutputTab tab)
 {
     activeOutputTab_ = tab;
     auto styleTab = [](juce::TextButton& b, bool active) {
-        b.getProperties().set("plugitSegActive", active);
-        b.setColour(juce::TextButton::buttonColourId, active ? theme::live(ThemeToken::MainAccent).withAlpha(0.24f) : theme::live(ThemeToken::NodeBody));
-        b.setColour(juce::TextButton::textColourOnId, theme::live(ThemeToken::MainAccent));
-        b.setColour(juce::TextButton::textColourOffId, active ? theme::live(ThemeToken::MainAccent) : theme::live(ThemeToken::SecondaryText));
-        b.repaint();
+        b.setColour(juce::TextButton::buttonColourId, active ? juce::Colour(0xff1f6feb) : juce::Colour(0xff21262d));
     };
     styleTab(tabDiagBtn_, tab == OutputTab::Diagnostics);
     styleTab(tabAsmBtn_, tab == OutputTab::Bytecode);
@@ -411,11 +407,8 @@ void DatitIdeComponent::setIdeViewMode(IdeViewMode mode)
 {
     viewMode_ = mode;
     auto styleTab = [](juce::TextButton& b, bool active) {
-        b.getProperties().set("plugitSegActive", active);
-        b.setColour(juce::TextButton::buttonColourId, active ? theme::live(ThemeToken::MainAccent).withAlpha(0.24f) : theme::live(ThemeToken::NodeBody));
-        b.setColour(juce::TextButton::textColourOnId, theme::live(ThemeToken::MainAccent));
-        b.setColour(juce::TextButton::textColourOffId, active ? theme::live(ThemeToken::MainAccent) : theme::live(ThemeToken::SecondaryText));
-        b.repaint();
+        b.setColour(juce::TextButton::buttonColourId, active ? juce::Colour(0xff103d52) : juce::Colour(0xff16212d));
+        b.setColour(juce::TextButton::textColourOffId, active ? juce::Colour(0xff22d3ee) : juce::Colours::white);
     };
     styleTab(modeCodeBtn_, mode == IdeViewMode::CodeOnly);
     styleTab(modePatchBtn_, mode == IdeViewMode::PatchOnly);

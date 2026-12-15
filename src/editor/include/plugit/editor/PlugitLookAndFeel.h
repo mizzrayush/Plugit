@@ -35,10 +35,6 @@ public:
         juce::Graphics& g, juce::Button& button, const juce::Colour& backgroundColour,
         bool shouldDrawButtonAsHighlighted, bool shouldDrawButtonAsDown) override;
 
-    void drawButtonText(
-        juce::Graphics& g, juce::TextButton& button,
-        bool shouldDrawButtonAsHighlighted, bool shouldDrawButtonAsDown) override;
-
     void drawComboBox(
         juce::Graphics& g, int width, int height, bool isButtonDown,
         int buttonX, int buttonY, int buttonW, int buttonH, juce::ComboBox& box) override;
@@ -63,13 +59,8 @@ public:
     juce::Font getLabelFont(juce::Label&) override;
     juce::Font getPopupMenuFont() override;
 
-    enum class RailIcon {
-        Files, Nodes, Modules, Lab, Assist, Patch, Datit, Scene, Perform, Export, Settings,
-        Undo, Redo, Plus, Play, Stop, Audio, Check, Copy, Clear, Code, Split,
-        Grid, Magnet, Fit, Layout, Frame, Map, Sparkle, Diff
-    };
+    enum class RailIcon { Files, Nodes, Modules, Lab, Assist, Patch, Datit, Scene, Perform, Export, Settings };
     static void drawVectorIcon(juce::Graphics& g, RailIcon icon, juce::Rectangle<float> bounds, juce::Colour col);
-    static void paintSegmentedTrackFrame(juce::Graphics& g, juce::Rectangle<float> bounds, float radius = 7.0f);
 };
 
 } // namespace plugit::editor

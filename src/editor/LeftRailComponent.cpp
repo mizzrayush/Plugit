@@ -153,27 +153,23 @@ void LeftRailComponent::paint(juce::Graphics& g)
 
         const auto r = item.bounds.toFloat().reduced(4.0f, 1.5f);
         if (isActive) {
-            const auto accent = theme::live(ThemeToken::MainAccent);
-            const auto base = theme::live(ThemeToken::Hover);
-            g.setGradientFill(juce::ColourGradient::vertical(
-                accent.withAlpha(0.22f).overlaidWith(base), r.getY(),
-                accent.withAlpha(0.10f).overlaidWith(base), r.getBottom()));
-            g.fillRoundedRectangle(r, 7.0f);
-            g.setColour(juce::Colours::white.withAlpha(0.08f));
-            g.drawHorizontalLine(static_cast<int>(r.getY() + 1.0f), r.getX() + 4.0f, r.getRight() - 4.0f);
-            g.setColour(accent.withAlpha(0.58f));
-            g.drawRoundedRectangle(r, 7.0f, 1.0f);
-            g.setColour(accent);
-            g.fillRoundedRectangle(1.0f, r.getY() + 4.0f, 2.8f, r.getHeight() - 8.0f, 1.4f);
+            // 3-State Pill State 1: Open & Selected (solid illuminated pill + left accent stripe)
+            g.setColour(theme::live(ThemeToken::Hover));
+            g.fillRoundedRectangle(r, 6.0f);
+            g.setColour(theme::live(ThemeToken::MainAccent).withAlpha(0.45f));
+            g.drawRoundedRectangle(r, 6.0f, 1.0f);
+            g.setColour(theme::live(ThemeToken::MainAccent));
+            g.fillRoundedRectangle(0.0f, r.getY() + 3.0f, 3.0f, r.getHeight() - 6.0f, 1.5f);
         } else if (isRememberedDrawer) {
+            // 3-State Pill State 2: Inactive / Remembered ("would come back" hollow outline pill)
             g.setColour(theme::live(ThemeToken::MainAccent).withAlpha(0.08f));
-            g.fillRoundedRectangle(r, 7.0f);
-            g.setColour(theme::live(ThemeToken::MainAccent).withAlpha(0.70f));
-            g.drawRoundedRectangle(r, 7.0f, 1.15f);
-            g.drawRoundedRectangle(1.0f, r.getY() + 6.0f, 2.2f, r.getHeight() - 12.0f, 1.0f, 1.0f);
+            g.fillRoundedRectangle(r, 6.0f);
+            g.setColour(theme::live(ThemeToken::MainAccent).withAlpha(0.78f));
+            g.drawRoundedRectangle(r, 6.0f, 1.35f);
+            g.drawRoundedRectangle(0.5f, r.getY() + 5.0f, 2.5f, r.getHeight() - 10.0f, 1.0f, 1.0f);
         } else if (isHover) {
-            g.setColour(theme::live(ThemeToken::NodeBody).withAlpha(0.85f));
-            g.fillRoundedRectangle(r, 7.0f);
+            g.setColour(theme::live(ThemeToken::NodeBody));
+            g.fillRoundedRectangle(r, 6.0f);
         }
 
         if (isFocused) {
