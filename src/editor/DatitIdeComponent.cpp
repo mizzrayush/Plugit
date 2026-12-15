@@ -1,5 +1,6 @@
 #include "plugit/editor/DatitIdeComponent.h"
 #include "plugit/editor/LayoutMetrics.h"
+#include "plugit/editor/PlugitLookAndFeel.h"
 #include "plugit/model/McpDocsIndex.h"
 #include "plugit/nodes/DatitV2Programs.h"
 #include "plugit/nodes/DatitVmNode.h"
@@ -263,6 +264,20 @@ DatitIdeComponent::DatitIdeComponent(runtime::PlugitAudioProcessor& processor)
             else if (r == 3) safeThis->autoCompileToggle_.triggerClick();
         });
     };
+    compileBtn_.getProperties().set("plugitStyle", "pill");
+    compileBtn_.getProperties().set("plugitIcon", static_cast<int>(PlugitLookAndFeel::RailIcon::Play));
+    fileToolsBtn_.getProperties().set("plugitStyle", "pill");
+    syncDocsBtn_.getProperties().set("plugitStyle", "pill");
+    topOverflowBtn_.getProperties().set("plugitStyle", "ghost");
+    tabDiagBtn_.getProperties().set("plugitSegRole", "left");
+    tabAsmBtn_.getProperties().set("plugitSegRole", "mid");
+    tabCppBtn_.getProperties().set("plugitSegRole", "right");
+    modeCodeBtn_.getProperties().set("plugitSegRole", "left");
+    modeCodeBtn_.getProperties().set("plugitIcon", static_cast<int>(PlugitLookAndFeel::RailIcon::Code));
+    modePatchBtn_.getProperties().set("plugitSegRole", "mid");
+    modePatchBtn_.getProperties().set("plugitIcon", static_cast<int>(PlugitLookAndFeel::RailIcon::Patch));
+    modeSplitBtn_.getProperties().set("plugitSegRole", "right");
+    modeSplitBtn_.getProperties().set("plugitIcon", static_cast<int>(PlugitLookAndFeel::RailIcon::Split));
     styleBtn(tabAsmBtn_);
     styleBtn(tabCppBtn_);
     styleBtn(modeCodeBtn_);
@@ -867,12 +882,18 @@ void DatitIdeComponent::resized()
         &nodeSelector_, &templateSelector_,
         &compileBtn_, &autoCompileToggle_, &fileToolsBtn_, &syncDocsBtn_
     };
-    const std::vector<int> topWidths = {58, 60, 56, 152, 162, 56, 56, 102, 104};
-    const auto solvedTop = LayoutMetrics::layoutHorizontalRowWithOverflow(topBar, topWidths, 8, 34);
+    const std::vector<int> topWidths = {64, 66, 62, 148, 156, 60, 56, 102, 104};
+    const auto solvedTop = LayoutMetrics::layoutHorizontalRowWithOverflow(topBar, topWidths, 6, 34);
     for (size_t i = 0; i < topWidths.size(); ++i) {
         const auto& rb = solvedTop.visibleBounds[i];
         topItems[i]->setVisible(!rb.isEmpty());
-        if (!rb.isEmpty()) topItems[i]->setBounds(rb);
+        if (!rb.isEmpty()) {
+            // Pull adjacent Code|Patch|Split segmented buttons tightly together (0px gap)
+            auto bnd = rb;
+            if (i == 0 && topItems[1]->isVisible()) bnd.setWidth(bnd.getWidth() + 6);
+            else if (i == 1 && topItems[2]->isVisible()) bnd.setWidth(bnd.getWidth() + 6);
+            topItems[i]->setBounds(bnd);
+        }
     }
     topOverflowBtn_.setVisible(solvedTop.overflowCount > 0);
     if (solvedTop.overflowCount > 0)
@@ -894,13 +915,10 @@ void DatitIdeComponent::resized()
     auto diagPane = area.removeFromBottom(diagH);
     diagDivider_.setBounds(area.removeFromBottom(kDiagDividerH));
     diagDivider_.setVisible(true);
-    auto tabRow = diagPane.removeFromTop(26);
-    constexpr int kTabGap = 8;
-    const int tw = std::min(148, std::max(40, (tabRow.getWidth() - kTabGap * 2) / 3));
+    auto tabRow = diagPane.removeFromTop(24);
+    const int tw = std::min(148, std::max(40, tabRow.getWidth() / 3));
     tabDiagBtn_.setBounds(tabRow.removeFromLeft(tw));
-    tabRow.removeFromLeft(kTabGap);
     tabAsmBtn_.setBounds(tabRow.removeFromLeft(tw));
-    tabRow.removeFromLeft(kTabGap);
     tabCppBtn_.setBounds(tabRow.removeFromLeft(tw));
     diagPane.removeFromTop(5);
     outputBox_.setBounds(diagPane);

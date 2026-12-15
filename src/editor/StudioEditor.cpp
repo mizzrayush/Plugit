@@ -190,18 +190,24 @@ public:
         };
         addAndMakeVisible(sizeCombo_);
 
+        editBtn_.getProperties().set("plugitSegRole", "mid");
+        editBtn_.getProperties().set("plugitIcon", static_cast<int>(PlugitLookAndFeel::RailIcon::Scene));
         editBtn_.onClick = [this]() { if (onEditScene_) onEditScene_(); };
         addAndMakeVisible(editBtn_);
 
         splitEditToggleBtn_.setClickingTogglesState(true);
+        splitEditToggleBtn_.getProperties().set("plugitSegRole", "left");
         splitEditToggleBtn_.setTooltip("Toggle Docked Front Panel between Perform (Locked) and Edit Layout");
         splitEditToggleBtn_.onClick = [this]() {
             const bool editing = splitEditToggleBtn_.getToggleState();
             splitEditToggleBtn_.setButtonText(editing ? "Edit Layout" : "Perform (Locked)");
+            splitEditToggleBtn_.getProperties().set("plugitSegActive", editing);
             if (onToggleSplitEdit_) onToggleSplitEdit_(editing);
         };
         addAndMakeVisible(splitEditToggleBtn_);
 
+        expandBtn_.getProperties().set("plugitSegRole", "right");
+        expandBtn_.getProperties().set("plugitIcon", static_cast<int>(PlugitLookAndFeel::RailIcon::Fit));
         expandBtn_.onClick = [this]() { if (onFullPerform_) onFullPerform_(); };
         addAndMakeVisible(expandBtn_);
     }
@@ -210,24 +216,26 @@ public:
     {
         splitEditToggleBtn_.setToggleState(editing, juce::dontSendNotification);
         splitEditToggleBtn_.setButtonText(editing ? "Edit Layout" : "Perform (Locked)");
+        splitEditToggleBtn_.getProperties().set("plugitSegActive", editing);
+        splitEditToggleBtn_.repaint();
     }
 
     void paint(juce::Graphics& g) override
     {
-        g.fillAll(theme::live(ThemeToken::Chrome));
-        g.setColour(theme::live(ThemeToken::Borders));
+        const auto c = theme::live(ThemeToken::Chrome);
+        g.setGradientFill(juce::ColourGradient::vertical(c.brighter(0.05f), 0.0f, c.darker(0.08f), static_cast<float>(getHeight())));
+        g.fillAll();
+        g.setColour(theme::live(ThemeToken::Borders).withAlpha(0.75f));
         g.drawHorizontalLine(getHeight() - 1, 0.0f, static_cast<float>(getWidth()));
     }
 
     void resized() override
     {
-        auto b = getLocalBounds().reduced(8, 2);
+        auto b = getLocalBounds().reduced(8, 3);
         titleLbl_.setBounds(b.removeFromLeft(110));
-        expandBtn_.setBounds(b.removeFromRight(96));
-        b.removeFromRight(4);
-        editBtn_.setBounds(b.removeFromRight(86));
-        b.removeFromRight(4);
-        splitEditToggleBtn_.setBounds(b.removeFromRight(116));
+        expandBtn_.setBounds(b.removeFromRight(98));
+        editBtn_.setBounds(b.removeFromRight(88));
+        splitEditToggleBtn_.setBounds(b.removeFromRight(114));
         b.removeFromRight(6);
         sizeCombo_.setBounds(b.removeFromRight(156));
     }
@@ -783,35 +791,74 @@ StudioEditor::StudioEditor(runtime::PlugitAudioProcessor& processor)
         b.setColour(juce::TextButton::textColourOffId, theme::live(ThemeToken::InterfaceText));
         addAndMakeVisible(b);
     };
-    brandBtn_.setColour(juce::TextButton::buttonColourId, theme::live(ThemeToken::Chrome));
+    brandBtn_.getProperties().set("plugitStyle", "pill");
+    brandBtn_.setColour(juce::TextButton::buttonColourId, theme::live(ThemeToken::Chrome).brighter(0.08f));
     brandBtn_.setColour(juce::TextButton::textColourOffId, theme::live(ThemeToken::MainAccent));
     brandBtn_.onClick = [this]() { showWelcomeModal(); };
     addAndMakeVisible(brandBtn_);
 
-    styleBtn(fileMenuBtn_); styleBtn(editMenuBtn_); styleBtn(viewMenuBtn_);
-    styleBtn(patchTabBtn_); styleBtn(sceneEditTabBtn_); styleBtn(performTabBtn_); styleBtn(datitTabBtn_);
+    auto styleGhost = [this](juce::TextButton& b) {
+        b.getProperties().set("plugitStyle", "ghost");
+        b.setColour(juce::TextButton::buttonColourId, theme::live(ThemeToken::Chrome));
+        b.setColour(juce::TextButton::textColourOffId, theme::live(ThemeToken::InterfaceText).withAlpha(0.88f));
+        addAndMakeVisible(b);
+    };
+    styleGhost(fileMenuBtn_); styleGhost(editMenuBtn_); styleGhost(viewMenuBtn_);
+
+    auto setupSegTab = [this](juce::TextButton& b, const char* role, PlugitLookAndFeel::RailIcon icon) {
+        b.getProperties().set("plugitSegRole", role);
+        b.getProperties().set("plugitIcon", static_cast<int>(icon));
+        b.setColour(juce::TextButton::buttonColourId, theme::live(ThemeToken::NodeBody));
+        b.setColour(juce::TextButton::textColourOnId, theme::live(ThemeToken::MainAccent));
+        b.setColour(juce::TextButton::textColourOffId, theme::live(ThemeToken::SecondaryText));
+        addAndMakeVisible(b);
+    };
+    setupSegTab(patchTabBtn_, "left", PlugitLookAndFeel::RailIcon::Patch);
+    setupSegTab(sceneEditTabBtn_, "mid", PlugitLookAndFeel::RailIcon::Scene);
+    setupSegTab(performTabBtn_, "mid", PlugitLookAndFeel::RailIcon::Perform);
+    setupSegTab(datitTabBtn_, "right", PlugitLookAndFeel::RailIcon::Datit);
+
+    undoBtn_.getProperties().set("plugitSegRole", "left");
+    undoBtn_.getProperties().set("plugitIcon", static_cast<int>(PlugitLookAndFeel::RailIcon::Undo));
+    undoBtn_.setTooltip("Undo (Ctrl+Z)");
+    redoBtn_.getProperties().set("plugitSegRole", "mid");
+    redoBtn_.getProperties().set("plugitIcon", static_cast<int>(PlugitLookAndFeel::RailIcon::Redo));
+    redoBtn_.setTooltip("Redo (Ctrl+Y)");
+    addNodeBtn_.getProperties().set("plugitSegRole", "right");
+    addNodeBtn_.getProperties().set("plugitIcon", static_cast<int>(PlugitLookAndFeel::RailIcon::Plus));
+    addNodeBtn_.setTooltip("Add Node (Right-click canvas or Space)");
     styleBtn(addNodeBtn_); styleBtn(undoBtn_); styleBtn(redoBtn_); styleBtn(subUpBtn_);
+    subUpBtn_.getProperties().set("plugitStyle", "pill");
     subUpBtn_.setVisible(false);
 
-    exportBtn_.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff0f5132));
+    exportBtn_.getProperties().set("plugitStyle", "pill");
+    exportBtn_.getProperties().set("plugitIcon", static_cast<int>(PlugitLookAndFeel::RailIcon::Export));
+    exportBtn_.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff0d6e4e));
     exportBtn_.setColour(juce::TextButton::textColourOffId, juce::Colours::white);
     addAndMakeVisible(exportBtn_);
 
+    learnBtn_.getProperties().set("plugitStyle", "ghost");
     styleBtn(learnBtn_);
     learnBtn_.setTooltip("Open 74 Interactive Plugit Curriculum Lessons");
     learnBtn_.onClick = [this]() { openLearnTutorials(); };
 
+    transportBtn_.getProperties().set("plugitStyle", "pill");
+    transportBtn_.getProperties().set("plugitIcon", static_cast<int>(PlugitLookAndFeel::RailIcon::Play));
     styleBtn(transportBtn_);
     transportBtn_.setTooltip("Play / Stop Sequencers & Clocks in Standalone Studio");
     transportBtn_.onClick = [this]() {
         const bool nextPlay = !processor_.standalonePlaying();
         processor_.setStandalonePlaying(nextPlay);
         transportBtn_.setButtonText(nextPlay ? "Stop" : "Play");
+        transportBtn_.getProperties().set("plugitIcon",
+            static_cast<int>(nextPlay ? PlugitLookAndFeel::RailIcon::Stop : PlugitLookAndFeel::RailIcon::Play));
         transportBtn_.setColour(juce::TextButton::buttonColourId,
             nextPlay ? juce::Colour(0xff0284c7) : theme::live(ThemeToken::NodeBody));
     };
 
-    audioEngineBtn_.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff0f5132));
+    audioEngineBtn_.getProperties().set("plugitStyle", "pill");
+    audioEngineBtn_.getProperties().set("plugitIcon", static_cast<int>(PlugitLookAndFeel::RailIcon::Audio));
+    audioEngineBtn_.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff0d6e4e));
     audioEngineBtn_.setColour(juce::TextButton::textColourOffId, juce::Colours::white);
     audioEngineBtn_.setTooltip("Start / Pause Live Audio DSP Engine (mutes mic/line input & stops FX feedback loops)");
     audioEngineBtn_.onClick = [this]() {
@@ -1145,9 +1192,11 @@ void StudioEditor::setWorkspaceMode(WorkspaceMode mode)
     leftRail_.setActiveWorkspace(static_cast<int>(mode));
 
     auto styleTab = [](juce::TextButton& b, bool active) {
+        b.getProperties().set("plugitSegActive", active);
         b.setColour(juce::TextButton::buttonColourId,
                     active ? theme::live(ThemeToken::MainAccent).withAlpha(0.22f).overlaidWith(theme::live(ThemeToken::NodeBody))
                            : theme::live(ThemeToken::NodeBody));
+        b.setColour(juce::TextButton::textColourOnId, theme::live(ThemeToken::MainAccent));
         b.setColour(juce::TextButton::textColourOffId,
                     active ? theme::live(ThemeToken::MainAccent) : theme::live(ThemeToken::SecondaryText));
     };
@@ -1157,6 +1206,8 @@ void StudioEditor::setWorkspaceMode(WorkspaceMode mode)
     styleTab(datitTabBtn_, mode == WorkspaceMode::DatitIde);
 
     addNodeBtn_.setVisible(mode == WorkspaceMode::Patch);
+    redoBtn_.getProperties().set("plugitSegRole", (mode == WorkspaceMode::Patch) ? "mid" : "right");
+    redoBtn_.repaint();
     if (mode == WorkspaceMode::Patch) canvas_.syncInlineNodeComponents();
     if (mode == WorkspaceMode::SceneEdit) sceneEdit_.refreshInspector();
     if (mode == WorkspaceMode::DatitIde) datitIde_.refreshNodeList();
@@ -1197,6 +1248,8 @@ void StudioEditor::timerCallback()
         const juce::String wantTxt = stPlay ? "Stop" : (lvPlay ? "Live" : "Play");
         if (transportBtn_.getButtonText() != wantTxt) {
             transportBtn_.setButtonText(wantTxt);
+            transportBtn_.getProperties().set("plugitIcon",
+                static_cast<int>(stPlay ? PlugitLookAndFeel::RailIcon::Stop : PlugitLookAndFeel::RailIcon::Play));
             transportBtn_.setColour(juce::TextButton::buttonColourId,
                 stPlay ? juce::Colour(0xff059669)
                        : (lvPlay ? juce::Colour(0xff0284c7) : theme::live(ThemeToken::NodeBody)));
@@ -1206,7 +1259,7 @@ void StudioEditor::timerCallback()
         if (audioEngineBtn_.getButtonText() != wantAudTxt) {
             audioEngineBtn_.setButtonText(wantAudTxt);
             audioEngineBtn_.setColour(juce::TextButton::buttonColourId,
-                audOn ? juce::Colour(0xff0f5132) : juce::Colour(0xff991b1b));
+                audOn ? juce::Colour(0xff0d6e4e) : juce::Colour(0xff991b1b));
         }
     }
     if (mode_ == WorkspaceMode::Patch) {
@@ -2243,7 +2296,11 @@ bool StudioEditor::keyPressed(const juce::KeyPress& key)
 void StudioEditor::paint(juce::Graphics& g)
 {
     g.fillAll(theme::live(ThemeToken::Background));
-    g.setColour(theme::live(ThemeToken::Borders));
+    const auto hdrC = theme::live(ThemeToken::Chrome);
+    g.setGradientFill(juce::ColourGradient::vertical(
+        hdrC.brighter(0.06f), 0.0f, hdrC.darker(0.06f), static_cast<float>(StudioLayoutBudget::kHeaderBarH)));
+    g.fillRect(0, 0, getWidth(), StudioLayoutBudget::kHeaderBarH);
+    g.setColour(theme::live(ThemeToken::Borders).withAlpha(0.75f));
     g.drawHorizontalLine(StudioLayoutBudget::kHeaderBarH - 1, 0.0f, static_cast<float>(getWidth()));
 }
 
@@ -2264,27 +2321,30 @@ void StudioEditor::resized()
         fullBounds, wantExp, wantInsp, wantSplit, explorerWidth_, inspectorWidth_, splitPanelHeight_);
 
     auto topBar = solved.headerBar.reduced(6, 5);
-    auto place = [&topBar](juce::Component& c, int w) {
-        c.setBounds(topBar.removeFromLeft(std::min(w, std::max(0, topBar.getWidth()))));
-        topBar.removeFromLeft(4);
-    };
-    place(brandBtn_, 64); place(fileMenuBtn_, 44); place(editMenuBtn_, 44); place(viewMenuBtn_, 46);
+    brandBtn_.setBounds(topBar.removeFromLeft(std::min(62, std::max(0, topBar.getWidth()))));
+    topBar.removeFromLeft(6);
+    fileMenuBtn_.setBounds(topBar.removeFromLeft(std::min(40, std::max(0, topBar.getWidth()))));
+    topBar.removeFromLeft(2);
+    editMenuBtn_.setBounds(topBar.removeFromLeft(std::min(40, std::max(0, topBar.getWidth()))));
+    topBar.removeFromLeft(2);
+    viewMenuBtn_.setBounds(topBar.removeFromLeft(std::min(44, std::max(0, topBar.getWidth()))));
+    topBar.removeFromLeft(4);
 
     if (meterBar_)
         meterBar_->setBounds(topBar.removeFromRight(76));
     topBar.removeFromRight(6);
-    masterVolSlider_.setBounds(topBar.removeFromRight(92));
-    masterVolLbl_.setBounds(topBar.removeFromRight(34));
-    topBar.removeFromRight(6);
+    masterVolSlider_.setBounds(topBar.removeFromRight(90));
+    masterVolLbl_.setBounds(topBar.removeFromRight(32));
+    topBar.removeFromRight(8);
     transportBtn_.setVisible(true);
-    transportBtn_.setBounds(topBar.removeFromRight(mode_ == WorkspaceMode::Perform ? 64 : 46));
-    topBar.removeFromRight(4);
+    transportBtn_.setBounds(topBar.removeFromRight(mode_ == WorkspaceMode::Perform ? 72 : 58));
+    topBar.removeFromRight(5);
     audioEngineBtn_.setVisible(true);
-    audioEngineBtn_.setBounds(topBar.removeFromRight(68));
+    audioEngineBtn_.setBounds(topBar.removeFromRight(82));
     topBar.removeFromRight(6);
 
     // Perform view keeps only transport essentials in the header; editing actions live in "..."
-    const bool compactHeader = (getWidth() < 1100) || (mode_ == WorkspaceMode::Perform);
+    const bool compactHeader = (getWidth() < 1140) || (mode_ == WorkspaceMode::Perform);
     headerOverflowBtn_.setVisible(compactHeader);
     if (compactHeader) {
         headerOverflowBtn_.setBounds(topBar.removeFromRight(32));
@@ -2299,28 +2359,22 @@ void StudioEditor::resized()
         learnBtn_.setVisible(true);
         redoBtn_.setVisible(true);
         undoBtn_.setVisible(true);
-        exportBtn_.setBounds(topBar.removeFromRight(62));
-        topBar.removeFromRight(4);
-        learnBtn_.setBounds(topBar.removeFromRight(48));
+        exportBtn_.setBounds(topBar.removeFromRight(74));
+        topBar.removeFromRight(5);
+        learnBtn_.setBounds(topBar.removeFromRight(46));
         topBar.removeFromRight(6);
         addNodeBtn_.setVisible(mode_ == WorkspaceMode::Patch);
-        if (mode_ == WorkspaceMode::Patch) {
-            addNodeBtn_.setBounds(topBar.removeFromRight(64));
-            topBar.removeFromRight(4);
-        }
-        redoBtn_.setBounds(topBar.removeFromRight(46));
-        topBar.removeFromRight(4);
-        undoBtn_.setBounds(topBar.removeFromRight(46));
+        if (mode_ == WorkspaceMode::Patch)
+            addNodeBtn_.setBounds(topBar.removeFromRight(70));
+        redoBtn_.setBounds(topBar.removeFromRight(56));
+        undoBtn_.setBounds(topBar.removeFromRight(56));
         topBar.removeFromRight(8);
     }
 
-    datitTabBtn_.setBounds(topBar.removeFromRight(72));
-    topBar.removeFromRight(4);
-    performTabBtn_.setBounds(topBar.removeFromRight(66));
-    topBar.removeFromRight(4);
-    sceneEditTabBtn_.setBounds(topBar.removeFromRight(58));
-    topBar.removeFromRight(4);
-    patchTabBtn_.setBounds(topBar.removeFromRight(56));
+    datitTabBtn_.setBounds(topBar.removeFromRight(86));
+    performTabBtn_.setBounds(topBar.removeFromRight(76));
+    sceneEditTabBtn_.setBounds(topBar.removeFromRight(66));
+    patchTabBtn_.setBounds(topBar.removeFromRight(64));
     topBar.removeFromRight(8);
     titleLabel_.setBounds(topBar);
 

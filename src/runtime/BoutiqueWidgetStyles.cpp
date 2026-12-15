@@ -297,10 +297,16 @@ void BoutiqueWidgetStyles::paintThemeMatchedKeyboard(
             g.setColour(juce::Colour(0xff231e4d));
             g.drawRect(wr, 1.0f);
         } else if (isFrosted) {
-            g.setColour(active ? accent : (inPent ? accent.withAlpha(0.28f) : juce::Colour(0xb8ffffff)));
+            const auto keyFill = active ? accent : juce::Colour(0xc8eef5fa);
+            g.setColour(keyFill);
             g.fillRoundedRectangle(wr, 2.5f);
-            g.setColour(juce::Colour(0x28ffffff));
+            g.setColour(juce::Colour(0x38ffffff));
             g.drawRoundedRectangle(wr, 2.5f, 0.8f);
+            if (inPent && !active) {
+                g.setColour(accent.withAlpha(0.75f));
+                g.fillRoundedRectangle(wr.getX() + 4.0f, wr.getBottom() - 6.0f,
+                                       std::max(3.0f, wr.getWidth() - 8.0f), 2.5f, 1.2f);
+            }
         } else {
             g.setColour(active ? accent : (inPent ? accent.interpolatedWith(juce::Colours::white, 0.55f) : juce::Colour(0xff52676f)));
             g.fillRoundedRectangle(wr, 2.0f);

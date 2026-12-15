@@ -186,7 +186,7 @@ void main() {
     float binMix = fract(binF);
     float specVal = mix(u_spectrum[idx0], u_spectrum[idx1], binMix);
 
-    float ringR = 0.36 + 0.03 * sin(ang * 4.0 + t * 1.4) + specVal * 0.085;
+    float ringR = 0.30 + 0.025 * sin(ang * 4.0 + t * 1.4) + specVal * 0.075;
     float halo = exp(-abs(rad - ringR) * 42.0) * (0.35 + specVal * 1.2 + u_peak * 0.5);
     vec3 irid = 0.5 + 0.5 * cos(ang * 2.0 + t * 0.8 + vec3(0.0, 2.1, 4.2));
     col += mix(u_accent, irid, 0.55) * halo * 0.85;
@@ -195,14 +195,14 @@ void main() {
     for (int k = 0; k < 5; ++k) {
         float fk = float(k);
         float a = t * (0.65 + fk * 0.17) + fk * 1.2566;
-        vec2 sat = vec2(cos(a) * (0.42 + 0.04 * fk), sin(a * 1.3) * 0.28);
+        vec2 sat = vec2(cos(a) * (0.35 + 0.03 * fk), sin(a * 1.3) * 0.23);
         float dSat = length(uv - sat);
         float gSat = exp(-dSat * (26.0 - shimmer * 8.0));
         col += mix(vec3(0.22, 0.94, 0.82), vec3(1.0, 0.72, 0.34), fract(fk * 0.37)) * gSat * 0.42;
     }
 
-    // Raymarched 3D iridescent glass core
-    vec3 ro = vec3(0.0, 0.0, 2.15);
+    // Raymarched 3D iridescent glass core (framed cleanly inside Solaris Core viewport)
+    vec3 ro = vec3(0.0, 0.0, 2.62);
     vec3 rd = normalize(vec3(uv, -1.65));
     float dist = 0.0;
     bool hit = false;
