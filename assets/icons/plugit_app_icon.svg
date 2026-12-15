@@ -1,0 +1,61 @@
+<svg width="512" height="512" viewBox="0 0 512 512" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <!-- Plugit StudioTheme background gradient: kBgCard (#121B25) -> Chrome (#0C1219) -> Background (#060909) -->
+    <linearGradient id="plugitBgGrad" x1="256" y1="24" x2="256" y2="488" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#121B25"/>
+      <stop offset="52%" stop-color="#0C1219"/>
+      <stop offset="100%" stop-color="#060909"/>
+    </linearGradient>
+
+    <!-- Ambient teal-cyan glow matching StudioTheme Main Accent (#22D3EE) & kAccentTeal (#0EA5E9) -->
+    <radialGradient id="plugitAmbientGlow" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse"
+                    gradientTransform="translate(256 150) rotate(90) scale(240)">
+      <stop offset="0%" stop-color="#22D3EE" stop-opacity="0.16"/>
+      <stop offset="55%" stop-color="#0EA5E9" stop-opacity="0.05"/>
+      <stop offset="100%" stop-color="#060909" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Studio bevel rim matching Borders (#293B4F), kBorderSubtle (#1C2937), and #22D3EE top catchlight -->
+    <linearGradient id="plugitRimStroke" x1="256" y1="24" x2="256" y2="488" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#22D3EE" stop-opacity="0.38"/>
+      <stop offset="35%" stop-color="#293B4F" stop-opacity="0.90"/>
+      <stop offset="100%" stop-color="#1C2937" stop-opacity="0.65"/>
+    </linearGradient>
+
+    <!-- Primary mark gradient from Interface Text (#E6EDF3) to muted slate -->
+    <linearGradient id="plugitMarkPrimary" x1="168" y1="130" x2="320" y2="380" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E6EDF3"/>
+      <stop offset="100%" stop-color="#B0C0D2"/>
+    </linearGradient>
+
+    <!-- Signature Plugit cyan node (#22D3EE -> #0EA5E9) -->
+    <linearGradient id="plugitAccentNode" x1="235" y1="185" x2="278" y2="245" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#67E8F9"/>
+      <stop offset="48%" stop-color="#22D3EE"/>
+      <stop offset="100%" stop-color="#0EA5E9"/>
+    </linearGradient>
+
+    <clipPath id="squircleClip">
+      <path d="M 256 24 L 320 24 C 438 24 488 74 488 192 L 488 320 C 488 438 438 488 320 488 L 192 488 C 74 488 24 438 24 320 L 24 192 C 24 74 74 24 192 24 Z"/>
+    </clipPath>
+  </defs>
+
+  <!-- Continuous squircle matched to Plugit dark theme -->
+  <g clip-path="url(#squircleClip)">
+    <path d="M 256 24 L 320 24 C 438 24 488 74 488 192 L 488 320 C 488 438 438 488 320 488 L 192 488 C 74 488 24 438 24 320 L 24 192 C 24 74 74 24 192 24 Z"
+          fill="url(#plugitBgGrad)"/>
+
+    <circle cx="256" cy="150" r="240" fill="url(#plugitAmbientGlow)"/>
+
+    <!-- Clipped 1.5px interior studio border -->
+    <path d="M 256 24 L 320 24 C 438 24 488 74 488 192 L 488 320 C 488 438 438 488 320 488 L 192 488 C 74 488 24 438 24 320 L 24 192 C 24 74 74 24 192 24 Z"
+          stroke="url(#plugitRimStroke)" stroke-width="3"/>
+  </g>
+
+  <!-- Open modular "P" patch-loop -->
+  <path d="M 168 368 L 168 156 C 168 146 174 140 184 140 L 266 140 C 316 140 348 172 348 214 C 348 256 316 286 266 286 L 236 286"
+        stroke="url(#plugitMarkPrimary)" stroke-width="36" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Centered electric cyan (#22D3EE) signal node -->
+  <circle cx="255" cy="213" r="28" fill="url(#plugitAccentNode)"/>
+</svg>

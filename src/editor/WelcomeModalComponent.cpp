@@ -310,18 +310,57 @@ void WelcomeModalComponent::paint(juce::Graphics& g)
     g.drawRoundedRectangle(d, 12.0f, 1.2f);
 
     const float emblemX = d.getX() + 26.0f;
-    const float emblemY = d.getY() + 18.0f;
-    g.setColour(theme::live(ThemeToken::MainAccent));
-    g.fillEllipse(emblemX, emblemY, 26.0f, 26.0f);
-    g.setColour(theme::live(ThemeToken::Background));
-    juce::Path wave;
-    wave.startNewSubPath(emblemX + 6.0f, emblemY + 13.0f);
-    wave.cubicTo(emblemX + 10.0f, emblemY + 5.0f, emblemX + 16.0f, emblemY + 21.0f, emblemX + 20.0f, emblemY + 13.0f);
-    g.strokePath(wave, juce::PathStrokeType(2.2f));
+    const float emblemY = d.getY() + 16.0f;
+    const float emblemSize = 28.0f;
+    const float s = emblemSize / 512.0f;
+    auto ep = [&](float px, float py) { return juce::Point<float>(emblemX + px * s, emblemY + py * s); };
+
+    juce::Path squircle;
+    squircle.startNewSubPath(ep(256.0f, 24.0f));
+    squircle.lineTo(ep(320.0f, 24.0f));
+    squircle.cubicTo(ep(438.0f, 24.0f), ep(488.0f, 74.0f), ep(488.0f, 192.0f));
+    squircle.lineTo(ep(488.0f, 320.0f));
+    squircle.cubicTo(ep(488.0f, 438.0f), ep(438.0f, 488.0f), ep(320.0f, 488.0f));
+    squircle.lineTo(ep(192.0f, 488.0f));
+    squircle.cubicTo(ep(74.0f, 488.0f), ep(24.0f, 438.0f), ep(24.0f, 320.0f));
+    squircle.lineTo(ep(24.0f, 192.0f));
+    squircle.cubicTo(ep(24.0f, 74.0f), ep(74.0f, 24.0f), ep(192.0f, 24.0f));
+    squircle.closeSubPath();
+
+    juce::ColourGradient squircleBg(juce::Colour(0xff121b25u), ep(256.0f, 24.0f),
+                                    juce::Colour(0xff060909u), ep(256.0f, 488.0f), false);
+    squircleBg.addColour(0.52, juce::Colour(0xff0c1219u));
+    g.setGradientFill(squircleBg);
+    g.fillPath(squircle);
+
+    juce::ColourGradient squircleRim(juce::Colour(0x6622d3eeu), ep(256.0f, 24.0f),
+                                     juce::Colour(0xb01c2937u), ep(256.0f, 488.0f), false);
+    squircleRim.addColour(0.35, juce::Colour(0xe6293b4fu));
+    g.setGradientFill(squircleRim);
+    g.strokePath(squircle, juce::PathStrokeType(1.1f));
+
+    juce::Path loopMark;
+    loopMark.startNewSubPath(ep(168.0f, 368.0f));
+    loopMark.lineTo(ep(168.0f, 156.0f));
+    loopMark.cubicTo(ep(168.0f, 146.0f), ep(174.0f, 140.0f), ep(184.0f, 140.0f));
+    loopMark.lineTo(ep(266.0f, 140.0f));
+    loopMark.cubicTo(ep(316.0f, 140.0f), ep(348.0f, 172.0f), ep(348.0f, 214.0f));
+    loopMark.cubicTo(ep(348.0f, 256.0f), ep(316.0f, 286.0f), ep(266.0f, 286.0f));
+    loopMark.lineTo(ep(236.0f, 286.0f));
+    g.setColour(juce::Colour(0xffe6edf3u));
+    g.strokePath(loopMark, juce::PathStrokeType(38.0f * s, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+
+    const float nr = 30.0f * s;
+    const auto nc = ep(255.0f, 213.0f);
+    juce::ColourGradient nodeGrad(juce::Colour(0xff67e8f9u), nc.x - nr, nc.y - nr,
+                                  juce::Colour(0xff0ea5e9u), nc.x + nr, nc.y + nr, false);
+    nodeGrad.addColour(0.48, juce::Colour(0xff22d3eeu));
+    g.setGradientFill(nodeGrad);
+    g.fillEllipse(nc.x - nr, nc.y - nr, nr * 2.0f, nr * 2.0f);
 
     g.setColour(theme::live(ThemeToken::InterfaceText));
     g.setFont(juce::FontOptions(19.0f, juce::Font::bold));
-    g.drawText("Plugit", static_cast<int>(emblemX + 34.0f), static_cast<int>(emblemY), 84, 26, juce::Justification::centredLeft);
+    g.drawText("Plugit", static_cast<int>(emblemX + 36.0f), static_cast<int>(emblemY + 1.0f), 84, 26, juce::Justification::centredLeft);
 
     if (activeTab_ == HubTab::Home) {
         auto drawHeroCard = [&g](juce::Rectangle<float> r, const char* title, const char* body, bool drawGraphIcon) {

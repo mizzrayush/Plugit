@@ -31,6 +31,8 @@ public:
     std::function<void()> onOpenLearn;
     std::function<void()> onDismiss;
 
+    [[nodiscard]] bool isSkipOnStartupChecked() const noexcept { return skipToggle_.getToggleState(); }
+
 private:
     enum class HubTab { Home = 0, Templates = 1, Recent = 2 };
 

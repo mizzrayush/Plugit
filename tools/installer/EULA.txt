@@ -1,0 +1,13 @@
+PLUGIT STUDIO END-USER LICENSE AGREEMENT (EULA)
+
+1. GRANT OF LICENSE
+Plugit Audio ("Licensor") grants you a non-exclusive license to install and use Plugit Studio on compatible Windows systems for audio design, modular patching, and plugin creation.
+
+2. USER-CREATED PATCHES & EXPORTED PLUGINS
+Audio patches (.plugit), C++ DSP nodes, Standalone applications, VST3, CLAP, LV2, and macOS source bundles exported by you using Plugit Studio may be distributed freely, commercially or non-commercially, with zero royalties owed to Licensor.
+
+3. THIRD-PARTY LIBRARIES
+Plugit Studio incorporates open-source and SDK components including JUCE, CLAP JUCE Extensions, nlohmann/json, JoltPhysics, QuickJS-ng, Signalsmith Stretch & Linear, RTNeural, Celemony ARA SDK (where enabled), and Microsoft WebView2 Loader. All third-party notices and licenses are preserved inside the bundled SDK directory (`plugit_sdk`). Exported plugins remain subject to their respective open-source/SDK terms (such as JUCE and GPL/commercial licensing terms as applicable to your distribution model).
+
+4. RESTRICTIONS & WARRANTY DISCLAIMER
+You may not misrepresent the origin of the Plugit Studio installer binaries. THIS SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO WARRANTIES OF MERCHANTABILITY OR FITNESS FOR A PARTICULAR PURPOSE.

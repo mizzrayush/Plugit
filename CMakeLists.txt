@@ -180,6 +180,8 @@ if(PLUGIT_BUILD_STUDIO)
         IS_MIDI_EFFECT             FALSE
         EDITOR_WANTS_KEYBOARD_FOCUS TRUE
         COPY_PLUGIN_AFTER_BUILD    FALSE
+        ICON_BIG                   "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/plugit_app_icon_256.png"
+        ICON_SMALL                 "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/plugit_app_icon_64.png"
         FORMATS                    ${PLUGIT_FORMATS}
     )
 

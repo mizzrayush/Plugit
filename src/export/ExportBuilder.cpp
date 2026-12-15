@@ -79,22 +79,35 @@ std::filesystem::path ExportBuilder::detectSdkRoot(const std::filesystem::path& 
     std::vector<std::filesystem::path> seeds;
     if (!hint.empty())
         seeds.push_back(hint);
+    if (const char* envSdk = std::getenv("PLUGIT_SDK_DIR")) {
+        if (*envSdk != '\0')
+            seeds.push_back(std::filesystem::path(envSdk));
+    }
     std::error_code ec;
     seeds.push_back(std::filesystem::current_path(ec));
 #ifdef _WIN32
     wchar_t exeBuf[MAX_PATH]{};
     const DWORD nLen = GetModuleFileNameW(nullptr, exeBuf, MAX_PATH);
-    if (nLen > 0 && nLen < MAX_PATH)
-        seeds.push_back(std::filesystem::path(exeBuf).parent_path());
+    if (nLen > 0 && nLen < MAX_PATH) {
+        const auto exeDir = std::filesystem::path(exeBuf).parent_path();
+        seeds.push_back(exeDir);
+        seeds.push_back(exeDir.parent_path());
+    }
 #endif
+
+    auto isSdkDir = [&ec](const std::filesystem::path& p) {
+        return !p.empty()
+            && std::filesystem::exists(p / "CMakeLists.txt", ec)
+            && std::filesystem::exists(p / "src" / "runtime" / "CMakeLists.txt", ec);
+    };
 
     for (auto cur : seeds) {
         for (int depth = 0; depth < 8 && !cur.empty(); ++depth) {
-            if (std::filesystem::exists(cur / "CMakeLists.txt", ec)
-                && std::filesystem::exists(cur / "src" / "runtime" / "CMakeLists.txt", ec))
-            {
+            if (isSdkDir(cur))
                 return cur;
-            }
+            // Support installed standalone layout: {app}/plugit_sdk or {app}/bin -> {app}/plugit_sdk
+            if (isSdkDir(cur / "plugit_sdk"))
+                return cur / "plugit_sdk";
             const auto parent = cur.parent_path();
             if (parent == cur) break;
             cur = parent;
@@ -108,6 +121,10 @@ std::filesystem::path ExportBuilder::detectDepsCache(const std::filesystem::path
     if (sdkRoot.empty())
         return {};
     std::error_code ec;
+    if (std::filesystem::exists(sdkRoot / "_deps" / "juce-src", ec))
+        return sdkRoot / "_deps";
+    if (std::filesystem::exists(sdkRoot.parent_path() / "_deps" / "juce-src", ec))
+        return sdkRoot.parent_path() / "_deps";
     for (const char* preset : {"win-release", "win-debug", "release", "default"}) {
         const auto candidate = sdkRoot / "build" / preset / "_deps";
         if (std::filesystem::exists(candidate / "juce-src", ec))

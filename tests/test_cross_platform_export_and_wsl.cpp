@@ -2,6 +2,8 @@
 #include <catch2/catch_test_macros.hpp>
 #include "plugit/editor/ExportDialogComponent.h"
 #include "plugit/editor/StudioAccessibility.h"
+#include "plugit/editor/StudioPreferences.h"
+#include "plugit/editor/WelcomeModalComponent.h"
 #include "plugit/export/ExportBuilder.h"
 #include "plugit/export/ExportValidator.h"
 #include "plugit/export/ManifestCodegen.h"
@@ -302,4 +304,11 @@ TEST_CASE("Cross-Platform Export: PatchSerialization targetPlatform round-trip &
     REQUIRE(dlg.buildButtonText() == "Build Binaries");
     dlg.setPackagingPanelExpanded(true);
     assertUiClean("Windows expanded packaging");
+
+    StudioPreferences freshPrefs;
+    freshPrefs.resetToDefaults();
+    REQUIRE_FALSE(freshPrefs.skipWelcomeOnStartup);
+    WelcomeModalComponent welcome(proc, freshPrefs);
+    welcome.setSize(960, 640);
+    REQUIRE_FALSE(welcome.isSkipOnStartupChecked());
 }
