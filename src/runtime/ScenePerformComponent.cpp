@@ -1,4 +1,5 @@
 #include "plugit/runtime/ScenePerformComponent.h"
+#include "plugit/runtime/AraTimelinePainter.h"
 #include "plugit/nodes/SceneNodes.h"
 #include "plugit/runtime/LiveSceneRuntime.h"
 #include "plugit/runtime/MNodesWidgetPainters.h"
@@ -1238,6 +1239,13 @@ void ScenePerformComponent::mouseDown(const juce::MouseEvent& e)
         handlePresetManagerClick(hitWidget, sp.x);
     } else if (hitWidget.kind == model::SceneWidgetKind::TextInput) {
         openPerformTextInput(hitWidget.id);
+    } else if (hitWidget.kind == model::SceneWidgetKind::AraTimelineEditor) {
+        if (AraTimelinePainter::handleMouseDown(
+                *this, processor_, hitWidget,
+                juce::Rectangle<float>(hitWidget.x, hitWidget.y, hitWidget.w, hitWidget.h), e, sp))
+        {
+            refreshUiNow();
+        }
     } else if (hitWidget.kind == model::SceneWidgetKind::ChordStrip) {
         juce::StringArray chords;
         chords.addTokens(juce::String(hitWidget.itemsList.empty() ? "Cmaj9|Am9|Fmaj9|Dm7|G6/9|Em7|C6|Fmaj9" : hitWidget.itemsList), "|", "");
@@ -1632,6 +1640,12 @@ void ScenePerformComponent::mouseDrag(const juce::MouseEvent& e)
         processor_.setWidgetParamValueDuringGesture(w.binding, normalizedToPlainWithSkew(norm, w.binding));
     } else if (w.kind == model::SceneWidgetKind::StateMorpher) {
         handleStateMorpherInteraction(w, sp, true, e.mods.isAltDown());
+    } else if (w.kind == model::SceneWidgetKind::AraTimelineEditor) {
+        if (AraTimelinePainter::handleMouseDrag(
+                processor_, w, juce::Rectangle<float>(w.x, w.y, w.w, w.h), e, sp, dragStartScene_, startNormX_))
+        {
+            refreshUiNow();
+        }
     } else if (w.kind == model::SceneWidgetKind::RangeSlider) {
         const auto track = juce::Rectangle<float>(w.x, w.y, w.w, w.h).reduced(12.0f, 10.0f);
         const float nx = std::clamp((sp.x - track.getX()) / std::max(10.0f, track.getWidth()), 0.0f, 1.0f);
@@ -1805,6 +1819,16 @@ void ScenePerformComponent::mouseUp(const juce::MouseEvent& e)
         if (auto it = insetMouseStates_.find(activeWidgetId_); it != insetMouseStates_.end())
             it->second.down = false;
     }
+    if (activeKind_ == model::SceneWidgetKind::AraTimelineEditor) {
+        model::SceneWidgetModel aw{};
+        {
+            std::lock_guard<std::mutex> lock(processor_.modelMutex());
+            if (const auto* found = processor_.patchDocument().scene().findWidget(activeWidgetId_))
+                aw = *found;
+        }
+        if (AraTimelinePainter::handleMouseUp(processor_, aw))
+            refreshUiNow();
+    }
     if (gestureUndoArmed_) {
         gestureUndoArmed_ = false;
         processor_.paramUndoStack().commitGesture(processor_.captureRuntimeSnapshot());
@@ -1829,6 +1853,7 @@ void ScenePerformComponent::mouseDoubleClick(const juce::MouseEvent& e)
                 continue;
             if (juce::Rectangle<float>(w.x, w.y, w.w, w.h).contains(sp)
                 && (w.kind == model::SceneWidgetKind::RotaryKnob
+                    || w.kind == model::SceneWidgetKind::AraTimelineEditor
                     || w.kind == model::SceneWidgetKind::VerticalSlider
                     || w.kind == model::SceneWidgetKind::HorizontalSlider
                     || w.kind == model::SceneWidgetKind::SliderThumbV
@@ -1845,6 +1870,11 @@ void ScenePerformComponent::mouseDoubleClick(const juce::MouseEvent& e)
         }
     }
     if (found) {
+        if (hitW.kind == model::SceneWidgetKind::AraTimelineEditor) {
+            if (AraTimelinePainter::handleDoubleClick(processor_, juce::Rectangle<float>(hitW.x, hitW.y, hitW.w, hitW.h), sp))
+                refreshUiNow();
+            return;
+        }
         if ((hitW.kind == model::SceneWidgetKind::XYPad || hitW.kind == model::SceneWidgetKind::ShaderOrb)) {
             const auto before = processor_.captureRuntimeSnapshot();
             if (hitW.binding.targetNodeId != 0 && !hitW.binding.targetParamName.empty())
@@ -2036,6 +2066,17 @@ void ScenePerformComponent::mouseWheelMove(const juce::MouseEvent& e, const juce
         std::lock_guard<std::mutex> lock(processor_.modelMutex());
         auto& doc = processor_.patchDocument();
         auto& scene = doc.scene();
+        for (auto it = scene.widgets.rbegin(); it != scene.widgets.rend(); ++it) {
+            if (!scene.isWidgetEffectivelyVisible(*it))
+                continue;
+            if (it->kind == model::SceneWidgetKind::AraTimelineEditor
+                && juce::Rectangle<float>(it->x, it->y, it->w, it->h).contains(sp))
+            {
+                if (AraTimelinePainter::handleWheel(processor_, e, wheel))
+                    refreshUiNow();
+                return;
+            }
+        }
         for (auto it = scene.widgets.rbegin(); it != scene.widgets.rend(); ++it) {
             if (!scene.isWidgetEffectivelyVisible(*it))
                 continue;

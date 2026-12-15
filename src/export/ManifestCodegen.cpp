@@ -112,7 +112,10 @@ std::string ManifestCodegen::renderManifestHeader(const ExportValidationReport& 
        << "inline constexpr int kRealtimeOversampling = " << cfg.realtimeOversampling << ";\n"
        << "inline constexpr int kOfflineOversampling = " << cfg.offlineOversampling << ";\n"
        << "inline constexpr bool kExposeHqOversamplingHeader = " << (cfg.exposeHqOversamplingHeader ? "true" : "false") << ";\n"
-       << "inline constexpr bool kSupportsClapPolyMod = " << (anyPolyMod ? "true" : "false") << ";\n\n"
+       << "inline constexpr bool kSupportsClapPolyMod = " << (anyPolyMod ? "true" : "false") << ";\n"
+       << "inline constexpr bool kEnableAra2 = " << (report.enableAra2 ? "true" : "false") << ";\n"
+       << "inline constexpr const char* kAraFactoryId = \"" << escapeCppString(report.araFactoryId) << "\";\n"
+       << "inline constexpr const char* kAraDocumentArchiveId = \"" << escapeCppString(report.araDocumentArchiveId) << "\";\n\n"
        << "struct ExposedParamSpec {\n"
        << "    const char* id;\n"
        << "    const char* displayName;\n"
@@ -303,6 +306,7 @@ std::string ManifestCodegen::renderEntryCpp()
 #include "plugit/nodes/NodeRegistry.h"
 #include "plugit/runtime/JuceAudioCodecBridge.h"
 #include "plugit/runtime/PlugitExportedProcessor.h"
+#include "plugit/runtime/PlugitAraDocumentController.h"
 #if defined(PLUGIT_CUSTOM_LICENSING) && PLUGIT_CUSTOM_LICENSING
 #include "plugit/runtime/PlugitLicensingHooks.h"
 #endif
@@ -383,8 +387,19 @@ juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
         spec.presets.push_back(std::move(desc));
     }
     spec.defaultPresetIndex = plugit::generated::kDefaultFactoryPresetIndex;
+#if defined(JucePlugin_Enable_ARA) && JucePlugin_Enable_ARA
+    return new plugit::runtime::PlugitAraExportedProcessor(std::move(spec));
+#else
     return new plugit::runtime::PlugitExportedProcessor(std::move(spec));
+#endif
 }
+
+#if defined(JucePlugin_Enable_ARA) && JucePlugin_Enable_ARA
+const ARA::ARAFactory* JUCE_CALLTYPE createARAFactory()
+{
+    return juce::ARADocumentControllerSpecialisation::createARAFactory<plugit::runtime::PlugitAraDocumentController>();
+}
+#endif
 )";
 }
 
@@ -446,6 +461,9 @@ std::string ManifestCodegen::renderCMakeLists(const ExportValidationReport& repo
         if (std::filesystem::exists(cache / "rtneural-src", ec)) {
             os << "set(FETCHCONTENT_SOURCE_DIR_RTNEURAL \"" << cmakePath(cache / "rtneural-src") << "\" CACHE PATH \"\" FORCE)\n";
         }
+        if (std::filesystem::exists(cache / "ara_sdk-src", ec)) {
+            os << "set(FETCHCONTENT_SOURCE_DIR_ARA_SDK \"" << cmakePath(cache / "ara_sdk-src") << "\" CACHE PATH \"\" FORCE)\n";
+        }
         os << "\n";
     }
 
@@ -454,6 +472,7 @@ std::string ManifestCodegen::renderCMakeLists(const ExportValidationReport& repo
                              : (cfg.isSynth ? "instrument synthesizer" : "audio-effect");
 
     os << "set(PLUGIT_ENABLE_WEBVIEW2 " << (report.useWebViewUi ? "ON" : "OFF") << " CACHE BOOL \"\" FORCE)\n"
+       << "set(PLUGIT_ENABLE_ARA2 " << (report.enableAra2 ? "ON" : "OFF") << " CACHE BOOL \"\" FORCE)\n"
        << "set(PLUGIT_SDK_DIR \"" << sdkPath << "\" CACHE PATH \"Path to Plugit SDK root\")\n"
        << "add_subdirectory(\"${PLUGIT_SDK_DIR}\" plugit_sdk EXCLUDE_FROM_ALL)\n\n"
        << "set(TARGET_FORMATS" << targetFormats << ")\n"
@@ -471,8 +490,15 @@ std::string ManifestCodegen::renderCMakeLists(const ExportValidationReport& repo
        << "    PRODUCES_MIDI_OUT        " << ((cfg.needsMidiOutput || cfg.isMidiEffect) ? "TRUE" : "FALSE") << "\n"
        << "    IS_MIDI_EFFECT           " << (cfg.isMidiEffect ? "TRUE" : "FALSE") << "\n"
        << "    EDITOR_WANTS_KEYBOARD_FOCUS " << ((cfg.isSynth || cfg.isMidiEffect) ? "TRUE" : "FALSE") << "\n"
-       << (report.useWebViewUi ? "    NEEDS_WEBVIEW2           TRUE\n" : "")
-       << "    COPY_PLUGIN_AFTER_BUILD  FALSE\n"
+       << (report.useWebViewUi ? "    NEEDS_WEBVIEW2           TRUE\n" : "");
+    if (report.enableAra2) {
+        os << "    IS_ARA_EFFECT            TRUE\n"
+           << "    ARA_FACTORY_ID           \"" << escapeCppString(report.araFactoryId) << "\"\n"
+           << "    ARA_DOCUMENT_ARCHIVE_ID  \"" << escapeCppString(report.araDocumentArchiveId) << "\"\n"
+           << "    ARA_ANALYSIS_TYPES       NOTES TEMPO CHORDS\n"
+           << "    ARA_TRANSFORMATION_FLAGS TIMESTRETCHING\n";
+    }
+    os << "    COPY_PLUGIN_AFTER_BUILD  FALSE\n"
        << "    FORMATS                  ${JUCE_FORMATS}\n"
        << ")\n\n";
 

@@ -142,6 +142,8 @@ float inlineHeightForNode(std::string_view tid) noexcept
         return 78.0f;
     if (tid == "fx.neural_amp" || tid == "gen.multisampler")
         return 96.0f;
+    if (tid == "ara.clip_reader")
+        return 88.0f;
     if (const float h6b = InlineNodeEditors6B::inlineHeight(tid); h6b > 0.0f)
         return h6b;
     switch (classifyInlineNode(tid)) {

@@ -1121,9 +1121,9 @@ void NodeCanvasComponent::mouseDown(const juce::MouseEvent& e)
                             const bool clickLeft = (worldPos.x < btnStrip.getCentreX());
                             selectedNodeIds_.clear();
                             selectedNodeIds_.insert(vstNodeId);
-                            notifySelectionChanged();
                             juce::MessageManager::callAsync([safe = juce::Component::SafePointer<NodeCanvasComponent>(this), vstNodeId, clickLeft]() {
                                 if (!safe) return;
+                                safe->notifySelectionChanged();
                                 if (clickLeft && safe->onSelectVst3Plugin)
                                     safe->onSelectVst3Plugin(vstNodeId);
                                 else if (!clickLeft && safe->onOpenVst3Editor)
@@ -1143,9 +1143,8 @@ void NodeCanvasComponent::mouseDown(const juce::MouseEvent& e)
                             }
                             selectedNodeIds_.clear();
                             selectedNodeIds_.insert(it->id);
-                            notifySelectionChanged();
                             juce::MessageManager::callAsync([safe = juce::Component::SafePointer<NodeCanvasComponent>(this)]() {
-                                if (safe) { safe->syncInlineNodeComponents(); safe->repaint(); }
+                                if (safe) { safe->notifySelectionChanged(); safe->syncInlineNodeComponents(); safe->repaint(); }
                             });
                             return;
                         }
@@ -1407,61 +1406,65 @@ void NodeCanvasComponent::mouseDrag(const juce::MouseEvent& e)
         break;
     }
     case DragMode::MoveNodes: {
-        std::lock_guard<std::mutex> lock(processor_.modelMutex());
-        auto& doc = activeDocument();
-        if (!nodesMoved_) { doc.commitHistoryCheckpoint("Move Nodes"); nodesMoved_ = true; }
-        const float dx = deltaScreen.x / zoom_;
-        const float dy = deltaScreen.y / zoom_;
-        straightSnapActive_ = false;
-        for (const auto& [sid, startPos] : moveStartPositions_) {
-            float nx = startPos.x + dx;
-            float ny = startPos.y + dy;
-            if (snapEnabled_) {
-                nx = std::round(nx / gridStep_) * gridStep_;
-                ny = std::round(ny / gridStep_) * gridStep_;
-            }
-            if (snapNodesToCables_ && moveStartPositions_.size() == 1 && !(e.mods.isCtrlDown() && e.mods.isShiftDown())) {
-                const auto* dragged = doc.findNode(sid);
-                if (dragged) {
-                    const auto dLayout = computeNodeLayout(*dragged, &doc);
-                    for (const auto& c : doc.cables()) {
-                        if (c.srcNodeId != sid && c.dstNodeId != sid) continue;
-                        const uint64_t peerId = (c.srcNodeId == sid) ? c.dstNodeId : c.srcNodeId;
-                        const uint32_t peerPort = (c.srcNodeId == sid) ? c.dstPort : c.srcPort;
-                        const uint32_t selfPort = (c.srcNodeId == sid) ? c.srcPort : c.dstPort;
-                        const bool peerIsOut = (c.dstNodeId == sid);
-                        const bool selfIsOut = (c.srcNodeId == sid);
-                        const auto* peer = doc.findNode(peerId);
-                        if (!peer) continue;
-                        const auto pLayout = computeNodeLayout(*peer, &doc);
-                        float peerPinY = 0.0f, selfPinOffsetY = 0.0f;
-                        bool foundP = false, foundS = false;
-                        for (const auto& p : pLayout.ports)
-                            if (p.isOutput == peerIsOut && p.localIndex == peerPort) { peerPinY = p.center.y; foundP = true; break; }
-                        for (const auto& p : dLayout.ports)
-                            if (p.isOutput == selfIsOut && p.localIndex == selfPort) { selfPinOffsetY = p.center.y - dragged->y; foundS = true; break; }
-                        if (foundP && foundS) {
-                            const float desiredY = peerPinY - selfPinOffsetY;
-                            if (std::abs(ny - desiredY) <= 10.0f) {
-                                ny = desiredY;
-                                straightSnapActive_ = true;
-                                straightSnapY_ = peerPinY;
-                                break;
+        {
+            std::lock_guard<std::mutex> lock(processor_.modelMutex());
+            auto& doc = activeDocument();
+            if (!nodesMoved_) { doc.commitHistoryCheckpoint("Move Nodes"); nodesMoved_ = true; }
+            const float dx = deltaScreen.x / zoom_;
+            const float dy = deltaScreen.y / zoom_;
+            straightSnapActive_ = false;
+            for (const auto& [sid, startPos] : moveStartPositions_) {
+                float nx = startPos.x + dx;
+                float ny = startPos.y + dy;
+                if (snapEnabled_) {
+                    nx = std::round(nx / gridStep_) * gridStep_;
+                    ny = std::round(ny / gridStep_) * gridStep_;
+                }
+                if (snapNodesToCables_ && moveStartPositions_.size() == 1 && !(e.mods.isCtrlDown() && e.mods.isShiftDown())) {
+                    const auto* dragged = doc.findNode(sid);
+                    if (dragged) {
+                        const auto dLayout = computeNodeLayout(*dragged, &doc);
+                        for (const auto& c : doc.cables()) {
+                            if (c.srcNodeId != sid && c.dstNodeId != sid) continue;
+                            const uint64_t peerId = (c.srcNodeId == sid) ? c.dstNodeId : c.srcNodeId;
+                            const uint32_t peerPort = (c.srcNodeId == sid) ? c.dstPort : c.srcPort;
+                            const uint32_t selfPort = (c.srcNodeId == sid) ? c.srcPort : c.dstPort;
+                            const bool peerIsOut = (c.dstNodeId == sid);
+                            const bool selfIsOut = (c.srcNodeId == sid);
+                            const auto* peer = doc.findNode(peerId);
+                            if (!peer) continue;
+                            const auto pLayout = computeNodeLayout(*peer, &doc);
+                            float peerPinY = 0.0f, selfPinOffsetY = 0.0f;
+                            bool foundP = false, foundS = false;
+                            for (const auto& p : pLayout.ports)
+                                if (p.isOutput == peerIsOut && p.localIndex == peerPort) { peerPinY = p.center.y; foundP = true; break; }
+                            for (const auto& p : dLayout.ports)
+                                if (p.isOutput == selfIsOut && p.localIndex == selfPort) { selfPinOffsetY = p.center.y - dragged->y; foundS = true; break; }
+                            if (foundP && foundS) {
+                                const float desiredY = peerPinY - selfPinOffsetY;
+                                if (std::abs(ny - desiredY) <= 10.0f) {
+                                    ny = desiredY;
+                                    straightSnapActive_ = true;
+                                    straightSnapY_ = peerPinY;
+                                    break;
+                                }
                             }
                         }
                     }
                 }
+                doc.moveNode(sid, nx, ny, false);
             }
-            doc.moveNode(sid, nx, ny, false);
         }
         syncInlineNodeComponents();
         repaint();
         break;
     }
     case DragMode::ResizeNodeHeight: {
-        std::lock_guard<std::mutex> lock(processor_.modelMutex());
-        const float nextH = std::max(54.0f, resizeNodeStartH_ + deltaScreen.y / zoom_);
-        activeDocument().setNodeCustomHeight(activeNodeId_, nextH, false);
+        {
+            std::lock_guard<std::mutex> lock(processor_.modelMutex());
+            const float nextH = std::max(54.0f, resizeNodeStartH_ + deltaScreen.y / zoom_);
+            activeDocument().setNodeCustomHeight(activeNodeId_, nextH, false);
+        }
         syncInlineNodeComponents();
         repaint();
         break;
@@ -1489,16 +1492,19 @@ void NodeCanvasComponent::mouseDrag(const juce::MouseEvent& e)
         repaint();
         break;
     case DragMode::MoveFrame: {
-        std::lock_guard<std::mutex> lock(processor_.modelMutex());
-        auto& doc = activeDocument();
-        const float dx = deltaScreen.x / zoom_;
-        const float dy = deltaScreen.y / zoom_;
-        if (auto* f = doc.findGroupFrame(activeFrameId_)) {
-            f->x = frameStartRect_.getX() + dx;
-            f->y = frameStartRect_.getY() + dy;
+        {
+            std::lock_guard<std::mutex> lock(processor_.modelMutex());
+            auto& doc = activeDocument();
+            const float dx = deltaScreen.x / zoom_;
+            const float dy = deltaScreen.y / zoom_;
+            if (auto* f = doc.findGroupFrame(activeFrameId_)) {
+                f->x = frameStartRect_.getX() + dx;
+                f->y = frameStartRect_.getY() + dy;
+            }
+            for (const auto& [nid, startPos] : frameContainedNodeStarts_)
+                doc.moveNode(nid, startPos.x + dx, startPos.y + dy, false);
         }
-        for (const auto& [nid, startPos] : frameContainedNodeStarts_)
-            doc.moveNode(nid, startPos.x + dx, startPos.y + dy, false);
+        syncInlineNodeComponents();
         repaint();
         break;
     }

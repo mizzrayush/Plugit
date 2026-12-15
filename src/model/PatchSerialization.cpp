@@ -296,6 +296,9 @@ nlohmann::json PatchDocument::toJson() const
         {"realtimeOversampling", exportConfig_.realtimeOversampling},
         {"offlineOversampling", exportConfig_.offlineOversampling},
         {"exposeHqOversamplingHeader", exportConfig_.exposeHqOversamplingHeader},
+        {"enableAra2", exportConfig_.enableAra2},
+        {"araFactoryId", exportConfig_.araFactoryId},
+        {"araDocumentArchiveId", exportConfig_.araDocumentArchiveId},
         {"formats", exportConfig_.exportFormats},
     };
     if (!exportConfig_.installerConfig.isDefault()) {
@@ -461,6 +464,8 @@ nlohmann::json PatchDocument::toJson() const
         }
         root["customCppNodes"] = std::move(jCustom);
     }
+    if (!araState_.isEmpty())
+        root["araState"] = araState_.toJson();
     return root;
 }
 
@@ -491,6 +496,9 @@ bool PatchDocument::fromJson(const nlohmann::json& j, const nodes::NodeRegistry&
     assistHistory_.clear();
     modulesDrawerFoldState_.clear();
     customCppNodes_.clear();
+    araState_.clear();
+    if (j.contains("araState") && j["araState"].is_object())
+        araState_.fromJson(j["araState"]);
 
     if (j.contains("meta") && j["meta"].is_object()) {
         const auto& m = j["meta"];
@@ -528,6 +536,9 @@ bool PatchDocument::fromJson(const nlohmann::json& j, const nodes::NodeRegistry&
         exportConfig_.realtimeOversampling = clampOs(e.value("realtimeOversampling", 1));
         exportConfig_.offlineOversampling = clampOs(e.value("offlineOversampling", 1));
         exportConfig_.exposeHqOversamplingHeader = e.value("exposeHqOversamplingHeader", false);
+        exportConfig_.enableAra2 = e.value("enableAra2", false);
+        exportConfig_.araFactoryId = e.value("araFactoryId", std::string{});
+        exportConfig_.araDocumentArchiveId = e.value("araDocumentArchiveId", std::string{});
         exportConfig_.exportFormats.clear();
         if (e.contains("formats") && e["formats"].is_array()) {
             for (const auto& f : e["formats"])

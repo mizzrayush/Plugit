@@ -408,6 +408,7 @@ void PatchDocument::clear(bool recordUndo)
     prevCompiledBypass_.clear();
     scene_ = SceneModel{};
     exportConfig_ = ExportConfig{};
+    araState_.clear();
     if (!recordUndo) {
         meta_ = PatchMetadata{};
         nextId_ = minNextId_;

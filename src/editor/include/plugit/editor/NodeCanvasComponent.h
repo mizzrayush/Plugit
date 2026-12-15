@@ -9,6 +9,7 @@
 #include "plugit/editor/InlineNeuralNodeView.h"
 #include "plugit/editor/InlineRecorderNodeView.h"
 #include "plugit/editor/InlineStretchNodeView.h"
+#include "plugit/editor/InlineAraNodeView.h"
 #include "plugit/editor/MultisampleZoneEditorDialog.h"
 #include "plugit/runtime/PlugitAudioProcessor.h"
 #include <functional>
@@ -300,6 +301,7 @@ private:
     std::unordered_map<uint64_t, std::unique_ptr<InlineStretchNodeView>> inlineStretchViews_;
     std::unordered_map<uint64_t, std::unique_ptr<InlineNeuralNodeView>> inlineNeuralViews_;
     std::unordered_map<uint64_t, std::unique_ptr<InlineMultisamplerNodeView>> inlineMultisamplerViews_;
+    std::unordered_map<uint64_t, std::unique_ptr<InlineAraNodeView>> inlineAraViews_;
     std::unique_ptr<MultisampleZoneEditorDialog> zoneEditorOverlay_;
 };
 

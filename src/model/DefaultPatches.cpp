@@ -4,6 +4,7 @@
 namespace plugit::model {
 
 namespace detail {
+bool loadAraVocalStudioShowcase(PatchDocument& doc, const std::string& presetId, const nodes::NodeRegistry& registry);
 bool loadSolarisCloudShowcase(PatchDocument& doc, const std::string& presetId, const nodes::NodeRegistry& registry);
 bool loadAetheriaDreamSynthShowcase(PatchDocument& doc, const std::string& presetId, const nodes::NodeRegistry& registry);
 bool loadSceneAndGameShowcasePreset(PatchDocument& doc, const std::string& presetId, const nodes::NodeRegistry& registry);
@@ -69,6 +70,7 @@ void addDefaultSceneChrome(PatchDocument& doc, uint64_t scopeId, std::string tit
 std::vector<FactoryPresetEntry> PatchDocument::factoryPresets()
 {
     std::vector<FactoryPresetEntry> presets = {
+        {"ara2_vocal_studio", "MELODYA — ARA2 Vocal & Warp Studio", "Vocal / ARA2", "Flagship ARA2 pitch-blob, formant & transient time-warp vocal studio with timeline editor"},
         {"solaris_bioluminescent_cloud", "SOLARIS — Bioluminescent Cloud", "Synth", "Pure C++/GLSL raymarched bioluminescent choir & granular cloud synth (no WebView2)"},
         {"aetheria_dream_synth", "AETHERIA — Dream Synth", "Synth", "Flagship Lunacy/FabFilter-style dreamy prism synth with 3D orbit stage, live spectral filter & preset browser"},
         {"init_poly_sub", "Init Poly Subtractive", "Synth", "16-voice polyphonic saw/sub synth with ZDF SVF, ADSR, Chorus & Reverb"},
@@ -361,6 +363,9 @@ bool PatchDocument::loadFactoryPreset(const std::string& presetId, const nodes::
         addDefaultSceneChrome(*this, tapId, "STEREO SHAPER RACK  —  Multi-FX Chain", kAccent);
         return true;
     }
+
+    if (detail::loadAraVocalStudioShowcase(*this, presetId, registry))
+        return true;
 
     if (detail::loadSolarisCloudShowcase(*this, presetId, registry))
         return true;

@@ -84,6 +84,7 @@ ExportDialogComponent::ExportDialogComponent(runtime::PlugitAudioProcessor& proc
     setupToggle(midiInToggle_, true);
     setupToggle(midiOutToggle_, false);
     setupToggle(supportsMidi2Toggle_, false);
+    setupToggle(enableAra2Toggle_, false);
     auxBusesLbl_.setColour(juce::Label::textColourId, theme::live(ThemeToken::SecondaryText));
     auxBusesLbl_.setFont(juce::FontOptions(12.0f));
     addAndMakeVisible(auxBusesLbl_);
@@ -341,6 +342,7 @@ void ExportDialogComponent::loadFromDocument()
     midiInToggle_.setToggleState(cfg.needsMidiInput, juce::dontSendNotification);
     midiOutToggle_.setToggleState(cfg.needsMidiOutput, juce::dontSendNotification);
     supportsMidi2Toggle_.setToggleState(cfg.supportsMidi2, juce::dontSendNotification);
+    enableAra2Toggle_.setToggleState(cfg.enableAra2, juce::dontSendNotification);
 
     // ADR-013: an older saved config may list AU/macOS formats. Drop them with one log line.
     const auto selection = exporter::parseFormatTokens(cfg.exportFormats);
@@ -402,6 +404,7 @@ void ExportDialogComponent::saveConfigToDocument()
     cfg.needsMidiInput = midiInToggle_.getToggleState();
     cfg.needsMidiOutput = midiOutToggle_.getToggleState();
     cfg.supportsMidi2 = supportsMidi2Toggle_.getToggleState();
+    cfg.enableAra2 = enableAra2Toggle_.getToggleState();
     cfg.isMidiEffect = false;
     cfg.exportFormats.clear();
     if (fmtStandalone_.getToggleState()) cfg.exportFormats.emplace_back("Standalone");
@@ -1057,6 +1060,7 @@ void ExportDialogComponent::setControlsEnabled(bool enabled)
     midiInToggle_.setEnabled(enabled);
     midiOutToggle_.setEnabled(enabled);
     supportsMidi2Toggle_.setEnabled(enabled);
+    enableAra2Toggle_.setEnabled(enabled);
     auxBusesBox_.setEnabled(enabled);
     hqOversampleBox_.setEnabled(enabled);
     offlineOversampleBox_.setEnabled(enabled);
@@ -1224,13 +1228,14 @@ void ExportDialogComponent::resized()
     card.removeFromTop(8);
 
     auto toggleRow1 = card.removeFromTop(24);
-    synthToggle_.setBounds(toggleRow1.removeFromLeft(90));
-    midiInToggle_.setBounds(toggleRow1.removeFromLeft(98));
-    midiOutToggle_.setBounds(toggleRow1.removeFromLeft(108));
-    supportsMidi2Toggle_.setBounds(toggleRow1.removeFromLeft(126));
-    toggleRow1.removeFromLeft(8);
-    auxBusesLbl_.setBounds(toggleRow1.removeFromLeft(84));
-    auxBusesBox_.setBounds(toggleRow1.removeFromLeft(std::min(115, toggleRow1.getWidth())));
+    synthToggle_.setBounds(toggleRow1.removeFromLeft(84));
+    midiInToggle_.setBounds(toggleRow1.removeFromLeft(92));
+    midiOutToggle_.setBounds(toggleRow1.removeFromLeft(102));
+    supportsMidi2Toggle_.setBounds(toggleRow1.removeFromLeft(118));
+    enableAra2Toggle_.setBounds(toggleRow1.removeFromLeft(96));
+    toggleRow1.removeFromLeft(6);
+    auxBusesLbl_.setBounds(toggleRow1.removeFromLeft(82));
+    auxBusesBox_.setBounds(toggleRow1.removeFromLeft(std::min(104, toggleRow1.getWidth())));
     card.removeFromTop(4);
 
     auto toggleRow2 = card.removeFromTop(24);

@@ -12,6 +12,7 @@
 #include "plugit/nodes/NodeRegistry.h"
 #include "plugit/runtime/JoltPhysicsWorld.h"
 #include "plugit/runtime/MidiLearnTable.h"
+#include "plugit/runtime/PlugitAraSession.h"
 #include "plugit/runtime/RuntimeParamUndoStack.h"
 #include "plugit/runtime/SpatialAudioEngine.h"
 #include <array>
@@ -380,6 +381,8 @@ public:
     [[nodiscard]] const JoltPhysicsWorld& physicsWorld() const noexcept { return physicsWorld_; }
     [[nodiscard]] SpatialAudioEngine& spatialAudioEngine() noexcept { return spatialAudioEngine_; }
     [[nodiscard]] const SpatialAudioEngine& spatialAudioEngine() const noexcept { return spatialAudioEngine_; }
+    [[nodiscard]] PlugitAraSession& araSession() noexcept { return araSession_; }
+    [[nodiscard]] const PlugitAraSession& araSession() const noexcept { return araSession_; }
     [[nodiscard]] LiveSceneRuntime& liveSceneRuntime() noexcept { return *liveSceneRuntime_; }
     [[nodiscard]] const LiveSceneRuntime& liveSceneRuntime() const noexcept { return *liveSceneRuntime_; }
     [[nodiscard]] Vst3WorkerSupervisor* vst3Supervisor() noexcept { return vst3Supervisor_.get(); }
@@ -468,6 +471,7 @@ private:
     std::array<std::atomic<float>, core::kMaxAuxOutputBuses> auxBusPeakR_{};
 
     std::filesystem::path userPresetDirOverride_;
+    PlugitAraSession araSession_;
     RuntimeParamUndoStack paramUndoStack_;
     std::array<RuntimeControlSnapshot, 2> abCompareSlots_{};
     int activeCompareSlot_ = 0;

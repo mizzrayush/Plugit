@@ -700,6 +700,12 @@ void register_fx_neural_amp(NodeRegistry&);
 // Phase 7 Wave 4 (Section N): Multisampler (SFZ / DFD)
 void register_gen_multisampler(NodeRegistry&);
 
+// ARA2 Timeline, Vocal Pitch, Time Warp & Harmony Nodes (4)
+void register_ara_clip_reader(NodeRegistry&);
+void register_ara_pitch_editor(NodeRegistry&);
+void register_ara_time_align(NodeRegistry&);
+void register_ara_harmony_gen(NodeRegistry&);
+
 [[nodiscard]] inline std::string typeIdToRegisterSymbol(std::string_view typeId)
 {
     std::string fn = "register_";

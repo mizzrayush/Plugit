@@ -107,6 +107,7 @@ SceneEditComponent::SceneEditComponent(runtime::PlugitAudioProcessor& processor)
         m.addItem(16, "Inset Shader Viewport");
         m.addItem(17, "Inset 3D Viewport");
         m.addItem(18, "Inset Script Canvas");
+        m.addItem(19, "ARA2 Pitch & Warp Timeline");
         juce::Component::SafePointer<SceneEditComponent> safeThis(this);
         m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&addDisplaysMenuBtn_), [safeThis](int r) {
             if (!safeThis || r <= 0) return;
@@ -115,9 +116,10 @@ SceneEditComponent::SceneEditComponent(runtime::PlugitAudioProcessor& processor)
                 K::EnvelopeView, K::SampleView, K::Sampler, K::LoopRing,
                 K::FileDrop, K::MidiDragExporter, K::Image, K::FilmStrip,
                 K::LedReadout, K::AnalogVuDual, K::TapeReelMeter,
-                K::ShaderViewport, K::Viewport3D, K::ScriptCanvas
+                K::ShaderViewport, K::Viewport3D, K::ScriptCanvas,
+                K::AraTimelineEditor
             };
-            if (r >= 1 && r <= 18) safeThis->spawnWidget(kMap[r - 1]);
+            if (r >= 1 && r <= 19) safeThis->spawnWidget(kMap[r - 1]);
         });
     };
 
@@ -1182,6 +1184,7 @@ void SceneEditComponent::spawnWidget(model::SceneWidgetKind kind)
         case model::SceneWidgetKind::ShaderViewport:      w.label = "SHADER"; w.w = 260; w.h = 168; w.shaderPresetId = "obsidian_grid"; break;
         case model::SceneWidgetKind::Viewport3D:          w.label = "3D VIEW"; w.w = 280; w.h = 180; break;
         case model::SceneWidgetKind::ScriptCanvas:        w.label = "CANVAS"; w.w = 280; w.h = 180; break;
+        case model::SceneWidgetKind::AraTimelineEditor:   w.label = "ARA2 TIMELINE"; w.w = 560; w.h = 260; break;
         default:                                          w.label = model::widgetKindToStr(kind); w.w = 150; w.h = 84; break;
         }
         newId = doc.addSceneWidget(std::move(w), true);

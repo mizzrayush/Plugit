@@ -69,6 +69,8 @@ add_library(plugit_editor STATIC
     InlineNodeEditors6B.cpp
     InlineNodeEditors6B_Part2.cpp
     InlineNodeEditors6B_Part3.cpp
+    InlineAraNodeView.cpp
+    AraTimelineDialog.cpp
     ModulePackDialog.cpp
     ModulePackBrowserPanel.cpp
     BusMonitorDrawer.cpp

@@ -81,6 +81,7 @@ private:
     juce::ToggleButton midiInToggle_{"MIDI Input"};
     juce::ToggleButton midiOutToggle_{"MIDI Output"};
     juce::ToggleButton supportsMidi2Toggle_{"MIDI 2.0 / UMP"};
+    juce::ToggleButton enableAra2Toggle_{"ARA2 VST3"};
     juce::Label auxBusesLbl_{"", "Stereo Buses"};
     juce::ComboBox auxBusesBox_;
 

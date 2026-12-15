@@ -323,13 +323,6 @@ void WelcomeModalComponent::paint(juce::Graphics& g)
     g.setFont(juce::FontOptions(19.0f, juce::Font::bold));
     g.drawText("Plugit", static_cast<int>(emblemX + 34.0f), static_cast<int>(emblemY), 84, 26, juce::Justification::centredLeft);
 
-    g.setColour(theme::live(ThemeToken::SecondaryText));
-    g.setFont(11.5f);
-    const int subtitleX = static_cast<int>(emblemX + 98.0f);
-    const int subtitleW = std::max(80, tabHomeBtn_.getX() - subtitleX - 10);
-    g.drawText("Standalone Studio  |  " + juce::String(processor_.registry().count()) + " Nodes  |  100% Local Offline",
-               subtitleX, static_cast<int>(emblemY + 3.0f), subtitleW, 20, juce::Justification::centredLeft, true);
-
     if (activeTab_ == HubTab::Home) {
         auto drawHeroCard = [&g](juce::Rectangle<float> r, const char* title, const char* body, bool drawGraphIcon) {
             g.setColour(theme::live(ThemeToken::NodeBody));

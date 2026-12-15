@@ -10,6 +10,7 @@
 #include "plugit/runtime/Vst3PluginScanner.h"
 #include "plugit/runtime/Vst3WorkerSupervisor.h"
 #include "plugit/core/dsp/DspMath.h"
+#include "plugit/nodes/AraNodes.h"
 #include "plugit/nodes/SceneNodes.h"
 #include <algorithm>
 #include <chrono>
@@ -323,18 +324,32 @@ void PlugitAudioProcessor::recompileGraph()
         std::lock_guard<std::mutex> lock(modelMutex_);
         physicsWorld_.setEventRing(spatialAudioEngine_.physicsRing().get());
         spatialAudioEngine_.clearScenes();
-        for (const auto& n : patchDoc_.nodes()) {
-            if (auto* sn = dynamic_cast<nodes::SceneGraphNodeBase*>(n.processor.get())) {
-                sn->setSharedSceneBank(spatialAudioEngine_.inputBank());
-                sn->setSharedPhysicsRing(spatialAudioEngine_.physicsRing());
-                sn->setSharedSpatialBank(spatialAudioEngine_.stateBank());
-                if (const auto* ssrc = sn->asSpatialSound()) {
-                    spatialAudioEngine_.upsertSource(ssrc->sourceSlot, *ssrc);
+        bool hasAraNode = false;
+        auto bindNodes = [&](auto& self, model::PatchDocument& d) -> void {
+            for (const auto& n : d.nodes()) {
+                if (auto* sn = dynamic_cast<nodes::SceneGraphNodeBase*>(n.processor.get())) {
+                    sn->setSharedSceneBank(spatialAudioEngine_.inputBank());
+                    sn->setSharedPhysicsRing(spatialAudioEngine_.physicsRing());
+                    sn->setSharedSpatialBank(spatialAudioEngine_.stateBank());
+                    if (const auto* ssrc = sn->asSpatialSound()) {
+                        spatialAudioEngine_.upsertSource(ssrc->sourceSlot, *ssrc);
+                    }
+                    if (const auto* rz = sn->asReverbZone()) {
+                        spatialAudioEngine_.upsertReverbZone(rz->zoneSlot, *rz);
+                    }
                 }
-                if (const auto* rz = sn->asReverbZone()) {
-                    spatialAudioEngine_.upsertReverbZone(rz->zoneSlot, *rz);
+                if (auto* an = dynamic_cast<nodes::AraNodeInterface*>(n.processor.get())) {
+                    an->setSharedClipStore(&araSession_.clipStore());
+                    hasAraNode = true;
                 }
+                if (n.subgraph)
+                    self(self, *n.subgraph);
             }
+        };
+        bindNodes(bindNodes, patchDoc_);
+        if (hasAraNode) {
+            araSession_.syncFromPatchDocument(patchDoc_);
+            araSession_.ensureDemoLoadedIfEmpty(currentSampleRate_);
         }
 
         const int osFactor = effectiveOversamplingFactor();
@@ -527,6 +542,7 @@ void PlugitAudioProcessor::syncRuntimeFileLinks()
 void PlugitAudioProcessor::timerCallback()
 {
     reclaimer_.reclaim();
+    araSession_.tickMessageThread();
     syncRuntimeFileLinks();
     pollMidiLearnUpdates();
     spatialAudioEngine_.tick30Hz(1.0f / 30.0f, &physicsWorld_);

@@ -75,6 +75,8 @@ add_executable(plugit_tests
     test_phase7_factory_bank_b2.cpp
     test_phase7_recorder.cpp
     test_phase7_mpe_ump.cpp
+    test_ara2_core_and_dsp.cpp
+    test_ara2_harmony_midi_history.cpp
     "${DATIT_EQUIV_DSP_HDR}"
     "${DATIT_EQUIV_SPEC_HDR}"
 )
@@ -163,6 +165,7 @@ add_executable(plugit_runtime_tests
     test_phase7_hardening.cpp
     test_phase7_mnodes_ui.cpp
     test_phase7_webview_ui.cpp
+    test_ara2_model_export_and_ui.cpp
     ${CMAKE_SOURCE_DIR}/sdk/examples/CustomSaturatorNode.cpp
     ${CMAKE_SOURCE_DIR}/sdk/examples/CustomFilterNode.cpp
 )

@@ -220,6 +220,33 @@ ExportValidationReport ExportValidator::validate(
     collectRecursiveNodes(doc, report.usedNodeTypeIds, polyNodeIds, false, report.issues, hasVst3);
     (void)hasVst3;
 
+    bool hasAraNodes = false;
+    for (const auto& tid : report.usedNodeTypeIds) {
+        if (tid.rfind("ara.", 0) == 0) {
+            hasAraNodes = true;
+            break;
+        }
+    }
+    report.enableAra2 = report.resolvedConfig.enableAra2 || hasAraNodes;
+    report.resolvedConfig.enableAra2 = report.enableAra2;
+    report.araFactoryId = !report.resolvedConfig.araFactoryId.empty()
+        ? report.resolvedConfig.araFactoryId
+        : (report.resolvedConfig.bundleId + ".ara2.factory");
+    report.araDocumentArchiveId = !report.resolvedConfig.araDocumentArchiveId.empty()
+        ? report.resolvedConfig.araDocumentArchiveId
+        : (report.resolvedConfig.bundleId + ".ara2.archive");
+    if (report.enableAra2) {
+        const bool hasVst3Format = std::find(request.formats.begin(), request.formats.end(), ExportFormat::VST3) != request.formats.end();
+        if (!hasVst3Format) {
+            report.issues.push_back({
+                ExportValidationIssue::Severity::Warning,
+                "ARA2_REQUIRES_VST3",
+                "ARA2 timeline host integration requires exporting VST3 alongside Standalone/CLAP.",
+                0,
+            });
+        }
+    }
+
     if (request.formats.empty()) {
         report.issues.push_back({
             ExportValidationIssue::Severity::Error,

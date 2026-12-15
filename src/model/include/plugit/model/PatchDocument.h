@@ -3,6 +3,7 @@
 #include "plugit/core/ExecutionTape.h"
 #include "plugit/core/GraphCompiler.h"
 #include "plugit/core/NodeProcessor.h"
+#include "plugit/model/AraDocumentState.h"
 #include "plugit/model/FactoryPresetBank.h"
 #include "plugit/model/SceneModel.h"
 #include "plugit/nodes/NodeRegistry.h"
@@ -95,6 +96,9 @@ struct ExportConfig {
     int realtimeOversampling = 1;            // 1 | 2 | 4 | 8
     int offlineOversampling = 1;             // 1 | 2 | 4 | 8
     bool exposeHqOversamplingHeader = false; // Show compact HQ selector in exported plugin header
+    bool enableAra2 = false;                 // Enable ARA2 timeline clip analysis & random-access VST3 export
+    std::string araFactoryId;
+    std::string araDocumentArchiveId;
     // ADR-013: only Standalone, VST3 and CLAP are exported. Older project files
     // may list AU/AAX/AUv3/VST2; the export dialog drops those entries.
     std::vector<std::string> exportFormats{"Standalone", "VST3", "CLAP"};
@@ -387,6 +391,10 @@ public:
     [[nodiscard]] FactoryPresetBank& exportFactoryBank() noexcept { return exportFactoryBank_; }
     void setExportFactoryBank(FactoryPresetBank bank, bool recordUndo = true);
 
+    // ARA2 timeline document edits (note pitch/formant/drift + transient warp anchors)
+    [[nodiscard]] const AraDocumentState& araState() const noexcept { return araState_; }
+    [[nodiscard]] AraDocumentState& araState() noexcept { return araState_; }
+
     // Phase 7 Section P (7.209): custom C++ node sources compiled into Direct Export targets.
     [[nodiscard]] const std::vector<CustomCppNodeSpec>& customCppNodes() const noexcept { return customCppNodes_; }
     void setCustomCppNodes(std::vector<CustomCppNodeSpec> specs, bool recordUndo = true);
@@ -411,6 +419,7 @@ private:
     PatchMetadata meta_{};
     ExportConfig exportConfig_{};
     FactoryPresetBank exportFactoryBank_{};
+    AraDocumentState araState_{};
     std::vector<CustomCppNodeSpec> customCppNodes_;
     SceneModel scene_{};
     uint64_t nextId_ = 1;

@@ -408,6 +408,8 @@ void NodeCanvasComponent::syncInlineNodeComponents()
                        v->onRequestOpenZoneEditor = [this](uint64_t id) { openZoneEditorForNode(id); };
                        return v;
                    });
+    syncTypedViews("ara.clip_reader", 168.0f, 68.0f, inlineAraViews_,
+                   [this](uint64_t nid) { return std::make_unique<InlineAraNodeView>(processor_, nid); });
 
     for (auto it = inlineDatitViews_.begin(); it != inlineDatitViews_.end();) {
         if (!keep.contains(it->first)) {

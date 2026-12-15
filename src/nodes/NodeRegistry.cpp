@@ -136,6 +136,10 @@ void registerAllBuiltinNodes(NodeRegistry& registry)
     register_fx_stretch_pitch(registry);
     register_fx_neural_amp(registry);
     register_gen_multisampler(registry);
+    register_ara_clip_reader(registry);
+    register_ara_pitch_editor(registry);
+    register_ara_time_align(registry);
+    register_ara_harmony_gen(registry);
 }
 
 bool registerNodeById(NodeRegistry& registry, std::string_view typeId)

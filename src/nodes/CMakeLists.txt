@@ -80,6 +80,10 @@ add_library(plugit_nodes STATIC
     FlagshipParityNodes6B.cpp
     FlagshipParityNodes6B_Part2.cpp
     CustomCppStubNode.cpp
+    AraClipNodes.cpp
+    AraVocalPitchNode.cpp
+    AraTimeAlignNode.cpp
+    AraHarmonyNode.cpp
 )
 
 target_include_directories(plugit_nodes

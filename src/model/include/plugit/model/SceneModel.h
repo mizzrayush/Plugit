@@ -83,7 +83,8 @@ enum class SceneWidgetKind : uint8_t {
     Stepper = 43,
     LedReadout = 44,
     AnalogVuDual = 45,
-    TapeReelMeter = 46
+    TapeReelMeter = 46,
+    AraTimelineEditor = 47
 };
 
 struct ShaderUniformBinding {

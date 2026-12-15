@@ -11,6 +11,7 @@ option(PLUGIT_BUILD_TESTS "Build Catch2 unit tests" ON)
 option(PLUGIT_BUILD_STUDIO "Build PlugitStudio plugin & standalone app" ON)
 option(PLUGIT_CUSTOM_LICENSING "Enable custom maker licensing hooks in exported plugins" OFF)
 option(PLUGIT_ENABLE_WEBVIEW2 "Enable opt-in JUCE 8 WebView2 UI when WebView2 SDK is available" ON)
+option(PLUGIT_ENABLE_ARA2 "Fetch Celemony ARA_SDK and enable ARA2 support" ON)
 
 include(FetchContent)
 
@@ -101,8 +102,31 @@ FetchContent_Declare(
     GIT_SUBMODULES "modules/xsimd"
 )
 
+if(PLUGIT_ENABLE_ARA2)
+    FetchContent_Declare(
+        ARA_SDK
+        GIT_REPOSITORY https://github.com/Celemony/ARA_SDK.git
+        GIT_TAG        releases/2.3.0
+        GIT_SHALLOW    TRUE
+    )
+endif()
+
 FetchContent_MakeAvailable(JUCE nlohmann_json JoltPhysics quickjs signalsmith_linear)
 FetchContent_MakeAvailable(clap_juce_extensions signalsmith_stretch RTNeural)
+
+set(PLUGIT_HAS_ARA2 0)
+if(PLUGIT_ENABLE_ARA2)
+    FetchContent_MakeAvailable(ARA_SDK)
+    if(EXISTS "${ara_sdk_SOURCE_DIR}/ARA_API/ARAInterface.h")
+        if(NOT TARGET juce_ara_sdk)
+            juce_set_ara_sdk_path("${ara_sdk_SOURCE_DIR}")
+        endif()
+        set(PLUGIT_HAS_ARA2 1)
+        message(STATUS "Plugit: Celemony ARA_SDK detected (${ara_sdk_SOURCE_DIR}); ARA2 support enabled")
+    else()
+        message(WARNING "Plugit: PLUGIT_ENABLE_ARA2=ON but ARAInterface.h not found in ${ara_sdk_SOURCE_DIR}")
+    endif()
+endif()
 
 set(PLUGIT_HAS_WEBVIEW2 0)
 if(WIN32 AND PLUGIT_ENABLE_WEBVIEW2)

@@ -538,7 +538,7 @@ TEST_CASE("All 87 factory presets load safely, stay silent at idle, remain bound
     if (juce::MessageManager::getInstanceWithoutCreating() == nullptr)
         guiInit = std::make_unique<juce::ScopedJuceInitialiser_GUI>();
     auto presets = model::PatchDocument::factoryPresets();
-    REQUIRE(presets.size() == 87);
+    REQUIRE(presets.size() == 90);
 
     std::unordered_set<std::string> seenIds;
     runtime::PlugitAudioProcessor proc;

@@ -3,6 +3,7 @@
 #include "plugit/core/VisualTelemetry.h"
 #include "plugit/core/dsp/LinearPhaseEqKernel.h"
 #include "plugit/model/SceneModel.h"
+#include "plugit/runtime/AraTimelinePainter.h"
 #include "plugit/runtime/HardwareSkinRenderer.h"
 #include "plugit/runtime/BoutiqueWidgetStyles.h"
 #include "plugit/runtime/MNodesWidgetPainters.h"
@@ -777,6 +778,10 @@ inline void paintSceneWidget(juce::Graphics& g, const model::SceneWidgetModel& w
         MNodesWidgetPainters::paintInsetScriptCanvas(
             g, r, w, ctx.doc, ctx.doc.scene(), ctx.telemetry, accent, txt,
             ctx.gpuBackdropActive && !ctx.editMode, ctx.overlayImage, ctx.sceneToOverlayPx);
+        break;
+    }
+    case model::SceneWidgetKind::AraTimelineEditor: {
+        AraTimelinePainter::paintTimeline(g, r, w, ctx.doc.scene(), ctx.processor, ctx.animPhaseSec);
         break;
     }
     default: {

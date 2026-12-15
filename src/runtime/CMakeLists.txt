@@ -1,5 +1,11 @@
 add_library(plugit_runtime STATIC
     PlugitAudioProcessor.cpp
+    PlugitAraSession.cpp
+    PlugitAraSessionEdits.cpp
+    PlugitAraSessionExport.cpp
+    AraTimelinePainter.cpp
+    AraInspectorOverlay.cpp
+    AraTimelineInteraction.cpp
     JuceAudioCodecBridge.cpp
     PlugitExportedProcessor.cpp
     UserPresetStore.cpp
@@ -67,6 +73,13 @@ if(UNIX AND NOT APPLE)
     target_compile_definitions(plugit_runtime PUBLIC JUCE_USE_CURL=1)
 else()
     target_compile_definitions(plugit_runtime PUBLIC JUCE_USE_CURL=0)
+endif()
+
+if(PLUGIT_HAS_ARA2 AND TARGET juce_ara_sdk)
+    target_compile_definitions(plugit_runtime PUBLIC PLUGIT_HAS_ARA2=1)
+    target_link_libraries(plugit_runtime PUBLIC juce_ara_sdk)
+else()
+    target_compile_definitions(plugit_runtime PUBLIC PLUGIT_HAS_ARA2=0)
 endif()
 
 target_link_libraries(plugit_runtime

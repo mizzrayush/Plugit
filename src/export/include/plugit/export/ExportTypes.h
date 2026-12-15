@@ -153,6 +153,9 @@ inline constexpr size_t kMaxRenderedManifestBytes = 512u * 1024u;
 struct ExportValidationReport {
     bool valid = false;
     bool useWebViewUi = false;
+    bool enableAra2 = false;
+    std::string araFactoryId;
+    std::string araDocumentArchiveId;
     std::string pluginSlug;
     model::ExportConfig resolvedConfig{};
     std::set<std::string> usedNodeTypeIds;

@@ -39,6 +39,15 @@ add_library(plugit_core STATIC
     scene/QuickJsSceneBindings.cpp
     host/OsSharedMemory.cpp
     host/Vst3CatalogTypes.cpp
+    ara/AraPitchAnalyzer.cpp
+    ara/AraTransientDetector.cpp
+    ara/AraClipRenderEngine.cpp
+    ara/AraSharedClipStore.cpp
+    ara/AraNoteOperations.cpp
+    ara/AraHarmonyEngine.cpp
+    ara/AraMidiExtractor.cpp
+    ara/AraEditHistory.cpp
+    ara/AraMultiClipBank.cpp
 )
 
 target_include_directories(plugit_core

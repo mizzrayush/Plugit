@@ -76,7 +76,7 @@ struct ExportedPluginSpec {
 
 // AudioProcessor hosting a self-contained exported Plugit patch with exact DAW parameters
 // and Perform Mode UI (zero dependency on plugit_editor).
-class PlugitExportedProcessor final : public PlugitAudioProcessor {
+class PlugitExportedProcessor : public PlugitAudioProcessor {
 public:
     explicit PlugitExportedProcessor(ExportedPluginSpec spec);
     ~PlugitExportedProcessor() override = default;

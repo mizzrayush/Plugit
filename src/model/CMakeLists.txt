@@ -73,6 +73,9 @@ add_library(plugit_model STATIC
     AetheriaDreamSynthUi.cpp
     SolarisCloudShaders.cpp
     SolarisCloudShowcase.cpp
+    AraDocumentState.cpp
+    AraVocalStudioShaders.cpp
+    AraVocalStudioShowcase.cpp
 )
 
 target_include_directories(plugit_model
