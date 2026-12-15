@@ -86,6 +86,7 @@ add_library(plugit_editor STATIC
     RackModulePresetSelector.cpp
     ReferenceImageDecoder.cpp
     AssistByokClient.cpp
+    LocalGgufClient.cpp
     SettingsAiAssistTab.cpp
     LabDrawerComponent.cpp
     LabDrawerCards.cpp
@@ -112,7 +113,17 @@ target_link_libraries(plugit_editor
         plugit_export
 )
 
+if(PLUGIT_HAS_LOCAL_LLM)
+    target_link_libraries(plugit_editor PRIVATE llama)
+endif()
+if(WIN32)
+    target_link_libraries(plugit_editor PRIVATE dxgi)
+endif()
+
 target_compile_definitions(plugit_editor
     PRIVATE
         PLUGIT_APP_VERSION="${PROJECT_VERSION}"
+        PLUGIT_HAS_LOCAL_LLM=$<BOOL:${PLUGIT_HAS_LOCAL_LLM}>
+        PLUGIT_LLM_GPU_BACKEND="${PLUGIT_LLM_GPU_BACKEND}"
+        PLUGIT_REPO_ROOT="${CMAKE_SOURCE_DIR}"
 )

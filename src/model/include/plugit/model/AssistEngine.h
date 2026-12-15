@@ -18,6 +18,12 @@ enum class AssistEffortTier : uint8_t {
     Crafted = 2   // Full mod matrix + Scene shaders/3D/States + self-repair + custom panels + references
 };
 
+enum class AssistEditScope : uint8_t {
+    CreateNew = 0,       // Generate a complete new synth/FX patch from scratch
+    ModifyCurrent = 1,   // Surgically edit nodes, params, wiring, or panels of the open patch
+    UiAndShaderOnly = 2  // Tweak Scene colors, widgets, customFragmentShader, or WebView2 HTML/CSS/JS only
+};
+
 enum class AssistActionIntent : uint8_t {
     CreateInstrument = 0,
     CreateFxChain = 1,
@@ -81,6 +87,7 @@ struct AssistTurnRecord {
 
 struct AssistExecutionOptions {
     AssistEffortTier effort = AssistEffortTier::Standard;
+    AssistEditScope scope = AssistEditScope::CreateNew;
     bool applyStyle = true;
     StyleProfile activeStyle{};
     bool dryRunDiffOnly = false; // Computes result on clone first without mutating live doc
@@ -103,6 +110,9 @@ public:
 
     // Produces compact structural outline of a PatchDocument suitable for surgical editing / LLM context.
     [[nodiscard]] static nlohmann::json buildStructuralOutline(const PatchDocument& doc);
+
+    // Produces scope-trimmed context slice for local/cloud LLMs (CreateNew vs ModifyCurrent vs UiAndShaderOnly).
+    [[nodiscard]] static nlohmann::json buildPromptContextSlice(const PatchDocument& doc, AssistEditScope scope);
 
     // Applies an LLM/BYOK-generated JSON delta or full patch JSON after PatchValidator auto-repair.
     static AssistTurnRecord applyExternalPatchJson(

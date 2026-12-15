@@ -1066,7 +1066,7 @@ void StudioEditor::applyPreferences()
 
     if (prefs_.showTooltips) {
         if (!tooltipWindow_)
-            tooltipWindow_ = std::make_unique<juce::TooltipWindow>(this, 500);
+            tooltipWindow_ = std::make_unique<juce::TooltipWindow>(nullptr, 500);
     } else {
         tooltipWindow_.reset();
     }

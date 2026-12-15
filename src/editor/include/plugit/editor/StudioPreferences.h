@@ -152,6 +152,13 @@ public:
     std::string assistByokEndpoint;
     std::string assistByokModel;
     std::string assistByokApiKey;
+    std::string assistEngineMode{"Deterministic"}; // "Deterministic" | "Local" | "Cloud"
+    int assistEditScope = 0;                       // 0=CreateNew, 1=ModifyCurrent, 2=UiAndShaderOnly
+    std::string assistLocalModelPath;              // Empty -> auto-resolve assets/models/model.gguf
+    std::string assistLocalGpuMode{"Auto"};        // "Auto" | "GPU" | "CPU"
+    int assistLocalGpuLayers = 99;                 // Layers to offload to GPU when supported
+    int assistLocalThreads = 0;                    // 0 -> auto CPU thread count
+    int assistLocalContextSize = 4096;
     bool mcpLiveSyncEnabled = true;
 
     // Phase 7 feature flags (opt-in defaults: updateCheck & crashReporter stay OFF unless enabled)

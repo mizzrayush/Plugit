@@ -87,6 +87,7 @@ AssistDrawerComponent::AssistDrawerComponent(runtime::PlugitAudioProcessor& proc
     , prefs_(prefs)
 {
     effort_ = static_cast<model::AssistEffortTier>(std::clamp(prefs_.assistEffortTier, 0, 2));
+    scope_ = static_cast<model::AssistEditScope>(std::clamp(prefs_.assistEditScope, 0, 2));
 
     titleLbl_.setFont(juce::FontOptions(13.5f, juce::Font::bold));
     titleLbl_.setColour(juce::Label::textColourId, theme::live(ThemeToken::MainAccent));
@@ -124,6 +125,26 @@ AssistDrawerComponent::AssistDrawerComponent(runtime::PlugitAudioProcessor& proc
     StudioAccessibility::configureControlMetadata(histViewport_, "AI Assist History", "Scrollable prompt and validation history", true);
     addAndMakeVisible(histViewport_);
 
+    engDetBtn_.setTooltip("Built-in instant deterministic DSP & patch planner");
+    engLocalBtn_.setTooltip("Offline local LLM (assets/models/model.gguf) with GPU/CPU acceleration");
+    engCloudBtn_.setTooltip("Cloud / Ollama BYOK API endpoint configured in Settings");
+    engDetBtn_.onClick = [this]() { setEngineMode("Deterministic"); };
+    engLocalBtn_.onClick = [this]() { setEngineMode("Local"); };
+    engCloudBtn_.onClick = [this]() { setEngineMode("Cloud"); };
+    addAndMakeVisible(engDetBtn_);
+    addAndMakeVisible(engLocalBtn_);
+    addAndMakeVisible(engCloudBtn_);
+
+    scopeNewBtn_.setTooltip("Create a complete new synth/FX patch from scratch");
+    scopeEditBtn_.setTooltip("Modify nodes, params, or wiring on the open patch");
+    scopeUiBtn_.setTooltip("Modify Scene colors, widgets, GLSL shaders, or WebView2 UI only");
+    scopeNewBtn_.onClick = [this]() { setEditScope(model::AssistEditScope::CreateNew); };
+    scopeEditBtn_.onClick = [this]() { setEditScope(model::AssistEditScope::ModifyCurrent); };
+    scopeUiBtn_.onClick = [this]() { setEditScope(model::AssistEditScope::UiAndShaderOnly); };
+    addAndMakeVisible(scopeNewBtn_);
+    addAndMakeVisible(scopeEditBtn_);
+    addAndMakeVisible(scopeUiBtn_);
+
     effQuickBtn_.onClick = [this]() { setEffortTier(model::AssistEffortTier::Quick); };
     effStdBtn_.onClick = [this]() { setEffortTier(model::AssistEffortTier::Standard); };
     effCraftBtn_.onClick = [this]() { setEffortTier(model::AssistEffortTier::Crafted); };
@@ -156,6 +177,7 @@ AssistDrawerComponent::AssistDrawerComponent(runtime::PlugitAudioProcessor& proc
             reloadActiveStyleProfile();
             model::AssistExecutionOptions opts;
             opts.effort = effort_;
+            opts.scope = scope_;
             opts.applyStyle = prefs_.assistStyleEnabled && loadedStyle_.folderExists;
             opts.activeStyle = loadedStyle_;
             onOpenDiffDialog(q, opts);
@@ -175,14 +197,26 @@ AssistDrawerComponent::AssistDrawerComponent(runtime::PlugitAudioProcessor& proc
 
     sendBtn_.setColour(juce::TextButton::buttonColourId, theme::live(ThemeToken::MainAccent));
     sendBtn_.setColour(juce::TextButton::textColourOffId, theme::live(ThemeToken::TextOnAccent));
-    sendBtn_.onClick = [this]() { submitPrompt(false); };
+    sendBtn_.onClick = [this]() {
+        if (requestInFlight_)
+            cancelActiveRequest();
+        else
+            submitPrompt(false);
+    };
     addAndMakeVisible(sendBtn_);
 
     reloadActiveStyleProfile();
     syncHistoryFromDocument();
     setEffortTier(effort_);
+    refreshModeButtonsUi();
 
     StudioAccessibility::configureControlMetadata(promptEdit_, "AI Assist Prompt", "Describe synth, FX, edit, or style goal and press Enter", true);
+    StudioAccessibility::configureButton(engDetBtn_, "Deterministic Engine", "Use built-in instant rule engine");
+    StudioAccessibility::configureButton(engLocalBtn_, "Local AI Engine", "Use offline model.gguf LLM");
+    StudioAccessibility::configureButton(engCloudBtn_, "Cloud BYOK Engine", "Use external API endpoint");
+    StudioAccessibility::configureButton(scopeNewBtn_, "Create New Patch", "Generate a full new patch");
+    StudioAccessibility::configureButton(scopeEditBtn_, "Modify Open Patch", "Edit nodes or params on current patch");
+    StudioAccessibility::configureButton(scopeUiBtn_, "UI and Shader Only", "Update visuals, shaders, or WebView2 panel only");
     StudioAccessibility::configureButton(sendBtn_, "Run AI Assist", "Execute offline or BYOK patch mutation");
     StudioAccessibility::configureButton(validateBtn_, "Validate Patch", "Run audio and topology safety checks");
     StudioAccessibility::configureButton(copyDiagBtn_, "Copy Diagnostics", "Copy validator and assist diagnostics report");
@@ -222,6 +256,80 @@ void AssistDrawerComponent::setEffortTier(model::AssistEffortTier tier)
     styleEff(effQuickBtn_, effort_ == model::AssistEffortTier::Quick);
     styleEff(effStdBtn_, effort_ == model::AssistEffortTier::Standard);
     styleEff(effCraftBtn_, effort_ == model::AssistEffortTier::Crafted);
+}
+
+void AssistDrawerComponent::setEngineMode(const std::string& mode)
+{
+    prefs_.assistEngineMode = (mode == "Local" || mode == "Cloud") ? mode : "Deterministic";
+    if (prefs_.assistEngineMode == "Local") {
+        const auto info = LocalGgufClient::inspectModelFile(LocalGgufClient::resolveModelPath(prefs_));
+        if (info.isPlaceholder || !info.exists || !info.validMagic)
+            lastSwatchNote_ = "Placeholder model.gguf - fallback to Det";
+        else {
+            const auto hw = LocalGgufClient::probeHardwareStatus(prefs_);
+            lastSwatchNote_ = juce::String(hw.willUseGpu ? (hw.gpuBackend + " GPU ready") : "Local CPU ready");
+        }
+    } else if (prefs_.assistEngineMode == "Cloud" && !AssistByokClient::isConfigured(prefs_)) {
+        lastSwatchNote_ = "Set BYOK endpoint/key in Settings";
+    } else if (prefs_.assistEngineMode == "Deterministic") {
+        lastSwatchNote_.clear();
+    }
+    prefs_.save();
+    refreshModeButtonsUi();
+    repaint();
+}
+
+void AssistDrawerComponent::setEditScope(model::AssistEditScope scope)
+{
+    scope_ = scope;
+    prefs_.assistEditScope = static_cast<int>(scope);
+    prefs_.save();
+    refreshModeButtonsUi();
+}
+
+void AssistDrawerComponent::cancelActiveRequest()
+{
+    if (!requestInFlight_)
+        return;
+    if (cancelAsync_)
+        cancelAsync_->store(true, std::memory_order_release);
+    cancelAsync_ = std::make_shared<std::atomic<bool>>(false);
+    requestInFlight_ = false;
+    lastSwatchNote_ = "Cancelled";
+    refreshModeButtonsUi();
+    repaint();
+}
+
+void AssistDrawerComponent::refreshModeButtonsUi()
+{
+    const std::string& mode = prefs_.assistEngineMode;
+    const bool isDet = (mode != "Local" && mode != "Cloud");
+    const bool isLocal = (mode == "Local");
+    const bool isCloud = (mode == "Cloud");
+
+    auto stylePill = [&](juce::TextButton& b, bool on, bool dimmed = false) {
+        b.setColour(juce::TextButton::buttonColourId,
+                    on ? theme::live(ThemeToken::MainAccent).withAlpha(0.24f) : theme::live(ThemeToken::NodeBody));
+        b.setColour(juce::TextButton::textColourOffId,
+                    on ? theme::live(ThemeToken::MainAccent) : theme::live(ThemeToken::SecondaryText));
+        b.setAlpha(dimmed ? 0.45f : 1.0f);
+    };
+
+    stylePill(engDetBtn_, isDet);
+    stylePill(engLocalBtn_, isLocal);
+    stylePill(engCloudBtn_, isCloud);
+
+    stylePill(scopeNewBtn_, scope_ == model::AssistEditScope::CreateNew, isDet);
+    stylePill(scopeEditBtn_, scope_ == model::AssistEditScope::ModifyCurrent, isDet);
+    stylePill(scopeUiBtn_, scope_ == model::AssistEditScope::UiAndShaderOnly, isDet);
+
+    if (requestInFlight_) {
+        sendBtn_.setButtonText("Stop");
+        sendBtn_.setColour(juce::TextButton::buttonColourId, juce::Colour(0xfff59e0bu));
+    } else {
+        sendBtn_.setButtonText("Send");
+        sendBtn_.setColour(juce::TextButton::buttonColourId, theme::live(ThemeToken::MainAccent));
+    }
 }
 
 void AssistDrawerComponent::setStyleEnabled(bool enabled)
@@ -304,6 +412,7 @@ void AssistDrawerComponent::submitPrompt(bool dryRunDiffOnly)
 
     model::AssistExecutionOptions opts;
     opts.effort = effort_;
+    opts.scope = scope_;
     opts.applyStyle = prefs_.assistStyleEnabled && (loadedStyle_.folderExists || loadedStyle_.referenceAnalysis.valid);
     opts.activeStyle = loadedStyle_;
     opts.dryRunDiffOnly = dryRunDiffOnly;
@@ -323,68 +432,94 @@ void AssistDrawerComponent::submitPrompt(bool dryRunDiffOnly)
         }
     };
 
-    // Offline provider runs deterministically and immediately; BYOK runs asynchronously on ThreadPool!
-    if (AssistByokClient::isConfigured(prefs_)) {
-        nlohmann::json snapJson, outlineJson;
+    const bool wantLocal = (prefs_.assistEngineMode == "Local" || prefs_.assistByokProvider == "LocalGguf");
+    const bool wantCloud = (prefs_.assistEngineMode == "Cloud")
+        || (prefs_.assistEngineMode != "Deterministic" && !wantLocal && AssistByokClient::isConfigured(prefs_));
+
+    auto runAsyncCallback = [this, q, opts, dryRunDiffOnly](bool useLocal) {
+        nlohmann::json snapJson, sliceJson;
         {
             std::lock_guard<std::mutex> lock(processor_.modelMutex());
             snapJson = processor_.patchDocument().toJson();
-            outlineJson = model::AssistEngine::buildStructuralOutline(processor_.patchDocument());
+            sliceJson = model::AssistEngine::buildPromptContextSlice(processor_.patchDocument(), opts.scope);
         }
+        cancelAsync_ = std::make_shared<std::atomic<bool>>(false);
         requestInFlight_ = true;
-        lastSwatchNote_ = "Querying " + juce::String(prefs_.assistByokProvider) + "...";
+        refreshModeButtonsUi();
+        lastSwatchNote_ = useLocal ? "Running local model.gguf..." : ("Querying " + juce::String(prefs_.assistByokProvider) + "...");
         repaint();
+
         juce::Component::SafePointer<AssistDrawerComponent> safeThis(this);
-        AssistByokClient::requestPatchJsonAsync(
-            prefs_, q, std::move(snapJson), std::move(outlineJson), opts, cancelAsync_,
-            [safeThis, q, opts, dryRunDiffOnly](ByokResponse byok) mutable {
-                if (!safeThis) return;
-                safeThis->requestInFlight_ = false;
-                safeThis->lastSwatchNote_ = byok.success ? "BYOK applied" : "BYOK fallback: offline";
-                model::AssistTurnRecord turn;
-                bool didRemote = false;
-                if (byok.success) {
+        auto onDone = [safeThis, q, opts, dryRunDiffOnly, useLocal](ByokResponse resp) mutable {
+            if (!safeThis) return;
+            safeThis->requestInFlight_ = false;
+            safeThis->refreshModeButtonsUi();
+            safeThis->lastSwatchNote_ = resp.success
+                ? juce::String(useLocal ? "Local AI applied" : "Cloud AI applied")
+                : juce::String(useLocal && !resp.diagnostic.empty() ? resp.diagnostic : "Fallback: Det");
+
+            model::AssistTurnRecord turn;
+            bool didRemote = false;
+            if (resp.success) {
+                std::lock_guard<std::mutex> lock(safeThis->processor_.modelMutex());
+                turn = model::AssistEngine::applyExternalPatchJson(
+                    safeThis->processor_.patchDocument(), resp.candidatePatchJson, q, opts, safeThis->processor_.registry());
+                didRemote = turn.appliedToDocument || dryRunDiffOnly;
+            }
+            if (!didRemote) {
+                std::lock_guard<std::mutex> lock(safeThis->processor_.modelMutex());
+                turn = model::AssistEngine::executeOffline(safeThis->processor_.patchDocument(), q, opts, safeThis->processor_.registry());
+            }
+            if (!dryRunDiffOnly && turn.appliedToDocument) {
+                if (didRemote) {
                     std::lock_guard<std::mutex> lock(safeThis->processor_.modelMutex());
-                    turn = model::AssistEngine::applyExternalPatchJson(
-                        safeThis->processor_.patchDocument(), byok.candidatePatchJson, q, opts, safeThis->processor_.registry());
-                    didRemote = turn.appliedToDocument || dryRunDiffOnly;
+                    model::AssistHistoryItem hi;
+                    hi.turnId = safeThis->processor_.patchDocument().assistHistory().size() + 1;
+                    hi.prompt = turn.userPrompt;
+                    hi.effort = static_cast<int>(turn.effort);
+                    hi.styleName = turn.activeStyleName;
+                    hi.summary = turn.summaryMarkdown;
+                    hi.diagnosticsCopy = turn.validation.toCopyableString();
+                    hi.rmsLevel = turn.validation.sanity.rmsLevel;
+                    hi.nodesAdded = turn.diff.nodesAdded;
+                    hi.cablesAdded = turn.diff.cablesAdded;
+                    hi.applied = true;
+                    hi.elapsedMs = turn.elapsedMs;
+                    safeThis->processor_.patchDocument().addAssistHistoryItem(std::move(hi));
                 }
-                if (!didRemote) {
-                    std::lock_guard<std::mutex> lock(safeThis->processor_.modelMutex());
-                    turn = model::AssistEngine::executeOffline(safeThis->processor_.patchDocument(), q, opts, safeThis->processor_.registry());
-                }
-                if (!dryRunDiffOnly && turn.appliedToDocument) {
-                    if (didRemote) {
-                        std::lock_guard<std::mutex> lock(safeThis->processor_.modelMutex());
-                        model::AssistHistoryItem hi;
-                        hi.turnId = safeThis->processor_.patchDocument().assistHistory().size() + 1;
-                        hi.prompt = turn.userPrompt;
-                        hi.effort = static_cast<int>(turn.effort);
-                        hi.styleName = turn.activeStyleName;
-                        hi.summary = turn.summaryMarkdown;
-                        hi.diagnosticsCopy = turn.validation.toCopyableString();
-                        hi.rmsLevel = turn.validation.sanity.rmsLevel;
-                        hi.nodesAdded = turn.diff.nodesAdded;
-                        hi.cablesAdded = turn.diff.cablesAdded;
-                        hi.applied = true;
-                        hi.elapsedMs = turn.elapsedMs;
-                        safeThis->processor_.patchDocument().addAssistHistoryItem(std::move(hi));
-                    }
-                    safeThis->processor_.recompileGraph();
-                    if (safeThis->onPatchMutated) safeThis->onPatchMutated();
-                    safeThis->promptEdit_.clear();
-                    safeThis->syncHistoryFromDocument();
-                } else {
-                    turn.turnId = safeThis->history_.size() + 1;
-                    safeThis->history_.push_back(std::move(turn));
-                    safeThis->resized();
-                }
-            },
-            [safeThis](std::string progressNote) {
-                if (!safeThis) return;
-                safeThis->lastSwatchNote_ = juce::String(progressNote);
-                safeThis->repaint();
-            });
+                safeThis->processor_.recompileGraph();
+                if (safeThis->onPatchMutated) safeThis->onPatchMutated();
+                safeThis->promptEdit_.clear();
+                safeThis->syncHistoryFromDocument();
+            } else {
+                turn.turnId = safeThis->history_.size() + 1;
+                safeThis->history_.push_back(std::move(turn));
+                safeThis->resized();
+            }
+        };
+        auto onProg = [safeThis](std::string progressNote) {
+            if (!safeThis) return;
+            safeThis->lastSwatchNote_ = juce::String(progressNote);
+            safeThis->repaint();
+        };
+
+        if (useLocal) {
+            LocalGgufClient::requestPatchJsonAsync(
+                prefs_, q, std::move(snapJson), std::move(sliceJson), opts, cancelAsync_, std::move(onDone), std::move(onProg));
+        } else {
+            AssistByokClient::requestPatchJsonAsync(
+                prefs_, q, std::move(snapJson), std::move(sliceJson), opts, cancelAsync_, std::move(onDone), std::move(onProg));
+        }
+    };
+
+    if (wantLocal) {
+        if (LocalGgufClient::isRealModelReady(prefs_)) {
+            runAsyncCallback(true);
+            return;
+        }
+        lastSwatchNote_ = "Placeholder model.gguf - using Det fallback";
+    } else if (wantCloud && AssistByokClient::isConfigured(prefs_)) {
+        runAsyncCallback(false);
         return;
     }
 
@@ -420,9 +555,9 @@ void AssistDrawerComponent::paint(juce::Graphics& g)
                            juce::Justification::centredLeft, 1);
     }
 
-    const int footerTop = getHeight() - 126;
+    const int footerTop = getHeight() - 152;
     g.setColour(theme::live(ThemeToken::Surfaces));
-    g.fillRect(0, footerTop, getWidth() - 1, 126);
+    g.fillRect(0, footerTop, getWidth() - 1, 152);
     g.setColour(theme::live(ThemeToken::Borders));
     g.drawHorizontalLine(footerTop, 0.0f, static_cast<float>(getWidth() - 1));
 }
@@ -451,7 +586,27 @@ void AssistDrawerComponent::resized()
     rulesMeterLbl_.setBounds(metaRow);
     b.removeFromTop(18); // Dedicated clean row for swatchChips_ + lastSwatchNote_ at y=77!
 
-    auto footer = b.removeFromBottom(120);
+    auto footer = b.removeFromBottom(146);
+
+    auto modeRow = footer.removeFromTop(22);
+    const int gapW = 6;
+    const int halfW = std::max(60, (modeRow.getWidth() - gapW) / 2);
+    auto engArea = modeRow.removeFromLeft(halfW);
+    const int ew3 = std::max(28, (engArea.getWidth() - 4) / 3);
+    engDetBtn_.setBounds(engArea.removeFromLeft(ew3));
+    engArea.removeFromLeft(2);
+    engLocalBtn_.setBounds(engArea.removeFromLeft(ew3));
+    engArea.removeFromLeft(2);
+    engCloudBtn_.setBounds(engArea);
+    modeRow.removeFromLeft(gapW);
+    const int sw3 = std::max(28, (modeRow.getWidth() - 4) / 3);
+    scopeNewBtn_.setBounds(modeRow.removeFromLeft(sw3));
+    modeRow.removeFromLeft(2);
+    scopeEditBtn_.setBounds(modeRow.removeFromLeft(sw3));
+    modeRow.removeFromLeft(2);
+    scopeUiBtn_.setBounds(modeRow);
+    footer.removeFromTop(4);
+
     auto effRow = footer.removeFromTop(22);
     const int ew = std::max(44, (effRow.getWidth() - 8) / 3);
     effQuickBtn_.setBounds(effRow.removeFromLeft(ew));

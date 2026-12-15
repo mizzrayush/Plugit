@@ -1,5 +1,6 @@
 #include "plugit/editor/SettingsAiAssistTab.h"
 #include "plugit/editor/AssistByokClient.h"
+#include "plugit/editor/LocalGgufClient.h"
 #include "plugit/editor/PlugitLookAndFeel.h"
 #include "plugit/model/McpbArchiveWriter.h"
 #include <nlohmann/json.hpp>
@@ -15,36 +16,41 @@ SettingsAiAssistTab::SettingsAiAssistTab(StudioPreferences& prefs, runtime::Plug
     addAndMakeVisible(hdrLbl_);
 
     auto setupLbl = [this](juce::Label& l) {
-        l.setFont(11.5f);
+        l.setFont(11.0f);
         l.setColour(juce::Label::textColourId, theme::live(ThemeToken::SecondaryText));
         addAndMakeVisible(l);
     };
     setupLbl(providerLbl_);
+    setupLbl(localModelLbl_);
+    setupLbl(gpuModeLbl_);
     setupLbl(endpointLbl_);
     setupLbl(modelLbl_);
     setupLbl(keyLbl_);
     setupLbl(styleLbl_);
 
     providerCombo_.addItem("Offline (Built-in Deterministic Engine)", 1);
-    providerCombo_.addItem("Ollama (Local REST)", 2);
-    providerCombo_.addItem("OpenAI Compatible", 3);
-    providerCombo_.addItem("Anthropic Compatible", 4);
-    providerCombo_.addItem("Gemini (Google AI)", 5);
-    providerCombo_.addItem("Custom OpenAI Endpoint", 6);
+    providerCombo_.addItem("Local AI (Built-in model.gguf - CPU / GPU)", 2);
+    providerCombo_.addItem("Ollama (Local REST)", 3);
+    providerCombo_.addItem("OpenAI Compatible", 4);
+    providerCombo_.addItem("Anthropic Compatible", 5);
+    providerCombo_.addItem("Gemini (Google AI)", 6);
+    providerCombo_.addItem("Custom OpenAI Endpoint", 7);
+
     int selId = 1;
-    if (prefs_.assistByokProvider == "Ollama") selId = 2;
-    else if (prefs_.assistByokProvider == "OpenAI") selId = 3;
-    else if (prefs_.assistByokProvider == "Anthropic") selId = 4;
-    else if (prefs_.assistByokProvider == "Gemini") selId = 5;
-    else if (prefs_.assistByokProvider == "Custom") selId = 6;
+    if (prefs_.assistEngineMode == "Local" || prefs_.assistByokProvider == "LocalGguf") selId = 2;
+    else if (prefs_.assistByokProvider == "Ollama") selId = 3;
+    else if (prefs_.assistByokProvider == "OpenAI") selId = 4;
+    else if (prefs_.assistByokProvider == "Anthropic") selId = 5;
+    else if (prefs_.assistByokProvider == "Gemini") selId = 6;
+    else if (prefs_.assistByokProvider == "Custom") selId = 7;
     providerCombo_.setSelectedId(selId, juce::dontSendNotification);
     providerCombo_.onChange = [this]() {
         const int sid = providerCombo_.getSelectedId();
         if (endpointEdit_.getText().trim().isEmpty()) {
-            if (sid == 2) endpointEdit_.setTextToShowWhenEmpty("http://127.0.0.1:11434/api/chat", theme::live(ThemeToken::SecondaryText).withAlpha(0.5f));
-            else if (sid == 3 || sid == 6) endpointEdit_.setTextToShowWhenEmpty("https://api.openai.com/v1/chat/completions", theme::live(ThemeToken::SecondaryText).withAlpha(0.5f));
-            else if (sid == 4) endpointEdit_.setTextToShowWhenEmpty("https://api.anthropic.com/v1/messages", theme::live(ThemeToken::SecondaryText).withAlpha(0.5f));
-            else if (sid == 5) endpointEdit_.setTextToShowWhenEmpty("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent", theme::live(ThemeToken::SecondaryText).withAlpha(0.5f));
+            if (sid == 3) endpointEdit_.setTextToShowWhenEmpty("http://127.0.0.1:11434/api/chat", theme::live(ThemeToken::SecondaryText).withAlpha(0.5f));
+            else if (sid == 4 || sid == 7) endpointEdit_.setTextToShowWhenEmpty("https://api.openai.com/v1/chat/completions", theme::live(ThemeToken::SecondaryText).withAlpha(0.5f));
+            else if (sid == 5) endpointEdit_.setTextToShowWhenEmpty("https://api.anthropic.com/v1/messages", theme::live(ThemeToken::SecondaryText).withAlpha(0.5f));
+            else if (sid == 6) endpointEdit_.setTextToShowWhenEmpty("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent", theme::live(ThemeToken::SecondaryText).withAlpha(0.5f));
         }
     };
     addAndMakeVisible(providerCombo_);
@@ -55,9 +61,54 @@ SettingsAiAssistTab::SettingsAiAssistTab(StudioPreferences& prefs, runtime::Plug
         e.setText(val, juce::dontSendNotification);
         addAndMakeVisible(e);
     };
+
+    const std::string defModelHint = "Auto: " + LocalGgufClient::defaultModelPath().string();
+    setupEdit(localModelEdit_, prefs_.assistLocalModelPath, defModelHint.c_str());
+
+    browseModelBtn_.onClick = [this]() {
+        const auto startFile = juce::File(LocalGgufClient::resolveModelPath(prefs_).string());
+        chooser_ = std::make_unique<juce::FileChooser>("Select GGUF Model (model.gguf)", startFile, "*.gguf");
+        juce::Component::SafePointer<SettingsAiAssistTab> safeThis(this);
+        chooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+            [safeThis](const juce::FileChooser& fc) {
+                if (!safeThis) return;
+                const auto f = fc.getResult();
+                if (f.existsAsFile()) {
+                    safeThis->localModelEdit_.setText(f.getFullPathName(), juce::dontSendNotification);
+                    const auto info = LocalGgufClient::inspectModelFile(
+                        std::filesystem::path(f.getFullPathName().toStdString()));
+                    safeThis->statusLbl_.setColour(
+                        juce::Label::textColourId,
+                        (info.validMagic && !info.isPlaceholder) ? theme::live(ThemeToken::WireCv) : juce::Colour(0xfff59e0bu));
+                    safeThis->statusLbl_.setText(juce::String(info.diagnostic), juce::dontSendNotification);
+                }
+            });
+    };
+    addAndMakeVisible(browseModelBtn_);
+
+    gpuModeCombo_.addItem("Auto (GPU when available)", 1);
+    gpuModeCombo_.addItem("Prefer GPU (Vulkan / CUDA)", 2);
+    gpuModeCombo_.addItem("CPU Only (AVX2)", 3);
+    int gpuId = 1;
+    if (prefs_.assistLocalGpuMode == "GPU") gpuId = 2;
+    else if (prefs_.assistLocalGpuMode == "CPU") gpuId = 3;
+    gpuModeCombo_.setSelectedId(gpuId, juce::dontSendNotification);
+    addAndMakeVisible(gpuModeCombo_);
+
+    gpuLayersCombo_.addItem("All Layers (99)", 1);
+    gpuLayersCombo_.addItem("48 GPU Layers", 2);
+    gpuLayersCombo_.addItem("24 GPU Layers", 3);
+    gpuLayersCombo_.addItem("0 Layers (CPU)", 4);
+    int layId = 1;
+    if (prefs_.assistLocalGpuLayers == 48) layId = 2;
+    else if (prefs_.assistLocalGpuLayers == 24) layId = 3;
+    else if (prefs_.assistLocalGpuLayers == 0) layId = 4;
+    gpuLayersCombo_.setSelectedId(layId, juce::dontSendNotification);
+    addAndMakeVisible(gpuLayersCombo_);
+
     setupEdit(endpointEdit_, prefs_.assistByokEndpoint, "http://127.0.0.1:11434/api/chat");
     setupEdit(modelEdit_, prefs_.assistByokModel, "llama3.2 / gpt-4o-mini / claude-sonnet-4");
-    setupEdit(keyEdit_, prefs_.assistByokApiKey, "Optional — offline mode requires zero API keys", true);
+    setupEdit(keyEdit_, prefs_.assistByokApiKey, "Optional - offline/local modes require zero API keys", true);
     setupEdit(styleFolderEdit_, prefs_.assistStyleFolder, "Optional folder containing style.md + references/");
 
     browseStyleBtn_.onClick = [this]() {
@@ -123,11 +174,22 @@ SettingsAiAssistTab::SettingsAiAssistTab(StudioPreferences& prefs, runtime::Plug
         const int id = providerCombo_.getSelectedId();
         if (id == 1) {
             statusLbl_.setColour(juce::Label::textColourId, theme::live(ThemeToken::WireCv));
-            statusLbl_.setText("Offline Deterministic Assist Engine READY (599 nodes, 0 API keys required).", juce::dontSendNotification);
+            statusLbl_.setText("Offline Deterministic Assist Engine READY (613 nodes, 0 API keys required).", juce::dontSendNotification);
+            return;
+        }
+        if (id == 2) {
+            StudioPreferences tmp = prefs_;
+            applyPreferencesTo(tmp);
+            const auto info = LocalGgufClient::inspectModelFile(LocalGgufClient::resolveModelPath(tmp));
+            const auto hw = LocalGgufClient::probeHardwareStatus(tmp);
+            const bool realOk = info.exists && info.validMagic && !info.isPlaceholder;
+            statusLbl_.setColour(juce::Label::textColourId,
+                                 realOk ? theme::live(ThemeToken::WireCv) : juce::Colour(0xfff59e0bu));
+            statusLbl_.setText(juce::String(info.diagnostic + " | " + hw.summaryText), juce::dontSendNotification);
             return;
         }
         StudioPreferences tmpPrefs = prefs_;
-        tmpPrefs.assistByokProvider = (id == 2) ? "Ollama" : (id == 3 ? "OpenAI" : (id == 4 ? "Anthropic" : (id == 5 ? "Gemini" : "Custom")));
+        tmpPrefs.assistByokProvider = (id == 3) ? "Ollama" : (id == 4 ? "OpenAI" : (id == 5 ? "Anthropic" : (id == 6 ? "Gemini" : "Custom")));
         tmpPrefs.assistByokEndpoint = endpointEdit_.getText().trim().toStdString();
         tmpPrefs.assistByokModel = modelEdit_.getText().trim().toStdString();
         tmpPrefs.assistByokApiKey = keyEdit_.getText().trim().toStdString();
@@ -153,9 +215,12 @@ SettingsAiAssistTab::SettingsAiAssistTab(StudioPreferences& prefs, runtime::Plug
     };
     addAndMakeVisible(testByokBtn_);
 
-    statusLbl_.setFont(11.0f);
-    statusLbl_.setColour(juce::Label::textColourId, theme::live(ThemeToken::WireCv));
-    statusLbl_.setText("100% offline deterministic planner active. plugit-mcp stdio server ready.", juce::dontSendNotification);
+    const auto initInfo = LocalGgufClient::inspectModelFile(LocalGgufClient::resolveModelPath(prefs_));
+    const auto initHw = LocalGgufClient::probeHardwareStatus(prefs_);
+    statusLbl_.setFont(10.5f);
+    statusLbl_.setColour(juce::Label::textColourId,
+                         (initInfo.validMagic && !initInfo.isPlaceholder) ? theme::live(ThemeToken::WireCv) : theme::live(ThemeToken::MainAccent));
+    statusLbl_.setText(juce::String(initInfo.diagnostic + " | " + initHw.summaryText), juce::dontSendNotification);
     addAndMakeVisible(statusLbl_);
 
     const auto inboxDir = StudioPreferences::prefsFile().getParentDirectory().getChildFile("mcp_inbox");
@@ -167,18 +232,38 @@ SettingsAiAssistTab::SettingsAiAssistTab(StudioPreferences& prefs, runtime::Plug
 
 void SettingsAiAssistTab::applyPreferences()
 {
+    applyPreferencesTo(prefs_);
+}
+
+void SettingsAiAssistTab::applyPreferencesTo(StudioPreferences& target) const
+{
     const int id = providerCombo_.getSelectedId();
-    prefs_.assistByokProvider = (id == 2) ? "Ollama"
-        : (id == 3 ? "OpenAI"
-        : (id == 4 ? "Anthropic"
-        : (id == 5 ? "Gemini"
-        : (id == 6 ? "Custom" : "Offline"))));
-    prefs_.assistByokEndpoint = endpointEdit_.getText().trim().toStdString();
-    prefs_.assistByokModel = modelEdit_.getText().trim().toStdString();
-    prefs_.assistByokApiKey = keyEdit_.getText().trim().toStdString();
-    prefs_.assistStyleFolder = styleFolderEdit_.getText().trim().toStdString();
-    prefs_.assistStyleEnabled = styleEnableToggle_.getToggleState();
-    prefs_.mcpLiveSyncEnabled = mcpSyncToggle_.getToggleState();
+    if (id == 1) {
+        target.assistEngineMode = "Deterministic";
+        target.assistByokProvider = "Offline";
+    } else if (id == 2) {
+        target.assistEngineMode = "Local";
+        target.assistByokProvider = "LocalGguf";
+    } else {
+        target.assistEngineMode = "Cloud";
+        target.assistByokProvider = (id == 3) ? "Ollama"
+            : (id == 4 ? "OpenAI"
+            : (id == 5 ? "Anthropic"
+            : (id == 6 ? "Gemini" : "Custom")));
+    }
+
+    target.assistLocalModelPath = localModelEdit_.getText().trim().toStdString();
+    const int gpuSel = gpuModeCombo_.getSelectedId();
+    target.assistLocalGpuMode = (gpuSel == 2) ? "GPU" : (gpuSel == 3 ? "CPU" : "Auto");
+    const int laySel = gpuLayersCombo_.getSelectedId();
+    target.assistLocalGpuLayers = (laySel == 2) ? 48 : (laySel == 3 ? 24 : (laySel == 4 ? 0 : 99));
+
+    target.assistByokEndpoint = endpointEdit_.getText().trim().toStdString();
+    target.assistByokModel = modelEdit_.getText().trim().toStdString();
+    target.assistByokApiKey = keyEdit_.getText().trim().toStdString();
+    target.assistStyleFolder = styleFolderEdit_.getText().trim().toStdString();
+    target.assistStyleEnabled = styleEnableToggle_.getToggleState();
+    target.mcpLiveSyncEnabled = mcpSyncToggle_.getToggleState();
 }
 
 void SettingsAiAssistTab::paint(juce::Graphics& g)
@@ -189,44 +274,64 @@ void SettingsAiAssistTab::paint(juce::Graphics& g)
 void SettingsAiAssistTab::resized()
 {
     auto b = getLocalBounds();
-    hdrLbl_.setBounds(b.removeFromTop(24));
-    b.removeFromTop(8);
+    hdrLbl_.setBounds(b.removeFromTop(22));
+    b.removeFromTop(6);
 
     auto placeRow = [&](juce::Label& l, juce::Component& c) {
-        auto r = b.removeFromTop(26);
-        l.setBounds(r.removeFromLeft(148));
+        auto r = b.removeFromTop(24);
+        l.setBounds(r.removeFromLeft(144));
         c.setBounds(r);
-        b.removeFromTop(6);
+        b.removeFromTop(5);
     };
 
     placeRow(providerLbl_, providerCombo_);
+
+    {
+        auto r = b.removeFromTop(24);
+        localModelLbl_.setBounds(r.removeFromLeft(144));
+        browseModelBtn_.setBounds(r.removeFromRight(84));
+        r.removeFromRight(6);
+        localModelEdit_.setBounds(r);
+        b.removeFromTop(5);
+    }
+
+    {
+        auto r = b.removeFromTop(24);
+        gpuModeLbl_.setBounds(r.removeFromLeft(144));
+        const int halfW = std::max(80, (r.getWidth() - 6) / 2);
+        gpuModeCombo_.setBounds(r.removeFromLeft(halfW));
+        r.removeFromLeft(6);
+        gpuLayersCombo_.setBounds(r);
+        b.removeFromTop(5);
+    }
+
     placeRow(endpointLbl_, endpointEdit_);
     placeRow(modelLbl_, modelEdit_);
     placeRow(keyLbl_, keyEdit_);
 
     {
-        auto r = b.removeFromTop(26);
-        styleLbl_.setBounds(r.removeFromLeft(148));
+        auto r = b.removeFromTop(24);
+        styleLbl_.setBounds(r.removeFromLeft(144));
         browseStyleBtn_.setBounds(r.removeFromRight(84));
         r.removeFromRight(6);
         styleFolderEdit_.setBounds(r);
-        b.removeFromTop(8);
+        b.removeFromTop(6);
     }
 
-    styleEnableToggle_.setBounds(b.removeFromTop(24));
-    b.removeFromTop(4);
-    mcpSyncToggle_.setBounds(b.removeFromTop(24));
-    b.removeFromTop(10);
-    auto btnRow = b.removeFromTop(28);
+    styleEnableToggle_.setBounds(b.removeFromTop(22));
+    b.removeFromTop(3);
+    mcpSyncToggle_.setBounds(b.removeFromTop(22));
+    b.removeFromTop(8);
+    auto btnRow = b.removeFromTop(26);
     exportMcpbBtn_.setBounds(btnRow.removeFromLeft(195));
     btnRow.removeFromLeft(8);
     copyMcpConfigBtn_.setBounds(btnRow.removeFromLeft(175));
     btnRow.removeFromLeft(8);
     testByokBtn_.setBounds(btnRow.removeFromLeft(168));
-    b.removeFromTop(8);
+    b.removeFromTop(6);
     statusLbl_.setBounds(b.removeFromTop(22));
-    b.removeFromTop(4);
-    inboxInfoLbl_.setBounds(b.removeFromTop(20));
+    b.removeFromTop(3);
+    inboxInfoLbl_.setBounds(b.removeFromTop(18));
 }
 
 } // namespace plugit::editor

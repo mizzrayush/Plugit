@@ -1,9 +1,279 @@
 #include "plugit/model/AssistEngine.h"
 #include "plugit/model/SceneModel.h"
+#include <algorithm>
+#include <cctype>
+#include <cstdlib>
 #include <unordered_map>
 #include <unordered_set>
 
 namespace plugit::model {
+
+namespace {
+
+bool parseFlexColorArgb(const nlohmann::json& j, uint32_t& outArgb)
+{
+    if (j.is_number_unsigned()) {
+        outArgb = j.get<uint32_t>();
+        return true;
+    }
+    if (j.is_number_integer()) {
+        const auto v = j.get<int64_t>();
+        if (v >= 0) {
+            outArgb = static_cast<uint32_t>(v);
+            return true;
+        }
+    }
+    if (j.is_string()) {
+        std::string s = j.get<std::string>();
+        while (!s.empty() && std::isspace(static_cast<unsigned char>(s.front()))) s.erase(s.begin());
+        while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back()))) s.pop_back();
+        if (s.rfind("#", 0) == 0)
+            s = s.substr(1);
+        else if (s.rfind("0x", 0) == 0 || s.rfind("0X", 0) == 0)
+            s = s.substr(2);
+        else
+            return false;
+        if (s.size() == 6) {
+            const uint32_t rgb = static_cast<uint32_t>(std::strtoul(s.c_str(), nullptr, 16));
+            outArgb = 0xff000000u | (rgb & 0x00ffffffu);
+            return true;
+        }
+        if (s.size() == 8) {
+            outArgb = static_cast<uint32_t>(std::strtoul(s.c_str(), nullptr, 16));
+            return true;
+        }
+    }
+    return false;
+}
+
+void normalizeColorFields(nlohmann::json& obj)
+{
+    if (!obj.is_object())
+        return;
+    for (const char* key : {"backgroundColor", "accentColor", "plateColor", "textColor", "knobsColor", "dockColor",
+                            "tooltipBgColor", "tooltipTextColor", "bgColor"}) {
+        if (obj.contains(key)) {
+            uint32_t argb = 0;
+            if (parseFlexColorArgb(obj[key], argb))
+                obj[key] = argb;
+        }
+    }
+}
+
+uint64_t maxJsonId(const nlohmann::json& graphObj)
+{
+    uint64_t maxId = 100;
+    auto scan = [&](auto&& self, const nlohmann::json& g) -> void {
+        if (!g.is_object()) return;
+        if (g.contains("nodes") && g["nodes"].is_array()) {
+            for (const auto& n : g["nodes"]) {
+                maxId = std::max(maxId, n.value<uint64_t>("id", 0));
+                if (n.contains("subgraph") && n["subgraph"].is_object())
+                    self(self, n["subgraph"]);
+            }
+        }
+        if (g.contains("cables") && g["cables"].is_array()) {
+            for (const auto& c : g["cables"])
+                maxId = std::max(maxId, c.value<uint64_t>("id", 0));
+        }
+    };
+    scan(scan, graphObj);
+    return maxId;
+}
+
+bool applyParamUpdateRecursive(nlohmann::json& graphObj, uint64_t targetId, const nlohmann::json& paramsObj)
+{
+    if (!graphObj.is_object() || !graphObj.contains("nodes") || !graphObj["nodes"].is_array() || !paramsObj.is_object())
+        return false;
+    bool updated = false;
+    for (auto& n : graphObj["nodes"]) {
+        if (n.value<uint64_t>("id", 0) == targetId) {
+            if (!n.contains("params") || !n["params"].is_object())
+                n["params"] = nlohmann::json::object();
+            for (auto it = paramsObj.begin(); it != paramsObj.end(); ++it) {
+                if (it.value().is_number())
+                    n["params"][it.key()] = it.value();
+            }
+            updated = true;
+        }
+        if (n.contains("subgraph") && n["subgraph"].is_object()) {
+            if (applyParamUpdateRecursive(n["subgraph"], targetId, paramsObj))
+                updated = true;
+        }
+    }
+    return updated;
+}
+
+nlohmann::json mergeCandidateDeltaIntoPatchJson(
+    const PatchDocument& targetDoc,
+    const nlohmann::json& delta,
+    AssistEditScope scope)
+{
+    nlohmann::json base = targetDoc.toJson();
+    if (delta.contains("meta") && delta["meta"].is_object()) {
+        for (auto it = delta["meta"].begin(); it != delta["meta"].end(); ++it)
+            base["meta"][it.key()] = it.value();
+    }
+
+    auto& baseGraph = base["graph"];
+    if (!baseGraph.is_object())
+        baseGraph = {{"nodes", nlohmann::json::array()}, {"cables", nlohmann::json::array()}};
+
+    // 1. Optional node removal (and dependent cables)
+    if (delta.contains("removeNodeIds") && delta["removeNodeIds"].is_array() && !delta["removeNodeIds"].empty()) {
+        std::unordered_set<uint64_t> dropIds;
+        for (const auto& idv : delta["removeNodeIds"]) {
+            if (idv.is_number_unsigned() || idv.is_number_integer())
+                dropIds.insert(idv.get<uint64_t>());
+        }
+        if (baseGraph.contains("nodes") && baseGraph["nodes"].is_array()) {
+            nlohmann::json kept = nlohmann::json::array();
+            for (auto& n : baseGraph["nodes"]) {
+                if (!dropIds.contains(n.value<uint64_t>("id", 0)))
+                    kept.push_back(std::move(n));
+            }
+            baseGraph["nodes"] = std::move(kept);
+        }
+        if (baseGraph.contains("cables") && baseGraph["cables"].is_array()) {
+            nlohmann::json keptC = nlohmann::json::array();
+            for (auto& c : baseGraph["cables"]) {
+                const uint64_t sId = c.value<uint64_t>("srcNodeId", 0);
+                const uint64_t dId = c.value<uint64_t>("dstNodeId", 0);
+                if (!dropIds.contains(sId) && !dropIds.contains(dId))
+                    keptC.push_back(std::move(c));
+            }
+            baseGraph["cables"] = std::move(keptC);
+        }
+    }
+
+    // 2. Targeted parameter updates
+    if (delta.contains("paramUpdates")) {
+        const auto& pu = delta["paramUpdates"];
+        if (pu.is_array()) {
+            for (const auto& item : pu) {
+                if (!item.is_object()) continue;
+                const uint64_t nid = item.value<uint64_t>("nodeId", item.value<uint64_t>("id", 0));
+                if (nid != 0 && item.contains("params"))
+                    applyParamUpdateRecursive(baseGraph, nid, item["params"]);
+            }
+        } else if (pu.is_object()) {
+            for (auto it = pu.begin(); it != pu.end(); ++it) {
+                const uint64_t nid = static_cast<uint64_t>(std::strtoull(it.key().c_str(), nullptr, 10));
+                if (nid != 0 && it.value().is_object())
+                    applyParamUpdateRecursive(baseGraph, nid, it.value());
+            }
+        }
+    }
+
+    // 3. Additive nodes & cables for ModifyCurrent
+    if (scope != AssistEditScope::UiAndShaderOnly) {
+        uint64_t nextId = maxJsonId(baseGraph) + 1;
+        std::unordered_map<int64_t, uint64_t> tempIdMap;
+        if (delta.contains("addNodes") && delta["addNodes"].is_array()) {
+            for (auto n : delta["addNodes"]) {
+                if (!n.is_object()) continue;
+                const int64_t rawId = n.value<int64_t>("id", 0);
+                uint64_t assigned = (rawId > 0) ? static_cast<uint64_t>(rawId) : nextId++;
+                if (rawId <= 0)
+                    tempIdMap[rawId] = assigned;
+                n["id"] = assigned;
+                baseGraph["nodes"].push_back(std::move(n));
+            }
+        }
+        if (delta.contains("addCables") && delta["addCables"].is_array()) {
+            for (auto c : delta["addCables"]) {
+                if (!c.is_object()) continue;
+                if (c.value<int64_t>("id", 0) <= 0)
+                    c["id"] = nextId++;
+                const int64_t rs = c.value<int64_t>("srcNodeId", 0);
+                const int64_t rd = c.value<int64_t>("dstNodeId", 0);
+                if (tempIdMap.contains(rs)) c["srcNodeId"] = tempIdMap[rs];
+                if (tempIdMap.contains(rd)) c["dstNodeId"] = tempIdMap[rd];
+                baseGraph["cables"].push_back(std::move(c));
+            }
+        }
+    }
+
+    // 4. Scene, Shader, WebView2 & Widget partial updates
+    if (!base.contains("scene") || !base["scene"].is_object())
+        base["scene"] = nlohmann::json::object();
+    auto& baseScene = base["scene"];
+
+    if (delta.contains("scene") && delta["scene"].is_object()) {
+        nlohmann::json s = delta["scene"];
+        normalizeColorFields(s);
+        for (auto it = s.begin(); it != s.end(); ++it) {
+            if (it.key() == "widgetUpdates")
+                continue;
+            if (it.key() == "widgets" && it.value().is_array() && it.value().empty())
+                continue; // Do not wipe existing widgets when partial scene omits/empties them accidentally
+            if (it.key() == "widgets" && it.value().is_array()) {
+                nlohmann::json normW = it.value();
+                for (auto& w : normW) {
+                    normalizeColorFields(w);
+                    if (w.contains("style") && w["style"].is_object())
+                        normalizeColorFields(w["style"]);
+                }
+                baseScene["widgets"] = std::move(normW);
+            } else {
+                baseScene[it.key()] = it.value();
+            }
+        }
+        if (s.contains("widgetUpdates") && s["widgetUpdates"].is_array() && baseScene.contains("widgets") && baseScene["widgets"].is_array()) {
+            for (auto wu : s["widgetUpdates"]) {
+                if (!wu.is_object()) continue;
+                normalizeColorFields(wu);
+                const uint64_t wid = wu.value<uint64_t>("id", 0);
+                const std::string wLbl = wu.value("label", "");
+                for (auto& bw : baseScene["widgets"]) {
+                    const bool match = (wid != 0 && bw.value<uint64_t>("id", 0) == wid)
+                        || (!wLbl.empty() && bw.value("label", "") == wLbl);
+                    if (!match) continue;
+                    for (auto wit = wu.begin(); wit != wu.end(); ++wit) {
+                        if (wit.key() == "id") continue;
+                        bw[wit.key()] = wit.value();
+                    }
+                    break;
+                }
+            }
+        }
+    }
+
+    // Top-level convenience keys supported for compact shader / WebView2 responses
+    if (delta.contains("customFragmentShader") && delta["customFragmentShader"].is_string()) {
+        baseScene["customFragmentShader"] = delta["customFragmentShader"];
+        baseScene["gpuShaderEnabled"] = true;
+    } else if (delta.contains("shader") && delta["shader"].is_string()) {
+        baseScene["customFragmentShader"] = delta["shader"];
+        baseScene["gpuShaderEnabled"] = true;
+    }
+    if (delta.contains("shaderPresetId") && delta["shaderPresetId"].is_string()) {
+        baseScene["shaderPresetId"] = delta["shaderPresetId"];
+        baseScene["gpuShaderEnabled"] = true;
+    }
+    if (delta.contains("webUiHtml") && delta["webUiHtml"].is_string()) {
+        baseScene["webUiHtml"] = delta["webUiHtml"];
+        baseScene["useWebViewUi"] = true;
+    }
+    if (delta.contains("webUiCss") && delta["webUiCss"].is_string())
+        baseScene["webUiCss"] = delta["webUiCss"];
+    if (delta.contains("webUiJs") && delta["webUiJs"].is_string())
+        baseScene["webUiJs"] = delta["webUiJs"];
+    if (delta.contains("useWebViewUi") && delta["useWebViewUi"].is_boolean())
+        baseScene["useWebViewUi"] = delta["useWebViewUi"];
+
+    // Top-level color convenience keys
+    nlohmann::json topColors = delta;
+    normalizeColorFields(topColors);
+    for (const char* ck : {"backgroundColor", "accentColor", "plateColor", "textColor", "knobsColor", "dockColor"}) {
+        if (topColors.contains(ck) && topColors[ck].is_number_unsigned())
+            baseScene[ck] = topColors[ck];
+    }
+
+    return base;
+}
+
+} // namespace
 
 nlohmann::json AssistEngine::buildStructuralOutline(const PatchDocument& doc)
 {
@@ -84,6 +354,83 @@ nlohmann::json AssistEngine::buildStructuralOutline(const PatchDocument& doc)
     return out;
 }
 
+nlohmann::json AssistEngine::buildPromptContextSlice(const PatchDocument& doc, AssistEditScope scope)
+{
+    if (scope == AssistEditScope::CreateNew) {
+        return {
+            {"mode", "create"},
+            {"role", doc.meta().pluginRole}
+        };
+    }
+
+    if (scope == AssistEditScope::UiAndShaderOnly) {
+        const auto& sc = doc.scene();
+        nlohmann::json widgetsArr = nlohmann::json::array();
+        for (const auto& w : sc.widgets) {
+            widgetsArr.push_back({
+                {"id", w.id},
+                {"kind", widgetKindToStr(w.kind)},
+                {"label", w.label},
+                {"bounds", {w.x, w.y, w.w, w.h}},
+                {"targetNodeId", w.binding.targetNodeId},
+                {"targetParamName", w.binding.targetParamName}
+            });
+        }
+        nlohmann::json bindableArr = nlohmann::json::array();
+        for (const auto& n : doc.nodes()) {
+            if (n.params.empty()) continue;
+            nlohmann::json pKeys = nlohmann::json::array();
+            for (const auto& kv : n.params)
+                pKeys.push_back(kv.first);
+            bindableArr.push_back({
+                {"nodeId", n.id},
+                {"typeId", n.typeId},
+                {"label", n.label},
+                {"params", std::move(pKeys)}
+            });
+        }
+        nlohmann::json sceneSlice = {
+            {"width", sc.width},
+            {"height", sc.height},
+            {"panelTitle", sc.panelTitle},
+            {"lookMode", sc.lookMode},
+            {"knobStyle", sc.knobStyle},
+            {"meterStyle", sc.meterStyle},
+            {"fontName", sc.fontName},
+            {"backgroundColor", sc.backgroundColor},
+            {"accentColor", sc.accentColor},
+            {"plateColor", sc.plateColor},
+            {"textColor", sc.textColor},
+            {"knobsColor", sc.knobsColor},
+            {"hasWoodCheeks", sc.hasWoodCheeks},
+            {"gpuShaderEnabled", sc.gpuShaderEnabled},
+            {"shaderPresetId", sc.shaderPresetId},
+            {"useWebViewUi", sc.useWebViewUi},
+            {"widgets", std::move(widgetsArr)}
+        };
+        if (!sc.customFragmentShader.empty())
+            sceneSlice["customFragmentShader"] = sc.customFragmentShader.substr(0, 3200);
+        if (!sc.webUiHtml.empty())
+            sceneSlice["webUiHtml"] = sc.webUiHtml.substr(0, 3200);
+        if (!sc.webUiCss.empty())
+            sceneSlice["webUiCss"] = sc.webUiCss.substr(0, 2400);
+        if (!sc.webUiJs.empty())
+            sceneSlice["webUiJs"] = sc.webUiJs.substr(0, 2400);
+
+        return {
+            {"mode", "ui_and_shader"},
+            {"name", doc.name()},
+            {"role", doc.meta().pluginRole},
+            {"scene", std::move(sceneSlice)},
+            {"bindableParams", std::move(bindableArr)}
+        };
+    }
+
+    auto out = buildStructuralOutline(doc);
+    out["mode"] = "modify";
+    return out;
+}
+
 AssistDiffSummary AssistEngine::computeDiffSummary(
     const PatchDocument& beforeDoc,
     const PatchDocument& afterDoc,
@@ -135,7 +482,24 @@ AssistTurnRecord AssistEngine::applyExternalPatchJson(
 
     PatchDocument candidate;
     std::string parseErr;
-    if (!candidate.fromJson(candidatePatchJson, registry, &parseErr)) {
+    const bool hasFullGraph = candidatePatchJson.is_object()
+        && candidatePatchJson.contains("graph") && candidatePatchJson["graph"].is_object()
+        && candidatePatchJson["graph"].contains("nodes") && candidatePatchJson["graph"]["nodes"].is_array()
+        && !candidatePatchJson.value("partial", false);
+
+    const bool isPartialDelta = !hasFullGraph
+        || (options.scope == AssistEditScope::UiAndShaderOnly && !candidatePatchJson.value("replaceAll", false));
+
+    const nlohmann::json resolvedJson = isPartialDelta
+        ? mergeCandidateDeltaIntoPatchJson(targetDoc, candidatePatchJson, options.scope)
+        : [&]() {
+              nlohmann::json cp = candidatePatchJson;
+              if (cp.contains("scene") && cp["scene"].is_object())
+                  normalizeColorFields(cp["scene"]);
+              return cp;
+          }();
+
+    if (!candidate.fromJson(resolvedJson, registry, &parseErr)) {
         rec.validation.valid = false;
         rec.validation.diagnostics.push_back({ValidationSeverity::Error, "JSON_PARSE", 0, 0, 0, {}, parseErr, false});
         rec.summaryMarkdown = "Candidate patch JSON failed schema load: " + parseErr;
@@ -147,11 +511,12 @@ AssistTurnRecord AssistEngine::applyExternalPatchJson(
 
     if (!options.dryRunDiffOnly && rec.validation.sanity.compiledOk) {
         if (options.recordUndo)
-            targetDoc.commitHistoryCheckpoint("Assist BYOK: " + std::string(promptLabel));
+            targetDoc.commitHistoryCheckpoint("Assist AI: " + std::string(promptLabel));
         targetDoc.fromJson(candidate.toJson(), registry);
         rec.appliedToDocument = true;
     }
-    rec.summaryMarkdown = "Applied external candidate patch (" + std::to_string(candidate.nodes().size()) + " nodes, repaired "
+    rec.summaryMarkdown = std::string(isPartialDelta ? "Applied targeted AI edit (" : "Applied AI patch (")
+        + std::to_string(candidate.nodes().size()) + " nodes, repaired "
         + std::to_string(rec.validation.autoFixedCount) + " items).";
     return rec;
 }

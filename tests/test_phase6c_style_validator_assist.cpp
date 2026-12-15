@@ -255,3 +255,42 @@ TEST_CASE("AssistEngine dreamy bells synth releases cleanly to silence with zero
     INFO("notePeak=" << notePeak << " tail2s=" << tail2s << " tail6s=" << tail6s);
     REQUIRE(tail6s < 1.0e-3f);
 }
+
+TEST_CASE("AssistEngine buildPromptContextSlice & applyExternalPatchJson preserve wiring on UI/Modify delta",
+          "[phase6c][assist][local_llm]")
+{
+    NodeRegistry reg;
+    registerAllBuiltinNodes(reg);
+
+    PatchDocument doc;
+    AssistExecutionOptions opts;
+    opts.effort = AssistEffortTier::Standard;
+    const auto rec0 = AssistEngine::executeOffline(doc, "Build a warm pluck synth", opts, reg);
+    REQUIRE(rec0.appliedToDocument);
+    const size_t baseNodes = doc.nodes().size();
+    const size_t baseCables = doc.cables().size();
+
+    const auto uiSlice = AssistEngine::buildPromptContextSlice(doc, AssistEditScope::UiAndShaderOnly);
+    REQUIRE(uiSlice["mode"] == "ui_and_shader");
+    REQUIRE(uiSlice.contains("scene"));
+    REQUIRE(uiSlice.contains("bindableParams"));
+    REQUIRE_FALSE(uiSlice.contains("cables"));
+
+    opts.scope = AssistEditScope::UiAndShaderOnly;
+    const nlohmann::json uiDelta = {
+        {"partial", true},
+        {"scene", {
+            {"panelTitle", "Aurora Emerald"},
+            {"accentColor", "#10B981"},
+            {"backgroundColor", "#071310"}
+        }},
+        {"customFragmentShader", "void mainImage(out vec4 c, in vec2 uv) { c = vec4(0.0, uv.y, 0.4, 1.0); }"}
+    };
+    const auto rec1 = AssistEngine::applyExternalPatchJson(doc, uiDelta, "Aurora Emerald", opts, reg);
+    REQUIRE(rec1.appliedToDocument);
+    REQUIRE(doc.nodes().size() == baseNodes);
+    REQUIRE(doc.cables().size() == baseCables);
+    REQUIRE(doc.scene().panelTitle == "Aurora Emerald");
+    REQUIRE(doc.scene().accentColor == 0xff10b981u);
+    REQUIRE(doc.scene().gpuShaderEnabled);
+}

@@ -43,14 +43,28 @@ std::string stripMarkdownFences(std::string_view s)
 std::string buildSystemInstructions(const model::AssistExecutionOptions& options, std::string_view prompt)
 {
     std::ostringstream sys;
-    sys << "You are Plugit Studio AI Assistant. Output ONLY strictly valid JSON matching Plugit v1/v2 PatchDocument schema:\n"
-        << "{\"schemaVersion\":1,\"meta\":{\"name\":\"...\",\"pluginRole\":\"instrument|effect\"},"
-        << "\"graph\":{\"nodes\":[{\"id\":1,\"typeId\":\"...\",\"label\":\"...\",\"pos\":{\"x\":100,\"y\":100},\"params\":{}}],"
-        << "\"cables\":[{\"id\":2,\"signalType\":\"Audio|CV|Midi|Data\",\"srcNodeId\":1,\"srcPort\":0,\"dstNodeId\":2,\"dstPort\":0}]},"
-        << "\"scene\":{\"width\":920,\"height\":520,\"backgroundColor\":4279046684,\"accentColor\":4280472558,"
-        << "\"panelTitle\":\"...\",\"widgets\":[]}}\n"
-        << "CRITICAL RULES: Every audio-producing patch needs core.audio_out; synth polyphonic voices use core.midi_in -> mod.poly_module "
-        << "(containing poly.voice_info + poly.audio_out); set util.gain gain=0 when driven by mod.adsr -> modCv.\n";
+    if (options.scope == model::AssistEditScope::UiAndShaderOnly) {
+        sys << "You are Plugit Studio UI & Shader Designer. Modify ONLY the visuals/UI of the open patch.\n"
+            << "Output ONLY strictly valid JSON matching: "
+            << "{\"partial\":true,\"scene\":{\"panelTitle\":\"...\",\"backgroundColor\":4279046684,"
+            << "\"accentColor\":4280472558,\"lookMode\":\"...\",\"knobStyle\":\"...\",\"customFragmentShader\":\"...\","
+            << "\"useWebViewUi\":false,\"webUiHtml\":\"...\",\"webUiCss\":\"...\",\"webUiJs\":\"...\"}}\n"
+            << "CRITICAL: Preserve existing graph nodes, cables, and widget bindings.\n";
+    } else if (options.scope == model::AssistEditScope::ModifyCurrent) {
+        sys << "You are Plugit Studio Patch Modifier. Output ONLY strictly valid JSON delta for the open patch:\n"
+            << "{\"partial\":true,\"paramUpdates\":[{\"nodeId\":1,\"params\":{\"cutoff\":1200}}],"
+            << "\"addNodes\":[],\"addCables\":[],\"removeNodeIds\":[],\"scene\":{}}\n"
+            << "Or full PatchDocument JSON if restructuring completely. Preserve manual layout/wiring when tweaking.\n";
+    } else {
+        sys << "You are Plugit Studio AI Assistant. Output ONLY strictly valid JSON matching Plugit v1/v2 PatchDocument schema:\n"
+            << "{\"schemaVersion\":1,\"meta\":{\"name\":\"...\",\"pluginRole\":\"instrument|effect\"},"
+            << "\"graph\":{\"nodes\":[{\"id\":1,\"typeId\":\"...\",\"label\":\"...\",\"pos\":{\"x\":100,\"y\":100},\"params\":{}}],"
+            << "\"cables\":[{\"id\":2,\"signalType\":\"Audio|CV|Midi|Data\",\"srcNodeId\":1,\"srcPort\":0,\"dstNodeId\":2,\"dstPort\":0}]},"
+            << "\"scene\":{\"width\":920,\"height\":520,\"backgroundColor\":4279046684,\"accentColor\":4280472558,"
+            << "\"panelTitle\":\"...\",\"widgets\":[]}}\n"
+            << "CRITICAL RULES: Every audio-producing patch needs core.audio_out; synth polyphonic voices use core.midi_in -> mod.poly_module "
+            << "(containing poly.voice_info + poly.audio_out); set util.gain gain=0 when driven by mod.adsr -> modCv.\n";
+    }
 
     if (options.applyStyle && (options.activeStyle.styleFileFound || options.activeStyle.referenceAnalysis.valid)) {
         sys << "Active Style (" << options.activeStyle.folderName << "): look=" << options.activeStyle.lookMode
@@ -452,6 +466,14 @@ bool AssistByokClient::extractCandidatePatchJson(
                     }}
                 };
                 if (cand.contains("scene")) outPatchJson["scene"] = cand["scene"];
+                return true;
+            }
+            if (cand.contains("scene") || cand.contains("paramUpdates") || cand.contains("addNodes")
+                || cand.contains("removeNodeIds") || cand.contains("customFragmentShader")
+                || cand.contains("shader") || cand.contains("webUiHtml") || cand.contains("webUiCss")
+                || cand.contains("webUiJs")) {
+                outPatchJson = cand;
+                outPatchJson["partial"] = true;
                 return true;
             }
             return false;

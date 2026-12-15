@@ -8,6 +8,7 @@ param(
     [switch]$SkipBuild,
     [switch]$ExcludeSdk,
     [switch]$ExcludeDepsCache,
+    [switch]$ExcludeAiModel,
     [string]$SignThumbprint = "",
     [string]$SignPfx = "",
     [string]$SignPassword = "",
@@ -220,6 +221,9 @@ $IssLines.Add("")
 $IssLines.Add("[Components]")
 $IssLines.Add("Name: ""core""; Description: ""Plugit Studio & Sandboxed VST3 Host Worker""; Types: full studio custom; Flags: fixed")
 $IssLines.Add("Name: ""assets""; Description: ""Factory Library, Showcases, Audio Samples & 600+ Help Patches""; Types: full studio custom")
+if (-not $ExcludeAiModel) {
+    $IssLines.Add("Name: ""aimodel""; Description: ""Offline Local AI Model (assets\models\model.gguf)""; Types: full studio custom")
+}
 $IssLines.Add("Name: ""cli""; Description: ""Command-Line Exporter (plugit-cli) & Offline MCP Docs Server""; Types: full custom")
 if (-not $ExcludeSdk) {
     $IssLines.Add("Name: ""sdk""; Description: ""Direct Plugin Export C++20 SDK & Offline Source Dependencies""; Types: full custom")
@@ -244,6 +248,9 @@ $IssLines.Add("Source: ""$AppStage\assets\icons\*""; DestDir: ""{app}\assets\ico
 $IssLines.Add("Source: ""$AppStage\assets\help\*""; DestDir: ""{app}\assets\help""; Components: assets; Flags: ignoreversion recursesubdirs createallsubdirs")
 $IssLines.Add("Source: ""$AppStage\assets\audio\*""; DestDir: ""{app}\assets\audio""; Components: assets; Flags: ignoreversion recursesubdirs createallsubdirs")
 $IssLines.Add("Source: ""$AppStage\assets\showcase\*""; DestDir: ""{app}\assets\showcase""; Components: assets; Flags: ignoreversion recursesubdirs createallsubdirs")
+if (-not $ExcludeAiModel) {
+    $IssLines.Add("Source: ""$AppStage\assets\models\*""; DestDir: ""{app}\assets\models""; Components: aimodel; Flags: ignoreversion nocompression recursesubdirs createallsubdirs skipifsourcedoesntexist")
+}
 $IssLines.Add("Source: ""$AppStage\plugit-cli.exe""; DestDir: ""{app}""; Components: cli; Flags: ignoreversion")
 $IssLines.Add("Source: ""$AppStage\plugit-mcp.exe""; DestDir: ""{app}""; Components: cli; Flags: ignoreversion")
 $IssLines.Add("Source: ""$AppStage\plugit-docs.mcpb""; DestDir: ""{app}""; Components: cli; Flags: ignoreversion skipifsourcedoesntexist")

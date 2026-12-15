@@ -12,6 +12,7 @@ public:
     SettingsAiAssistTab(StudioPreferences& prefs, runtime::PlugitAudioProcessor& processor);
 
     void applyPreferences();
+    void applyPreferencesTo(StudioPreferences& target) const;
     void paint(juce::Graphics& g) override;
     void resized() override;
 
@@ -22,6 +23,12 @@ private:
     juce::Label hdrLbl_{"", "AI Assist, Style Folders & Local plugit-mcp"};
     juce::Label providerLbl_{"", "AI Engine Mode"};
     juce::ComboBox providerCombo_;
+    juce::Label localModelLbl_{"", "Local GGUF Model"};
+    juce::TextEditor localModelEdit_;
+    juce::TextButton browseModelBtn_{"Browse..."};
+    juce::Label gpuModeLbl_{"", "GPU Acceleration"};
+    juce::ComboBox gpuModeCombo_;
+    juce::ComboBox gpuLayersCombo_;
     juce::Label endpointLbl_{"", "BYOK Endpoint URL"};
     juce::TextEditor endpointEdit_;
     juce::Label modelLbl_{"", "Model ID"};

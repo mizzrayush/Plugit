@@ -1,5 +1,6 @@
 #include "plugit/editor/AssistDiffDialogComponent.h"
 #include "plugit/editor/AssistByokClient.h"
+#include "plugit/editor/LocalGgufClient.h"
 #include <algorithm>
 #include <sstream>
 
@@ -60,13 +61,13 @@ void AssistDiffDialogComponent::recomputePreview()
 {
     model::PatchDocument beforeClone;
     nlohmann::json beforeJson;
-    nlohmann::json outlineJson;
+    nlohmann::json sliceJson;
     {
         std::lock_guard<std::mutex> lock(processor_.modelMutex());
         beforeJson = processor_.patchDocument().toJson();
         beforeClone.fromJson(beforeJson, processor_.registry());
         candidateDoc_.fromJson(beforeJson, processor_.registry());
-        outlineJson = model::AssistEngine::buildStructuralOutline(processor_.patchDocument());
+        sliceJson = model::AssistEngine::buildPromptContextSlice(processor_.patchDocument(), options_.scope);
     }
 
     auto opts = options_;
@@ -75,43 +76,51 @@ void AssistDiffDialogComponent::recomputePreview()
     previewRec_ = model::AssistEngine::executeOffline(candidateDoc_, promptText_, opts, processor_.registry());
     rebuildDiffDisplay(beforeClone);
 
-    if (AssistByokClient::isConfigured(prefs_)) {
-        remoteStatusNote_ = "Querying " + juce::String(prefs_.assistByokProvider) + " in background...";
+    const bool useLocal = (prefs_.assistEngineMode == "Local" && LocalGgufClient::isRealModelReady(prefs_));
+    const bool useCloud = !useLocal && (prefs_.assistEngineMode != "Deterministic") && AssistByokClient::isConfigured(prefs_);
+    if (useLocal || useCloud) {
+        remoteStatusNote_ = useLocal ? "Querying Local model.gguf..." : ("Querying " + juce::String(prefs_.assistByokProvider) + " in background...");
         promptLbl_.setText("Prompt: \"" + juce::String(promptText_) + "\"  [" + remoteStatusNote_ + "]",
                            juce::dontSendNotification);
         juce::Component::SafePointer<AssistDiffDialogComponent> safeThis(this);
-        AssistByokClient::requestPatchJsonAsync(
-            prefs_, promptText_, std::move(beforeJson), std::move(outlineJson), opts, cancelAsync_,
-            [safeThis, opts](ByokResponse resp) mutable {
-                if (!safeThis) return;
-                if (!resp.success) {
-                    safeThis->remoteStatusNote_ = juce::String(resp.diagnostic);
-                    safeThis->promptLbl_.setText(
-                        "Prompt: \"" + juce::String(safeThis->promptText_) + "\"  [Offline fallback: " + safeThis->remoteStatusNote_ + "]",
-                        juce::dontSendNotification);
-                    return;
-                }
-                model::PatchDocument beforeC, remoteCand;
-                {
-                    std::lock_guard<std::mutex> lock(safeThis->processor_.modelMutex());
-                    const auto curJ = safeThis->processor_.patchDocument().toJson();
-                    beforeC.fromJson(curJ, safeThis->processor_.registry());
-                    remoteCand.fromJson(curJ, safeThis->processor_.registry());
-                }
-                opts.dryRunDiffOnly = false;
-                opts.recordUndo = false;
-                const auto rec = model::AssistEngine::applyExternalPatchJson(
-                    remoteCand, resp.candidatePatchJson, safeThis->promptText_, opts, safeThis->processor_.registry());
-                if (rec.appliedToDocument && rec.validation.sanity.compiledOk) {
-                    safeThis->candidateDoc_.fromJson(remoteCand.toJson(), safeThis->processor_.registry());
-                    safeThis->previewRec_ = rec;
-                    safeThis->remoteStatusNote_ = "BYOK Candidate Ready";
-                    safeThis->promptLbl_.setText(
-                        "Prompt: \"" + juce::String(safeThis->promptText_) + "\"  [BYOK: " + juce::String(safeThis->prefs_.assistByokProvider) + "]",
-                        juce::dontSendNotification);
-                    safeThis->rebuildDiffDisplay(beforeC);
-                }
-            });
+        auto onResp = [safeThis, opts, useLocal](ByokResponse resp) mutable {
+            if (!safeThis) return;
+            if (!resp.success) {
+                safeThis->remoteStatusNote_ = juce::String(resp.diagnostic);
+                safeThis->promptLbl_.setText(
+                    "Prompt: \"" + juce::String(safeThis->promptText_) + "\"  [Offline fallback: " + safeThis->remoteStatusNote_ + "]",
+                    juce::dontSendNotification);
+                return;
+            }
+            model::PatchDocument beforeC, remoteCand;
+            {
+                std::lock_guard<std::mutex> lock(safeThis->processor_.modelMutex());
+                const auto curJ = safeThis->processor_.patchDocument().toJson();
+                beforeC.fromJson(curJ, safeThis->processor_.registry());
+                remoteCand.fromJson(curJ, safeThis->processor_.registry());
+            }
+            opts.dryRunDiffOnly = false;
+            opts.recordUndo = false;
+            const auto rec = model::AssistEngine::applyExternalPatchJson(
+                remoteCand, resp.candidatePatchJson, safeThis->promptText_, opts, safeThis->processor_.registry());
+            if (rec.appliedToDocument && rec.validation.sanity.compiledOk) {
+                safeThis->candidateDoc_.fromJson(remoteCand.toJson(), safeThis->processor_.registry());
+                safeThis->previewRec_ = rec;
+                safeThis->remoteStatusNote_ = useLocal ? "Local AI Candidate Ready" : "BYOK Candidate Ready";
+                safeThis->promptLbl_.setText(
+                    "Prompt: \"" + juce::String(safeThis->promptText_) + "\"  ["
+                    + (useLocal ? juce::String("Local AI") : juce::String("BYOK: " + safeThis->prefs_.assistByokProvider)) + "]",
+                    juce::dontSendNotification);
+                safeThis->rebuildDiffDisplay(beforeC);
+            }
+        };
+        if (useLocal) {
+            LocalGgufClient::requestPatchJsonAsync(
+                prefs_, promptText_, std::move(beforeJson), std::move(sliceJson), opts, cancelAsync_, std::move(onResp));
+        } else {
+            AssistByokClient::requestPatchJsonAsync(
+                prefs_, promptText_, std::move(beforeJson), std::move(sliceJson), opts, cancelAsync_, std::move(onResp));
+        }
     }
 }
 

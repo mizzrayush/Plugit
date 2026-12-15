@@ -1,6 +1,7 @@
 #pragma once
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "plugit/editor/AssistByokClient.h"
+#include "plugit/editor/LocalGgufClient.h"
 #include "plugit/editor/PlugitLookAndFeel.h"
 #include "plugit/editor/ReferenceImageDecoder.h"
 #include "plugit/editor/StudioPreferences.h"
@@ -20,6 +21,9 @@ public:
 
     void setPromptText(const juce::String& text);
     void setEffortTier(model::AssistEffortTier tier);
+    void setEngineMode(const std::string& mode);
+    void setEditScope(model::AssistEditScope scope);
+    void cancelActiveRequest();
     void setStyleEnabled(bool enabled);
     void reloadActiveStyleProfile();
     void syncHistoryFromDocument();
@@ -53,6 +57,7 @@ private:
     void openChooseStyleFolderDialog();
     void updateStyleStatusUi();
     void rebuildSwatchChips();
+    void refreshModeButtonsUi();
 
     struct SwatchChip {
         juce::Rectangle<float> bounds;
@@ -65,6 +70,7 @@ private:
     StudioPreferences& prefs_;
 
     model::AssistEffortTier effort_ = model::AssistEffortTier::Standard;
+    model::AssistEditScope scope_ = model::AssistEditScope::CreateNew;
     model::StyleProfile loadedStyle_{};
     std::vector<model::AssistTurnRecord> history_;
     std::shared_ptr<std::atomic<bool>> cancelAsync_{std::make_shared<std::atomic<bool>>(false)};
@@ -87,6 +93,12 @@ private:
     std::unique_ptr<juce::Component> histPanel_;
 
     // Bottom Sticky Composer
+    juce::TextButton engDetBtn_{"Det"};
+    juce::TextButton engLocalBtn_{"Local"};
+    juce::TextButton engCloudBtn_{"Cloud"};
+    juce::TextButton scopeNewBtn_{"New"};
+    juce::TextButton scopeEditBtn_{"Edit"};
+    juce::TextButton scopeUiBtn_{"UI"};
     juce::TextButton effQuickBtn_{"Quick"};
     juce::TextButton effStdBtn_{"Standard"};
     juce::TextButton effCraftBtn_{"Crafted"};

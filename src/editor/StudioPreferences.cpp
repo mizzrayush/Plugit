@@ -284,6 +284,21 @@ void StudioPreferences::load()
 #else
         assistByokApiKey = legacyPlainKey;
 #endif
+        if (j.contains("assistEngineMode") && j["assistEngineMode"].is_string()) {
+            assistEngineMode = j.value("assistEngineMode", std::string{"Deterministic"});
+        } else if (assistByokProvider == "LocalGguf") {
+            assistEngineMode = "Local";
+        } else if (!assistByokProvider.empty() && assistByokProvider != "Offline") {
+            assistEngineMode = "Cloud";
+        } else {
+            assistEngineMode = "Deterministic";
+        }
+        assistEditScope = std::clamp(j.value("assistEditScope", 0), 0, 2);
+        assistLocalModelPath = j.value("assistLocalModelPath", std::string{});
+        assistLocalGpuMode = j.value("assistLocalGpuMode", std::string{"Auto"});
+        assistLocalGpuLayers = std::clamp(j.value("assistLocalGpuLayers", 99), 0, 999);
+        assistLocalThreads = std::clamp(j.value("assistLocalThreads", 0), 0, 128);
+        assistLocalContextSize = std::clamp(j.value("assistLocalContextSize", 4096), 512, 32768);
         mcpLiveSyncEnabled = j.value("mcpLiveSyncEnabled", true);
         phase7.factoryPresetBank = j.value("phase7.factoryPresetBank", true);
         phase7.recorder = j.value("phase7.recorder", true);
@@ -471,6 +486,13 @@ void StudioPreferences::save() const
         {"assistByokProvider", assistByokProvider},
         {"assistByokEndpoint", assistByokEndpoint},
         {"assistByokModel", assistByokModel},
+        {"assistEngineMode", assistEngineMode},
+        {"assistEditScope", assistEditScope},
+        {"assistLocalModelPath", assistLocalModelPath},
+        {"assistLocalGpuMode", assistLocalGpuMode},
+        {"assistLocalGpuLayers", assistLocalGpuLayers},
+        {"assistLocalThreads", assistLocalThreads},
+        {"assistLocalContextSize", assistLocalContextSize},
 #ifdef _WIN32
         {"assistByokApiKey", ""},
 #else
