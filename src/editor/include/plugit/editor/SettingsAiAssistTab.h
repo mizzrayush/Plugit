@@ -29,6 +29,9 @@ private:
     juce::Label gpuModeLbl_{"", "GPU Acceleration"};
     juce::ComboBox gpuModeCombo_;
     juce::ComboBox gpuLayersCombo_;
+    juce::Label tokenLimitLbl_{"", "Local Token Cap"};
+    juce::ComboBox tokenLimitCombo_;
+    juce::Label tokenWarnLbl_;
     juce::Label endpointLbl_{"", "BYOK Endpoint URL"};
     juce::TextEditor endpointEdit_;
     juce::Label modelLbl_{"", "Model ID"};

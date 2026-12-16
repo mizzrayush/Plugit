@@ -330,6 +330,24 @@ bool LocalGgufClient::hasCompleteTopLevelJsonObject(std::string_view text)
     return tracker.complete;
 }
 
+int LocalGgufClient::resolveMaxGenerationTokens(
+    const StudioPreferences& prefs,
+    const model::AssistExecutionOptions& options) noexcept
+{
+    if (prefs.assistLocalMaxTokensOverride > 0)
+        return std::clamp(prefs.assistLocalMaxTokensOverride, 1024, 12288);
+
+    if (options.scope == model::AssistEditScope::CreateNew) {
+        return (options.effort == model::AssistEffortTier::Quick) ? 2560
+            : (options.effort == model::AssistEffortTier::Crafted ? 3584 : 3072);
+    }
+    if (options.scope == model::AssistEditScope::UiAndShaderOnly)
+        return (options.effort == model::AssistEffortTier::Crafted) ? 2048 : 1536;
+
+    return (options.effort == model::AssistEffortTier::Quick) ? 1536
+        : (options.effort == model::AssistEffortTier::Crafted ? 2560 : 2048);
+}
+
 std::string LocalGgufClient::buildLocalSystemInstructions(
     const model::AssistExecutionOptions& options,
     std::string_view prompt)
@@ -577,16 +595,7 @@ void LocalGgufClient::requestPatchJsonAsync(
         }
         promptTokens.resize(static_cast<size_t>(nPrompt));
 
-        int maxGen = 2048;
-        if (options.scope == model::AssistEditScope::CreateNew) {
-            maxGen = (options.effort == model::AssistEffortTier::Quick) ? 2560
-                : (options.effort == model::AssistEffortTier::Crafted ? 3584 : 3072);
-        } else if (options.scope == model::AssistEditScope::UiAndShaderOnly) {
-            maxGen = (options.effort == model::AssistEffortTier::Crafted) ? 2048 : 1536;
-        } else {
-            maxGen = (options.effort == model::AssistEffortTier::Quick) ? 1536
-                : (options.effort == model::AssistEffortTier::Crafted ? 2560 : 2048);
-        }
+        const int maxGen = resolveMaxGenerationTokens(prefs, options);
         const int desiredCtx = std::max(prefs.assistLocalContextSize, nPrompt + maxGen + 64);
         const int ctxSize = std::clamp(desiredCtx, 1024, 16384);
         if (nPrompt + 32 >= ctxSize) {

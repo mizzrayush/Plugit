@@ -299,6 +299,7 @@ void StudioPreferences::load()
         assistLocalGpuLayers = std::clamp(j.value("assistLocalGpuLayers", 99), 0, 999);
         assistLocalThreads = std::clamp(j.value("assistLocalThreads", 0), 0, 128);
         assistLocalContextSize = std::clamp(j.value("assistLocalContextSize", 4096), 512, 32768);
+        assistLocalMaxTokensOverride = std::clamp(j.value("assistLocalMaxTokensOverride", 0), 0, 12288);
         mcpLiveSyncEnabled = j.value("mcpLiveSyncEnabled", true);
         phase7.factoryPresetBank = j.value("phase7.factoryPresetBank", true);
         phase7.recorder = j.value("phase7.recorder", true);
@@ -495,6 +496,7 @@ void StudioPreferences::save() const
         {"assistLocalGpuLayers", assistLocalGpuLayers},
         {"assistLocalThreads", assistLocalThreads},
         {"assistLocalContextSize", assistLocalContextSize},
+        {"assistLocalMaxTokensOverride", assistLocalMaxTokensOverride},
 #ifdef _WIN32
         {"assistByokApiKey", ""},
 #else

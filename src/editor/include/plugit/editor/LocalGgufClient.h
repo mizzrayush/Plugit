@@ -51,6 +51,10 @@ public:
 
     [[nodiscard]] static bool hasCompleteTopLevelJsonObject(std::string_view text);
 
+    [[nodiscard]] static int resolveMaxGenerationTokens(
+        const StudioPreferences& prefs,
+        const model::AssistExecutionOptions& options) noexcept;
+
     static void requestPatchJsonAsync(
         StudioPreferences prefs,
         std::string prompt,

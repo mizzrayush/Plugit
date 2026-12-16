@@ -159,6 +159,7 @@ public:
     int assistLocalGpuLayers = 99;                 // Layers to offload to GPU when supported
     int assistLocalThreads = 0;                    // 0 -> auto CPU thread count
     int assistLocalContextSize = 4096;
+    int assistLocalMaxTokensOverride = 0;          // 0 -> trained default budgets; >0 overrides local maxGen up to 12288
     bool mcpLiveSyncEnabled = true;
 
     // Phase 7 feature flags (opt-in defaults: updateCheck & crashReporter stay OFF unless enabled)

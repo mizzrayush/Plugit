@@ -242,3 +242,64 @@ TEST_CASE("LocalGgufClient system instructions match training Built-in Nodes for
     REQUIRE(rep.sanity.nonSilent);
     REQUIRE(rep.autoFixedCount >= 2);
 }
+
+TEST_CASE("LocalGgufClient resolveMaxGenerationTokens & SettingsAiAssistTab token cap override work cleanly", "[assist][local_llm]")
+{
+    juce::ScopedJuceInitialiser_GUI gui;
+    plugit::runtime::PlugitAudioProcessor proc;
+    plugit::nodes::registerAllBuiltinNodes(proc.registry());
+
+    StudioPreferences prefs;
+    prefs.suppressDiskSave = true;
+    prefs.assistLocalMaxTokensOverride = 0;
+
+    AssistExecutionOptions opts;
+    opts.scope = AssistEditScope::CreateNew;
+    opts.effort = AssistEffortTier::Quick;
+    REQUIRE(LocalGgufClient::resolveMaxGenerationTokens(prefs, opts) == 2560);
+    opts.effort = AssistEffortTier::Standard;
+    REQUIRE(LocalGgufClient::resolveMaxGenerationTokens(prefs, opts) == 3072);
+    opts.effort = AssistEffortTier::Crafted;
+    REQUIRE(LocalGgufClient::resolveMaxGenerationTokens(prefs, opts) == 3584);
+
+    opts.scope = AssistEditScope::UiAndShaderOnly;
+    REQUIRE(LocalGgufClient::resolveMaxGenerationTokens(prefs, opts) == 2048);
+
+    prefs.assistLocalMaxTokensOverride = 8192;
+    REQUIRE(LocalGgufClient::resolveMaxGenerationTokens(prefs, opts) == 8192);
+
+    // SettingsAiAssistTab persists override & stays within 640x440 bounds cleanly
+    SettingsAiAssistTab tab(prefs, proc);
+    tab.setSize(640, 440);
+    for (int i = 0; i < tab.getNumChildComponents(); ++i) {
+        const auto* c = tab.getChildComponent(i);
+        REQUIRE(c->getY() >= 0);
+        REQUIRE(c->getBottom() <= tab.getHeight());
+    }
+
+    juce::ComboBox* tokCombo = nullptr;
+    juce::Label* warnLbl = nullptr;
+    for (int i = 0; i < tab.getNumChildComponents(); ++i) {
+        if (auto* cb = dynamic_cast<juce::ComboBox*>(tab.getChildComponent(i))) {
+            if (cb->getNumItems() == 4 && cb->getItemText(0).contains("Trained Default"))
+                tokCombo = cb;
+        }
+        if (auto* lb = dynamic_cast<juce::Label*>(tab.getChildComponent(i))) {
+            if (lb->getText().contains("Warning: model was not trained"))
+                warnLbl = lb;
+        }
+    }
+    REQUIRE(tokCombo != nullptr);
+    REQUIRE(warnLbl != nullptr);
+    REQUIRE(tokCombo->getSelectedId() == 4);
+
+    tokCombo->setSelectedId(1, juce::sendNotificationSync);
+    tab.applyPreferences();
+    REQUIRE(prefs.assistLocalMaxTokensOverride == 0);
+    REQUIRE(warnLbl->getText().contains("Default uses trained budgets"));
+
+    tokCombo->setSelectedId(3, juce::sendNotificationSync);
+    tab.applyPreferences();
+    REQUIRE(prefs.assistLocalMaxTokensOverride == 6144);
+    REQUIRE(warnLbl->getText().contains("Warning: model was not trained"));
+}
