@@ -808,6 +808,25 @@ AssistTurnRecord AssistEngine::applyExternalPatchJson(
         return rec;
     }
 
+    // Clamp / expand full-panel scene dimensions when a small LLM clips height or width short of its widgets
+    if (!isPartialDelta && !candidate.scene().widgets.empty()) {
+        auto& sc = candidate.scene();
+        float maxRight = 0.0f;
+        float maxBottom = 0.0f;
+        for (const auto& w : sc.widgets) {
+            maxRight = std::max(maxRight, w.x + w.w);
+            maxBottom = std::max(maxBottom, w.y + w.h);
+        }
+        sc.width = std::clamp(std::max({sc.width, 920.0f, maxRight + 18.0f}), 600.0f, 2400.0f);
+        sc.height = std::clamp(std::max({sc.height, 520.0f, maxBottom + 18.0f}), 320.0f, 1600.0f);
+        for (auto& w : sc.widgets) {
+            if (w.kind == SceneWidgetKind::Shape && w.x <= 26.0f && w.y <= 26.0f && w.w >= 400.0f && w.h >= 240.0f)
+                w.w = std::max(w.w, sc.width - w.x * 2.0f);
+            else if (w.kind == SceneWidgetKind::Keyboard && w.x <= 26.0f && w.y >= 320.0f && w.w >= 400.0f)
+                w.w = std::max(w.w, sc.width - w.x * 2.0f);
+        }
+    }
+
     rec.validation = PatchValidator::validateAndRepair(candidate, registry, true, 3);
     rec.diff = computeDiffSummary(beforeClone, candidate, registry);
 

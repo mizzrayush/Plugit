@@ -457,4 +457,35 @@ TEST_CASE("AssistEngine applyExternalPatchJson deduplicates colliding LLM node I
     REQUIRE(doc.assistHistory().size() == 1);
     REQUIRE(doc.loadFactoryPreset("init_poly_sub", reg));
     REQUIRE(doc.assistHistory().empty());
+
+    // Clipped LLM scene height/width auto-expands so bottom Keyboard and right sliders stay inside canvas
+    const nlohmann::json clippedSceneCandidate = {
+        {"schemaVersion", 1},
+        {"meta", {{"name", "Nocturne 86"}, {"pluginRole", "instrument"}}},
+        {"graph", {
+            {"nodes", {
+                {{"id", 1}, {"typeId", "core.midi_in"}, {"label", "MIDI"}, {"pos", {{"x", 40}, {"y", 100}}}},
+                {{"id", 2}, {"typeId", "osc.wavetable"}, {"label", "Osc"}, {"pos", {{"x", 220}, {"y", 100}}}},
+                {{"id", 3}, {"typeId", "core.audio_out"}, {"label", "Out"}, {"pos", {{"x", 420}, {"y", 100}}}}
+            }},
+            {"cables", {
+                {{"id", 10}, {"signalType", "Audio"}, {"srcNodeId", 2}, {"srcPort", 0}, {"dstNodeId", 3}, {"dstPort", 0}}
+            }}
+        }},
+        {"scene", {
+            {"width", 1200}, {"height", 164},
+            {"widgets", {
+                {{"id", 100}, {"kind", "Shape"}, {"label", ""}, {"bounds", {{"x", 18}, {"y", 12}, {"w", 1064}, {"h", 386}}}},
+                {{"id", 113}, {"kind", "VerticalSlider"}, {"label", "Volume"}, {"bounds", {{"x", 1200}, {"y", 11}, {"w", 66}, {"h", 142}}}},
+                {{"id", 114}, {"kind", "Keyboard"}, {"label", "Keys"}, {"bounds", {{"x", 18}, {"y", 408}, {"w", 1064}, {"h", 104}}}}
+            }}
+        }}
+    };
+    const auto recClip = AssistEngine::applyExternalPatchJson(doc, clippedSceneCandidate, "Nocturne", opts, reg);
+    REQUIRE(recClip.appliedToDocument);
+    REQUIRE(doc.scene().width >= 1284.0f);
+    REQUIRE(doc.scene().height >= 530.0f);
+    REQUIRE(doc.scene().widgets.size() == 3);
+    REQUIRE(doc.scene().widgets[0].w >= doc.scene().width - 36.0f);
+    REQUIRE(doc.scene().widgets[2].w >= doc.scene().width - 36.0f);
 }

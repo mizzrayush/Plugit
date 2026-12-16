@@ -395,7 +395,7 @@ std::string LocalGgufClient::buildLocalSystemInstructions(
         std::vector<std::string> seen;
         std::vector<std::string> hintLines;
         auto addHint = [&](std::string_view tid) {
-            if (seen.size() >= 10)
+            if (seen.size() >= 12)
                 return;
             for (const auto& s : seen)
                 if (s == tid) return;
@@ -458,6 +458,8 @@ std::string LocalGgufClient::buildLocalSystemInstructions(
             addHint("poly.voice_info");
             if (wantDatit)
                 addHint("datit.vm");
+            else if (hasWord("wavetable"))
+                addHint("osc.wavetable");
             else if (hasWord("fm") || hasWord("bell"))
                 addHint("osc.fm2");
             else if (hasWord("supersaw") || hasWord("brass") || hasWord("trance"))
@@ -470,13 +472,18 @@ std::string LocalGgufClient::buildLocalSystemInstructions(
             addHint("mod.adsr");
             addHint("util.gain");
             addHint("poly.audio_out");
+            if (hasWord("tape") || hasWord("saturat") || hasWord("warm"))
+                addHint("fx.tape_sat");
+            if (hasWord("delay") || hasWord("echo"))
+                addHint("fx.ping_pong_delay");
             if (hasWord("reverb") || hasWord("space") || hasWord("nebula") || hasWord("cosmic") || hasWord("shimmer"))
                 addHint("fx.shimmer_fdn");
-            else
+            else if (seen.size() < 10)
                 addHint("fx.tape_sat");
+            addHint("core.audio_out");
         }
 
-        if (seen.size() < 9) {
+        if (seen.size() < 11) {
             const auto hits = model::McpDocsIndex::searchAll(tmpReg, prompt, "node", 10);
             for (const auto& h : hits) {
                 if (h.id != "util.null_audio_out" && h.id != "util.null_audio")

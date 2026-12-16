@@ -333,4 +333,14 @@ TEST_CASE("LocalGgufClient resolveMaxGenerationTokens & SettingsAiAssistTab toke
             movedToModCv = true;
     }
     REQUIRE(movedToModCv);
+
+    // Wavetable + tape saturation + shimmer prompt receives wavetable, tape_sat, shimmer_fdn, and audio_out hints
+    AssistExecutionOptions wopts;
+    wopts.scope = AssistEditScope::CreateNew;
+    const std::string wtSys = LocalGgufClient::buildLocalSystemInstructions(
+        wopts, "wooden analog synth with warm wavetable pad, tape saturation, shimmer reverb");
+    REQUIRE(wtSys.find("osc.wavetable") != std::string::npos);
+    REQUIRE(wtSys.find("fx.tape_sat") != std::string::npos);
+    REQUIRE(wtSys.find("fx.shimmer_fdn") != std::string::npos);
+    REQUIRE(wtSys.find("core.audio_out") != std::string::npos);
 }
