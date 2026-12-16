@@ -28,6 +28,11 @@ public:
     void reloadActiveStyleProfile();
     void syncHistoryFromDocument();
     void submitPrompt(bool dryRunDiffOnly = false);
+    void handleAsyncResponse(const std::string& prompt,
+                             const model::AssistExecutionOptions& opts,
+                             bool dryRunDiffOnly,
+                             bool useLocal,
+                             ByokResponse resp);
     void validateCurrentPatch();
     void copyLastDiagnostics();
 

@@ -607,6 +607,24 @@ AssistTurnRecord AssistEngine::applyExternalPatchJson(
     PatchDocument beforeClone;
     beforeClone.fromJson(targetDoc.toJson(), registry);
 
+    if (!candidatePatchJson.is_object()) {
+        rec.validation.valid = false;
+        rec.summaryMarkdown = "Candidate payload is not a JSON object.";
+        return rec;
+    }
+    if (candidatePatchJson.contains("graph")) {
+        const auto& gj = candidatePatchJson["graph"];
+        if (!gj.is_object()
+            || (gj.contains("nodes") && !gj["nodes"].is_array())
+            || (gj.contains("cables") && !gj["cables"].is_array()))
+        {
+            rec.validation.valid = false;
+            rec.validation.diagnostics.push_back({ValidationSeverity::Error, "JSON_SCHEMA", 0, 0, 0, {}, "Invalid graph schema", false});
+            rec.summaryMarkdown = "Candidate 'graph' field has invalid schema types.";
+            return rec;
+        }
+    }
+
     const nlohmann::json beforeJson = beforeClone.toJson();
     PatchDocument candidate;
     std::string parseErr;
@@ -618,6 +636,27 @@ AssistTurnRecord AssistEngine::applyExternalPatchJson(
     const bool isPartialDelta = !hasFullGraph
         || (options.scope == AssistEditScope::UiAndShaderOnly && !candidatePatchJson.value("replaceAll", false))
         || (options.scope == AssistEditScope::BackendDspOnly);
+
+    if (isPartialDelta) {
+        static constexpr const char* kValidDeltaKeys[] = {
+            "graph", "meta", "addNodes", "addCables", "removeNodeIds", "paramUpdates",
+            "widgetBindings", "scene", "customFragmentShader", "shader", "shaderPresetId",
+            "webUiHtml", "webUiCss", "webUiJs", "useWebViewUi", "backgroundColor",
+            "accentColor", "plateColor", "textColor", "knobsColor", "dockColor"
+        };
+        bool hasKnownKey = false;
+        for (const char* k : kValidDeltaKeys) {
+            if (candidatePatchJson.contains(k)) {
+                hasKnownKey = true;
+                break;
+            }
+        }
+        if (!hasKnownKey) {
+            rec.validation.valid = false;
+            rec.summaryMarkdown = "Candidate JSON contained no recognized Plugit patch keys.";
+            return rec;
+        }
+    }
 
     std::unordered_map<int64_t, uint64_t> tempIdMap;
     nlohmann::json resolvedJson = isPartialDelta

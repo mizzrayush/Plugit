@@ -36,11 +36,15 @@ public:
         const int w = getWidth() - 12;
         for (size_t i = 0; i < owner_.history_.size(); ++i) {
             const auto& turn = owner_.history_[i];
-            const int cardH = turn.appliedToDocument ? 94 : 84;
+            const bool isInvalid = !turn.appliedToDocument && !turn.validation.valid
+                && turn.summaryMarkdown.rfind("Invalid response", 0) == 0;
+            const int cardH = turn.appliedToDocument ? 94 : (isInvalid ? 104 : 84);
             const auto cardR = juce::Rectangle<float>(6.0f, static_cast<float>(y), static_cast<float>(w), static_cast<float>(cardH));
             g.setColour(theme::live(ThemeToken::Surfaces));
             g.fillRoundedRectangle(cardR, 7.0f);
-            g.setColour(turn.appliedToDocument ? theme::live(ThemeToken::MainAccent).withAlpha(0.55f) : theme::live(ThemeToken::Borders));
+            g.setColour(isInvalid ? juce::Colour(0xfff87171u).withAlpha(0.75f)
+                        : (turn.appliedToDocument ? theme::live(ThemeToken::MainAccent).withAlpha(0.55f)
+                                                  : theme::live(ThemeToken::Borders)));
             g.drawRoundedRectangle(cardR, 7.0f, 1.0f);
 
             g.setColour(theme::live(ThemeToken::InterfaceText));
@@ -49,19 +53,21 @@ public:
 
             const juce::String tierStr = (turn.effort == model::AssistEffortTier::Quick) ? "Quick"
                                       : ((turn.effort == model::AssistEffortTier::Crafted) ? "Crafted" : "Standard");
-            const juce::String badgeTxt = tierStr + "  |  +" + juce::String(turn.diff.nodesAdded)
-                                        + " nodes  +" + juce::String(turn.diff.cablesAdded) + " wires  |  RMS "
-                                        + juce::String(turn.validation.sanity.rmsLevel, 3)
-                                        + (turn.appliedToDocument ? "" : " [DIFF PREVIEW]");
-            g.setColour(theme::live(ThemeToken::MainAccent));
+            const juce::String badgeTxt = isInvalid
+                ? (tierStr + "  |  [INVALID RESPONSE]")
+                : (tierStr + "  |  +" + juce::String(turn.diff.nodesAdded)
+                   + " nodes  +" + juce::String(turn.diff.cablesAdded) + " wires  |  RMS "
+                   + juce::String(turn.validation.sanity.rmsLevel, 3)
+                   + (turn.appliedToDocument ? "" : " [DIFF PREVIEW]"));
+            g.setColour(isInvalid ? juce::Colour(0xfff87171u) : theme::live(ThemeToken::MainAccent));
             g.setFont(10.0f);
             g.drawText(badgeTxt, cardR.reduced(8.0f, 4.0f).withTrimmedTop(20.0f).withHeight(15.0f), juce::Justification::centredLeft, true);
 
-            g.setColour(theme::live(ThemeToken::SecondaryText));
+            g.setColour(isInvalid ? theme::live(ThemeToken::InterfaceText).withAlpha(0.9f) : theme::live(ThemeToken::SecondaryText));
             g.setFont(10.5f);
             g.drawFittedText(juce::String(turn.summaryMarkdown),
                              cardR.reduced(8.0f, 4.0f).withTrimmedTop(38.0f).toNearestInt(),
-                             juce::Justification::topLeft, 3);
+                             juce::Justification::topLeft, isInvalid ? 4 : 3);
             y += cardH + 8;
         }
     }
@@ -71,8 +77,11 @@ public:
         int totalH = 160;
         if (!owner_.history_.empty()) {
             totalH = 6;
-            for (const auto& t : owner_.history_)
-                totalH += (t.appliedToDocument ? 94 : 84) + 8;
+            for (const auto& t : owner_.history_) {
+                const bool inv = !t.appliedToDocument && !t.validation.valid
+                    && t.summaryMarkdown.rfind("Invalid response", 0) == 0;
+                totalH += (t.appliedToDocument ? 94 : (inv ? 104 : 84)) + 8;
+            }
         }
         setSize(std::max(180, width), totalH);
         repaint();
@@ -406,6 +415,72 @@ void AssistDrawerComponent::validateCurrentPatch()
     resized();
 }
 
+void AssistDrawerComponent::handleAsyncResponse(
+    const std::string& prompt,
+    const model::AssistExecutionOptions& opts,
+    bool dryRunDiffOnly,
+    bool useLocal,
+    ByokResponse resp)
+{
+    requestInFlight_ = false;
+    refreshModeButtonsUi();
+
+    model::AssistTurnRecord turn;
+    bool didRemote = false;
+    if (resp.success) {
+        std::lock_guard<std::mutex> lock(processor_.modelMutex());
+        turn = model::AssistEngine::applyExternalPatchJson(
+            processor_.patchDocument(), resp.candidatePatchJson, prompt, opts, processor_.registry());
+        didRemote = dryRunDiffOnly ? turn.validation.sanity.compiledOk : turn.appliedToDocument;
+    }
+
+    if (!didRemote) {
+        lastSwatchNote_ = "Invalid AI response";
+        turn.userPrompt = prompt;
+        turn.effort = opts.effort;
+        turn.appliedToDocument = false;
+        turn.validation.valid = false;
+        const std::string errDetail = !resp.success ? resp.diagnostic : turn.summaryMarkdown;
+        turn.summaryMarkdown = std::string(useLocal
+            ? "Invalid response from Local Model — patch unchanged. Try the Deterministic (Det) engine instead."
+            : "Invalid response from Cloud model — patch unchanged. Try the Local Model or Deterministic (Det) engine instead.")
+            + (errDetail.empty() ? "" : (" [" + errDetail + "]"));
+        turn.turnId = history_.size() + 1;
+        history_.push_back(std::move(turn));
+        resized();
+        repaint();
+        return;
+    }
+
+    lastSwatchNote_ = juce::String(useLocal ? "Local AI applied" : "Cloud AI applied");
+    if (!dryRunDiffOnly && turn.appliedToDocument) {
+        {
+            std::lock_guard<std::mutex> lock(processor_.modelMutex());
+            model::AssistHistoryItem hi;
+            hi.turnId = processor_.patchDocument().assistHistory().size() + 1;
+            hi.prompt = turn.userPrompt;
+            hi.effort = static_cast<int>(turn.effort);
+            hi.styleName = turn.activeStyleName;
+            hi.summary = turn.summaryMarkdown;
+            hi.diagnosticsCopy = turn.validation.toCopyableString();
+            hi.rmsLevel = turn.validation.sanity.rmsLevel;
+            hi.nodesAdded = turn.diff.nodesAdded;
+            hi.cablesAdded = turn.diff.cablesAdded;
+            hi.applied = true;
+            hi.elapsedMs = turn.elapsedMs;
+            processor_.patchDocument().addAssistHistoryItem(std::move(hi));
+        }
+        processor_.recompileGraph();
+        if (onPatchMutated) onPatchMutated();
+        promptEdit_.clear();
+        syncHistoryFromDocument();
+    } else {
+        turn.turnId = history_.size() + 1;
+        history_.push_back(std::move(turn));
+        resized();
+    }
+}
+
 void AssistDrawerComponent::submitPrompt(bool dryRunDiffOnly)
 {
     const auto q = promptEdit_.getText().trim().toStdString();
@@ -457,50 +532,7 @@ void AssistDrawerComponent::submitPrompt(bool dryRunDiffOnly)
         juce::Component::SafePointer<AssistDrawerComponent> safeThis(this);
         auto onDone = [safeThis, q, opts, dryRunDiffOnly, useLocal](ByokResponse resp) mutable {
             if (!safeThis) return;
-            safeThis->requestInFlight_ = false;
-            safeThis->refreshModeButtonsUi();
-            safeThis->lastSwatchNote_ = resp.success
-                ? juce::String(useLocal ? "Local AI applied" : "Cloud AI applied")
-                : juce::String(useLocal && !resp.diagnostic.empty() ? resp.diagnostic : "Fallback: Det");
-
-            model::AssistTurnRecord turn;
-            bool didRemote = false;
-            if (resp.success) {
-                std::lock_guard<std::mutex> lock(safeThis->processor_.modelMutex());
-                turn = model::AssistEngine::applyExternalPatchJson(
-                    safeThis->processor_.patchDocument(), resp.candidatePatchJson, q, opts, safeThis->processor_.registry());
-                didRemote = turn.appliedToDocument || dryRunDiffOnly;
-            }
-            if (!didRemote) {
-                std::lock_guard<std::mutex> lock(safeThis->processor_.modelMutex());
-                turn = model::AssistEngine::executeOffline(safeThis->processor_.patchDocument(), q, opts, safeThis->processor_.registry());
-            }
-            if (!dryRunDiffOnly && turn.appliedToDocument) {
-                if (didRemote) {
-                    std::lock_guard<std::mutex> lock(safeThis->processor_.modelMutex());
-                    model::AssistHistoryItem hi;
-                    hi.turnId = safeThis->processor_.patchDocument().assistHistory().size() + 1;
-                    hi.prompt = turn.userPrompt;
-                    hi.effort = static_cast<int>(turn.effort);
-                    hi.styleName = turn.activeStyleName;
-                    hi.summary = turn.summaryMarkdown;
-                    hi.diagnosticsCopy = turn.validation.toCopyableString();
-                    hi.rmsLevel = turn.validation.sanity.rmsLevel;
-                    hi.nodesAdded = turn.diff.nodesAdded;
-                    hi.cablesAdded = turn.diff.cablesAdded;
-                    hi.applied = true;
-                    hi.elapsedMs = turn.elapsedMs;
-                    safeThis->processor_.patchDocument().addAssistHistoryItem(std::move(hi));
-                }
-                safeThis->processor_.recompileGraph();
-                if (safeThis->onPatchMutated) safeThis->onPatchMutated();
-                safeThis->promptEdit_.clear();
-                safeThis->syncHistoryFromDocument();
-            } else {
-                turn.turnId = safeThis->history_.size() + 1;
-                safeThis->history_.push_back(std::move(turn));
-                safeThis->resized();
-            }
+            safeThis->handleAsyncResponse(q, opts, dryRunDiffOnly, useLocal, std::move(resp));
         };
         auto onProg = [safeThis](std::string progressNote) {
             if (!safeThis) return;

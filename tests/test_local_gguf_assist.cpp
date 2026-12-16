@@ -92,3 +92,59 @@ TEST_CASE("AssistDrawerComponent & SettingsAiAssistTab support Local/Det/Cloud a
     }
     settingsTab.applyPreferences();
 }
+
+TEST_CASE("AssistDrawerComponent records Invalid response in chat without touching patch across all scopes",
+          "[assist][local_llm]")
+{
+    juce::ScopedJuceInitialiser_GUI gui;
+    plugit::runtime::PlugitAudioProcessor proc;
+    plugit::nodes::registerAllBuiltinNodes(proc.registry());
+
+    StudioPreferences prefs;
+    prefs.suppressDiskSave = true;
+    AssistDrawerComponent drawer(proc, prefs);
+    drawer.setSize(320, 620);
+
+    const uint64_t revBefore = proc.patchDocument().changeRevision();
+    const size_t nodesBefore = proc.patchDocument().nodes().size();
+
+    const AssistEditScope allScopes[] = {
+        AssistEditScope::CreateNew,
+        AssistEditScope::ModifyCurrent,
+        AssistEditScope::UiAndShaderOnly,
+        AssistEditScope::BackendDspOnly,
+    };
+
+    for (auto sc : allScopes) {
+        AssistExecutionOptions opts;
+        opts.scope = sc;
+        ByokResponse badResp;
+        badResp.usedRemote = true;
+        badResp.success = false;
+        badResp.diagnostic = "Model returned plain prose/hallucination";
+        drawer.handleAsyncResponse("tweak cutoff", opts, false, false, badResp);
+
+        REQUIRE(proc.patchDocument().changeRevision() == revBefore);
+        REQUIRE(proc.patchDocument().nodes().size() == nodesBefore);
+        REQUIRE_FALSE(drawer.history().empty());
+        const auto& last = drawer.history().back();
+        REQUIRE_FALSE(last.appliedToDocument);
+        REQUIRE_FALSE(last.validation.valid);
+        REQUIRE(last.summaryMarkdown.find("Invalid response") != std::string::npos);
+        REQUIRE(last.summaryMarkdown.find("Local Model") != std::string::npos);
+        REQUIRE(last.summaryMarkdown.find("Deterministic") != std::string::npos);
+    }
+
+    // Also reject structurally broken JSON even if extractCandidatePatchJson succeeded
+    AssistExecutionOptions editOpts;
+    editOpts.scope = AssistEditScope::ModifyCurrent;
+    ByokResponse brokenJsonResp;
+    brokenJsonResp.usedRemote = true;
+    brokenJsonResp.success = true;
+    brokenJsonResp.candidatePatchJson = {{"graph", {{"nodes", "not_an_array"}}}};
+    drawer.handleAsyncResponse("broken graph json", editOpts, false, true, brokenJsonResp);
+
+    REQUIRE(proc.patchDocument().changeRevision() == revBefore);
+    REQUIRE(drawer.history().back().summaryMarkdown.find("Invalid response") != std::string::npos);
+    REQUIRE(drawer.history().back().summaryMarkdown.find("Deterministic") != std::string::npos);
+}
