@@ -3,24 +3,45 @@
 #include "plugit/editor/LocalGgufClient.h"
 #include "plugit/editor/SettingsAiAssistTab.h"
 #include "plugit/nodes/CoreNodes.h"
+#include <fstream>
 #include <filesystem>
 
 using namespace plugit::editor;
 using namespace plugit::model;
 
-TEST_CASE("LocalGgufClient detects placeholder model.gguf safely and probes GPU/CPU hardware", "[assist][local_llm]")
+namespace {
+std::filesystem::path writeDummyGgufTemp()
 {
-    const auto repoModel = std::filesystem::path(PLUGIT_REPO_ROOT) / "assets" / "models" / "model.gguf";
-    const auto info = LocalGgufClient::inspectModelFile(repoModel);
-    REQUIRE(info.exists);
-    REQUIRE(info.validMagic);
-    REQUIRE(info.version == 3);
-    REQUIRE(info.tensorCount == 0);
-    REQUIRE(info.isPlaceholder);
+    const auto p = std::filesystem::temp_directory_path() / "plugit_dummy_placeholder_test.gguf";
+    std::ofstream ofs(p, std::ios::binary | std::ios::trunc);
+    // "GGUF", version=3, tensor_count=0, kv_count=0
+    const uint8_t hdr[24] = { 'G','G','U','F', 3,0,0,0, 0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0 };
+    ofs.write(reinterpret_cast<const char*>(hdr), sizeof(hdr));
+    return p;
+}
+} // namespace
+
+TEST_CASE("LocalGgufClient inspects GGUF files cleanly and probes GPU/CPU hardware", "[assist][local_llm]")
+{
+    const auto dummyModel = writeDummyGgufTemp();
+    const auto dInfo = LocalGgufClient::inspectModelFile(dummyModel);
+    REQUIRE(dInfo.exists);
+    REQUIRE(dInfo.validMagic);
+    REQUIRE(dInfo.version == 3);
+    REQUIRE(dInfo.tensorCount == 0);
+    REQUIRE(dInfo.isPlaceholder);
 
     StudioPreferences prefs;
-    prefs.assistLocalModelPath = repoModel.string();
+    prefs.assistLocalModelPath = dummyModel.string();
     REQUIRE_FALSE(LocalGgufClient::isRealModelReady(prefs));
+
+    const auto repoModel = std::filesystem::path(PLUGIT_REPO_ROOT) / "assets" / "models" / "model.gguf";
+    const auto rInfo = LocalGgufClient::inspectModelFile(repoModel);
+    REQUIRE(rInfo.exists);
+    REQUIRE(rInfo.validMagic);
+    prefs.assistLocalModelPath = repoModel.string();
+    REQUIRE(LocalGgufClient::isRealModelReady(prefs) == !rInfo.isPlaceholder);
+    INFO("assets/models/model.gguf -> version=" << rInfo.version << " tensors=" << rInfo.tensorCount << " real=" << !rInfo.isPlaceholder);
 
     prefs.assistLocalGpuMode = "Auto";
     const auto hwAuto = LocalGgufClient::probeHardwareStatus(prefs);
@@ -42,8 +63,7 @@ TEST_CASE("AssistDrawerComponent & SettingsAiAssistTab support Local/Det/Cloud a
 
     StudioPreferences prefs;
     prefs.suppressDiskSave = true;
-    const auto repoModel = std::filesystem::path(PLUGIT_REPO_ROOT) / "assets" / "models" / "model.gguf";
-    prefs.assistLocalModelPath = repoModel.string();
+    prefs.assistLocalModelPath = writeDummyGgufTemp().string();
     prefs.assistEngineMode = "Local";
     prefs.assistEditScope = static_cast<int>(AssistEditScope::UiAndShaderOnly);
 
