@@ -44,7 +44,24 @@ int scoreQueryMatch(const std::string& qLower, std::string_view id, std::string_
     if (idL.find(qLower) != std::string::npos) return 500;
     if (tL.find(qLower) != std::string::npos) return 400;
     if (sL.find(qLower) != std::string::npos) return 200;
-    return 0;
+
+    // Multi-word natural-language query fallback: score distinct >= 3-char keywords
+    int tokenScore = 0;
+    size_t i = 0;
+    while (i < qLower.size()) {
+        while (i < qLower.size() && !std::isalnum(static_cast<unsigned char>(qLower[i])))
+            ++i;
+        const size_t start = i;
+        while (i < qLower.size() && std::isalnum(static_cast<unsigned char>(qLower[i])))
+            ++i;
+        if (i - start >= 3) {
+            const std::string_view tok(qLower.data() + start, i - start);
+            if (idL.find(tok) != std::string::npos) tokenScore += 90;
+            else if (tL.find(tok) != std::string::npos) tokenScore += 60;
+            else if (sL.find(tok) != std::string::npos) tokenScore += 25;
+        }
+    }
+    return tokenScore;
 }
 
 } // namespace

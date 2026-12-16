@@ -183,15 +183,26 @@ bool repairPass(PatchDocument& doc,
             badCableIds.push_back(c.id);
             continue;
         }
+        const auto* sm = registry.find(src->typeId);
+        const auto* dm = registry.find(dst->typeId);
+        uint32_t srcOutCount = 0;
+        if (sm) {
+            for (const auto& p : sm->ports)
+                if (p.isOutput) ++srcOutCount;
+        }
+        uint32_t dstInCount = 0;
         core::SignalType dstSig = c.signalType;
         std::string dstPortId;
-        if (const auto* dm = registry.find(dst->typeId)) {
-            uint32_t inIdx = 0;
+        if (dm) {
             for (const auto& p : dm->ports) {
                 if (p.isOutput) continue;
-                if (inIdx == c.dstPort) { dstSig = p.type; dstPortId = std::string(p.name); break; }
-                ++inIdx;
+                if (dstInCount == c.dstPort) { dstSig = p.type; dstPortId = std::string(p.name); }
+                ++dstInCount;
             }
+        }
+        if ((sm && c.srcPort >= srcOutCount) || (dm && c.dstPort >= dstInCount)) {
+            badCableIds.push_back(c.id);
+            continue;
         }
         const bool isCvEnvTarget = (dstSig == core::SignalType::CV || dst->typeId == "mod.adsr"
             || dst->typeId == "mod.ahd_env" || dst->typeId == "mod.trig_env"
@@ -202,7 +213,7 @@ bool repairPass(PatchDocument& doc,
     }
     for (const uint64_t cid : badCableIds) {
         doc.removeCable(cid, false);
-        log.push_back({ValidationSeverity::Info, "DANGLING_CABLE", 0, cid, 0, {}, "Removed dangling cable.", true});
+        log.push_back({ValidationSeverity::Info, "DANGLING_CABLE", 0, cid, 0, {}, "Removed invalid or out-of-range cable.", true});
         mutated = true;
     }
     for (const auto& fx : clockFixes) {
@@ -217,16 +228,17 @@ bool repairPass(PatchDocument& doc,
         }
     }
 
-    // 4. Heal disconnected root core.audio_out (only at root patch level; poly/macro subgraphs use poly.audio_out / sub.out_audio)
-    if (isRootDoc) {
+    // 4. Heal disconnected root core.audio_out or subgraph poly.audio_out
+    {
+    const std::string_view outTargetType = isRootDoc ? "core.audio_out" : "poly.audio_out";
     uint64_t outId = 0;
     for (const auto& n : doc.nodes()) {
-        if (n.typeId == "core.audio_out") {
+        if (n.typeId == outTargetType) {
             outId = n.id;
             break;
         }
     }
-    if (outId == 0 && !doc.nodes().empty()) {
+    if (isRootDoc && outId == 0 && !doc.nodes().empty()) {
         float mx = 0.0f, my = 0.0f;
         detail::computeMaxNodeExtents(doc, mx, my);
         outId = doc.addNode(registry, "core.audio_out", mx, 140.0f, false);
@@ -249,7 +261,7 @@ bool repairPass(PatchDocument& doc,
             }
             uint64_t bestSrc = 0;
             for (auto it = doc.nodes().rbegin(); it != doc.nodes().rend(); ++it) {
-                if (it->id == outId || it->typeId == "core.audio_out")
+                if (it->id == outId || it->typeId == outTargetType)
                     continue;
                 if (detail::countPortsBySignal(registry, it->typeId, core::SignalType::Audio, true) > 0) {
                     if (!hasAudioOutWire.contains(it->id)) {
@@ -262,8 +274,9 @@ bool repairPass(PatchDocument& doc,
             }
             if (bestSrc != 0) {
                 detail::connectAudioPair(doc, registry, bestSrc, outId);
-                log.push_back({ValidationSeverity::Info, "DISCONNECTED_AUDIO_OUT", outId, 0, 0, "Audio Out",
-                               "Connected active audio chain output to Master core.audio_out.", true});
+                log.push_back({ValidationSeverity::Info, "DISCONNECTED_AUDIO_OUT", outId, 0, 0,
+                               isRootDoc ? "Audio Out" : "Voice Out",
+                               "Connected active audio chain output to Audio Out.", true});
                 mutated = true;
             }
         }

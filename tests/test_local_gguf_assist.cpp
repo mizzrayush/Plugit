@@ -2,6 +2,7 @@
 #include "plugit/editor/AssistDrawerComponent.h"
 #include "plugit/editor/LocalGgufClient.h"
 #include "plugit/editor/SettingsAiAssistTab.h"
+#include "plugit/model/McpDocsIndex.h"
 #include "plugit/nodes/CoreNodes.h"
 #include <fstream>
 #include <filesystem>
@@ -190,4 +191,54 @@ TEST_CASE("PatchValidator::resolveBestTypeId maps common LLM audio-out aliases c
     REQUIRE(PatchValidator::resolveBestTypeId("core.audio_output", reg) == "core.audio_out");
     REQUIRE(PatchValidator::resolveBestTypeId("poly.out", reg) == "poly.audio_out");
     REQUIRE(PatchValidator::resolveBestTypeId("bogus.nonexistent_xyz_node", reg).empty());
+}
+
+TEST_CASE("LocalGgufClient system instructions match training Built-in Nodes format and PatchValidator heals bad ports",
+          "[assist][local_llm]")
+{
+    AssistExecutionOptions synthOpts;
+    synthOpts.scope = AssistEditScope::CreateNew;
+    const std::string synthSys = LocalGgufClient::buildLocalSystemInstructions(
+        synthOpts, "Build a Nebula midnight cosmic polysynth with glowing nebula shader and aligned keyboard with #A78BFA accent");
+    REQUIRE(synthSys.find("Built-in Nodes:\n") != std::string::npos);
+    REQUIRE(synthSys.find("- core.midi_in (midiOut)\n") != std::string::npos);
+    REQUIRE(synthSys.find("- mod.poly_module (") != std::string::npos);
+    REQUIRE(synthSys.find("- osc.wavetable (") != std::string::npos);
+    REQUIRE(synthSys.find("- fx.shimmer_fdn (") != std::string::npos);
+
+    AssistExecutionOptions fxOpts;
+    fxOpts.scope = AssistEditScope::CreateNew;
+    const std::string fxSys = LocalGgufClient::buildLocalSystemInstructions(
+        fxOpts, "Create a warm tape echo shimmer reverb FX rack");
+    REQUIRE(fxSys.find("- core.audio_in (") != std::string::npos);
+    REQUIRE(fxSys.find("- core.audio_out (") != std::string::npos);
+
+    // Multi-word McpDocsIndex search returns hits cleanly
+    plugit::nodes::NodeRegistry reg;
+    plugit::nodes::registerAllBuiltinNodes(reg);
+    REQUIRE_FALSE(McpDocsIndex::searchAll(reg, "shimmer reverb delay", "node", 5).empty());
+
+    // PatchValidator removes out-of-range cable port indices loaded from JSON and heals audio chain cleanly
+    PatchDocument doc;
+    const nlohmann::json badJson = {
+        {"schemaVersion", 1},
+        {"meta", {{"name", "PortRepair"}, {"pluginRole", "instrument"}}},
+        {"graph", {
+            {"masterAudioOutNodeId", 2},
+            {"nodes", {
+                {{"id", 1}, {"typeId", "osc.basic"}, {"label", "Osc"}, {"pos", {{"x", 100}, {"y", 100}}}},
+                {{"id", 2}, {"typeId", "core.audio_out"}, {"label", "Out"}, {"pos", {{"x", 300}, {"y", 100}}}}
+            }},
+            {"cables", {
+                {{"id", 10}, {"signalType", "Audio"}, {"srcNodeId", 1}, {"srcPort", 99}, {"dstNodeId", 2}, {"dstPort", 0}},
+                {{"id", 11}, {"signalType", "Audio"}, {"srcNodeId", 1}, {"srcPort", 0}, {"dstNodeId", 2}, {"dstPort", 99}}
+            }}
+        }}
+    };
+    std::string jsonErr;
+    REQUIRE(doc.fromJson(badJson, reg, &jsonErr));
+    const auto rep = PatchValidator::validateAndRepair(doc, reg, true, 3);
+    REQUIRE(rep.sanity.compiledOk);
+    REQUIRE(rep.sanity.nonSilent);
+    REQUIRE(rep.autoFixedCount >= 2);
 }

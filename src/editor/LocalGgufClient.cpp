@@ -346,7 +346,7 @@ std::string LocalGgufClient::buildLocalSystemInstructions(
             << "Output valid JSON: {\"partial\":true,\"addNodes\":[],\"addCables\":[],\"paramUpdates\":[],\"widgetBindings\":[{\"id\":1,\"targetNodeId\":2,\"targetParamName\":\"mix\"}]}\n"
             << "Or {\"graph\":{\"nodes\":[...],\"cables\":[...]},\"widgetBindings\":[...]}. Do NOT change UI layout, colors, or shaders.\n";
     } else if (options.scope == model::AssistEditScope::ModifyCurrent) {
-        sys << "You are Plugit Patch Modifier. Output strictly valid JSON delta on the open patch:\n"
+        sys << "You are Plugit Patch Modifier. Output ONLY strictly valid JSON delta on the open patch:\n"
             << "{\"partial\":true,\"paramUpdates\":[{\"nodeId\":1,\"params\":{\"cutoff\":1400}}],"
             << "\"addNodes\":[],\"addCables\":[],\"removeNodeIds\":[],\"scene\":{}}\n"
             << "Keep untouched nodes and cables intact.\n";
@@ -368,16 +368,108 @@ std::string LocalGgufClient::buildLocalSystemInstructions(
     if (options.scope != model::AssistEditScope::UiAndShaderOnly) {
         nodes::NodeRegistry tmpReg;
         nodes::registerAllBuiltinNodes(tmpReg);
-        const auto hits = model::McpDocsIndex::searchAll(tmpReg, prompt, "node", 10);
-        if (!hits.empty()) {
-            sys << "Built-in Nodes:\n";
-            for (const auto& h : hits) {
-                const auto desc = model::McpDocsIndex::describeNode(tmpReg, h.id);
-                sys << "- " << desc.typeId << " (";
-                for (size_t i = 0; i < desc.ports.size() && i < 4; ++i)
-                    sys << (i > 0 ? ", " : "") << desc.ports[i];
-                sys << ")\n";
+
+        std::string pLow(prompt);
+        for (char& ch : pLow)
+            ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        const auto hasWord = [&](std::string_view w) { return pLow.find(w) != std::string::npos; };
+
+        std::vector<std::string> seen;
+        std::vector<std::string> hintLines;
+        auto addHint = [&](std::string_view tid) {
+            if (seen.size() >= 10)
+                return;
+            for (const auto& s : seen)
+                if (s == tid) return;
+            const auto* meta = tmpReg.find(tid);
+            if (!meta)
+                return;
+            seen.emplace_back(tid);
+            std::ostringstream ls;
+            ls << "- " << meta->typeId << " (";
+            size_t pcount = 0;
+            for (const auto& p : meta->ports) {
+                if (!p.isOutput && pcount < 4) {
+                    ls << (pcount > 0 ? ", " : "") << p.name;
+                    ++pcount;
+                }
             }
+            for (const auto& p : meta->ports) {
+                if (p.isOutput && pcount < 4) {
+                    ls << (pcount > 0 ? ", " : "") << p.name;
+                    ++pcount;
+                }
+            }
+            ls << ")";
+            hintLines.push_back(ls.str());
+        };
+
+        const bool wantGame = hasWord("game") || hasWord("3d") || hasWord("arena") || hasWord("collect")
+            || hasWord("platform") || hasWord("jump") || hasWord("player");
+        const bool wantInstrument = !wantGame && (hasWord("synth") || hasWord("poly") || hasWord("key")
+            || hasWord("lead") || hasWord("pad") || hasWord("bass") || hasWord("piano")
+            || hasWord("organ") || hasWord("pluck") || hasWord("arp") || hasWord("fm"));
+        const bool wantFx = !wantGame && !wantInstrument && (hasWord("fx") || hasWord("effect")
+            || hasWord("reverb") || hasWord("delay") || hasWord("echo") || hasWord("chorus")
+            || hasWord("saturat") || hasWord("dist") || hasWord("compress") || hasWord("tape"));
+        const bool wantDatit = hasWord("datit");
+
+        if (wantGame) {
+            for (const char* t : {"scene3d.view", "scene.root", "scene3d.sky", "scene3d.physics",
+                                  "scene3d.world", "scene3d.character", "scene3d.enemy", "scene3d.item",
+                                  "scene3d.light", "scene3d.camera"})
+                addHint(t);
+        } else if (wantFx) {
+            addHint("core.audio_in");
+            if (hasWord("echo") || hasWord("delay")) addHint("fx.ping_pong_delay");
+            if (hasWord("tape") || hasWord("warm") || hasWord("saturat")) addHint("fx.tape_sat");
+            if (hasWord("fold") || hasWord("shatter") || hasWord("dist")) addHint("fx.wavefolder_pro");
+            if (hasWord("shimmer") || hasWord("space") || hasWord("cosmic")) addHint("fx.shimmer_fdn");
+            if (hasWord("reverb") || hasWord("cathedral")) addHint("fx.fdn_reverb");
+            if (hasWord("chorus")) addHint("fx.chorus");
+            if (hasWord("granul") || hasWord("cloud")) addHint("fx.granular_clouds");
+            if (seen.size() < 4) {
+                addHint("fx.ping_pong_delay");
+                addHint("fx.tape_sat");
+                addHint("fx.shimmer_fdn");
+            }
+            addHint("core.audio_out");
+        } else {
+            addHint("core.midi_in");
+            addHint("mod.poly_module");
+            addHint("poly.voice_info");
+            if (wantDatit)
+                addHint("datit.vm");
+            else if (hasWord("fm") || hasWord("bell"))
+                addHint("osc.fm2");
+            else if (hasWord("supersaw") || hasWord("brass") || hasWord("trance"))
+                addHint("osc.supersaw");
+            else if (hasWord("analog") || hasWord("subtract"))
+                addHint("osc.basic");
+            else
+                addHint("osc.wavetable");
+            addHint("flt.moog_ladder_nl");
+            addHint("mod.adsr");
+            addHint("util.gain");
+            addHint("poly.audio_out");
+            if (hasWord("reverb") || hasWord("space") || hasWord("nebula") || hasWord("cosmic") || hasWord("shimmer"))
+                addHint("fx.shimmer_fdn");
+            else
+                addHint("fx.tape_sat");
+        }
+
+        if (seen.size() < 9) {
+            const auto hits = model::McpDocsIndex::searchAll(tmpReg, prompt, "node", 10);
+            for (const auto& h : hits) {
+                if (h.id != "util.null_audio_out" && h.id != "util.null_audio")
+                    addHint(h.id);
+            }
+        }
+
+        if (!hintLines.empty()) {
+            sys << "Built-in Nodes:\n";
+            for (const auto& line : hintLines)
+                sys << line << "\n";
         }
     }
     return sys.str();
