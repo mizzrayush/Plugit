@@ -56,10 +56,10 @@ To prevent a 1.5B parameter model from collapsing (for example, regenerating an 
 
 | Bucket | Target Share | Target Count (of 5,000) | Scope Tag | Sub-Mix & Training Purpose |
 |---|---|---|---|---|
-| **A. Create New (`CreateNew`)** | **45%** | **2,250** | `[CREATE]` | • **900** Poly Synths (`mod.poly_module` subtractive, FM, wavetable, supersaw, physical modal, West Coast)<br>• **550** Audio FX Racks (reverb, delay, distortion/saturation, dynamics, spectral/glitch, chorus/phaser)<br>• **400** Custom GLSL Shader Synths/FX (`shaderPresetId: "custom"` + `#version 330 core` audio-reactive backdrops)<br>• **400** Custom WebView2 (`useWebViewUi: true`) Synths/FX with dark glass/hardware HTML/CSS/JS + `window.__PLUGIT__` bindings (200 also include `mod.datit_v2` custom DSP) |
-| **B. Modify Current (`ModifyCurrent`)** | **25%** | **1,250** | `[EDIT]` | • **400** Parameter tuning & envelope/filter/mix tweaks (`paramUpdates`)<br>• **450** Node insertion/chaining & swap edits (`addNodes` + `addCables` + splice rewiring)<br>• **200** Datit v2 code edits inside existing `mod.datit_v2` nodes (`state.source`)<br>• **200** Combined DSP + front-panel widget addition (`addNodes` + `scene.widgets` append) |
+| **A. Create New (`CreateNew`)** | **45%** | **2,250** | `[CREATE]` | • **900** Poly Synths (`mod.poly_module` subtractive, FM, wavetable, supersaw, physical modal, West Coast)<br>• **550** Audio FX Racks (reverb, delay, distortion/saturation, dynamics, spectral/glitch, chorus/phaser)<br>• **400** Custom GLSL Shader Synths/FX (`shaderPresetId: "custom"` + `#version 330 core` audio-reactive backdrops)<br>• **400** Custom WebView2 (`useWebViewUi: true`) Synths/FX with dark glass/hardware HTML/CSS/JS + `window.__PLUGIT__` bindings (200 also include `datit.vm` custom DSP) |
+| **B. Modify Current (`ModifyCurrent`)** | **25%** | **1,250** | `[EDIT]` | • **400** Parameter tuning & envelope/filter/mix tweaks (`paramUpdates`)<br>• **450** Node insertion/chaining & swap edits (`addNodes` + `addCables` + splice rewiring)<br>• **200** Datit v2 code edits inside existing `datit.vm` nodes (`state.source`)<br>• **200** Combined DSP + front-panel widget addition (`addNodes` + `scene.widgets` append) |
 | **C. UI-First Backend Wiring (`BackendDspOnly`)** | **15%** | **750** | `[DSP]` | • **450** Unbound custom UI (`uiControls` knobs/sliders/toggles) → wire full synth or FX graph + `widgetBindings` matching control labels/IDs (`targetNodeId`, `targetParamName`)<br>• **300** Swap or expand existing backend (e.g., replace chorus with shimmer FDN, add analog saturation stage) + update `widgetBindings` without outputting scene mutations |
-| **D. Visual / Shader / Datit Focused (`UiAndShaderOnly` & Pure Code)** | **15%** | **750** | `[UI]` / `[DATIT]` | • **350** `[UI]` Theme & layout restyling (`backgroundColor`, `accentColor`, `plateColor`, `knobsColor`, `lookMode`, `knobStyle`, `meterStyle`, `widgetUpdates`)<br>• **250** `[UI]` Custom GLSL `#version 330 core` fragment shaders (`shaderPresetId: "custom"`, `gpuShaderEnabled: true`, `customFragmentShader`) + WebView2 HTML/CSS/JS skins<br>• **150** `[DATIT]` Standalone `mod.datit_v2` patches implementing custom wavefolders, filters, delays, wavetables (`shared data` + `init`), or spectral (`spectral name(N, ov)`) FX |
+| **D. Visual / Shader / Datit Focused (`UiAndShaderOnly` & Pure Code)** | **15%** | **750** | `[UI]` / `[DATIT]` | • **350** `[UI]` Theme & layout restyling (`backgroundColor`, `accentColor`, `plateColor`, `knobsColor`, `lookMode`, `knobStyle`, `meterStyle`, `widgetUpdates`)<br>• **250** `[UI]` Custom GLSL `#version 330 core` fragment shaders (`shaderPresetId: "custom"`, `gpuShaderEnabled: true`, `customFragmentShader`) + WebView2 HTML/CSS/JS skins<br>• **150** `[DATIT]` Standalone `datit.vm` patches implementing custom wavefolders, filters, delays, wavetables (`shared data` + `init`), or spectral (`spectral name(N, ov)`) FX |
 
 ---
 
@@ -428,9 +428,9 @@ When generating bespoke modern skins with WebView2:
    * `window.__PLUGIT__.onParamChanged(p => { /* sync UI slider/knob when DAW automates */ })`
 4. Keep `webUiHtml + webUiCss + webUiJs` clean, responsive (`width: 100vw; height: 100vh; overflow: hidden; user-select: none;`), and within **~3,500–5,500 chars** in synthetic `[CREATE]` examples so total chat tokens remain comfortably under `4096`.
 
-### 5.4 Datit v2 Custom DSP DSL (`mod.datit_v2`)
+### 5.4 Datit v2 Custom DSP DSL (`datit.vm`)
 
-Inside `.plugit` JSON, a custom Datit node has `"typeId": "mod.datit_v2"` and stores its source code in `"state": {"source": "..."}` alongside any declared parameters inside `"params": {...}`.
+Inside `.plugit` JSON, a custom Datit node has `"typeId": "datit.vm"` and stores its source code in `"state": {"source": "..."}` alongside any declared parameters inside `"params": {...}`.
 
 **Hard Real-Time Bounds & Syntax (`docs/07_DATIT_V2_AND_STUDIO_UX_SPEC.md` & `tests/fixtures/datit_v2_equiv_dsp.datit`):**
 * **Max I/O & Params:** Up to `16` audio inputs (`in1..in16`), `16` outputs (`out1..out16`), `32` `param` declarations.
