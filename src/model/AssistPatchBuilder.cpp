@@ -267,21 +267,28 @@ AssistTurnRecord AssistEngine::executeOffline(
     PatchDocument workDoc;
     workDoc.fromJson(targetDoc.toJson(), registry);
 
-    if (rec.parsed.action == AssistActionIntent::RestylePanel) {
-        applyStyleToDocument(workDoc, rec.parsed, options);
+    const bool lockUiForBackend = (options.scope == AssistEditScope::BackendDspOnly);
+    const nlohmann::json preservedScene = lockUiForBackend
+        ? beforeClone.toJson().value("scene", nlohmann::json::object())
+        : nlohmann::json{};
+
+    if (options.scope == AssistEditScope::UiAndShaderOnly || rec.parsed.action == AssistActionIntent::RestylePanel) {
+        if (!lockUiForBackend)
+            applyStyleToDocument(workDoc, rec.parsed, options);
     } else if (rec.parsed.action == AssistActionIntent::ValidateAndRepair) {
         rec.validation = PatchValidator::validateAndRepair(workDoc, registry, true, 3);
     } else if (rec.parsed.action == AssistActionIntent::SceneOrGame) {
         detail::buildSceneOrGamePatch(workDoc, rec.parsed, options, registry);
     } else if (rec.parsed.action == AssistActionIntent::CreateDatitDsp) {
         detail::buildDatitDspPatch(workDoc, rec.parsed, options, registry);
-        applyStyleToDocument(workDoc, rec.parsed, options);
+        if (!lockUiForBackend)
+            applyStyleToDocument(workDoc, rec.parsed, options);
     } else if (rec.parsed.action == AssistActionIntent::SurgicalEdit) {
         std::vector<std::string> appliedActions;
         applySurgicalDelta(workDoc, rec.parsed, options, registry, appliedActions);
         for (const auto& act : appliedActions)
             rec.diff.highlights.push_back(act);
-        if (rec.parsed.hasRequestedColors || options.applyStyle)
+        if (!lockUiForBackend && (rec.parsed.hasRequestedColors || options.applyStyle))
             applyStyleToDocument(workDoc, rec.parsed, options);
     } else {
         // Full Creation (CreateInstrument, CreateFxChain, SceneOrGame) via LabRecipe + Assist Stages + Style + Validation!
@@ -331,9 +338,83 @@ AssistTurnRecord AssistEngine::executeOffline(
         }
         LabGenerator::generate(workDoc, nullptr, 0, recipe, registry, false);
         workDoc.meta().name = rec.parsed.normalizedTitle;
-        workDoc.scene().panelTitle = rec.parsed.normalizedTitle;
-        buildCraftedStatesAndExtras(workDoc, rec.parsed, options, registry);
-        applyStyleToDocument(workDoc, rec.parsed, options);
+        if (!lockUiForBackend) {
+            workDoc.scene().panelTitle = rec.parsed.normalizedTitle;
+            buildCraftedStatesAndExtras(workDoc, rec.parsed, options, registry);
+            applyStyleToDocument(workDoc, rec.parsed, options);
+        }
+    }
+
+    // Hard-preserve Scene/UI/shaders/WebView2 when DSP Backend mode is active, then auto-bind matching UI controls.
+    if (lockUiForBackend && preservedScene.is_object()) {
+        auto wJson = workDoc.toJson();
+        wJson["scene"] = preservedScene;
+        workDoc.fromJson(wJson, registry);
+
+        auto lowerStr = [](std::string_view sv) {
+            std::string s(sv);
+            for (char& ch : s) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+            return s;
+        };
+        auto stripAlnum = [&](std::string_view sv) {
+            std::string s;
+            for (char ch : sv) {
+                if (std::isalnum(static_cast<unsigned char>(ch)))
+                    s.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(ch))));
+            }
+            return s;
+        };
+
+        std::vector<const NodeModel*> allNodes;
+        auto collectNodes = [&](auto&& self, const PatchDocument& d) -> void {
+            for (const auto& n : d.nodes()) {
+                allNodes.push_back(&n);
+                if (n.subgraph)
+                    self(self, *n.subgraph);
+            }
+        };
+        collectNodes(collectNodes, workDoc);
+
+        for (auto& w : workDoc.scene().widgets) {
+            const auto* existingTarget = (w.binding.targetNodeId != 0)
+                ? workDoc.findNodeRecursive(w.binding.targetNodeId) : nullptr;
+            const bool needsBind = (existingTarget == nullptr)
+                || w.binding.targetParamName.empty()
+                || !existingTarget->params.contains(w.binding.targetParamName);
+            if (!needsBind)
+                continue;
+            const std::string wClean = stripAlnum(w.label);
+            if (wClean.empty())
+                continue;
+            int bestScore = 0;
+            uint64_t bestNode = 0;
+            std::string bestParam;
+            for (const auto* n : allNodes) {
+                if (!n) continue;
+                for (const auto& kv : n->params) {
+                    const std::string pClean = stripAlnum(kv.first);
+                    int score = 0;
+                    if (pClean == wClean)
+                        score = 100;
+                    else if (!pClean.empty() && (pClean.find(wClean) != std::string::npos || wClean.find(pClean) != std::string::npos))
+                        score = 60;
+                    else if (wClean.find("pre") != std::string::npos && pClean.find("delay") != std::string::npos)
+                        score = 45;
+                    else if ((wClean.find("size") != std::string::npos || wClean.find("room") != std::string::npos)
+                             && (pClean.find("room") != std::string::npos || pClean.find("size") != std::string::npos))
+                        score = 50;
+                    if (score > bestScore && lowerStr(n->typeId) != "core.audio_out") {
+                        bestScore = score;
+                        bestNode = n->id;
+                        bestParam = kv.first;
+                    }
+                }
+            }
+            if (bestNode != 0 && !bestParam.empty()) {
+                w.binding.targetNodeId = bestNode;
+                w.binding.targetParamName = bestParam;
+            }
+        }
     }
 
     // Iterative PatchValidator + Auto-Repair Loop (Spec 6.80)

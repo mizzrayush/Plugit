@@ -21,7 +21,8 @@ enum class AssistEffortTier : uint8_t {
 enum class AssistEditScope : uint8_t {
     CreateNew = 0,       // Generate a complete new synth/FX patch from scratch
     ModifyCurrent = 1,   // Surgically edit nodes, params, wiring, or panels of the open patch
-    UiAndShaderOnly = 2  // Tweak Scene colors, widgets, customFragmentShader, or WebView2 HTML/CSS/JS only
+    UiAndShaderOnly = 2, // Tweak Scene colors, widgets, customFragmentShader, or WebView2 HTML/CSS/JS only
+    BackendDspOnly = 3   // Build/edit DSP nodes, cables & params while hard-locking Scene/UI/shaders/HTML/CSS
 };
 
 enum class AssistActionIntent : uint8_t {

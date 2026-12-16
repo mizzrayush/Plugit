@@ -294,3 +294,117 @@ TEST_CASE("AssistEngine buildPromptContextSlice & applyExternalPatchJson preserv
     REQUIRE(doc.scene().accentColor == 0xff10b981u);
     REQUIRE(doc.scene().gpuShaderEnabled);
 }
+
+TEST_CASE("AssistEngine BackendDspOnly hard-locks Scene UI/shaders/WebView2 while wiring DSP & bindings",
+          "[phase6c][assist][local_llm]")
+{
+    NodeRegistry reg;
+    registerAllBuiltinNodes(reg);
+
+    // UI-first workflow: custom skin + GLSL shader + WebView2 UI + 2 unbound knobs
+    PatchDocument doc;
+    doc.scene().panelTitle = "Velvet Hall UI";
+    doc.scene().backgroundColor = 0xff090d16u;
+    doc.scene().accentColor = 0xfff59e0bu;
+    doc.scene().gpuShaderEnabled = true;
+    doc.scene().customFragmentShader = "void mainImage(out vec4 c, in vec2 uv) { c = vec4(uv.x, 0.2, 0.6, 1.0); }";
+    doc.scene().useWebViewUi = true;
+    doc.scene().webUiHtml = "<div>Custom Reverb Skin</div>";
+    doc.scene().webUiCss = ".knob { color: gold; }";
+
+    SceneWidgetModel wDecay;
+    wDecay.id = 701;
+    wDecay.kind = SceneWidgetKind::RotaryKnob;
+    wDecay.label = "Decay";
+    wDecay.x = 42.0f;
+    wDecay.y = 110.0f;
+    wDecay.w = 96.0f;
+    wDecay.h = 96.0f;
+
+    SceneWidgetModel wMix;
+    wMix.id = 702;
+    wMix.kind = SceneWidgetKind::RotaryKnob;
+    wMix.label = "Mix";
+    wMix.x = 162.0f;
+    wMix.y = 110.0f;
+    wMix.w = 96.0f;
+    wMix.h = 96.0f;
+
+    doc.scene().widgets.push_back(wDecay);
+    doc.scene().widgets.push_back(wMix);
+
+    const auto dspSlice = AssistEngine::buildPromptContextSlice(doc, AssistEditScope::BackendDspOnly);
+    REQUIRE(dspSlice["mode"] == "backend_dsp_only");
+    REQUIRE(dspSlice["uiLocked"] == true);
+    REQUIRE(dspSlice["uiControls"].size() == 2);
+    REQUIRE(dspSlice["uiControls"][0]["label"] == "Decay");
+    REQUIRE_FALSE(dspSlice.contains("customFragmentShader"));
+
+    // 1. External LLM / BYOK candidate that tries to replace the graph AND illegally overwrite scene/widgets
+    AssistExecutionOptions dspOpts;
+    dspOpts.scope = AssistEditScope::BackendDspOnly;
+    dspOpts.effort = AssistEffortTier::Standard;
+
+    const nlohmann::json hostileCandidate = {
+        {"partial", true},
+        {"addNodes", {
+            {{"id", -1}, {"typeId", "core.midi_in"}, {"label", "MIDI"}, {"pos", {{"x", 40}, {"y", 100}}}},
+            {{"id", -10}, {"typeId", "fx.fdn_reverb"}, {"label", "Velvet FDN"}, {"pos", {{"x", 260}, {"y", 100}}},
+             {"params", {{"decay", 0.85}, {"mix", 0.45}}}},
+            {{"id", -2}, {"typeId", "core.audio_out"}, {"label", "Out"}, {"pos", {{"x", 500}, {"y", 100}}}}
+        }},
+        {"addCables", {
+            {{"id", -20}, {"signalType", "Audio"}, {"srcNodeId", -10}, {"srcPort", 0}, {"dstNodeId", -2}, {"dstPort", 0}},
+            {{"id", -21}, {"signalType", "Audio"}, {"srcNodeId", -10}, {"srcPort", 1}, {"dstNodeId", -2}, {"dstPort", 1}}
+        }},
+        {"widgetBindings", {
+            {{"label", "Decay"}, {"targetNodeId", -10}, {"targetParamName", "decay"}}
+        }},
+        {"scene", {
+            {"panelTitle", "HIJACKED TITLE"},
+            {"accentColor", "#ff0000"},
+            {"customFragmentShader", ""},
+            {"useWebViewUi", false},
+            {"webUiHtml", ""},
+            {"widgets", nlohmann::json::array()},
+            {"widgetUpdates", {
+                {{"id", 702}, {"targetNodeId", -10}, {"targetParamName", "mix"}}
+            }}
+        }}
+    };
+
+    const auto rec = AssistEngine::applyExternalPatchJson(doc, hostileCandidate, "Wire velvet reverb", dspOpts, reg);
+    REQUIRE(rec.appliedToDocument);
+    REQUIRE(doc.nodes().size() >= 3);
+    REQUIRE(doc.scene().panelTitle == "Velvet Hall UI");
+    REQUIRE(doc.scene().backgroundColor == 0xff090d16u);
+    REQUIRE(doc.scene().accentColor == 0xfff59e0bu);
+    REQUIRE(doc.scene().gpuShaderEnabled);
+    REQUIRE(doc.scene().customFragmentShader.find("mainImage") != std::string::npos);
+    REQUIRE(doc.scene().useWebViewUi);
+    REQUIRE(doc.scene().webUiHtml == "<div>Custom Reverb Skin</div>");
+    REQUIRE(doc.scene().webUiCss == ".knob { color: gold; }");
+    REQUIRE(doc.scene().widgets.size() == 2);
+    REQUIRE(doc.scene().widgets[0].x == 42.0f);
+    REQUIRE(doc.scene().widgets[1].x == 162.0f);
+    REQUIRE(doc.scene().widgets[0].binding.targetNodeId != 0);
+    REQUIRE(doc.scene().widgets[0].binding.targetParamName == "decay");
+    REQUIRE(doc.scene().widgets[1].binding.targetNodeId == doc.scene().widgets[0].binding.targetNodeId);
+    REQUIRE(doc.scene().widgets[1].binding.targetParamName == "mix");
+
+    // 2. Deterministic offline fallback in BackendDspOnly also keeps UI 100% locked & auto-binds controls!
+    doc.scene().widgets[0].binding.targetNodeId = 0;
+    doc.scene().widgets[0].binding.targetParamName.clear();
+    doc.scene().widgets[1].binding.targetNodeId = 0;
+    doc.scene().widgets[1].binding.targetParamName.clear();
+    const auto recOff = AssistEngine::executeOffline(doc, "Build a lush shimmer reverb effect", dspOpts, reg);
+    REQUIRE(recOff.appliedToDocument);
+    REQUIRE(doc.scene().panelTitle == "Velvet Hall UI");
+    REQUIRE(doc.scene().accentColor == 0xfff59e0bu);
+    REQUIRE(doc.scene().webUiHtml == "<div>Custom Reverb Skin</div>");
+    REQUIRE(doc.scene().widgets.size() == 2);
+    REQUIRE(doc.scene().widgets[0].x == 42.0f);
+    REQUIRE(doc.scene().widgets[1].x == 162.0f);
+    REQUIRE(doc.scene().widgets[0].binding.targetNodeId != 0);
+    REQUIRE(doc.scene().widgets[1].binding.targetNodeId != 0);
+}

@@ -50,6 +50,12 @@ std::string buildSystemInstructions(const model::AssistExecutionOptions& options
             << "\"accentColor\":4280472558,\"lookMode\":\"...\",\"knobStyle\":\"...\",\"customFragmentShader\":\"...\","
             << "\"useWebViewUi\":false,\"webUiHtml\":\"...\",\"webUiCss\":\"...\",\"webUiJs\":\"...\"}}\n"
             << "CRITICAL: Preserve existing graph nodes, cables, and widget bindings.\n";
+    } else if (options.scope == model::AssistEditScope::BackendDspOnly) {
+        sys << "You are Plugit Studio DSP & Backend Architect. Build or wire ONLY the DSP graph (nodes, cables, params, Datit scripts) for the existing UI in uiControls.\n"
+            << "Output strictly valid JSON delta: {\"partial\":true,\"addNodes\":[...],\"addCables\":[...],"
+            << "\"removeNodeIds\":[],\"paramUpdates\":[],\"widgetBindings\":[{\"id\":1,\"targetNodeId\":2,\"targetParamName\":\"mix\"}]}\n"
+            << "Or supply {\"graph\":{\"nodes\":[...],\"cables\":[...]},\"widgetBindings\":[...]}.\n"
+            << "CRITICAL: Scene/UI layout, colors, shaders, and WebView2 HTML/CSS are LOCKED by Plugit. Wire new DSP parameters onto existing uiControls IDs.\n";
     } else if (options.scope == model::AssistEditScope::ModifyCurrent) {
         sys << "You are Plugit Studio Patch Modifier. Output ONLY strictly valid JSON delta for the open patch:\n"
             << "{\"partial\":true,\"paramUpdates\":[{\"nodeId\":1,\"params\":{\"cutoff\":1200}}],"

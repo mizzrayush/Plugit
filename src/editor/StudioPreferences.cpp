@@ -293,7 +293,7 @@ void StudioPreferences::load()
         } else {
             assistEngineMode = "Deterministic";
         }
-        assistEditScope = std::clamp(j.value("assistEditScope", 0), 0, 2);
+        assistEditScope = std::clamp(j.value("assistEditScope", 0), 0, 3);
         assistLocalModelPath = j.value("assistLocalModelPath", std::string{});
         assistLocalGpuMode = j.value("assistLocalGpuMode", std::string{"Auto"});
         assistLocalGpuLayers = std::clamp(j.value("assistLocalGpuLayers", 99), 0, 999);

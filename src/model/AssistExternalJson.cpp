@@ -104,10 +104,96 @@ bool applyParamUpdateRecursive(nlohmann::json& graphObj, uint64_t targetId, cons
     return updated;
 }
 
+std::string toLowerCopy(std::string_view sv)
+{
+    std::string out(sv);
+    for (char& ch : out)
+        ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    return out;
+}
+
+void applySingleBindingFields(
+    nlohmann::json& dstBinding,
+    const nlohmann::json& srcObj,
+    const std::unordered_map<int64_t, uint64_t>& tempIdMap)
+{
+    if (!srcObj.is_object())
+        return;
+    if (!dstBinding.is_object())
+        dstBinding = nlohmann::json::object();
+    if (srcObj.contains("targetNodeId") && (srcObj["targetNodeId"].is_number_integer() || srcObj["targetNodeId"].is_number_unsigned())) {
+        const int64_t raw = srcObj["targetNodeId"].get<int64_t>();
+        uint64_t resolved = 0;
+        if (auto it = tempIdMap.find(raw); it != tempIdMap.end())
+            resolved = it->second;
+        else if (raw > 0)
+            resolved = static_cast<uint64_t>(raw);
+        dstBinding["targetNodeId"] = resolved;
+    }
+    if (srcObj.contains("targetParamName") && srcObj["targetParamName"].is_string())
+        dstBinding["targetParamName"] = srcObj["targetParamName"];
+}
+
+void applyBackendWidgetBindings(
+    nlohmann::json& preservedScene,
+    const nlohmann::json& candidate,
+    const std::unordered_map<int64_t, uint64_t>& tempIdMap)
+{
+    if (!preservedScene.is_object() || !preservedScene.contains("widgets") || !preservedScene["widgets"].is_array()
+        || !candidate.is_object())
+        return;
+
+    auto processBindingEntry = [&](const nlohmann::json& item) {
+        if (!item.is_object())
+            return;
+        const uint64_t wid = item.value<uint64_t>("id", item.value<uint64_t>("widgetId", 0));
+        const std::string lbl = toLowerCopy(item.value("label", std::string{}));
+        for (auto& bw : preservedScene["widgets"]) {
+            if (!bw.is_object()) continue;
+            const bool match = (wid != 0 && bw.value<uint64_t>("id", 0) == wid)
+                || (!lbl.empty() && toLowerCopy(bw.value("label", std::string{})) == lbl);
+            if (!match) continue;
+
+            const nlohmann::json& srcBind = (item.contains("binding") && item["binding"].is_object())
+                ? item["binding"] : item;
+            applySingleBindingFields(bw["binding"], srcBind, tempIdMap);
+
+            if (item.contains("bindingY") && item["bindingY"].is_object())
+                applySingleBindingFields(bw["bindingY"], item["bindingY"], tempIdMap);
+            if (item.contains("scopeNodeId")
+                && (item["scopeNodeId"].is_number_integer() || item["scopeNodeId"].is_number_unsigned())) {
+                const int64_t raw = item["scopeNodeId"].get<int64_t>();
+                if (auto it = tempIdMap.find(raw); it != tempIdMap.end())
+                    bw["scopeNodeId"] = it->second;
+                else if (raw > 0)
+                    bw["scopeNodeId"] = static_cast<uint64_t>(raw);
+            }
+            break;
+        }
+    };
+
+    if (candidate.contains("widgetBindings") && candidate["widgetBindings"].is_array()) {
+        for (const auto& item : candidate["widgetBindings"])
+            processBindingEntry(item);
+    }
+    if (candidate.contains("scene") && candidate["scene"].is_object()) {
+        const auto& sc = candidate["scene"];
+        if (sc.contains("widgetUpdates") && sc["widgetUpdates"].is_array()) {
+            for (const auto& item : sc["widgetUpdates"])
+                processBindingEntry(item);
+        }
+        if (sc.contains("widgets") && sc["widgets"].is_array()) {
+            for (const auto& item : sc["widgets"])
+                processBindingEntry(item);
+        }
+    }
+}
+
 nlohmann::json mergeCandidateDeltaIntoPatchJson(
     const PatchDocument& targetDoc,
     const nlohmann::json& delta,
-    AssistEditScope scope)
+    AssistEditScope scope,
+    std::unordered_map<int64_t, uint64_t>* outTempIdMap = nullptr)
 {
     nlohmann::json base = targetDoc.toJson();
     if (delta.contains("meta") && delta["meta"].is_object()) {
@@ -118,6 +204,12 @@ nlohmann::json mergeCandidateDeltaIntoPatchJson(
     auto& baseGraph = base["graph"];
     if (!baseGraph.is_object())
         baseGraph = {{"nodes", nlohmann::json::array()}, {"cables", nlohmann::json::array()}};
+
+    // In BackendDspOnly, allow replacing graph directly while keeping Scene 100% locked.
+    if (scope == AssistEditScope::BackendDspOnly && delta.contains("graph") && delta["graph"].is_object()
+        && delta["graph"].contains("nodes") && delta["graph"]["nodes"].is_array()) {
+        baseGraph = delta["graph"];
+    }
 
     // 1. Optional node removal (and dependent cables)
     if (delta.contains("removeNodeIds") && delta["removeNodeIds"].is_array() && !delta["removeNodeIds"].empty()) {
@@ -165,10 +257,10 @@ nlohmann::json mergeCandidateDeltaIntoPatchJson(
         }
     }
 
-    // 3. Additive nodes & cables for ModifyCurrent
+    // 3. Additive nodes & cables for ModifyCurrent / BackendDspOnly / CreateNew
+    std::unordered_map<int64_t, uint64_t> tempIdMap;
     if (scope != AssistEditScope::UiAndShaderOnly) {
         uint64_t nextId = maxJsonId(baseGraph) + 1;
-        std::unordered_map<int64_t, uint64_t> tempIdMap;
         if (delta.contains("addNodes") && delta["addNodes"].is_array()) {
             for (auto n : delta["addNodes"]) {
                 if (!n.is_object()) continue;
@@ -193,11 +285,18 @@ nlohmann::json mergeCandidateDeltaIntoPatchJson(
             }
         }
     }
+    if (outTempIdMap != nullptr)
+        *outTempIdMap = tempIdMap;
 
-    // 4. Scene, Shader, WebView2 & Widget partial updates
+    // 4. Scene, Shader, WebView2 & Widget updates (STRICTLY LOCKED in BackendDspOnly)
     if (!base.contains("scene") || !base["scene"].is_object())
         base["scene"] = nlohmann::json::object();
     auto& baseScene = base["scene"];
+
+    if (scope == AssistEditScope::BackendDspOnly) {
+        applyBackendWidgetBindings(baseScene, delta, tempIdMap);
+        return base;
+    }
 
     if (delta.contains("scene") && delta["scene"].is_object()) {
         nlohmann::json s = delta["scene"];
@@ -426,6 +525,34 @@ nlohmann::json AssistEngine::buildPromptContextSlice(const PatchDocument& doc, A
         };
     }
 
+    if (scope == AssistEditScope::BackendDspOnly) {
+        auto out = buildStructuralOutline(doc);
+        out["mode"] = "backend_dsp_only";
+        out["uiLocked"] = true;
+        out.erase("customFragmentShader");
+        out.erase("lookMode");
+        out.erase("knobStyle");
+        out.erase("meterStyle");
+        out.erase("fontName");
+        out.erase("hasWoodCheeks");
+        out.erase("backgroundColor");
+        out.erase("accentColor");
+        nlohmann::json uiControls = nlohmann::json::array();
+        for (const auto& w : doc.scene().widgets) {
+            uiControls.push_back({
+                {"id", w.id},
+                {"kind", widgetKindToStr(w.kind)},
+                {"label", w.label},
+                {"minVal", w.binding.minValue},
+                {"maxVal", w.binding.maxValue},
+                {"targetNodeId", w.binding.targetNodeId},
+                {"targetParamName", w.binding.targetParamName}
+            });
+        }
+        out["uiControls"] = std::move(uiControls);
+        return out;
+    }
+
     auto out = buildStructuralOutline(doc);
     out["mode"] = "modify";
     return out;
@@ -480,6 +607,7 @@ AssistTurnRecord AssistEngine::applyExternalPatchJson(
     PatchDocument beforeClone;
     beforeClone.fromJson(targetDoc.toJson(), registry);
 
+    const nlohmann::json beforeJson = beforeClone.toJson();
     PatchDocument candidate;
     std::string parseErr;
     const bool hasFullGraph = candidatePatchJson.is_object()
@@ -488,16 +616,24 @@ AssistTurnRecord AssistEngine::applyExternalPatchJson(
         && !candidatePatchJson.value("partial", false);
 
     const bool isPartialDelta = !hasFullGraph
-        || (options.scope == AssistEditScope::UiAndShaderOnly && !candidatePatchJson.value("replaceAll", false));
+        || (options.scope == AssistEditScope::UiAndShaderOnly && !candidatePatchJson.value("replaceAll", false))
+        || (options.scope == AssistEditScope::BackendDspOnly);
 
-    const nlohmann::json resolvedJson = isPartialDelta
-        ? mergeCandidateDeltaIntoPatchJson(targetDoc, candidatePatchJson, options.scope)
+    std::unordered_map<int64_t, uint64_t> tempIdMap;
+    nlohmann::json resolvedJson = isPartialDelta
+        ? mergeCandidateDeltaIntoPatchJson(targetDoc, candidatePatchJson, options.scope, &tempIdMap)
         : [&]() {
               nlohmann::json cp = candidatePatchJson;
               if (cp.contains("scene") && cp["scene"].is_object())
                   normalizeColorFields(cp["scene"]);
               return cp;
           }();
+
+    // Double-lock UI preservation in BackendDspOnly mode (even if candidate contained full scene overrides)
+    if (options.scope == AssistEditScope::BackendDspOnly && beforeJson.contains("scene")) {
+        resolvedJson["scene"] = beforeJson["scene"];
+        applyBackendWidgetBindings(resolvedJson["scene"], candidatePatchJson, tempIdMap);
+    }
 
     if (!candidate.fromJson(resolvedJson, registry, &parseErr)) {
         rec.validation.valid = false;

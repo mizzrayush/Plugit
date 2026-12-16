@@ -54,8 +54,29 @@ TEST_CASE("AssistDrawerComponent & SettingsAiAssistTab support Local/Det/Cloud a
 
     drawer.setEngineMode("Local");
     REQUIRE(prefs.assistEngineMode == "Local");
+    drawer.setEditScope(AssistEditScope::BackendDspOnly);
+    REQUIRE(prefs.assistEditScope == static_cast<int>(AssistEditScope::BackendDspOnly));
     drawer.setEditScope(AssistEditScope::ModifyCurrent);
     REQUIRE(prefs.assistEditScope == static_cast<int>(AssistEditScope::ModifyCurrent));
+
+    // Verify all bottom drawer controls have readable non-overlapping bounds at standard narrow drawer width (284px)
+    drawer.setSize(284, 640);
+    std::vector<juce::Rectangle<int>> visibleBoxes;
+    for (int i = 0; i < drawer.getNumChildComponents(); ++i) {
+        const auto* c = drawer.getChildComponent(i);
+        if (c && c->isVisible() && !c->getBounds().isEmpty()) {
+            REQUIRE(c->getX() >= 0);
+            REQUIRE(c->getRight() <= drawer.getWidth());
+            REQUIRE(c->getY() >= 0);
+            REQUIRE(c->getBottom() <= drawer.getHeight());
+            if (c->getHeight() <= 30) {
+                for (const auto& prev : visibleBoxes)
+                    REQUIRE_FALSE(c->getBounds().intersects(prev));
+                visibleBoxes.push_back(c->getBounds());
+            }
+        }
+    }
+    drawer.setSize(320, 620);
 
     // Submitting a prompt in Local mode with dummy placeholder falls back cleanly to Deterministic without crash!
     drawer.setPromptText("Build a glassy ambient pad");

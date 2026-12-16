@@ -271,6 +271,10 @@ std::string LocalGgufClient::buildLocalSystemInstructions(
             << "\"accentColor\":4280472558,\"lookMode\":\"...\",\"knobStyle\":\"...\",\"customFragmentShader\":\"...\","
             << "\"webUiHtml\":\"...\",\"webUiCss\":\"...\",\"webUiJs\":\"...\"}}\n"
             << "Preserve existing node wiring and widget param bindings.\n";
+    } else if (options.scope == model::AssistEditScope::BackendDspOnly) {
+        sys << "You are Plugit DSP & Backend Architect. Build or modify ONLY DSP nodes, cables, and params for existing uiControls.\n"
+            << "Output valid JSON: {\"partial\":true,\"addNodes\":[],\"addCables\":[],\"paramUpdates\":[],\"widgetBindings\":[{\"id\":1,\"targetNodeId\":2,\"targetParamName\":\"mix\"}]}\n"
+            << "Or {\"graph\":{\"nodes\":[...],\"cables\":[...]},\"widgetBindings\":[...]}. Do NOT change UI layout, colors, or shaders.\n";
     } else if (options.scope == model::AssistEditScope::ModifyCurrent) {
         sys << "You are Plugit Patch Modifier. Output strictly valid JSON delta on the open patch:\n"
             << "{\"partial\":true,\"paramUpdates\":[{\"nodeId\":1,\"params\":{\"cutoff\":1400}}],"
@@ -552,6 +556,7 @@ void LocalGgufClient::requestPatchJsonAsync(
                 if (a != std::string::npos && b != std::string::npos && b > a) {
                     const auto j = nlohmann::json::parse(rawGenerated.substr(a, b - a + 1));
                     if (j.is_object() && (j.contains("scene") || j.contains("paramUpdates") || j.contains("addNodes")
+                                          || j.contains("graph") || j.contains("widgetBindings")
                                           || j.contains("customFragmentShader") || j.contains("webUiHtml"))) {
                         resp.candidatePatchJson = j;
                         resp.success = true;

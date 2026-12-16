@@ -87,7 +87,7 @@ AssistDrawerComponent::AssistDrawerComponent(runtime::PlugitAudioProcessor& proc
     , prefs_(prefs)
 {
     effort_ = static_cast<model::AssistEffortTier>(std::clamp(prefs_.assistEffortTier, 0, 2));
-    scope_ = static_cast<model::AssistEditScope>(std::clamp(prefs_.assistEditScope, 0, 2));
+    scope_ = static_cast<model::AssistEditScope>(std::clamp(prefs_.assistEditScope, 0, 3));
 
     titleLbl_.setFont(juce::FontOptions(13.5f, juce::Font::bold));
     titleLbl_.setColour(juce::Label::textColourId, theme::live(ThemeToken::MainAccent));
@@ -137,12 +137,15 @@ AssistDrawerComponent::AssistDrawerComponent(runtime::PlugitAudioProcessor& proc
 
     scopeNewBtn_.setTooltip("Create a complete new synth/FX patch from scratch");
     scopeEditBtn_.setTooltip("Modify nodes, params, or wiring on the open patch");
+    scopeDspBtn_.setTooltip("Build or wire DSP nodes, cables & params while locking Scene UI/shaders");
     scopeUiBtn_.setTooltip("Modify Scene colors, widgets, GLSL shaders, or WebView2 UI only");
     scopeNewBtn_.onClick = [this]() { setEditScope(model::AssistEditScope::CreateNew); };
     scopeEditBtn_.onClick = [this]() { setEditScope(model::AssistEditScope::ModifyCurrent); };
+    scopeDspBtn_.onClick = [this]() { setEditScope(model::AssistEditScope::BackendDspOnly); };
     scopeUiBtn_.onClick = [this]() { setEditScope(model::AssistEditScope::UiAndShaderOnly); };
     addAndMakeVisible(scopeNewBtn_);
     addAndMakeVisible(scopeEditBtn_);
+    addAndMakeVisible(scopeDspBtn_);
     addAndMakeVisible(scopeUiBtn_);
 
     effQuickBtn_.onClick = [this]() { setEffortTier(model::AssistEffortTier::Quick); };
@@ -216,6 +219,7 @@ AssistDrawerComponent::AssistDrawerComponent(runtime::PlugitAudioProcessor& proc
     StudioAccessibility::configureButton(engCloudBtn_, "Cloud BYOK Engine", "Use external API endpoint");
     StudioAccessibility::configureButton(scopeNewBtn_, "Create New Patch", "Generate a full new patch");
     StudioAccessibility::configureButton(scopeEditBtn_, "Modify Open Patch", "Edit nodes or params on current patch");
+    StudioAccessibility::configureButton(scopeDspBtn_, "DSP Backend Only", "Build or wire DSP nodes and parameters without changing Scene UI or shaders");
     StudioAccessibility::configureButton(scopeUiBtn_, "UI and Shader Only", "Update visuals, shaders, or WebView2 panel only");
     StudioAccessibility::configureButton(sendBtn_, "Run AI Assist", "Execute offline or BYOK patch mutation");
     StudioAccessibility::configureButton(validateBtn_, "Validate Patch", "Run audio and topology safety checks");
@@ -319,9 +323,10 @@ void AssistDrawerComponent::refreshModeButtonsUi()
     stylePill(engLocalBtn_, isLocal);
     stylePill(engCloudBtn_, isCloud);
 
-    stylePill(scopeNewBtn_, scope_ == model::AssistEditScope::CreateNew, isDet);
-    stylePill(scopeEditBtn_, scope_ == model::AssistEditScope::ModifyCurrent, isDet);
-    stylePill(scopeUiBtn_, scope_ == model::AssistEditScope::UiAndShaderOnly, isDet);
+    stylePill(scopeNewBtn_, scope_ == model::AssistEditScope::CreateNew, false);
+    stylePill(scopeEditBtn_, scope_ == model::AssistEditScope::ModifyCurrent, false);
+    stylePill(scopeDspBtn_, scope_ == model::AssistEditScope::BackendDspOnly, false);
+    stylePill(scopeUiBtn_, scope_ == model::AssistEditScope::UiAndShaderOnly, false);
 
     if (requestInFlight_) {
         sendBtn_.setButtonText("Stop");
@@ -555,9 +560,9 @@ void AssistDrawerComponent::paint(juce::Graphics& g)
                            juce::Justification::centredLeft, 1);
     }
 
-    const int footerTop = getHeight() - 152;
+    const int footerTop = getHeight() - 178;
     g.setColour(theme::live(ThemeToken::Surfaces));
-    g.fillRect(0, footerTop, getWidth() - 1, 152);
+    g.fillRect(0, footerTop, getWidth() - 1, 178);
     g.setColour(theme::live(ThemeToken::Borders));
     g.drawHorizontalLine(footerTop, 0.0f, static_cast<float>(getWidth() - 1));
 }
@@ -586,25 +591,26 @@ void AssistDrawerComponent::resized()
     rulesMeterLbl_.setBounds(metaRow);
     b.removeFromTop(18); // Dedicated clean row for swatchChips_ + lastSwatchNote_ at y=77!
 
-    auto footer = b.removeFromBottom(146);
+    auto footer = b.removeFromBottom(172);
 
-    auto modeRow = footer.removeFromTop(22);
-    const int gapW = 6;
-    const int halfW = std::max(60, (modeRow.getWidth() - gapW) / 2);
-    auto engArea = modeRow.removeFromLeft(halfW);
-    const int ew3 = std::max(28, (engArea.getWidth() - 4) / 3);
-    engDetBtn_.setBounds(engArea.removeFromLeft(ew3));
-    engArea.removeFromLeft(2);
-    engLocalBtn_.setBounds(engArea.removeFromLeft(ew3));
-    engArea.removeFromLeft(2);
-    engCloudBtn_.setBounds(engArea);
-    modeRow.removeFromLeft(gapW);
-    const int sw3 = std::max(28, (modeRow.getWidth() - 4) / 3);
-    scopeNewBtn_.setBounds(modeRow.removeFromLeft(sw3));
-    modeRow.removeFromLeft(2);
-    scopeEditBtn_.setBounds(modeRow.removeFromLeft(sw3));
-    modeRow.removeFromLeft(2);
-    scopeUiBtn_.setBounds(modeRow);
+    auto engRow = footer.removeFromTop(22);
+    const int ew3 = std::max(40, (engRow.getWidth() - 6) / 3);
+    engDetBtn_.setBounds(engRow.removeFromLeft(ew3));
+    engRow.removeFromLeft(3);
+    engLocalBtn_.setBounds(engRow.removeFromLeft(ew3));
+    engRow.removeFromLeft(3);
+    engCloudBtn_.setBounds(engRow);
+    footer.removeFromTop(4);
+
+    auto scopeRow = footer.removeFromTop(22);
+    const int sw4 = std::max(36, (scopeRow.getWidth() - 9) / 4);
+    scopeNewBtn_.setBounds(scopeRow.removeFromLeft(sw4));
+    scopeRow.removeFromLeft(3);
+    scopeEditBtn_.setBounds(scopeRow.removeFromLeft(sw4));
+    scopeRow.removeFromLeft(3);
+    scopeDspBtn_.setBounds(scopeRow.removeFromLeft(sw4));
+    scopeRow.removeFromLeft(3);
+    scopeUiBtn_.setBounds(scopeRow);
     footer.removeFromTop(4);
 
     auto effRow = footer.removeFromTop(22);

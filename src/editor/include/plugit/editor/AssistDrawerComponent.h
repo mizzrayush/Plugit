@@ -98,6 +98,7 @@ private:
     juce::TextButton engCloudBtn_{"Cloud"};
     juce::TextButton scopeNewBtn_{"New"};
     juce::TextButton scopeEditBtn_{"Edit"};
+    juce::TextButton scopeDspBtn_{"DSP"};
     juce::TextButton scopeUiBtn_{"UI"};
     juce::TextButton effQuickBtn_{"Quick"};
     juce::TextButton effStdBtn_{"Standard"};
