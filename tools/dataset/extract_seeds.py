@@ -17,7 +17,7 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
-PORT_RE = re.compile(r"^(IN|OUT)\s+(.+?)\s+\[(Audio|CV|Midi|Data|SceneSurface)\]$")
+PORT_RE = re.compile(r"^(IN|OUT)\s+(.+?)\s+\[(Audio|CV|Midi|Data|SceneObject|SceneMaterial|SceneSurface)\]$")
 PARAM_RE = re.compile(r"^([^\s(]+)\s+\(([^)]*)\):\s+([-+]?\d*\.?\d+(?:[eE][-+]?\d+)?)\.\.([-+]?\d*\.?\d+(?:[eE][-+]?\d+)?)\s*=\s*([-+]?\d*\.?\d+(?:[eE][-+]?\d+)?)$")
 
 

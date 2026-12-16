@@ -22,8 +22,21 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-SIGNAL_ENUM_TO_STR = {0: "Audio", 1: "CV", 2: "Midi", 3: "Data", 4: "SceneSurface"}
-VALID_SIGNAL_STRS = {"Audio", "CV", "Midi", "Data", "SceneSurface"}
+SIGNAL_ENUM_TO_STR = {
+    0: "Audio", 1: "CV", 2: "Midi", 3: "Data",
+    4: "SceneObject", 5: "SceneMaterial", 6: "SceneSurface",
+}
+VALID_SIGNAL_STRS = {
+    "Audio", "CV", "Midi", "Data",
+    "SceneObject", "SceneMaterial", "SceneSurface",
+}
+INTERACTIVE_WIDGET_KINDS = {
+    "RotaryKnob", "VerticalSlider", "HorizontalSlider", "SliderThumbV", "SliderThumbH",
+    "RangeSlider", "XYPad", "ToggleButton", "MomentaryButton", "RadioGroup", "ComboBox",
+    "Keyboard", "EnvelopeView", "MseEditor", "SpectrumAnalyzer", "ScopeDisplay",
+    "ShaderOrb", "ShaderViewport", "Viewport3D", "RadialStepSequencer", "StepLaneGrid",
+    "AnalogVuDual", "TapeReelMeter", "PresetManager", "Stepper", "ChordStrip", "LedReadout",
+}
 
 VALID_WIDGET_KINDS = {
     "RotaryKnob", "VerticalSlider", "HorizontalSlider", "XYPad", "ToggleButton",
@@ -193,7 +206,7 @@ def validate_patch_static(
                 continue
             s_spec = node_catalog.get(sn.get("typeId", ""))
             d_spec = node_catalog.get(dn.get("typeId", ""))
-            if s_spec and d_spec:
+            if s_spec and d_spec and sig not in ("SceneObject", "SceneMaterial"):
                 sp = c.get("srcPort", -1)
                 dp = c.get("dstPort", -1)
                 outs = s_spec.get("outPorts", [])
@@ -211,18 +224,21 @@ def validate_patch_static(
 
     check_graph_level(graph, "root")
 
-    # Instrument vs effect vs midi_effect role sanity
+    # Instrument vs effect vs midi_effect vs pure game sanity
     role = str(patch.get("meta", {}).get("pluginRole", "instrument")).lower()
     root_types = {n.get("typeId") for n in graph.get("nodes", []) if isinstance(n, dict)}
     is_midi_fx = (role == "midi_effect") or ("core.midi_out" in root_types and "core.audio_out" not in root_types)
-    if not is_midi_fx and "core.audio_out" not in root_types:
+    is_game_only = (role == "game") or any(t in root_types for t in ("scene3d.world", "scene2d.world", "scene3d.physics"))
+    if not is_midi_fx and not is_game_only and "core.audio_out" not in root_types:
         errors.append("missing core.audio_out at root")
-    if role == "effect" and "core.audio_in" not in root_types and not any(t.startswith("gen.") or t.startswith("mod.datit") for t in root_types):
+    if role == "effect" and "core.audio_in" not in root_types and not any(t.startswith("gen.") or t.startswith("datit.") for t in root_types):
         errors.append("effect patch missing core.audio_in")
 
-    # Scene checks (widgets, OpenGL 330 core shaders, offline WebView2)
+    # Scene checks (widgets, keyboard alignment, zero interactive overlap, OpenGL 330 core shaders, offline WebView2)
     scene = patch.get("scene", {})
     if isinstance(scene, dict):
+        sw = float(scene.get("width", 920) or 920)
+        sh = float(scene.get("height", 520) or 520)
         frag = scene.get("customFragmentShader", "")
         if isinstance(frag, str) and frag.strip():
             if scene.get("shaderPresetId") != "custom":
@@ -237,12 +253,34 @@ def validate_patch_static(
                 if isinstance(s, str) and re.search(r"https?://", s, re.I):
                     errors.append(f"{k} contains disallowed external URL")
 
+        interactive_rects: list[tuple[str, float, float, float, float]] = []
         for w in scene.get("widgets", []):
             if not isinstance(w, dict):
                 continue
             kind = w.get("kind", "RotaryKnob")
             if kind not in VALID_WIDGET_KINDS:
                 errors.append(f"unknown widget kind '{kind}'")
+            bnd = w.get("bounds")
+            if isinstance(bnd, dict) and kind in INTERACTIVE_WIDGET_KINDS:
+                wx = float(bnd.get("x", 0.0))
+                wy = float(bnd.get("y", 0.0))
+                ww = float(bnd.get("w", 0.0))
+                wh = float(bnd.get("h", 0.0))
+                if wx < -1.0 or wy < -1.0 or wx + ww > sw + 2.0 or wy + wh > sh + 2.0:
+                    errors.append(f"widget '{w.get('label', kind)}' out of scene bounds ({wx},{wy},{ww},{wh} vs {sw}x{sh})")
+                if kind == "Keyboard":
+                    if wh < 56.0 or ww < 360.0:
+                        errors.append(f"keyboard widget too narrow/short ({ww}x{wh})")
+                interactive_rects.append((str(w.get("label", kind)), wx, wy, wx + ww, wy + wh))
+
+        for i in range(len(interactive_rects)):
+            n1, x1a, y1a, x1b, y1b = interactive_rects[i]
+            for j in range(i + 1, len(interactive_rects)):
+                n2, x2a, y2a, x2b, y2b = interactive_rects[j]
+                ox = max(0.0, min(x1b, x2b) - max(x1a, x2a))
+                oy = max(0.0, min(y1b, y2b) - max(y1a, y2a))
+                if ox > 2.0 and oy > 2.0:
+                    errors.append(f"overlapping interactive widgets '{n1}' and '{n2}' ({ox:.1f}x{oy:.1f})")
 
     return len(errors) == 0, errors
 
@@ -292,8 +330,9 @@ def validate_patch_cli(
             elif require_sound:
                 role = str(patch.get("meta", {}).get("pluginRole", "instrument")).lower()
                 root_types = {n.get("typeId") for n in patch.get("graph", {}).get("nodes", []) if isinstance(n, dict)}
-                is_pure_fx = (role in ("effect", "midi_effect")) or ("core.audio_in" in root_types and "mod.poly_module" not in root_types and "core.midi_in" not in root_types)
-                if not is_pure_fx and audio_info.get("peak", 0.0) < 1e-4:
+                is_pure_fx = (role in ("effect", "midi_effect", "game", "utility")) or ("core.audio_in" in root_types and "mod.poly_module" not in root_types and "core.midi_in" not in root_types)
+                is_game_only = any(t in root_types for t in ("scene3d.world", "scene2d.world", "scene3d.physics")) and "mod.poly_module" not in root_types and not any(t.startswith("osc.") for t in root_types)
+                if not is_pure_fx and not is_game_only and audio_info.get("peak", 0.0) < 1e-4:
                     errors.append(f"instrument produced near-silence peak={audio_info.get('peak'):.6f}")
 
     return len(errors) == 0, errors, audio_info
