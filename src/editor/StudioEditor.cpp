@@ -928,6 +928,7 @@ StudioEditor::StudioEditor(runtime::PlugitAudioProcessor& processor)
             std::lock_guard<std::mutex> lock(processor_.modelMutex());
             if (prefs_.startWithTemplate == "blank") {
                 processor_.patchDocument().clear(false);
+                processor_.patchDocument().clearAssistHistory();
                 processor_.patchDocument().setName("New Plugit Project");
                 processor_.patchDocument().addNode(processor_.registry(), "core.audio_out", 620.0f, 180.0f, false);
             } else {
@@ -1436,6 +1437,7 @@ void StudioEditor::createNewProject()
             std::lock_guard<std::mutex> lk(processor_.modelMutex());
             if (prefs_.startWithTemplate == "blank") {
                 processor_.patchDocument().clear(false);
+                processor_.patchDocument().clearAssistHistory();
                 processor_.patchDocument().setName("New Plugit Project");
                 processor_.patchDocument().addNode(processor_.registry(), "core.audio_out", 620.0f, 180.0f, false);
             } else {
@@ -2583,6 +2585,7 @@ void StudioEditor::showWelcomeModal()
             std::lock_guard<std::mutex> lk(safeThis->processor_.modelMutex());
             auto& doc = safeThis->processor_.patchDocument();
             doc.clear(false);
+            doc.clearAssistHistory();
             doc.setName("New Plugit Project");
             doc.addNode(safeThis->processor_.registry(), "core.audio_out", 620.0f, 180.0f, false);
         }

@@ -67,6 +67,8 @@ TEST_CASE("Phase 6C UI Modals: StyleEditorModalComponent edits hex/prose rules, 
     std::filesystem::remove_all(dir, ec);
 
     StudioPreferences prefs;
+    REQUIRE_FALSE(prefs.assistStyleEnabled);
+    prefs.suppressDiskSave = true;
     StyleEditorModalComponent editor(prefs, dir);
     editor.setSize(780, 560);
 

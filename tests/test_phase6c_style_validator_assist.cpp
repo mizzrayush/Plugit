@@ -6,6 +6,7 @@
 #include "plugit/nodes/CoreNodes.h"
 #include <filesystem>
 #include <fstream>
+#include <unordered_set>
 #include <vector>
 
 using namespace plugit::core;
@@ -407,4 +408,53 @@ TEST_CASE("AssistEngine BackendDspOnly hard-locks Scene UI/shaders/WebView2 whil
     REQUIRE(doc.scene().widgets[1].x == 162.0f);
     REQUIRE(doc.scene().widgets[0].binding.targetNodeId != 0);
     REQUIRE(doc.scene().widgets[1].binding.targetNodeId != 0);
+}
+
+TEST_CASE("AssistEngine applyExternalPatchJson deduplicates colliding LLM node IDs cleanly", "[phase6c][assist][validator]")
+{
+    NodeRegistry reg;
+    registerAllBuiltinNodes(reg);
+
+    PatchDocument doc;
+
+    // Simulates a small local LLM accidentally reusing nodeId 2 for two distinct nodes
+    const nlohmann::json collidedCandidate = {
+        {"schemaVersion", 1},
+        {"meta", {{"name", "Nocturne Collide"}, {"pluginRole", "instrument"}}},
+        {"graph", {
+            {"nodes", {
+                {{"id", 1}, {"typeId", "core.midi_in"}, {"label", "MIDI"}, {"pos", {{"x", 40}, {"y", 100}}}},
+                {{"id", 2}, {"typeId", "osc.wavetable"}, {"label", "Osc"}, {"pos", {{"x", 220}, {"y", 100}}}, {"params", {{"gain", 0.5}}}},
+                {{"id", 2}, {"typeId", "fx.tape_sat"}, {"label", "Tape"}, {"pos", {{"x", 400}, {"y", 100}}}},
+                {{"id", 3}, {"typeId", "core.audio_out"}, {"label", "Out"}, {"pos", {{"x", 580}, {"y", 100}}}}
+            }},
+            {"cables", {
+                {{"id", 10}, {"signalType", "Audio"}, {"srcNodeId", 2}, {"srcPort", 0}, {"dstNodeId", 3}, {"dstPort", 0}},
+                {{"id", 10}, {"signalType", "Audio"}, {"srcNodeId", 2}, {"srcPort", 0}, {"dstNodeId", 3}, {"dstPort", 1}}
+            }}
+        }},
+        {"scene", {{"width", 920}, {"height", 520}, {"panelTitle", "NOCTURNE COLLIDE"}, {"widgets", nlohmann::json::array()}}}
+    };
+
+    AssistExecutionOptions opts;
+    opts.scope = AssistEditScope::CreateNew;
+    opts.effort = AssistEffortTier::Crafted;
+
+    const auto rec = AssistEngine::applyExternalPatchJson(doc, collidedCandidate, "Wooden synth", opts, reg);
+    REQUIRE(rec.appliedToDocument);
+    REQUIRE(rec.validation.sanity.compiledOk);
+    REQUIRE(doc.nodes().size() >= 4);
+
+    std::unordered_set<uint64_t> ids;
+    for (const auto& n : doc.nodes())
+        REQUIRE(ids.insert(n.id).second);
+
+    // Loading a factory preset cleanly resets AI Assist generation history
+    AssistHistoryItem hi;
+    hi.turnId = 1;
+    hi.prompt = "Old session prompt";
+    doc.addAssistHistoryItem(std::move(hi));
+    REQUIRE(doc.assistHistory().size() == 1);
+    REQUIRE(doc.loadFactoryPreset("init_poly_sub", reg));
+    REQUIRE(doc.assistHistory().empty());
 }

@@ -95,16 +95,178 @@ def default_repo_root() -> Path:
     return Path(__file__).resolve().parents[2]
 
 
+def _color_family_from_argb(argb: int) -> str:
+    """Derives an accurate English color family name from a 32-bit ARGB color integer."""
+    r = (int(argb) >> 16) & 0xFF
+    g = (int(argb) >> 8) & 0xFF
+    b = int(argb) & 0xFF
+    if b > r + 35 and g < r + 40 and b > 160 and r > 110:
+        return rng_pick_fixed(argb, ("cosmic violet", "midnight purple", "nebula violet"))
+    if b > g + 35 and b > r + 35:
+        return "cosmic indigo" if r > 70 else "electric blue"
+    if g > r + 40 and b > r + 40:
+        return "cyan" if b >= g else "teal emerald"
+    if g > r + 35 and g > b + 20:
+        return "emerald green"
+    if r > b + 60 and g > b + 40:
+        return "warm amber gold"
+    if r > g + 50 and r > b + 50:
+        return "crimson ruby"
+    return "brushed silver"
+
+
+def rng_pick_fixed(seed_val: int, choices: tuple[str, ...]) -> str:
+    return choices[int(seed_val) % len(choices)]
+
+
+def _describe_native_prompt(
+    rng: random.Random, arch_key: str, title: str, pal_name: object, acc_c: int, bg_c: int
+) -> str:
+    """Builds natural, feature-accurate English prompts with zero internal archetype IDs."""
+    acc_hex = f"#{int(acc_c) & 0xFFFFFF:06X}"
+    bg_hex = f"#{int(bg_c) & 0xFFFFFF:06X}"
+    col_word = _color_family_from_argb(acc_c)
+    pal_clean = str(pal_name).replace("_", " ").replace("-", " ").strip().lower()
+    if pal_clean in ("", "none", "default"):
+        pal_clean = col_word
+
+    accent_phrase = (
+        f"{col_word} {acc_hex} accents"
+        if rng.random() < 0.70
+        else f"{pal_clean} glowing highlights"
+    )
+    bg_phrase = f"dark {bg_hex} chassis" if rng.random() < 0.25 else "deep midnight chassis"
+
+    if arch_key == "nebula":
+        pool = [
+            f"midnight cosmic polysynth '{title}' with glowing nebula GPU shader display, {accent_phrase}, panel reflections and aligned keyboard",
+            f"modern space ambient synthesizer '{title}' in {bg_phrase} with swirling cosmic nebula shader, {accent_phrase}, stereo reverb and full piano keys",
+            f"boutique cosmic wavetable synth '{title}' featuring animated nebula backdrop shader, {accent_phrase}, glass floor sheen and aligned keyboard",
+        ]
+    elif arch_key == "lumen":
+        pool = [
+            f"glossy dark reflective polyphonic synth '{title}' with crisp brushed aluminum knobs, glassy floor reflections and aligned keyboard",
+            f"modern atmospheric studio synthesizer '{title}' with metallic hardware bevels, dual envelopes, shimmer reverb and full piano keys",
+            f"polished obsidian glass polysynth '{title}' with silver studio controls, clear readout display and aligned keyboard",
+        ]
+    elif arch_key == "tessera":
+        pool = [
+            f"minimalist geometric dark hardware polysynth '{title}' with crimson accents, clean modular grid and aligned keyboard",
+            f"sleek architectural studio synth '{title}' with matte slate faceplate, warm overdrive, chorus and lower piano layout",
+            f"precision modern digital-analog synthesizer '{title}' with dark anodized panel, scarlet markers and aligned keyboard",
+        ]
+    elif arch_key == "arcturus":
+        pool = [
+            f"vintage 80s mahogany wood-sided analog synth '{title}' with warm amber glow, dual envelopes, pitch and mod wheels and aligned keyboard",
+            f"classic 80s-90s old-fashioned wooden analog synthesizer '{title}' with warm filter drive, mahogany trim and aligned piano",
+            f"retro brass-and-mahogany polysynth '{title}' with glowing amber switches, silky pad warmth and full keyboard",
+        ]
+    elif arch_key == "walnut_six":
+        pool = [
+            f"80s-90s vintage walnut wooden cheek analog polysynth '{title}' with brushed silver faceplate, waveform toggles and aligned keyboard",
+            f"dreamy retro mahogany-trimmed synth '{title}' with brushed steel panel, warm wavetable pad, tape warmth and piano keys",
+            f"classic old-fashioned wooden polysynth '{title}' with oiled walnut side panels, analog vintage switches and clean aligned keyboard",
+        ]
+    elif arch_key == "walnut_tube_shader":
+        pool = [
+            f"dreamy 80s-90s wooden cheek polysynth '{title}' with warm analog tube filaments shader display, warm wavetable pad, tape saturation, shimmer reverb and aligned keyboard",
+            f"retro walnut wood side-panel synth '{title}' with glowing warm vacuum tube GPU shader, vintage silver faceplate, warm pad and piano keys",
+            f"old-fashioned wooden analog synth '{title}' featuring warm glowing tube filament shader window, wooden cheeks, stereo tape warmth and full aligned keyboard",
+        ]
+    elif arch_key == "gyre16":
+        pool = [
+            f"industrial cyan-lit 16-voice digital polysynth '{title}' with orbital ring dials, crisp spectrum display and aligned keyboard",
+            f"futuristic midnight synth '{title}' with glowing teal meters, wavetable sweeps, chorus reverb and piano keys",
+            f"modern workstation synthesizer '{title}' with electric cyan encoders, warm studio drive and full keyboard",
+        ]
+    elif arch_key == "reel_echo":
+        pool = [
+            f"vintage reel-to-reel tape echo hardware rack effect '{title}' with brushed aluminum faceplate, VU meters and warm saturation",
+            f"analog magnetic tape delay and reverb unit '{title}' with metallic chassis, glowing dual meters and rotary dials",
+            f"retro studio tape machine FX rack '{title}' with machined silver front panel, warm wow-flutter grit and feedback knobs",
+        ]
+    else:  # shatter FX
+        pool = [
+            f"modern studio multi-FX distortion and shimmer rack '{title}' with glowing gold accents, wavefolder drive and wet/dry controls",
+            f"punchy hardware saturator and stereo space effect '{title}' with brushed dark alloy faceplate and crisp telemetry meters",
+            f"commercial mastering drive and reverb rack '{title}' with warm amber highlights and sculpted knobs",
+        ]
+    return rng.choice(pool)
+
+
+def _describe_webview_prompt(rng: random.Random, variant: str, title: str) -> str:
+    """Builds natural English prompts for WebView2 HTML/CSS/JS boutique skins."""
+    pools = {
+        "nebula": [
+            f"sleek HTML/CSS/JS WebView2 cosmic midnight synthesizer '{title}' with frosted glass, violet glow, floor shadows and interactive piano",
+            f"modern CSS glassmorphism space polysynth '{title}' with animated backdrop glow, soft reflections and interactive keyboard",
+        ],
+        "lumen": [
+            f"sleek HTML/CSS/JS WebView2 reflective silver-glass synthesizer '{title}' with brushed chrome bevels, live meters and piano keys",
+            f"modern hardware-styled CSS WebView2 synth '{title}' with studio metallic controls, pad filter knobs and responsive keyboard",
+        ],
+        "tessera": [
+            f"sleek HTML/CSS/JS WebView2 matte slate architectural synth '{title}' with crimson glow rings, modular grid and interactive keyboard",
+            f"clean dark minimalist CSS WebView2 synthesizer '{title}' with precision rotary knobs, overdrive FX and lower keyboard",
+        ],
+        "arcturus": [
+            f"sleek HTML/CSS/JS WebView2 retro 80s mahogany wood-trimmed analog synth '{title}' with warm amber switches and interactive piano",
+            f"vintage old-fashioned HTML/CSS/JS wooden polysynth '{title}' with walnut cheeks, warm analog glow and playable piano keys",
+        ],
+    }
+    if variant in pools:
+        return rng.choice(pools[variant])
+    return f"modern CSS/WebView2 vintage tape echo rack '{title}' with brushed silver faceplate and live RMS scope"
+
+
+def _describe_showcase_prompt(rng: random.Random, cp: dict) -> str:
+    """Derives an accurate natural-English description from a showcase patch's graph and scene."""
+    meta = cp.get("meta", {})
+    scene = cp.get("scene", {})
+    graph = cp.get("graph", {})
+    name = meta.get("name", "Showcase")
+    role = meta.get("pluginRole", "instrument")
+    raw_cat = meta.get("category", "Synth" if role == "instrument" else "FX")
+    cat = raw_cat.split("(")[0].strip().lower()
+    cat_map = {
+        "synthesizers": "synthesizer",
+        "studio fx & mastering": "studio FX rack",
+        "modular, datit & utilities": "modular DSP unit",
+        "acoustic & physical": "physical-modeling instrument",
+    }
+    cat = cat_map.get(cat, cat or ("synthesizer" if role == "instrument" else "effect rack"))
+    nodes = [n.get("typeId", "") for n in graph.get("nodes", [])]
+    feats = []
+    if any("fm" in t for t in nodes):
+        feats.append("FM synthesis")
+    if any("wavetable" in t for t in nodes):
+        feats.append("wavetable oscillator")
+    if any("saw" in t or "sub" in t for t in nodes):
+        feats.append("analog subtractive voice")
+    if any("reverb" in t or "shimmer" in t for t in nodes):
+        feats.append("stereo reverb")
+    if any("delay" in t or "tape" in t for t in nodes):
+        feats.append("delay texture")
+    if any("chorus" in t or "phaser" in t for t in nodes):
+        feats.append("analog modulation")
+    if scene.get("gpuShaderEnabled"):
+        feats.append("live GPU shader visuals")
+    if any((w.get("kind") or w.get("type")) == "Keyboard" for w in scene.get("widgets", [])):
+        feats.append("aligned piano keyboard")
+    feat_txt = ", ".join(feats[:4]) if feats else "expressive DSP chain and polished controls"
+    return f"boutique {cat} '{name}' with {feat_txt}"
+
+
 def humanize_prompt(rng: random.Random, core_desc: str, style_tag: str = "") -> str:
     """Generates natural musician, producer shorthand, or casual human-style phrasings."""
     r = rng.random()
     extra = f" {style_tag}" if style_tag else ""
-    if r < 0.40:
+    if r < 0.45:
         prefixes = ["Build", "Create", "Design", "Make a studio-grade", "Generate"]
         return f"{rng.choice(prefixes)} {core_desc}{extra}"
-    if r < 0.75:
-        # Shorthand producer prompt
-        short = core_desc.replace("with", "+").replace("and", "+").replace("a complete ", "")
+    if r < 0.78:
+        # Shorthand producer prompt (space-padded so words like 'standard'/'band' never break)
+        short = core_desc.replace(" with ", " + ").replace(" and ", " + ").replace("a complete ", "")
         return f"{short}{extra}".strip()
     # Casual / imperfect grammar / realistic human typing
     casual = [
@@ -316,10 +478,13 @@ def main() -> int:
     # 1. Native Boutique Shader + Reflection Synths & FX ([CREATE])
     native_builders = [
         ("nebula", "instrument", lambda nm, ids, pal: build_nebula_panel(nm, ids, pal, SHADER_NEBULA_COSMIC)),
+        ("nebula", "instrument", lambda nm, ids, pal: build_nebula_panel(nm, ids, pal, SHADER_NEBULA_COSMIC)),
         ("lumen", "instrument", lambda nm, ids, pal: build_lumen_reflection_panel(nm, ids)),
         ("tessera", "instrument", lambda nm, ids, pal: build_tessera_panel(nm, ids)),
         ("arcturus", "instrument", lambda nm, ids, pal: build_arcturus_analog_panel(nm, ids)),
         ("walnut_six", "instrument", lambda nm, ids, pal: build_walnut_six_panel(nm, ids)),
+        ("walnut_tube_shader", "instrument", lambda nm, ids, pal: build_walnut_six_panel(nm, ids, SHADER_TUBE_FILAMENT_GLOW)),
+        ("walnut_tube_shader", "instrument", lambda nm, ids, pal: build_walnut_six_panel(nm, ids, SHADER_TUBE_FILAMENT_GLOW)),
         ("gyre16", "instrument", lambda nm, ids, pal: build_gyre16_panel(nm, ids)),
         ("reel_echo", "effect", lambda nm, ids, pal: build_reel_echo_panel(nm, ids)),
         ("shatter", "effect", lambda nm, ids, pal: build_shatter_fx_panel(nm, ids)),
@@ -327,18 +492,18 @@ def main() -> int:
 
     for idx in range(target_create_native):
         arch_name, role, builder = rng.choice(native_builders)
-        _, bg_c, pl_c, acc_c, txt_c = rng.choice(PALETTES)
+        pal_name, bg_c, pl_c, acc_c, txt_c = rng.choice(PALETTES)
         pal = (bg_c, pl_c, acc_c, txt_c)
         if role == "instrument":
             graph, ids = build_poly_synth_graph(rng)
             title = f"{rng.choice(SYNTH_NAMES)} {rng.randint(1, 9)}"
             scene = builder(title, ids, pal)
-            desc = f"photoreal {arch_name} polysynth '{title}' with reflections, shader display and aligned keyboard"
+            desc = _describe_native_prompt(rng, arch_name, title, pal_name, acc_c, bg_c)
         else:
             graph, ids = build_fx_chain_graph(rng)
             title = f"{rng.choice(FX_NAMES)} {rng.randint(1, 9)}"
             scene = builder(title, ids, pal)
-            desc = f"commercial {arch_name} hardware rack effect '{title}' with brushed aluminum faceplate and glowing meters"
+            desc = _describe_native_prompt(rng, arch_name, title, pal_name, acc_c, bg_c)
         patch = {
             "schemaVersion": 1,
             "meta": {"name": title, "author": "Plugit AI", "category": "Synth" if role == "instrument" else "FX", "pluginRole": role},
@@ -379,7 +544,7 @@ def main() -> int:
                 ("Drive", ids["sat"], "drive", 1.0, 8.0, 1.8),
                 ("Space", ids["rev"], "mix", 0.0, 1.0, 0.35),
             ]
-            desc = f"sleek HTML/CSS/JS WebView2 {v} synthesizer '{title}' with floor shadows, glowing controls and interactive piano"
+            desc = _describe_webview_prompt(rng, v, title)
         scene = build_webview_boutique_skin(title, "CUSTOM CSS + WEBVIEW2", v, ctrls, has_keyboard=not is_fx)
         patch = {
             "schemaVersion": 1,
@@ -403,12 +568,25 @@ def main() -> int:
             candidates.append((row, False))
 
     # 4. Also fold showcase baselines + Datit v2 custom modules ([DATIT])
+    normalized_showcases = []
     for sc in showcases:
-        cp = compact_patch_for_training(sc["patch"])
-        name = cp.get("meta", {}).get("name", "Showcase")
-        role = cp.get("meta", {}).get("pluginRole", "instrument")
+        raw_cp = compact_patch_for_training(sc["patch"])
+        name = raw_cp.get("meta", {}).get("name", "Showcase")
+        role = raw_cp.get("meta", {}).get("pluginRole", "instrument")
+        cat = raw_cp.get("meta", {}).get("category", "Synth" if role == "instrument" else "FX")
+        cp = {
+            "schemaVersion": raw_cp.get("schemaVersion", 1),
+            "meta": raw_cp.get("meta", {"name": name, "author": "Plugit Factory", "category": cat, "pluginRole": role}),
+            "graph": raw_cp.get("graph", {}),
+            "scene": raw_cp.get("scene", {}),
+        }
+        for extra_k in ("uiBindings", "exposedParams", "scripts", "assets"):
+            if extra_k in raw_cp:
+                cp[extra_k] = raw_cp[extra_k]
+        normalized_showcases.append(cp)
         sys_p = SYS_CREATE + node_hints_block(collect_node_types(cp.get("graph", {})), catalog, limit=9)
-        row = make_chatml_row(sys_p, humanize_prompt(rng, f"boutique patch '{name}'"), {"mode": "create", "role": role}, cp, "CREATE_SHOWCASE")
+        desc = _describe_showcase_prompt(rng, cp)
+        row = make_chatml_row(sys_p, humanize_prompt(rng, desc), {"mode": "create", "role": role}, cp, "CREATE_SHOWCASE")
         if estimate_chatml_tokens(row["messages"]) <= args.max_tokens:
             candidates.append((row, False))
 
@@ -458,7 +636,7 @@ def main() -> int:
             candidates.append((row, False))
 
     # 5. [EDIT] Surgical parameter tuning & node splice deltas on generated boutique patches
-    pool_for_edits = generated_patches + [compact_patch_for_training(s["patch"]) for s in showcases]
+    pool_for_edits = generated_patches + normalized_showcases
     for _ in range(target_edit):
         base_p = rng.choice(pool_for_edits)
         mod_ctx = build_modify_context_slice(base_p)

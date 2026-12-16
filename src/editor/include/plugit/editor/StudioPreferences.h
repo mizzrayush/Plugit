@@ -145,7 +145,7 @@ public:
     int labCreativity = 60;
     int labPanelTheme = 0;
     bool labWrapFxInSubgraph = false;
-    bool assistStyleEnabled = true;
+    bool assistStyleEnabled = false;
     std::string assistStyleFolder;
     int assistEffortTier = 1; // 0=Quick, 1=Standard, 2=Crafted
     std::string assistByokProvider{"Offline"};

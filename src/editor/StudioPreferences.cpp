@@ -268,7 +268,7 @@ void StudioPreferences::load()
         if (j.contains("labFxTags") && j["labFxTags"].is_array()) {
             for (const auto& t : j["labFxTags"]) if (t.is_string()) labFxTags.push_back(t.get<std::string>());
         }
-        assistStyleEnabled = j.value("assistStyleEnabled", true);
+        assistStyleEnabled = j.value("assistStyleEnabled", false);
         assistStyleFolder = j.value("assistStyleFolder", std::string{});
         assistEffortTier = std::clamp(j.value("assistEffortTier", 1), 0, 2);
         assistByokProvider = j.value("assistByokProvider", std::string{"Offline"});

@@ -674,9 +674,11 @@ AssistTurnRecord AssistEngine::applyExternalPatchJson(
         applyBackendWidgetBindings(resolvedJson["scene"], candidatePatchJson, tempIdMap);
     }
 
-    auto canonicalizeGraphTypes = [&](auto& self, nlohmann::json& graphObj) -> void {
+    auto canonicalizeAndDeduplicateGraph = [&](auto& self, nlohmann::json& graphObj) -> void {
         if (!graphObj.is_object() || !graphObj.contains("nodes") || !graphObj["nodes"].is_array())
             return;
+
+        uint64_t maxNodeId = 0;
         for (auto& jn : graphObj["nodes"]) {
             if (!jn.is_object())
                 continue;
@@ -686,12 +688,118 @@ AssistTurnRecord AssistEngine::applyExternalPatchJson(
                 if (!mapped.empty())
                     jn["typeId"] = mapped;
             }
+            if (jn.contains("id") && jn["id"].is_number_integer()) {
+                const int64_t rawId = jn["id"].get<int64_t>();
+                if (rawId > 0)
+                    maxNodeId = std::max(maxNodeId, static_cast<uint64_t>(rawId));
+            }
             if (jn.contains("subgraph") && jn["subgraph"].is_object())
                 self(self, jn["subgraph"]);
         }
+
+        std::unordered_set<uint64_t> seenNodeIds;
+        std::unordered_map<uint64_t, std::string> primaryTypeById;
+        std::unordered_map<uint64_t, std::vector<std::pair<uint64_t, std::string>>> reassignedByOldId;
+        for (auto& jn : graphObj["nodes"]) {
+            if (!jn.is_object())
+                continue;
+            uint64_t nid = 0;
+            if (jn.contains("id") && jn["id"].is_number_integer()) {
+                const int64_t rawId = jn["id"].get<int64_t>();
+                if (rawId > 0)
+                    nid = static_cast<uint64_t>(rawId);
+            }
+            const std::string tid = jn.value("typeId", "");
+            if (nid != 0 && !seenNodeIds.contains(nid)) {
+                seenNodeIds.insert(nid);
+                primaryTypeById[nid] = tid;
+            } else {
+                const uint64_t newId = ++maxNodeId;
+                jn["id"] = newId;
+                seenNodeIds.insert(newId);
+                if (nid != 0)
+                    reassignedByOldId[nid].emplace_back(newId, tid);
+            }
+        }
+
+        if (graphObj.contains("cables") && graphObj["cables"].is_array()) {
+            auto portMatches = [&](const std::string& tid, uint32_t portIdx, bool isOutput, const std::string& sig) -> bool {
+                const auto* meta = registry.find(tid);
+                if (!meta)
+                    return false;
+                uint32_t idx = 0;
+                for (const auto& p : meta->ports) {
+                    if (p.isOutput != isOutput)
+                        continue;
+                    if (idx == portIdx) {
+                        if (sig == "Audio") return p.type == core::SignalType::Audio;
+                        if (sig == "CV") return p.type == core::SignalType::CV;
+                        if (sig == "Midi") return p.type == core::SignalType::Midi;
+                        if (sig == "Data") return p.type == core::SignalType::Data;
+                        return true;
+                    }
+                    ++idx;
+                }
+                return false;
+            };
+
+            uint64_t maxCableId = 0;
+            for (const auto& jc : graphObj["cables"]) {
+                if (jc.is_object() && jc.contains("id") && jc["id"].is_number_integer()) {
+                    const int64_t cid = jc["id"].get<int64_t>();
+                    if (cid > 0)
+                        maxCableId = std::max(maxCableId, static_cast<uint64_t>(cid));
+                }
+            }
+            std::unordered_set<uint64_t> seenCableIds;
+            for (auto& jc : graphObj["cables"]) {
+                if (!jc.is_object())
+                    continue;
+                uint64_t cid = 0;
+                if (jc.contains("id") && jc["id"].is_number_integer() && jc["id"].get<int64_t>() > 0)
+                    cid = jc["id"].get<uint64_t>();
+                if (cid == 0 || !seenCableIds.insert(cid).second) {
+                    cid = ++maxCableId;
+                    jc["id"] = cid;
+                    seenCableIds.insert(cid);
+                }
+
+                if (reassignedByOldId.empty())
+                    continue;
+                const std::string sig = jc.value("signalType", "Audio");
+                if (jc.contains("srcNodeId") && jc["srcNodeId"].is_number_integer()) {
+                    const uint64_t oldSrc = static_cast<uint64_t>(std::max<int64_t>(0, jc["srcNodeId"].get<int64_t>()));
+                    const uint32_t sp = jc.value("srcPort", uint32_t{0});
+                    if (const auto it = reassignedByOldId.find(oldSrc); it != reassignedByOldId.end()) {
+                        if (!portMatches(primaryTypeById[oldSrc], sp, true, sig)) {
+                            for (const auto& [candId, candType] : it->second) {
+                                if (portMatches(candType, sp, true, sig)) {
+                                    jc["srcNodeId"] = candId;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+                if (jc.contains("dstNodeId") && jc["dstNodeId"].is_number_integer()) {
+                    const uint64_t oldDst = static_cast<uint64_t>(std::max<int64_t>(0, jc["dstNodeId"].get<int64_t>()));
+                    const uint32_t dp = jc.value("dstPort", uint32_t{0});
+                    if (const auto it = reassignedByOldId.find(oldDst); it != reassignedByOldId.end()) {
+                        if (!portMatches(primaryTypeById[oldDst], dp, false, sig)) {
+                            for (const auto& [candId, candType] : it->second) {
+                                if (portMatches(candType, dp, false, sig)) {
+                                    jc["dstNodeId"] = candId;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     };
     if (resolvedJson.contains("graph") && resolvedJson["graph"].is_object())
-        canonicalizeGraphTypes(canonicalizeGraphTypes, resolvedJson["graph"]);
+        canonicalizeAndDeduplicateGraph(canonicalizeAndDeduplicateGraph, resolvedJson["graph"]);
 
     if (!candidate.fromJson(resolvedJson, registry, &parseErr)) {
         rec.validation.valid = false;

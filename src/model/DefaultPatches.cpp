@@ -99,6 +99,7 @@ bool PatchDocument::loadFactoryPreset(const std::string& presetId, const nodes::
 {
     clear(false);
     clearHistory();
+    clearAssistHistory();
     struct SavedGuard {
         const PatchDocument& doc;
         ~SavedGuard() noexcept { doc.markSaved(); }

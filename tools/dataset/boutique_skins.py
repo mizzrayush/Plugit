@@ -509,18 +509,23 @@ def build_arcturus_analog_panel(title: str, ids: dict[str, int]) -> dict[str, An
     }
 
 
-def build_walnut_six_panel(title: str, ids: dict[str, int]) -> dict[str, Any]:
-    bg_col, brushed_col, sky_acc, txt_col = 0xff1c140e, 0xffd1d5db, 0xff38bdf8, 0xff111827
+def build_walnut_six_panel(title: str, ids: dict[str, int], shader_src: str | None = None) -> dict[str, Any]:
+    bg_col, brushed_col, sky_acc, txt_col = 0xff1c140e, 0xffd1d5db, 0xfff59e0b if shader_src else 0xff38bdf8, 0xff111827
     osc_id = ids.get("osc", 12)
     flt_id = ids.get("flt", 13)
     adsr_id = ids.get("adsr", 14)
     rev_id = ids.get("rev", 3)
     poly_id = ids.get("poly", 2)
+    top_display = (
+        make_widget(103, "ShaderViewport", "Tube Glow", 34, 52, 852, 134, accent=sky_acc, bg=0xff120a05, shader_src=shader_src)
+        if shader_src else
+        make_widget(103, "SpectrumAnalyzer", "Filter", 34, 52, 852, 134, scope_id=flt_id, accent=sky_acc, bg=0xff0a1322)
+    )
     widgets = [
         make_widget(100, "Shape", "", 18, 12, 884, 386, accent=0xff9ca3af, bg=brushed_col, corner=6.0),
         make_widget(101, "Label", title, 34, 20, 220, 26, text=txt_col),
         make_widget(102, "Label", "8 VOICE ANALOG POLYSYNTH", 680, 22, 200, 20, text=0xff4b5563),
-        make_widget(103, "SpectrumAnalyzer", "Filter", 34, 52, 852, 134, scope_id=flt_id, accent=sky_acc, bg=0xff0a1322),
+        top_display,
         # Three left waveform selector buttons
         make_widget(104, "ToggleButton", "SAW", 34, 210, 88, 36, osc_id, ids.get("osc_p", "waveform"), 0.0, 2.0, 1.0, sky_acc, 0xff1f2937, 0xfff8fafc),
         make_widget(105, "ToggleButton", "PULSE", 34, 256, 88, 36, osc_id, ids.get("osc_p", "waveform"), 0.0, 2.0, 2.0, sky_acc, 0xff1f2937, 0xfff8fafc),
@@ -549,7 +554,8 @@ def build_walnut_six_panel(title: str, ids: dict[str, int]) -> dict[str, Any]:
         "accentColor": sky_acc,
         "textColor": txt_col,
         "knobsColor": 0xff1f2937,
-        "gpuShaderEnabled": False,
+        "gpuShaderEnabled": bool(shader_src),
+        **({"shaderPresetId": "custom", "customFragmentShader": shader_src} if shader_src else {}),
         "widgets": widgets,
     }
 
