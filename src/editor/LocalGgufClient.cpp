@@ -619,9 +619,9 @@ void LocalGgufClient::requestPatchJsonAsync(
 
         auto sparams = llama_sampler_chain_default_params();
         llama_sampler* smpl = llama_sampler_chain_init(sparams);
-        llama_sampler_chain_add(smpl, llama_sampler_init_top_k(40));
-        llama_sampler_chain_add(smpl, llama_sampler_init_top_p(0.92f, 1));
-        llama_sampler_chain_add(smpl, llama_sampler_init_temp(0.25f));
+        llama_sampler_chain_add(smpl, llama_sampler_init_top_k(20));
+        llama_sampler_chain_add(smpl, llama_sampler_init_top_p(0.80f, 1));
+        llama_sampler_chain_add(smpl, llama_sampler_init_temp(0.20f));
         llama_sampler_chain_add(smpl, llama_sampler_init_dist(42u));
 
         llama_batch_ext* batch = llama_batch_ext_init(ctx);

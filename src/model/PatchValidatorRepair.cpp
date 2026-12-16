@@ -98,7 +98,7 @@ bool repairPass(PatchDocument& doc,
             const float g = n.params.contains("gain") ? n.params.at("gain") : 1.0f;
             bool hasCvGainIn = false;
             for (const auto& c : doc.cables()) {
-                if (c.dstNodeId == n.id && c.signalType == core::SignalType::CV)
+                if (c.dstNodeId == n.id && c.dstPort == 1 && c.signalType == core::SignalType::CV)
                     hasCvGainIn = true;
             }
             uint64_t firstAdsrId = 0;
@@ -175,6 +175,8 @@ bool repairPass(PatchDocument& doc,
     std::vector<uint64_t> badCableIds;
     struct ClockDataFix { uint64_t cableId; uint64_t srcId; uint64_t dstId; std::string dstPort; float x; float y; };
     std::vector<ClockDataFix> clockFixes;
+    struct VcaCvRewire { uint64_t cableId; uint64_t srcId; uint64_t dstId; };
+    std::vector<VcaCvRewire> vcaCvFixes;
 
     for (const auto& c : doc.cables()) {
         const auto* src = doc.findNode(c.srcNodeId);
@@ -204,6 +206,10 @@ bool repairPass(PatchDocument& doc,
             badCableIds.push_back(c.id);
             continue;
         }
+        if (dst->typeId == "util.gain" && c.dstPort == 0 && c.signalType == core::SignalType::CV) {
+            vcaCvFixes.push_back({c.id, src->id, dst->id});
+            continue;
+        }
         const bool isCvEnvTarget = (dstSig == core::SignalType::CV || dst->typeId == "mod.adsr"
             || dst->typeId == "mod.ahd_env" || dst->typeId == "mod.trig_env"
             || dst->typeId == "mod.ar" || dst->typeId == "util.gain");
@@ -215,6 +221,14 @@ bool repairPass(PatchDocument& doc,
         doc.removeCable(cid, false);
         log.push_back({ValidationSeverity::Info, "DANGLING_CABLE", 0, cid, 0, {}, "Removed invalid or out-of-range cable.", true});
         mutated = true;
+    }
+    for (const auto& vf : vcaCvFixes) {
+        doc.removeCable(vf.cableId, false);
+        if (detail::connectNodes(doc, registry, vf.srcId, "", core::SignalType::CV, vf.dstId, "modCv")) {
+            log.push_back({ValidationSeverity::Info, "UNCLOSED_ENV", vf.dstId, vf.cableId, 0, "VCA",
+                           "Moved CV envelope cable from util.gain audio input (port 0) to modCv (port 1).", true});
+            mutated = true;
+        }
     }
     for (const auto& fx : clockFixes) {
         doc.removeCable(fx.cableId, false);

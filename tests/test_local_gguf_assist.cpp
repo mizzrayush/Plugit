@@ -302,4 +302,35 @@ TEST_CASE("LocalGgufClient resolveMaxGenerationTokens & SettingsAiAssistTab toke
     tab.applyPreferences();
     REQUIRE(prefs.assistLocalMaxTokensOverride == 6144);
     REQUIRE(warnLbl->getText().contains("Warning: model was not trained"));
+
+    // PatchValidatorRepair moves CV envelope cables miswired onto util.gain port 0 (in) to port 1 (modCv)
+    PatchDocument vcaDoc;
+    const nlohmann::json badVcaJson = {
+        {"schemaVersion", 1},
+        {"meta", {{"name", "VcaRepair"}, {"pluginRole", "instrument"}}},
+        {"graph", {
+            {"masterAudioOutNodeId", 4},
+            {"nodes", {
+                {{"id", 1}, {"typeId", "osc.basic"}, {"label", "Osc"}, {"pos", {{"x", 80}, {"y", 100}}}},
+                {{"id", 2}, {"typeId", "mod.adsr"}, {"label", "Env"}, {"pos", {{"x", 80}, {"y", 220}}}},
+                {{"id", 3}, {"typeId", "util.gain"}, {"label", "VCA"}, {"pos", {{"x", 240}, {"y", 100}}}, {"params", {{"gain", 0.0}}}},
+                {{"id", 4}, {"typeId", "core.audio_out"}, {"label", "Out"}, {"pos", {{"x", 420}, {"y", 100}}}}
+            }},
+            {"cables", {
+                {{"id", 10}, {"signalType", "Audio"}, {"srcNodeId", 1}, {"srcPort", 0}, {"dstNodeId", 3}, {"dstPort", 0}},
+                {{"id", 11}, {"signalType", "CV"}, {"srcNodeId", 2}, {"srcPort", 0}, {"dstNodeId", 3}, {"dstPort", 0}},
+                {{"id", 12}, {"signalType", "Audio"}, {"srcNodeId", 3}, {"srcPort", 0}, {"dstNodeId", 4}, {"dstPort", 0}}
+            }}
+        }}
+    };
+    std::string verr;
+    REQUIRE(vcaDoc.fromJson(badVcaJson, proc.registry(), &verr));
+    const auto vrep = PatchValidator::validateAndRepair(vcaDoc, proc.registry(), true, 3);
+    REQUIRE(vrep.sanity.compiledOk);
+    bool movedToModCv = false;
+    for (const auto& c : vcaDoc.cables()) {
+        if (c.srcNodeId == 2 && c.dstNodeId == 3 && c.dstPort == 1)
+            movedToModCv = true;
+    }
+    REQUIRE(movedToModCv);
 }
