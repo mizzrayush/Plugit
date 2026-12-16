@@ -674,6 +674,25 @@ AssistTurnRecord AssistEngine::applyExternalPatchJson(
         applyBackendWidgetBindings(resolvedJson["scene"], candidatePatchJson, tempIdMap);
     }
 
+    auto canonicalizeGraphTypes = [&](auto& self, nlohmann::json& graphObj) -> void {
+        if (!graphObj.is_object() || !graphObj.contains("nodes") || !graphObj["nodes"].is_array())
+            return;
+        for (auto& jn : graphObj["nodes"]) {
+            if (!jn.is_object())
+                continue;
+            const std::string rawType = jn.value("typeId", "");
+            if (!rawType.empty() && !registry.find(rawType)) {
+                const std::string mapped = PatchValidator::resolveBestTypeId(rawType, registry);
+                if (!mapped.empty())
+                    jn["typeId"] = mapped;
+            }
+            if (jn.contains("subgraph") && jn["subgraph"].is_object())
+                self(self, jn["subgraph"]);
+        }
+    };
+    if (resolvedJson.contains("graph") && resolvedJson["graph"].is_object())
+        canonicalizeGraphTypes(canonicalizeGraphTypes, resolvedJson["graph"]);
+
     if (!candidate.fromJson(resolvedJson, registry, &parseErr)) {
         rec.validation.valid = false;
         rec.validation.diagnostics.push_back({ValidationSeverity::Error, "JSON_PARSE", 0, 0, 0, {}, parseErr, false});
@@ -684,7 +703,14 @@ AssistTurnRecord AssistEngine::applyExternalPatchJson(
     rec.validation = PatchValidator::validateAndRepair(candidate, registry, true, 3);
     rec.diff = computeDiffSummary(beforeClone, candidate, registry);
 
-    if (!options.dryRunDiffOnly && rec.validation.sanity.compiledOk) {
+    if (!rec.validation.sanity.compiledOk) {
+        rec.validation.valid = false;
+        rec.summaryMarkdown = "Candidate patch failed audio graph compile check: "
+            + (rec.validation.sanity.compileError.empty() ? std::string("graph could not compile") : rec.validation.sanity.compileError);
+        return rec;
+    }
+
+    if (!options.dryRunDiffOnly) {
         if (options.recordUndo)
             targetDoc.commitHistoryCheckpoint("Assist AI: " + std::string(promptLabel));
         targetDoc.fromJson(candidate.toJson(), registry);

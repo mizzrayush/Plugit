@@ -260,6 +260,76 @@ bool LocalGgufClient::isRealModelReady(const StudioPreferences& prefs)
 #endif
 }
 
+namespace {
+
+struct JsonBraceTracker {
+    bool started = false;
+    bool inString = false;
+    bool escaped = false;
+    bool complete = false;
+    int depth = 0;
+
+    void feed(std::string_view chunk) noexcept
+    {
+        if (complete)
+            return;
+        for (const char ch : chunk) {
+            if (!started) {
+                if (ch == '{') {
+                    started = true;
+                    depth = 1;
+                }
+                continue;
+            }
+            if (inString) {
+                if (escaped) {
+                    escaped = false;
+                } else if (ch == '\\') {
+                    escaped = true;
+                } else if (ch == '"') {
+                    inString = false;
+                }
+                continue;
+            }
+            if (ch == '"') {
+                inString = true;
+            } else if (ch == '{') {
+                ++depth;
+            } else if (ch == '}') {
+                if (--depth <= 0) {
+                    depth = 0;
+                    complete = true;
+                    return;
+                }
+            }
+        }
+    }
+};
+
+void dispatchCompleteAsync(
+    const std::shared_ptr<std::atomic<bool>>& cancelFlag,
+    std::function<void(ByokResponse)> onComplete,
+    ByokResponse r)
+{
+    if (cancelFlag && cancelFlag->load(std::memory_order_acquire))
+        return;
+    juce::MessageManager::callAsync([r = std::move(r), cancelFlag, cb = std::move(onComplete)]() mutable {
+        if (cancelFlag && cancelFlag->load(std::memory_order_acquire))
+            return;
+        if (cb)
+            cb(std::move(r));
+    });
+}
+
+} // namespace
+
+bool LocalGgufClient::hasCompleteTopLevelJsonObject(std::string_view text)
+{
+    JsonBraceTracker tracker;
+    tracker.feed(text);
+    return tracker.complete;
+}
+
 std::string LocalGgufClient::buildLocalSystemInstructions(
     const model::AssistExecutionOptions& options,
     std::string_view prompt)
@@ -323,17 +393,6 @@ void LocalGgufClient::requestPatchJsonAsync(
     std::function<void(ByokResponse)> onComplete,
     std::function<void(std::string)> onProgress)
 {
-    auto postDone = [cancelFlag, onComplete = std::move(onComplete)](ByokResponse r) mutable {
-        if (cancelFlag && cancelFlag->load(std::memory_order_acquire))
-            return;
-        juce::MessageManager::callAsync([r = std::move(r), cancelFlag, cb = std::move(onComplete)]() mutable {
-            if (cancelFlag && cancelFlag->load(std::memory_order_acquire))
-                return;
-            if (cb)
-                cb(std::move(r));
-        });
-    };
-
     const auto modelPath = resolveModelPath(prefs);
     const auto fileInfo = inspectModelFile(modelPath);
     if (!fileInfo.exists || !fileInfo.validMagic || fileInfo.isPlaceholder) {
@@ -341,7 +400,7 @@ void LocalGgufClient::requestPatchJsonAsync(
         r.usedRemote = false;
         r.success = false;
         r.diagnostic = fileInfo.diagnostic;
-        postDone(std::move(r));
+        dispatchCompleteAsync(cancelFlag, std::move(onComplete), std::move(r));
         return;
     }
 
@@ -350,7 +409,7 @@ void LocalGgufClient::requestPatchJsonAsync(
     r.usedRemote = false;
     r.success = false;
     r.diagnostic = "Built without PLUGIT_ENABLE_LOCAL_LLM=ON.";
-    postDone(std::move(r));
+    dispatchCompleteAsync(cancelFlag, std::move(onComplete), std::move(r));
     return;
 #else
     sharedLocalLlmPool().addJob([prefs = std::move(prefs),
@@ -362,14 +421,7 @@ void LocalGgufClient::requestPatchJsonAsync(
                                  onComplete = std::move(onComplete),
                                  onProgress = std::move(onProgress)]() mutable {
         auto finish = [&](ByokResponse r) {
-            if (cancelFlag && cancelFlag->load(std::memory_order_acquire))
-                return;
-            juce::MessageManager::callAsync([r = std::move(r), cancelFlag, cb = std::move(onComplete)]() mutable {
-                if (cancelFlag && cancelFlag->load(std::memory_order_acquire))
-                    return;
-                if (cb)
-                    cb(std::move(r));
-            });
+            dispatchCompleteAsync(cancelFlag, std::move(onComplete), std::move(r));
         };
         auto progress = [&](std::string msg) {
             if (!onProgress || (cancelFlag && cancelFlag->load(std::memory_order_acquire)))
@@ -412,20 +464,6 @@ void LocalGgufClient::requestPatchJsonAsync(
             sess.loadedGpuLayers = hw.effectiveGpuLayers;
         }
 
-        const int ctxSize = std::clamp(prefs.assistLocalContextSize, 1024, 16384);
-        llama_context_params cparams = llama_context_default_params();
-        cparams.n_ctx = static_cast<uint32_t>(ctxSize);
-        cparams.n_batch = 512;
-        cparams.n_threads = hw.cpuThreads;
-        cparams.n_threads_batch = hw.cpuThreads;
-
-        llama_context* ctx = llama_init_from_model(sess.model, cparams);
-        if (ctx == nullptr) {
-            resp.diagnostic = "Failed to create llama_context for " + modelPath.filename().string();
-            finish(std::move(resp));
-            return;
-        }
-
         const llama_vocab* vocab = llama_model_get_vocab(sess.model);
         const std::string sysInstr = buildLocalSystemInstructions(options, prompt);
         std::ostringstream userMsg;
@@ -441,19 +479,39 @@ void LocalGgufClient::requestPatchJsonAsync(
             vocab, fullPrompt.c_str(), static_cast<int32_t>(fullPrompt.size()),
             promptTokens.data(), static_cast<int32_t>(promptTokens.size()), true, true);
         if (nPrompt <= 0) {
-            llama_free(ctx);
             resp.diagnostic = "Failed to tokenize prompt for local GGUF model.";
             finish(std::move(resp));
             return;
         }
         promptTokens.resize(static_cast<size_t>(nPrompt));
 
-        const int maxGen = (options.scope == model::AssistEditScope::UiAndShaderOnly) ? 1024
-            : (options.effort == model::AssistEffortTier::Quick ? 1024
-            : (options.effort == model::AssistEffortTier::Crafted ? 3072 : 2048));
+        int maxGen = 2048;
+        if (options.scope == model::AssistEditScope::CreateNew) {
+            maxGen = (options.effort == model::AssistEffortTier::Quick) ? 2560
+                : (options.effort == model::AssistEffortTier::Crafted ? 3584 : 3072);
+        } else if (options.scope == model::AssistEditScope::UiAndShaderOnly) {
+            maxGen = (options.effort == model::AssistEffortTier::Crafted) ? 2048 : 1536;
+        } else {
+            maxGen = (options.effort == model::AssistEffortTier::Quick) ? 1536
+                : (options.effort == model::AssistEffortTier::Crafted ? 2560 : 2048);
+        }
+        const int desiredCtx = std::max(prefs.assistLocalContextSize, nPrompt + maxGen + 64);
+        const int ctxSize = std::clamp(desiredCtx, 1024, 16384);
         if (nPrompt + 32 >= ctxSize) {
-            llama_free(ctx);
             resp.diagnostic = "Prompt exceeds local context window (" + std::to_string(nPrompt) + " tokens).";
+            finish(std::move(resp));
+            return;
+        }
+
+        llama_context_params cparams = llama_context_default_params();
+        cparams.n_ctx = static_cast<uint32_t>(ctxSize);
+        cparams.n_batch = 512;
+        cparams.n_threads = hw.cpuThreads;
+        cparams.n_threads_batch = hw.cpuThreads;
+
+        llama_context* ctx = llama_init_from_model(sess.model, cparams);
+        if (ctx == nullptr) {
+            resp.diagnostic = "Failed to create llama_context for " + modelPath.filename().string();
             finish(std::move(resp));
             return;
         }
@@ -493,8 +551,10 @@ void LocalGgufClient::requestPatchJsonAsync(
 
         const auto genStart = std::chrono::steady_clock::now();
         std::string rawGenerated;
+        JsonBraceTracker jsonTracker;
         int generatedCount = 0;
         const int genBudget = std::min(maxGen, ctxSize - nPrompt - 4);
+        bool hitEog = false;
 
         while (generatedCount < genBudget) {
             if (cancelFlag && cancelFlag->load(std::memory_order_acquire))
@@ -502,14 +562,24 @@ void LocalGgufClient::requestPatchJsonAsync(
 
             const llama_token newTok = llama_sampler_sample(smpl, ctx, -1);
             llama_sampler_accept(smpl, newTok);
-            if (llama_vocab_is_eog(vocab, newTok))
+            if (llama_vocab_is_eog(vocab, newTok)) {
+                hitEog = true;
                 break;
+            }
 
             char pieceBuf[256]{};
             const int pieceLen = llama_token_to_piece(vocab, newTok, pieceBuf, sizeof(pieceBuf), 0, false);
-            if (pieceLen > 0)
-                rawGenerated.append(pieceBuf, static_cast<size_t>(pieceLen));
+            if (pieceLen > 0) {
+                const std::string_view piece(pieceBuf, static_cast<size_t>(pieceLen));
+                rawGenerated.append(piece);
+                jsonTracker.feed(piece);
+            }
             ++generatedCount;
+
+            if (jsonTracker.complete) {
+                hitEog = true;
+                break;
+            }
 
             if ((generatedCount % 16) == 0) {
                 const double sec = std::max(0.05, std::chrono::duration<double>(std::chrono::steady_clock::now() - genStart).count());
@@ -525,7 +595,8 @@ void LocalGgufClient::requestPatchJsonAsync(
             const llama_pos p = curPos++;
             llama_batch_ext_set_pos(batch, idx, &p);
             llama_batch_ext_set_output_logits(batch, idx, true);
-            if (llama_process(ctx, LLAMA_PROCESS_TYPE_DECODE, batch) != 0)
+            const int dret = llama_process(ctx, LLAMA_PROCESS_TYPE_DECODE, batch);
+            if (dret != 0)
                 break;
         }
 
@@ -564,8 +635,11 @@ void LocalGgufClient::requestPatchJsonAsync(
                     }
                 }
             } catch (...) {}
-            if (!resp.success)
-                resp.diagnostic = parseErr.empty() ? "Local model returned unrecognized output." : parseErr;
+            if (!resp.success) {
+                resp.diagnostic = (!hitEog && generatedCount >= genBudget)
+                    ? ("Local model reached token budget (" + std::to_string(generatedCount) + " tok) before completing JSON.")
+                    : (parseErr.empty() ? "Local model returned unrecognized output." : parseErr);
+            }
         }
         finish(std::move(resp));
     });

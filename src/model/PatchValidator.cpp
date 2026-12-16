@@ -323,7 +323,12 @@ std::string PatchValidator::resolveBestTypeId(std::string_view candidate, const 
         {"mod.ahd", "mod.ahd_env"},
         {"mod.lfo_wide", "mod.lfo_wide"},
         {"util.lfo", "mod.lfo"},
-        {"osc.basic", "osc.basic"}
+        {"osc.basic", "osc.basic"},
+        {"util.null_audio_out", "core.audio_out"},
+        {"util.null_audio", "core.audio_out"},
+        {"util.audio_out", "core.audio_out"},
+        {"core.audio_output", "core.audio_out"},
+        {"poly.out", "poly.audio_out"}
     };
     const std::string lc = lowerStr(candidate);
     if (const auto it = kAliases.find(lc); it != kAliases.end() && registry.find(it->second))

@@ -113,6 +113,8 @@ TEST_CASE("Phase 6C UI: AssistDrawerComponent validates folder warnings, BYOK pa
     proc.prepareToPlay(48000.0, 64);
 
     StudioPreferences prefs;
+    prefs.suppressDiskSave = true;
+    prefs.assistEngineMode = "Deterministic";
     prefs.assistStyleEnabled = true;
     prefs.assistStyleFolder = "D:/NonExistentPlugitStyleFolder_XYZ";
 

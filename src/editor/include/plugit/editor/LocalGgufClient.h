@@ -49,6 +49,8 @@ public:
         const model::AssistExecutionOptions& options,
         std::string_view prompt);
 
+    [[nodiscard]] static bool hasCompleteTopLevelJsonObject(std::string_view text);
+
     static void requestPatchJsonAsync(
         StudioPreferences prefs,
         std::string prompt,

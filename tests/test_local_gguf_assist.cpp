@@ -99,6 +99,7 @@ TEST_CASE("AssistDrawerComponent & SettingsAiAssistTab support Local/Det/Cloud a
     drawer.setSize(320, 620);
 
     // Submitting a prompt in Local mode with dummy placeholder falls back cleanly to Deterministic without crash!
+    prefs.assistLocalModelPath = writeDummyGgufTemp().string();
     drawer.setPromptText("Build a glassy ambient pad");
     drawer.submitPrompt(false);
     REQUIRE_FALSE(drawer.history().empty());
@@ -167,4 +168,26 @@ TEST_CASE("AssistDrawerComponent records Invalid response in chat without touchi
     REQUIRE(proc.patchDocument().changeRevision() == revBefore);
     REQUIRE(drawer.history().back().summaryMarkdown.find("Invalid response") != std::string::npos);
     REQUIRE(drawer.history().back().summaryMarkdown.find("Deterministic") != std::string::npos);
+}
+
+TEST_CASE("LocalGgufClient hasCompleteTopLevelJsonObject handles braces inside strings and partial JSON", "[assist][local_llm]")
+{
+    REQUIRE_FALSE(LocalGgufClient::hasCompleteTopLevelJsonObject(""));
+    REQUIRE_FALSE(LocalGgufClient::hasCompleteTopLevelJsonObject("{\"schemaVersion\":1,\"meta\":{\"name\":\"A\"}"));
+    // Braces inside GLSL shader strings must not close the outer JSON object early
+    REQUIRE_FALSE(LocalGgufClient::hasCompleteTopLevelJsonObject(
+        "{\"scene\":{\"customFragmentShader\":\"void mainImage(){ return vec4(1.0); }\",\"widgets\":[]"));
+    REQUIRE(LocalGgufClient::hasCompleteTopLevelJsonObject(
+        "```json\n{\"scene\":{\"customFragmentShader\":\"void mainImage(){ return vec4(1.0); } \\\"}\\\"\",\"widgets\":[]}}\n```"));
+}
+
+TEST_CASE("PatchValidator::resolveBestTypeId maps common LLM audio-out aliases cleanly", "[assist][local_llm]")
+{
+    plugit::nodes::NodeRegistry reg;
+    plugit::nodes::registerAllBuiltinNodes(reg);
+
+    REQUIRE(PatchValidator::resolveBestTypeId("util.null_audio_out", reg) == "core.audio_out");
+    REQUIRE(PatchValidator::resolveBestTypeId("core.audio_output", reg) == "core.audio_out");
+    REQUIRE(PatchValidator::resolveBestTypeId("poly.out", reg) == "poly.audio_out");
+    REQUIRE(PatchValidator::resolveBestTypeId("bogus.nonexistent_xyz_node", reg).empty());
 }

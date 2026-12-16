@@ -512,9 +512,8 @@ void AssistDrawerComponent::submitPrompt(bool dryRunDiffOnly)
         }
     };
 
-    const bool wantLocal = (prefs_.assistEngineMode == "Local" || prefs_.assistByokProvider == "LocalGguf");
-    const bool wantCloud = (prefs_.assistEngineMode == "Cloud")
-        || (prefs_.assistEngineMode != "Deterministic" && !wantLocal && AssistByokClient::isConfigured(prefs_));
+    const bool wantLocal = (prefs_.assistEngineMode == "Local");
+    const bool wantCloud = (prefs_.assistEngineMode == "Cloud") && AssistByokClient::isConfigured(prefs_);
 
     auto runAsyncCallback = [this, q, opts, dryRunDiffOnly](bool useLocal) {
         nlohmann::json snapJson, sliceJson;
