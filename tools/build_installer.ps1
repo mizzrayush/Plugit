@@ -112,8 +112,13 @@ if ($VcRedistExe) {
     Write-Host "    bundled vc_redist.x64.exe"
 }
 
-# Copy runtime assets & docs cleanly
+# Copy runtime assets & docs cleanly (keep only active model.gguf in assets\models\, never alternate/backup .gguf variants)
+$ModelsStage = Join-Path $AppStage "assets\models"
+if (Test-Path $ModelsStage) { Remove-Item -Recurse -Force $ModelsStage }
 Copy-Item -Recurse -Force (Join-Path $RepoRoot "assets") (Join-Path $AppStage "assets")
+if (Test-Path $ModelsStage) {
+    Get-ChildItem -Path $ModelsStage -Filter "*.gguf" | Where-Object { $_.Name -ne "model.gguf" } | Remove-Item -Force
+}
 Copy-Item (Join-Path $RepoRoot "tools\installer\EULA.txt") (Join-Path $StageDir "EULA.txt")
 Copy-Item (Join-Path $RepoRoot "tools\installer\EULA.txt") (Join-Path $AppStage "LICENSE.txt")
 
