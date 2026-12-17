@@ -592,6 +592,295 @@ AssistDiffSummary AssistEngine::computeDiffSummary(
     return diff;
 }
 
+namespace {
+
+struct Rect2D {
+    float x = 0.0f;
+    float y = 0.0f;
+    float w = 0.0f;
+    float h = 0.0f;
+};
+
+bool rectsOverlap(const Rect2D& a, const Rect2D& b, float pad) noexcept
+{
+    return !(a.x + a.w + pad <= b.x
+             || b.x + b.w + pad <= a.x
+             || a.y + a.h + pad <= b.y
+             || b.y + b.h + pad <= a.y);
+}
+
+bool isDecorativeOrBackdropWidget(const SceneWidgetModel& w, float panelArea) noexcept
+{
+    if (w.kind == SceneWidgetKind::Shape
+        || w.kind == SceneWidgetKind::PolygonShadow
+        || w.kind == SceneWidgetKind::Image
+        || w.kind == SceneWidgetKind::Label)
+    {
+        return true;
+    }
+    if (w.kind == SceneWidgetKind::RackCanvas
+        || w.kind == SceneWidgetKind::ShaderViewport
+        || w.kind == SceneWidgetKind::Viewport3D
+        || w.kind == SceneWidgetKind::ScriptCanvas)
+    {
+        return (w.w * w.h) >= (panelArea * 0.55f);
+    }
+    return false;
+}
+
+/**
+ * Repairs LLM-hallucinated widget collisions and floating mid-panel keyboards on
+ * full-panel generations without shifting controls in already-clean layouts.
+ */
+void reflowMisplacedSceneWidgetsAndBounds(SceneModel& sc)
+{
+    if (sc.widgets.empty())
+        return;
+
+    const float marginX = sc.hasWoodCheeks ? 22.0f : 18.0f;
+    float panelW = std::clamp(std::max(sc.width, 920.0f), 600.0f, 2400.0f);
+    const float initArea = panelW * std::max(sc.height, 520.0f);
+
+    std::vector<size_t> kbIndices;
+    std::vector<size_t> ctrlIndices;
+    for (size_t i = 0; i < sc.widgets.size(); ++i) {
+        auto& w = sc.widgets[i];
+        if (!w.visible)
+            continue;
+        if (w.kind == SceneWidgetKind::Keyboard) {
+            kbIndices.push_back(i);
+        } else if (!isDecorativeOrBackdropWidget(w, initArea)) {
+            w.x = std::max(marginX, w.x);
+            w.y = std::max(14.0f, w.y);
+            w.w = std::clamp(w.w, 28.0f, std::max(32.0f, panelW - marginX * 2.0f));
+            ctrlIndices.push_back(i);
+        }
+    }
+
+    // Determine whether any Keyboard overlaps an interactive control or sits badly clipped
+    std::vector<bool> kbNeedsBottomSnap(kbIndices.size(), false);
+    for (size_t ki = 0; ki < kbIndices.size(); ++ki) {
+        const auto& kb = sc.widgets[kbIndices[ki]];
+        const Rect2D kbRect{kb.x, kb.y, kb.w, kb.h};
+        if (kb.x < marginX - 4.0f || kb.y < 14.0f) {
+            kbNeedsBottomSnap[ki] = true;
+            continue;
+        }
+        for (const size_t ci : ctrlIndices) {
+            const auto& c = sc.widgets[ci];
+            if (rectsOverlap(kbRect, {c.x, c.y, c.w, c.h}, -1.5f)) {
+                kbNeedsBottomSnap[ki] = true;
+                break;
+            }
+        }
+    }
+
+    // Reserve fixed non-colliding Keyboards (e.g. beside Pitch/Mod wheels) before placing controls
+    std::vector<Rect2D> placedRects;
+    placedRects.reserve(ctrlIndices.size() + kbIndices.size());
+    for (size_t ki = 0; ki < kbIndices.size(); ++ki) {
+        if (!kbNeedsBottomSnap[ki]) {
+            const auto& kb = sc.widgets[kbIndices[ki]];
+            placedRects.push_back({kb.x, kb.y, kb.w, kb.h});
+        }
+    }
+
+    // De-overlap interactive controls only when an actual collision exists
+    const float searchMaxW = std::max(panelW, 1180.0f);
+    for (const size_t ci : ctrlIndices) {
+        auto& c = sc.widgets[ci];
+        Rect2D cur{c.x, c.y, c.w, c.h};
+        bool collides = false;
+        for (const auto& pr : placedRects) {
+            if (rectsOverlap(cur, pr, -1.5f)) {
+                collides = true;
+                break;
+            }
+        }
+        if (collides) {
+            const float origX = c.x;
+            const float origY = c.y;
+            float bestX = origX;
+            float bestY = origY;
+            float bestScore = 1.0e18f;
+            bool found = false;
+
+            const float xLimit = std::max(marginX, searchMaxW - marginX - c.w);
+            for (float cy = 16.0f; cy <= 920.0f; cy += 20.0f) {
+                for (float cx = marginX; cx <= xLimit; cx += 16.0f) {
+                    const Rect2D cand{cx, cy, c.w, c.h};
+                    bool hit = false;
+                    for (const auto& pr : placedRects) {
+                        if (rectsOverlap(cand, pr, 8.0f)) {
+                            hit = true;
+                            break;
+                        }
+                    }
+                    if (!hit) {
+                        const float dx = cx - origX;
+                        const float dy = cy - origY;
+                        const float score = dx * dx + 1.6f * dy * dy + (cx > panelW - marginX - c.w ? 250000.0f : 0.0f);
+                        if (score < bestScore) {
+                            bestScore = score;
+                            bestX = cx;
+                            bestY = cy;
+                            found = true;
+                        }
+                    }
+                }
+                if (found && cy > origY + 180.0f)
+                    break;
+            }
+            if (found) {
+                c.x = bestX;
+                c.y = bestY;
+                cur = {c.x, c.y, c.w, c.h};
+            }
+        }
+        placedRects.push_back(cur);
+    }
+
+    // Snap colliding/misplaced Keyboards cleanly into an aligned bottom deck
+    float maxCtrlBottom = 380.0f;
+    float maxCtrlRight = 0.0f;
+    for (const size_t ci : ctrlIndices) {
+        const auto& c = sc.widgets[ci];
+        maxCtrlBottom = std::max(maxCtrlBottom, c.y + c.h);
+        maxCtrlRight = std::max(maxCtrlRight, c.x + c.w);
+    }
+    for (size_t ki = 0; ki < kbIndices.size(); ++ki) {
+        auto& kb = sc.widgets[kbIndices[ki]];
+        if (kbNeedsBottomSnap[ki]) {
+            const float targetW = std::max({884.0f, panelW - marginX * 2.0f, maxCtrlRight - marginX});
+            kb.x = marginX;
+            kb.y = std::max(396.0f, maxCtrlBottom + 14.0f);
+            kb.w = targetW;
+            kb.h = std::clamp(kb.h, 88.0f, 110.0f);
+            maxCtrlBottom = std::max(maxCtrlBottom, kb.y + kb.h);
+        }
+    }
+
+    float maxRight = 0.0f;
+    float maxBottom = 0.0f;
+    for (const auto& w : sc.widgets) {
+        maxRight = std::max(maxRight, w.x + w.w);
+        maxBottom = std::max(maxBottom, w.y + w.h);
+    }
+    sc.width = std::clamp(std::max({sc.width, 920.0f, maxRight + marginX}), 600.0f, 2400.0f);
+    sc.height = std::clamp(std::max({sc.height, 520.0f, maxBottom + 16.0f}), 320.0f, 1600.0f);
+
+    float minKbY = sc.height;
+    for (const size_t ki : kbIndices)
+        minKbY = std::min(minKbY, sc.widgets[ki].y);
+    for (auto& w : sc.widgets) {
+        if (w.kind == SceneWidgetKind::Shape && w.x <= 26.0f && w.y <= 26.0f && w.w >= 400.0f && w.h >= 200.0f) {
+            w.w = std::max(w.w, sc.width - w.x * 2.0f);
+            if (!kbIndices.empty() && minKbY >= 340.0f && w.y + w.h > minKbY - 4.0f && w.h < 430.0f)
+                w.h = std::max(200.0f, (minKbY - 8.0f) - w.y);
+        } else if (w.kind == SceneWidgetKind::Keyboard && w.x <= 26.0f && w.y >= 320.0f && w.w >= 400.0f) {
+            w.w = std::max(w.w, sc.width - w.x * 2.0f);
+        }
+    }
+}
+
+void coerceExpectedStringFields(nlohmann::json& obj, std::initializer_list<const char*> keys)
+{
+    if (!obj.is_object())
+        return;
+    for (const char* k : keys) {
+        if (!obj.contains(k))
+            continue;
+        const auto& v = obj[k];
+        if (v.is_string())
+            continue;
+        if (v.is_number_integer())
+            obj[k] = std::to_string(v.get<int64_t>());
+        else if (v.is_number_unsigned())
+            obj[k] = std::to_string(v.get<uint64_t>());
+        else if (v.is_number_float())
+            obj[k] = std::to_string(v.get<double>());
+        else if (v.is_boolean())
+            obj[k] = v.get<bool>() ? "true" : "false";
+        else
+            obj.erase(k);
+    }
+}
+
+void sanitizeCandidateSceneAndGraphFields(nlohmann::json& docObj)
+{
+    if (!docObj.is_object())
+        return;
+
+    if (docObj.contains("meta") && docObj["meta"].is_object())
+        coerceExpectedStringFields(docObj["meta"], {"patchId", "name", "author", "category", "pluginRole"});
+
+    if (docObj.contains("scene") && docObj["scene"].is_object()) {
+        auto& sc = docObj["scene"];
+        normalizeColorFields(sc);
+        coerceExpectedStringFields(sc, {
+            "panelTitle", "skin", "shaderPresetId", "customFragmentShader", "backgroundImagePath",
+            "deviceId", "activeDevicePresetName", "activeDevicePresetCategory", "fontName",
+            "customFontName", "customFontDataBase64", "lookMode", "layoutStyle", "headerStyle",
+            "knobStyle", "sliderStyle", "toggleStyle", "keyboardStyle", "meterStyle",
+            "dockPosition", "webUiHtml", "webUiCss", "webUiJs", "backgroundImageDataBase64"
+        });
+        if (sc.contains("widgets") && sc["widgets"].is_array()) {
+            for (auto& w : sc["widgets"]) {
+                if (!w.is_object())
+                    continue;
+                coerceExpectedStringFields(w, {"kind", "label", "tooltip", "imagePath"});
+                if (w.contains("style") && w["style"].is_object()) {
+                    normalizeColorFields(w["style"]);
+                    coerceExpectedStringFields(w["style"], {
+                        "tabLabels", "widgetStyle", "itemsList", "shaderPresetId",
+                        "customFragmentShader", "stepperFormat", "pickParamName"
+                    });
+                }
+                for (const char* bk : {"binding", "bindingY"}) {
+                    if (w.contains(bk) && w[bk].is_object()) {
+                        coerceExpectedStringFields(w[bk], {
+                            "targetParamName", "exposedParamId", "unit", "prefix", "suffix", "choiceLabels"
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    auto sanitizeGraph = [&](auto& self, nlohmann::json& g) -> void {
+        if (!g.is_object())
+            return;
+        if (g.contains("nodes") && g["nodes"].is_array()) {
+            for (auto& n : g["nodes"]) {
+                if (!n.is_object())
+                    continue;
+                coerceExpectedStringFields(n, {"typeId", "label"});
+                if (n.contains("params") && n["params"].is_object()) {
+                    std::vector<std::string> badParamKeys;
+                    for (auto it = n["params"].begin(); it != n["params"].end(); ++it) {
+                        if (!it.value().is_number())
+                            badParamKeys.push_back(it.key());
+                    }
+                    for (const auto& bk : badParamKeys)
+                        n["params"].erase(bk);
+                }
+                if (n.contains("subgraph") && n["subgraph"].is_object())
+                    self(self, n["subgraph"]);
+            }
+        }
+        if (g.contains("cables") && g["cables"].is_array()) {
+            for (auto& c : g["cables"]) {
+                if (c.is_object())
+                    coerceExpectedStringFields(c, {"signalType"});
+            }
+        }
+    };
+    if (docObj.contains("graph") && docObj["graph"].is_object())
+        sanitizeGraph(sanitizeGraph, docObj["graph"]);
+}
+
+} // namespace
+
 AssistTurnRecord AssistEngine::applyExternalPatchJson(
     PatchDocument& targetDoc,
     const nlohmann::json& candidatePatchJson,
@@ -801,31 +1090,25 @@ AssistTurnRecord AssistEngine::applyExternalPatchJson(
     if (resolvedJson.contains("graph") && resolvedJson["graph"].is_object())
         canonicalizeAndDeduplicateGraph(canonicalizeAndDeduplicateGraph, resolvedJson["graph"]);
 
-    if (!candidate.fromJson(resolvedJson, registry, &parseErr)) {
+    sanitizeCandidateSceneAndGraphFields(resolvedJson);
+
+    bool loaded = false;
+    try {
+        loaded = candidate.fromJson(resolvedJson, registry, &parseErr);
+    } catch (const std::exception& e) {
+        loaded = false;
+        parseErr = e.what();
+    }
+    if (!loaded) {
         rec.validation.valid = false;
         rec.validation.diagnostics.push_back({ValidationSeverity::Error, "JSON_PARSE", 0, 0, 0, {}, parseErr, false});
         rec.summaryMarkdown = "Candidate patch JSON failed schema load: " + parseErr;
         return rec;
     }
 
-    // Clamp / expand full-panel scene dimensions when a small LLM clips height or width short of its widgets
-    if (!isPartialDelta && !candidate.scene().widgets.empty()) {
-        auto& sc = candidate.scene();
-        float maxRight = 0.0f;
-        float maxBottom = 0.0f;
-        for (const auto& w : sc.widgets) {
-            maxRight = std::max(maxRight, w.x + w.w);
-            maxBottom = std::max(maxBottom, w.y + w.h);
-        }
-        sc.width = std::clamp(std::max({sc.width, 920.0f, maxRight + 18.0f}), 600.0f, 2400.0f);
-        sc.height = std::clamp(std::max({sc.height, 520.0f, maxBottom + 18.0f}), 320.0f, 1600.0f);
-        for (auto& w : sc.widgets) {
-            if (w.kind == SceneWidgetKind::Shape && w.x <= 26.0f && w.y <= 26.0f && w.w >= 400.0f && w.h >= 240.0f)
-                w.w = std::max(w.w, sc.width - w.x * 2.0f);
-            else if (w.kind == SceneWidgetKind::Keyboard && w.x <= 26.0f && w.y >= 320.0f && w.w >= 400.0f)
-                w.w = std::max(w.w, sc.width - w.x * 2.0f);
-        }
-    }
+    // Repair clipped scene bounds, overlapping controls, and mid-panel floating keyboards cleanly
+    if (!isPartialDelta && !candidate.scene().widgets.empty())
+        reflowMisplacedSceneWidgetsAndBounds(candidate.scene());
 
     rec.validation = PatchValidator::validateAndRepair(candidate, registry, true, 3);
     rec.diff = computeDiffSummary(beforeClone, candidate, registry);

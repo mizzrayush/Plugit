@@ -5,6 +5,8 @@
 #include <juce_events/juce_events.h>
 #include <juce_graphics/juce_graphics.h>
 #include <algorithm>
+#include <cctype>
+#include <cstdlib>
 #include <sstream>
 
 namespace plugit::editor {
@@ -38,6 +40,117 @@ std::string stripMarkdownFences(std::string_view s)
     if (firstBrace != std::string_view::npos && lastBrace != std::string_view::npos && lastBrace > firstBrace)
         return std::string(v.substr(firstBrace, lastBrace - firstBrace + 1));
     return std::string(v);
+}
+
+/**
+ * Repairs LLM-hallucinated unquoted value tokens right after ':' (such as GLSL/theme
+ * symbols `u_textColor`/`u_plateColor`, C-style `0x...` hex ARGB ints, or `NaN`),
+ * leaving string literals and genuine broken JSON syntax untouched.
+ */
+std::string sanitizeBareLlmJsonValues(std::string_view s)
+{
+    std::string out;
+    out.reserve(s.size() + 32);
+
+    bool inString = false;
+    bool escaped = false;
+    bool afterColon = false;
+
+    for (size_t i = 0; i < s.size();) {
+        const char ch = s[i];
+        if (inString) {
+            out.push_back(ch);
+            if (escaped) {
+                escaped = false;
+            } else if (ch == '\\') {
+                escaped = true;
+            } else if (ch == '"') {
+                inString = false;
+            }
+            ++i;
+            continue;
+        }
+
+        if (ch == '"') {
+            inString = true;
+            afterColon = false;
+            out.push_back(ch);
+            ++i;
+            continue;
+        }
+        if (ch == ':') {
+            afterColon = true;
+            out.push_back(ch);
+            ++i;
+            continue;
+        }
+        if (std::isspace(static_cast<unsigned char>(ch))) {
+            out.push_back(ch);
+            ++i;
+            continue;
+        }
+
+        if (afterColon && ch != '{' && ch != '[' && ch != '}' && ch != ']' && ch != ',') {
+            afterColon = false;
+            size_t j = i;
+            while (j < s.size()) {
+                const char c = s[j];
+                if (c == ',' || c == '}' || c == ']' || std::isspace(static_cast<unsigned char>(c)))
+                    break;
+                ++j;
+            }
+            const std::string_view tok = s.substr(i, j - i);
+            if (tok.size() > 2 && tok[0] == '0' && (tok[1] == 'x' || tok[1] == 'X')) {
+                bool allHex = true;
+                for (size_t k = 2; k < tok.size(); ++k) {
+                    if (!std::isxdigit(static_cast<unsigned char>(tok[k]))) { allHex = false; break; }
+                }
+                if (allHex && tok.size() <= 18) {
+                    const uint64_t val = std::strtoull(std::string(tok).c_str(), nullptr, 16);
+                    out += std::to_string(val);
+                    i = j;
+                    continue;
+                }
+            } else if (tok.size() > 2 && tok[0] == 'u' && tok[1] == '_') {
+                std::string low(tok);
+                for (char& lc : low) lc = static_cast<char>(std::tolower(static_cast<unsigned char>(lc)));
+                if (low.find("text") != std::string::npos) out += "4294507260";
+                else if (low.find("plate") != std::string::npos) out += "4279309854";
+                else if (low.find("bg") != std::string::npos || low.find("back") != std::string::npos) out += "4278981140";
+                else if (low.find("knob") != std::string::npos) out += "4292475173";
+                else if (low.find("accent") != std::string::npos) out += "4289222135";
+                else out += "4280472558";
+                i = j;
+                continue;
+            } else if (tok == "NaN" || tok == "nan" || tok == "Infinity" || tok == "-Infinity") {
+                out += "0.0";
+                i = j;
+                continue;
+            }
+            out.append(tok);
+            i = j;
+            continue;
+        }
+
+        if (ch != ',' && ch != '{' && ch != '[')
+            afterColon = false;
+        out.push_back(ch);
+        ++i;
+    }
+    return out;
+}
+
+nlohmann::json parseWithBareTokenRepair(std::string_view raw)
+{
+    const std::string stripped = stripMarkdownFences(raw);
+    try {
+        return nlohmann::json::parse(stripped);
+    } catch (const nlohmann::json::parse_error&) {
+        const std::string repaired = sanitizeBareLlmJsonValues(stripped);
+        if (repaired != stripped)
+            return nlohmann::json::parse(repaired);
+        throw;
+    }
 }
 
 std::string buildSystemInstructions(const model::AssistExecutionOptions& options, std::string_view prompt)
@@ -485,7 +598,7 @@ bool AssistByokClient::extractCandidatePatchJson(
             return false;
         };
 
-        const auto parsed = nlohmann::json::parse(stripMarkdownFences(rawBody));
+        const auto parsed = parseWithBareTokenRepair(rawBody);
         if (acceptPatchObj(parsed))
             return true;
 
@@ -503,7 +616,7 @@ bool AssistByokClient::extractCandidatePatchJson(
         }
 
         if (!content.empty()) {
-            const auto inner = nlohmann::json::parse(stripMarkdownFences(content));
+            const auto inner = parseWithBareTokenRepair(content);
             if (acceptPatchObj(inner))
                 return true;
         }

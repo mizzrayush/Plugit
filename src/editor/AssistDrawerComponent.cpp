@@ -427,11 +427,17 @@ void AssistDrawerComponent::handleAsyncResponse(
 
     model::AssistTurnRecord turn;
     bool didRemote = false;
+    std::string applyExceptionErr;
     if (resp.success) {
-        std::lock_guard<std::mutex> lock(processor_.modelMutex());
-        turn = model::AssistEngine::applyExternalPatchJson(
-            processor_.patchDocument(), resp.candidatePatchJson, prompt, opts, processor_.registry());
-        didRemote = dryRunDiffOnly ? turn.validation.sanity.compiledOk : turn.appliedToDocument;
+        try {
+            std::lock_guard<std::mutex> lock(processor_.modelMutex());
+            turn = model::AssistEngine::applyExternalPatchJson(
+                processor_.patchDocument(), resp.candidatePatchJson, prompt, opts, processor_.registry());
+            didRemote = dryRunDiffOnly ? turn.validation.sanity.compiledOk : turn.appliedToDocument;
+        } catch (const std::exception& e) {
+            didRemote = false;
+            applyExceptionErr = e.what();
+        }
     }
 
     if (!didRemote) {
@@ -440,7 +446,9 @@ void AssistDrawerComponent::handleAsyncResponse(
         turn.effort = opts.effort;
         turn.appliedToDocument = false;
         turn.validation.valid = false;
-        const std::string errDetail = !resp.success ? resp.diagnostic : turn.summaryMarkdown;
+        const std::string errDetail = !resp.success
+            ? resp.diagnostic
+            : (!applyExceptionErr.empty() ? applyExceptionErr : turn.summaryMarkdown);
         turn.summaryMarkdown = std::string(useLocal
             ? "Invalid response from Local Model — patch unchanged. Try the Deterministic (Det) engine instead."
             : "Invalid response from Cloud model — patch unchanged. Try the Local Model or Deterministic (Det) engine instead.")

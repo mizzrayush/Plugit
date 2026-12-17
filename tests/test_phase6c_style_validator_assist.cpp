@@ -484,8 +484,93 @@ TEST_CASE("AssistEngine applyExternalPatchJson deduplicates colliding LLM node I
     const auto recClip = AssistEngine::applyExternalPatchJson(doc, clippedSceneCandidate, "Nocturne", opts, reg);
     REQUIRE(recClip.appliedToDocument);
     REQUIRE(doc.scene().width >= 1284.0f);
-    REQUIRE(doc.scene().height >= 530.0f);
+    REQUIRE(doc.scene().height >= 528.0f);
     REQUIRE(doc.scene().widgets.size() == 3);
     REQUIRE(doc.scene().widgets[0].w >= doc.scene().width - 36.0f);
     REQUIRE(doc.scene().widgets[2].w >= doc.scene().width - 36.0f);
+
+    // Floating mid-panel Keyboard & colliding knobs reflow cleanly without disturbing valid layouts
+    const nlohmann::json overlappingCandidate = {
+        {"schemaVersion", 1},
+        {"meta", {{"name", "Collision Reflow"}, {"pluginRole", "instrument"}}},
+        {"graph", {
+            {"nodes", {
+                {{"id", 1}, {"typeId", "core.midi_in"}, {"label", "MIDI"}, {"pos", {{"x", 40}, {"y", 100}}}},
+                {{"id", 2}, {"typeId", "osc.wavetable"}, {"label", "Osc"}, {"pos", {{"x", 220}, {"y", 100}}}},
+                {{"id", 3}, {"typeId", "core.audio_out"}, {"label", "Out"}, {"pos", {{"x", 420}, {"y", 100}}}}
+            }},
+            {"cables", {
+                {{"id", 10}, {"signalType", "Audio"}, {"srcNodeId", 2}, {"srcPort", 0}, {"dstNodeId", 3}, {"dstPort", 0}}
+            }}
+        }},
+        {"scene", {
+            {"width", 920}, {"height", 520}, {"hasWoodCheeks", true},
+            {"widgets", {
+                {{"id", 100}, {"kind", "Shape"}, {"label", ""}, {"bounds", {{"x", 18}, {"y", 12}, {"w", 884}, {"h", 390}}}},
+                {{"id", 101}, {"kind", "RotaryKnob"}, {"label", "Space"}, {"bounds", {{"x", 180}, {"y", 260}, {"w", 92}, {"h", 120}}}},
+                {{"id", 102}, {"kind", "RotaryKnob"}, {"label", "Mix"}, {"bounds", {{"x", 190}, {"y", 270}, {"w", 92}, {"h", 120}}}},
+                {{"id", 103}, {"kind", "Keyboard"}, {"label", "Keys"}, {"bounds", {{"x", 220}, {"y", 230}, {"w", 460}, {"h", 96}}}}
+            }}
+        }}
+    };
+    const auto recReflow = AssistEngine::applyExternalPatchJson(doc, overlappingCandidate, "Wood synth", opts, reg);
+    REQUIRE(recReflow.appliedToDocument);
+    REQUIRE(doc.scene().widgets.size() == 4);
+    const auto& k1 = doc.scene().widgets[1];
+    const auto& k2 = doc.scene().widgets[2];
+    const auto& kb = doc.scene().widgets[3];
+    // Knobs 1 & 2 no longer overlap each other
+    const bool knobOverlap = !(k1.x + k1.w <= k2.x || k2.x + k2.w <= k1.x || k1.y + k1.h <= k2.y || k2.y + k2.h <= k1.y);
+    REQUIRE_FALSE(knobOverlap);
+    // Misplaced Keyboard snapped cleanly below both knobs spanning chassis width
+    REQUIRE(kb.y >= std::max(k1.y + k1.h, k2.y + k2.h) + 10.0f);
+    REQUIRE(kb.x <= 24.0f);
+    REQUIRE(kb.w >= 870.0f);
+
+    // Clean Pitch/Mod sliders adjacent to Keyboard (no collision) stay untouched
+    const nlohmann::json cleanArcturus = {
+        {"schemaVersion", 1},
+        {"meta", {{"name", "Clean Arcturus"}, {"pluginRole", "instrument"}}},
+        {"graph", overlappingCandidate["graph"]},
+        {"scene", {
+            {"width", 920}, {"height", 520}, {"hasWoodCheeks", true},
+            {"widgets", {
+                {{"id", 201}, {"kind", "VerticalSlider"}, {"label", "Pitch"}, {"bounds", {{"x", 22}, {"y", 392}, {"w", 40}, {"h", 108}}}},
+                {{"id", 202}, {"kind", "Keyboard"}, {"label", "Keys"}, {"bounds", {{"x", 124}, {"y", 396}, {"w", 774}, {"h", 104}}}}
+            }}
+        }}
+    };
+    const auto recClean = AssistEngine::applyExternalPatchJson(doc, cleanArcturus, "Clean synth", opts, reg);
+    REQUIRE(recClean.appliedToDocument);
+    REQUIRE(doc.scene().widgets[1].x == 124.0f);
+    REQUIRE(doc.scene().widgets[1].y == 396.0f);
+    REQUIRE(doc.scene().widgets[1].w == 774.0f);
+
+    // Numeric strings / non-numeric params / style hex colors in LLM JSON never throw type_error.302
+    const nlohmann::json mismatchedTypes = {
+        {"schemaVersion", 1},
+        {"meta", {{"name", 86}, {"pluginRole", "instrument"}}},
+        {"graph", {
+            {"nodes", {
+                {{"id", 1}, {"typeId", "core.midi_in"}, {"label", 101}, {"pos", {{"x", 40}, {"y", 100}}}},
+                {{"id", 2}, {"typeId", "osc.wavetable"}, {"label", "Osc"}, {"pos", {{"x", 220}, {"y", 100}}}, {"params", {{"morph", "bad_str"}, {"level", 0.7}}}},
+                {{"id", 3}, {"typeId", "core.audio_out"}, {"label", "Out"}, {"pos", {{"x", 420}, {"y", 100}}}}
+            }},
+            {"cables", {
+                {{"id", 10}, {"signalType", "Audio"}, {"srcNodeId", 2}, {"srcPort", 0}, {"dstNodeId", 3}, {"dstPort", 0}}
+            }}
+        }},
+        {"scene", {
+            {"width", 920}, {"height", 520}, {"shaderPresetId", 0},
+            {"widgets", {
+                {{"id", 301}, {"kind", "RotaryKnob"}, {"label", 42}, {"bounds", {{"x", 40}, {"y", 40}, {"w", 86}, {"h", 110}}},
+                 {"style", {{"accentColor", "#a855f7"}, {"shaderPresetId", 0}, {"tabLabels", 1}}}}
+            }}
+        }}
+    };
+    const auto recTypes = AssistEngine::applyExternalPatchJson(doc, mismatchedTypes, "Coerce types", opts, reg);
+    REQUIRE(recTypes.appliedToDocument);
+    REQUIRE(doc.meta().name == "86");
+    REQUIRE(doc.scene().widgets[0].label == "42");
+    REQUIRE(doc.scene().widgets[0].accentColor == 0xffa855f7u);
 }

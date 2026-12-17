@@ -343,4 +343,19 @@ TEST_CASE("LocalGgufClient resolveMaxGenerationTokens & SettingsAiAssistTab toke
     REQUIRE(wtSys.find("fx.tape_sat") != std::string::npos);
     REQUIRE(wtSys.find("fx.shimmer_fdn") != std::string::npos);
     REQUIRE(wtSys.find("core.audio_out") != std::string::npos);
+
+    // Unquoted LLM GLSL/theme identifiers (u_textColor, u_plateColor) and 0x hex ARGB tokens repair cleanly
+    const std::string raw3BStyle =
+        R"({"schemaVersion":1,"meta":{"name":"Velvet Drift","pluginRole":"instrument"},)"
+        R"("graph":{"nodes":[{"id":1,"typeId":"osc.wavetable","label":"Osc","pos":{"x":100,"y":100}},)"
+        R"({"id":2,"typeId":"core.audio_out","label":"Out","pos":{"x":320,"y":100}}],)"
+        R"("cables":[{"id":10,"signalType":"Audio","srcNodeId":1,"srcPort":0,"dstNodeId":2,"dstPort":0}]},)"
+        R"("scene":{"width":920,"height":520,"accentColor":0xffa855f7,"widgets":[)"
+        R"({"id":303,"kind":"Label","label":"VELVET DRIFT","bounds":{"x":478,"y":24,"w":296,"h":32},"style":{"textColor":u_textColor,"bgColor":u_plateColor}}]}})";
+    nlohmann::json parsedJson;
+    std::string perr;
+    REQUIRE(AssistByokClient::extractCandidatePatchJson(raw3BStyle, parsedJson, perr));
+    REQUIRE(parsedJson["scene"]["accentColor"].get<uint64_t>() == 0xffa855f7ull);
+    REQUIRE(parsedJson["scene"]["widgets"][0]["style"]["textColor"].is_number_unsigned());
+    REQUIRE(parsedJson["scene"]["widgets"][0]["style"]["bgColor"].is_number_unsigned());
 }
