@@ -1,4 +1,5 @@
 #include "plugit/runtime/OpenGlMultipassFbo.h"
+#include "plugit/runtime/SceneGpuRenderer.h"
 #include "plugit/runtime/ShaderCache.h"
 #include <algorithm>
 #include <cmath>
@@ -229,20 +230,32 @@ void OpenGlMultipassFbo::destroyFboPair(PingPongPair& pair)
     pair.height = 0;
 }
 
-void OpenGlMultipassFbo::compileLocked(juce::OpenGLContext& ctx)
+void OpenGlMultipassFbo::compile(juce::OpenGLContext& ctx, const std::string& source)
 {
-    sourceDirty_ = false;
-    lastDiagnostics_.clear();
-    transpiled_ = core::scene::GlslShaderTranspiler::transpile(userSource_);
-    usesBufferA_.store(transpiled_.usesBufferA, std::memory_order_release);
-    usesBufferB_.store(transpiled_.usesBufferB, std::memory_order_release);
+    std::string safetyErr;
+    if (!SceneGpuRenderer::validateFragmentShaderSafety(source, safetyErr)) {
+        {
+            std::lock_guard<std::mutex> lock(stateMutex_);
+            lastDiagnostics_.clear();
+            lastDiagnostics_.push_back({"Image", 1u, 1u, true, safetyErr});
+        }
+        hasValidProgram_.store(false, std::memory_order_release);
+        return;
+    }
 
-    if (!transpiled_.valid) {
+    auto transpiled = core::scene::GlslShaderTranspiler::transpile(source);
+    usesBufferA_.store(transpiled.usesBufferA, std::memory_order_release);
+    usesBufferB_.store(transpiled.usesBufferB, std::memory_order_release);
+
+    if (!transpiled.valid) {
+        std::lock_guard<std::mutex> lock(stateMutex_);
+        transpiled_ = std::move(transpiled);
         lastDiagnostics_ = transpiled_.diagnostics;
         hasValidProgram_.store(false, std::memory_order_release);
         return;
     }
 
+    std::vector<core::scene::GlslCompileDiagnostic> localDiags;
     auto safeGlStr = [](GLenum name) -> std::string {
         const auto* s = juce::gl::glGetString(name);
         return s ? reinterpret_cast<const char*>(s) : "unknown";
@@ -279,7 +292,7 @@ void OpenGlMultipassFbo::compileLocked(juce::OpenGLContext& ctx)
                 if (mapped.empty()) {
                     mapped.push_back({pass.passName, pass.userStartLine1Based, 1u, true, prog->getLastError().toStdString()});
                 }
-                lastDiagnostics_.insert(lastDiagnostics_.end(), mapped.begin(), mapped.end());
+                localDiags.insert(localDiags.end(), mapped.begin(), mapped.end());
                 return nullptr;
             }
             const auto pid = prog->getProgramID();
@@ -301,12 +314,18 @@ void OpenGlMultipassFbo::compileLocked(juce::OpenGLContext& ctx)
 
     std::unique_ptr<juce::OpenGLShaderProgram> nextA, nextB, nextImg;
     bool allOk = true;
-    for (const auto& p : transpiled_.passes) {
+    for (const auto& p : transpiled.passes) {
         auto compiled = compileOne(p);
         if (!compiled) { allOk = false; continue; }
         if (p.passName == "A") nextA = std::move(compiled);
         else if (p.passName == "B") nextB = std::move(compiled);
         else nextImg = std::move(compiled);
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(stateMutex_);
+        transpiled_ = std::move(transpiled);
+        lastDiagnostics_ = std::move(localDiags);
     }
 
     if (allOk && (nextImg || nextA)) {
@@ -323,38 +342,39 @@ void OpenGlMultipassFbo::drawPass(
     juce::OpenGLContext&,
     juce::OpenGLShaderProgram& prog,
     int w, int h,
-    unsigned int texA, unsigned int texB)
+    unsigned int texA, unsigned int texB,
+    const FrameSnapshot& snap)
 {
     prog.use();
     prog.setUniform("iResolution", static_cast<float>(w), static_cast<float>(h), 1.0f);
-    prog.setUniform("iTime", static_cast<float>(latestTele_.elapsedSeconds));
+    prog.setUniform("iTime", static_cast<float>(snap.tele.elapsedSeconds));
     prog.setUniform("iTimeDelta", 1.0f / 60.0f);
     prog.setUniform("iFrameRate", 60.0f);
     prog.setUniform("iFrame", static_cast<int>(frameCounter_.load(std::memory_order_relaxed)));
-    prog.setUniform("iMouse", mouseX_ * static_cast<float>(w), mouseY_ * static_cast<float>(h),
-                    mouseDown_ ? mouseX_ * static_cast<float>(w) : -1.0f,
-                    mouseDown_ ? mouseY_ * static_cast<float>(h) : -1.0f);
-    prog.setUniform("iBeat", static_cast<float>(beat_));
-    prog.setUniform("iBpm", static_cast<float>(bpm_));
-    prog.setUniform("iBar", static_cast<float>(beat_ / 4.0));
-    prog.setUniform("iBarPhase", static_cast<float>(std::fmod(beat_ / 4.0, 1.0)));
-    prog.setUniform("iPlaying", playing_ ? 1.0f : 0.0f);
+    prog.setUniform("iMouse", snap.mouseX * static_cast<float>(w), snap.mouseY * static_cast<float>(h),
+                    snap.mouseDown ? snap.mouseX * static_cast<float>(w) : -1.0f,
+                    snap.mouseDown ? snap.mouseY * static_cast<float>(h) : -1.0f);
+    prog.setUniform("iBeat", static_cast<float>(snap.beat));
+    prog.setUniform("iBpm", static_cast<float>(snap.bpm));
+    prog.setUniform("iBar", static_cast<float>(snap.beat / 4.0));
+    prog.setUniform("iBarPhase", static_cast<float>(std::fmod(snap.beat / 4.0, 1.0)));
+    prog.setUniform("iPlaying", snap.playing ? 1.0f : 0.0f);
     prog.setUniform("iSampleRate", sampleRate_.load(std::memory_order_relaxed));
-    prog.setUniform("iAudioRms", 0.5f * (latestTele_.rmsL + latestTele_.rmsR));
-    prog.setUniform("iAudioPeak", std::max(latestTele_.peakL, latestTele_.peakR));
+    prog.setUniform("iAudioRms", 0.5f * (snap.tele.rmsL + snap.tele.rmsR));
+    prog.setUniform("iAudioPeak", std::max(snap.tele.peakL, snap.tele.peakR));
 
     if (const int loc = prog.getUniformIDFromName("iParam"); loc >= 0) {
-        juce::gl::glUniform1fv(loc, 60, latestParams_.data());
+        juce::gl::glUniform1fv(loc, 60, snap.params.data());
     }
     if (const int loc = prog.getUniformIDFromName("iZoneRect"); loc >= 0) {
-        juce::gl::glUniform4fv(loc, 32, &zoneRects_[0][0]);
+        juce::gl::glUniform4fv(loc, 32, &snap.zoneRects[0][0]);
     }
     if (const int loc = prog.getUniformIDFromName("iZoneState"); loc >= 0) {
-        juce::gl::glUniform4fv(loc, 32, &zoneStates_[0][0]);
+        juce::gl::glUniform4fv(loc, 32, &snap.zoneStates[0][0]);
     }
-    prog.setUniform("iZoneCount", zoneCount_);
+    prog.setUniform("iZoneCount", snap.zoneCount);
     if (const int loc = prog.getUniformIDFromName("iKeyBits"); loc >= 0) {
-        juce::gl::glUniform4iv(loc, 1, keyBits_.data());
+        juce::gl::glUniform4iv(loc, 1, snap.keyBits.data());
     }
 
     auto bindTexUnit = [](int unit, unsigned int texId, juce::OpenGLShaderProgram& p, const char* name) {
@@ -387,14 +407,51 @@ void OpenGlMultipassFbo::renderFrame(juce::OpenGLContext& ctx, int viewportW, in
     const int w = std::max(16, viewportW);
     const int h = std::max(16, viewportH);
 
-    std::lock_guard<std::mutex> lock(stateMutex_);
-    if (sourceDirty_)
-        compileLocked(ctx);
+    bool needCompile = false;
+    bool needReset = false;
+    std::string localSource;
+    std::array<bool, 2> localChDirty{false, false};
+    std::array<juce::Image, 2> localChImg{};
+    FrameSnapshot snap{};
+    {
+        std::lock_guard<std::mutex> lock(stateMutex_);
+        if (sourceDirty_) {
+            needCompile = true;
+            sourceDirty_ = false;
+            localSource = userSource_;
+        }
+        if (resetRequested_) {
+            needReset = true;
+            resetRequested_ = false;
+        }
+        for (int ci = 0; ci < 2; ++ci) {
+            const size_t idx = static_cast<size_t>(ci);
+            if (channelDirty_[idx]) {
+                localChDirty[idx] = true;
+                channelDirty_[idx] = false;
+                localChImg[idx] = channelImg_[idx];
+            }
+        }
+        snap.tele = latestTele_;
+        snap.params = latestParams_;
+        snap.mouseX = mouseX_;
+        snap.mouseY = mouseY_;
+        snap.mouseDown = mouseDown_;
+        snap.beat = beat_;
+        snap.bpm = bpm_;
+        snap.playing = playing_;
+        snap.zoneRects = zoneRects_;
+        snap.zoneStates = zoneStates_;
+        snap.zoneCount = zoneCount_;
+        snap.keyBits = keyBits_;
+    }
 
-    if (resetRequested_) {
+    if (needCompile)
+        compile(ctx, localSource);
+
+    if (needReset) {
         destroyFboPair(bufA_);
         destroyFboPair(bufB_);
-        resetRequested_ = false;
     }
 
     if (!hasValidProgram_.load(std::memory_order_acquire))
@@ -402,9 +459,8 @@ void OpenGlMultipassFbo::renderFrame(juce::OpenGLContext& ctx, int viewportW, in
 
     for (int ci = 0; ci < 2; ++ci) {
         const size_t idx = static_cast<size_t>(ci);
-        if (!channelDirty_[idx]) continue;
-        channelDirty_[idx] = false;
-        const auto& img = channelImg_[idx];
+        if (!localChDirty[idx]) continue;
+        const auto& img = localChImg[idx];
         if (img.isNull() || img.getWidth() <= 0 || img.getHeight() <= 0) {
             if (channelTex_[ci] != 0) {
                 juce::gl::glDeleteTextures(1, &channelTex_[ci]);
@@ -437,7 +493,7 @@ void OpenGlMultipassFbo::renderFrame(juce::OpenGLContext& ctx, int viewportW, in
     }
 
     // Upload 4096x2 iWave telemetry texture
-    core::scene::GlslShaderTranspiler::packWaveTexture4096x2(latestTele_, waveStaging_);
+    core::scene::GlslShaderTranspiler::packWaveTexture4096x2(snap.tele, waveStaging_);
     juce::gl::glActiveTexture(juce::gl::GL_TEXTURE2);
     juce::gl::glBindTexture(juce::gl::GL_TEXTURE_2D, waveTex_);
     juce::gl::glTexSubImage2D(
@@ -453,7 +509,7 @@ void OpenGlMultipassFbo::renderFrame(juce::OpenGLContext& ctx, int viewportW, in
         ensureFboSize(bufA_, w, h);
         const int writeIdx = 1 - bufA_.readIdx;
         juce::gl::glBindFramebuffer(juce::gl::GL_FRAMEBUFFER, bufA_.fbo[writeIdx]);
-        drawPass(ctx, *progA_, w, h, bufA_.tex[bufA_.readIdx], bufB_.tex[bufB_.readIdx]);
+        drawPass(ctx, *progA_, w, h, bufA_.tex[bufA_.readIdx], bufB_.tex[bufB_.readIdx], snap);
         bufA_.readIdx = writeIdx;
     }
 
@@ -461,14 +517,14 @@ void OpenGlMultipassFbo::renderFrame(juce::OpenGLContext& ctx, int viewportW, in
         ensureFboSize(bufB_, w, h);
         const int writeIdx = 1 - bufB_.readIdx;
         juce::gl::glBindFramebuffer(juce::gl::GL_FRAMEBUFFER, bufB_.fbo[writeIdx]);
-        drawPass(ctx, *progB_, w, h, bufA_.tex[bufA_.readIdx], bufB_.tex[bufB_.readIdx]);
+        drawPass(ctx, *progB_, w, h, bufA_.tex[bufA_.readIdx], bufB_.tex[bufB_.readIdx], snap);
         bufB_.readIdx = writeIdx;
     }
 
     juce::gl::glBindFramebuffer(juce::gl::GL_FRAMEBUFFER, ctx.getFrameBufferID());
     juce::gl::glViewport(0, 0, w, h);
     if (progImage_) {
-        drawPass(ctx, *progImage_, w, h, bufA_.tex[bufA_.readIdx], bufB_.tex[bufB_.readIdx]);
+        drawPass(ctx, *progImage_, w, h, bufA_.tex[bufA_.readIdx], bufB_.tex[bufB_.readIdx], snap);
     } else if (progA_ && progBlit_) {
         // Blit already-rendered Buffer A result to screen without re-executing progA_ (prevents 2x step)
         progBlit_->use();

@@ -65,6 +65,7 @@ public:
     [[nodiscard]] size_t activeGpuInsetCountForTest() const;
     [[nodiscard]] std::vector<GpuInsetDescriptor> gpuInsetsForTest() const;
     [[nodiscard]] static const char* defaultShaderIdForSkin(model::SceneSkinPreset skin) noexcept;
+    [[nodiscard]] static bool validateFragmentShaderSafety(std::string_view glsl, std::string& outReason);
 
     [[nodiscard]] bool isContextActive() const noexcept { return attached_; }
     [[nodiscard]] bool isGl3DPbrActive() const noexcept { return attached_ && gl3dEngine_.isInitialized(); }
@@ -92,10 +93,10 @@ private:
     void newOpenGLContextCreated() override;
     void renderOpenGL() override;
     void openGLContextClosing() override;
-    void rebuildShaderLocked();
-    CachedInsetProgram* resolveInsetProgram(const GpuInsetDescriptor& ins);
+    void rebuildShader(const std::string& presetId, const std::string& customGlsl, model::SceneSkinPreset skin);
+    CachedInsetProgram* resolveInsetProgram(const GpuInsetDescriptor& ins, model::SceneSkinPreset fallbackSkin);
     void renderPresetShader(int w, int h);
-    void renderGpuInsets(const std::vector<GpuInsetDescriptor>& insets, int fullW, int fullH);
+    void renderGpuInsets(const std::vector<GpuInsetDescriptor>& insets, int fullW, int fullH, model::SceneSkinPreset fallbackSkin);
     void compositeUiOverlay(int w, int h);
 
     PlugitAudioProcessor& processor_;
@@ -123,6 +124,8 @@ private:
 
     std::mutex overlayMutex_;
     std::vector<uint8_t> overlayStagingRgba_;
+    std::vector<uint8_t> overlayCpuScratch_;
+    std::vector<uint8_t> overlayUploadScratch_;
     int overlayStagingW_ = 0;
     int overlayStagingH_ = 0;
     bool overlayDirty_ = false;
@@ -139,7 +142,6 @@ private:
     std::array<std::atomic<float>, 32> spec_{};
     std::array<std::atomic<float>, 8> paramUniforms_{};
     std::atomic<bool> useMultipass_{false};
-    core::VisualTelemetryFrame latestTelemetry_{};
     mutable std::mutex insetMutex_;
     std::vector<GpuInsetDescriptor> gpuInsets_;
     std::unordered_map<std::string, std::unique_ptr<CachedInsetProgram>> insetPrograms_;

@@ -63,14 +63,28 @@ private:
         int height = 0;
     };
 
+    struct FrameSnapshot {
+        core::VisualTelemetryFrame tele{};
+        std::array<float, 60> params{};
+        float mouseX = 0.0f, mouseY = 0.0f;
+        bool mouseDown = false;
+        double beat = 0.0, bpm = 120.0;
+        bool playing = false;
+        std::array<std::array<float, 4>, 32> zoneRects{};
+        std::array<std::array<float, 4>, 32> zoneStates{};
+        int zoneCount = 0;
+        std::array<int, 4> keyBits{};
+    };
+
     void ensureFboSize(PingPongPair& pair, int w, int h);
     void destroyFboPair(PingPongPair& pair);
-    void compileLocked(juce::OpenGLContext& ctx);
+    void compile(juce::OpenGLContext& ctx, const std::string& source);
     void drawPass(
         juce::OpenGLContext& ctx,
         juce::OpenGLShaderProgram& prog,
         int w, int h,
-        unsigned int texA, unsigned int texB);
+        unsigned int texA, unsigned int texB,
+        const FrameSnapshot& snap);
 
     mutable std::mutex stateMutex_;
     std::string userSource_;

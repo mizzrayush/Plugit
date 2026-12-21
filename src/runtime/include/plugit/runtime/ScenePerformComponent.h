@@ -168,6 +168,9 @@ private:
     uint64_t numericEntryWidgetId_ = 0;
     int activeRangeThumb_ = 0; // 0 = none, 1 = low (binding), 2 = high (bindingY)
     bool gestureUndoArmed_ = false;
+    bool overlayRepaintNeeded_ = true;
+    uint64_t lastOverlayStateHash_ = 0;
+    int overlayIdleFrames_ = 0;
     std::unordered_map<uint64_t, InsetMouseState> insetMouseStates_;
 };
 

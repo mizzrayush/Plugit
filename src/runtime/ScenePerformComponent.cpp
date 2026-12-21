@@ -43,6 +43,7 @@ void ScenePerformComponent::endActiveGestures()
 
 void ScenePerformComponent::resized()
 {
+    overlayRepaintNeeded_ = true;
     const float scale = resolveEffectiveScaleFactor();
     gpuRenderer_.updateViewportSize(getWidth(), getHeight(), scale);
     if (webViewHost_)
@@ -120,6 +121,7 @@ void ScenePerformComponent::visibilityChanged()
         wantGpu = (wantGpu || hasGpuInsetWidget) && !sc.useWebViewUi;
     }
     if (wantGpu) {
+        overlayRepaintNeeded_ = true;
         const float scale = resolveEffectiveScaleFactor();
         gpuRenderer_.updateViewportSize(getWidth(), getHeight(), scale);
         gpuRenderer_.attachIfReady(*this);
@@ -155,10 +157,21 @@ void ScenePerformComponent::timerCallback()
     auto skin = model::SceneSkinPreset::ObsidianCyan;
     float orbX = 0.5f, orbY = 0.5f;
     std::array<float, 8> paramUniformVals{0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f};
+    uint64_t overlayHash = 14695981039346656037ull;
+    auto mixHash = [&](uint64_t v) noexcept {
+        overlayHash ^= v;
+        overlayHash *= 1099511628211ull;
+    };
+    bool hasLiveAnimatedWidget = false;
     {
         std::lock_guard<std::mutex> lock(processor_.modelMutex());
         const auto& doc = processor_.patchDocument();
         const auto& sc = doc.scene();
+        mixHash(static_cast<uint64_t>(sc.widgets.size()));
+        mixHash(static_cast<uint64_t>(sc.panelTitle.size()));
+        mixHash(static_cast<uint64_t>(sc.backgroundColor));
+        mixHash(static_cast<uint64_t>(sc.accentColor));
+        mixHash(static_cast<uint64_t>(sc.skin));
         wantWeb = sc.useWebViewUi;
         if (wantWeb) {
             webHtml = sc.webUiHtml;
@@ -167,6 +180,36 @@ void ScenePerformComponent::timerCallback()
             webBg = sc.backgroundColor;
         }
         wantGpu = sc.gpuShaderEnabled && !wantWeb;
+        for (const auto& w : sc.widgets) {
+            if (!sc.isWidgetEffectivelyVisible(w)) continue;
+            mixHash(w.id);
+            mixHash(static_cast<uint64_t>(w.kind));
+            if (w.binding.targetNodeId != 0 && !w.binding.targetParamName.empty()) {
+                const float nv = resolveBindingNormalized(processor_, doc, w.binding);
+                mixHash(static_cast<uint64_t>(static_cast<int32_t>(std::lround(nv * 1000.0f))));
+            }
+            if (w.bindingY.targetNodeId != 0 && !w.bindingY.targetParamName.empty()) {
+                const float nvy = resolveBindingNormalized(processor_, doc, w.bindingY);
+                mixHash(static_cast<uint64_t>(static_cast<int32_t>(std::lround(nvy * 1000.0f))));
+            }
+            switch (w.kind) {
+            case model::SceneWidgetKind::LevelMeter:
+            case model::SceneWidgetKind::ScopeDisplay:
+            case model::SceneWidgetKind::SpectrumAnalyzer:
+            case model::SceneWidgetKind::AnalogVuDual:
+            case model::SceneWidgetKind::TapeReelMeter:
+            case model::SceneWidgetKind::LoopRing:
+            case model::SceneWidgetKind::ScriptCanvas:
+            case model::SceneWidgetKind::StepLaneGrid:
+            case model::SceneWidgetKind::RadialStepSequencer:
+            case model::SceneWidgetKind::EnvelopeView:
+            case model::SceneWidgetKind::AraTimelineEditor:
+                hasLiveAnimatedWidget = true;
+                break;
+            default:
+                break;
+            }
+        }
         if (!wantWeb && !wantGpu) {
             for (const auto& w : sc.widgets) {
                 if (!sc.isWidgetEffectivelyVisible(w)) continue;
@@ -252,7 +295,46 @@ void ScenePerformComponent::timerCallback()
         gpuRenderer_.updateViewportSize(getWidth(), getHeight(), scale);
         gpuRenderer_.updateParamUniforms(paramUniformVals);
         gpuRenderer_.updateShaderConfig(presetId, customGlsl, acc, orbX, orbY, skin);
-        paintOverlayAndUpload();
+
+        mixHash(static_cast<uint64_t>(getWidth()));
+        mixHash(static_cast<uint64_t>(getHeight()));
+        mixHash(static_cast<uint64_t>(static_cast<int32_t>(std::lround(scale * 100.0f))));
+        mixHash(hoveredWidgetId_);
+        mixHash(activeWidgetId_);
+        mixHash(focusedTabWidgetId_);
+        mixHash(hoverPerformHeader_ ? 1ull : 0ull);
+        mixHash(static_cast<uint64_t>(activeMidiNote_ + 128));
+        uint64_t heldCount = 0;
+        for (size_t ni = 0; ni < heldMidiNotes_.size(); ++ni) {
+            if (heldMidiNotes_[ni]) {
+                ++heldCount;
+                mixHash(static_cast<uint64_t>(ni + 1));
+            }
+        }
+        mixHash(heldCount);
+        const bool isLivePlaying = processor_.livePlaying();
+        const bool hasAudioActivity = (latestTelemetry_.peakL > 0.001f || latestTelemetry_.peakR > 0.001f);
+        if (hasLiveAnimatedWidget) {
+            const float rmsAvg = 0.5f * (latestTelemetry_.rmsL + latestTelemetry_.rmsR);
+            const float pkMax = std::max(latestTelemetry_.peakL, latestTelemetry_.peakR);
+            mixHash(static_cast<uint64_t>(static_cast<int32_t>(std::lround(rmsAvg * 200.0f))));
+            mixHash(static_cast<uint64_t>(static_cast<int32_t>(std::lround(pkMax * 200.0f))));
+            mixHash(static_cast<uint64_t>(static_cast<int64_t>(std::llround(processor_.liveBeat() * 16.0))));
+            mixHash(isLivePlaying ? 1ull : 0ull);
+        }
+
+        const bool needOverlayUpload = overlayRepaintNeeded_
+            || (overlayHash != lastOverlayStateHash_)
+            || !gpuRenderer_.hasOverlayPixelsForTest()
+            || (hasLiveAnimatedWidget && (hasAudioActivity || isLivePlaying));
+        if (needOverlayUpload) {
+            paintOverlayAndUpload();
+            overlayRepaintNeeded_ = false;
+            lastOverlayStateHash_ = overlayHash;
+            overlayIdleFrames_ = 0;
+        } else {
+            ++overlayIdleFrames_;
+        }
         gpuRenderer_.updateTelemetry(latestTelemetry_);
     } else {
         if (gpuRenderer_.isContextActive())
@@ -677,6 +759,7 @@ void ScenePerformComponent::notifyPatchReloaded()
     hoveredTooltip_.clear();
     cachedBgImagePath_.clear();
     cachedBgImage_ = {};
+    overlayRepaintNeeded_ = true;
     if (hasOverlayModal()) {
         if (rackBrowserOverlay_)
             rackBrowserOverlay_.reset();
@@ -688,6 +771,7 @@ void ScenePerformComponent::notifyPatchReloaded()
 
 void ScenePerformComponent::refreshUiNow()
 {
+    overlayRepaintNeeded_ = true;
     std::vector<GpuInsetDescriptor> insets;
     {
         std::lock_guard<std::mutex> lock(processor_.modelMutex());
@@ -838,6 +922,7 @@ void ScenePerformComponent::mouseMove(const juce::MouseEvent& e)
 
 void ScenePerformComponent::mouseExit(const juce::MouseEvent&)
 {
+    overlayRepaintNeeded_ = true;
     bool insetDirty = false;
     for (auto& kv : insetMouseStates_) {
         if (kv.second.hover) {
@@ -876,6 +961,7 @@ void ScenePerformComponent::triggerKeyboardAt(const model::SceneWidgetModel& w, 
 
 void ScenePerformComponent::mouseDown(const juce::MouseEvent& e)
 {
+    overlayRepaintNeeded_ = true;
     endActiveGestures();
 
     if (patchHasTransportCached_ && getWidth() >= 300
@@ -1540,6 +1626,7 @@ void ScenePerformComponent::mouseDown(const juce::MouseEvent& e)
 
 void ScenePerformComponent::mouseDrag(const juce::MouseEvent& e)
 {
+    overlayRepaintNeeded_ = true;
     if (activeWidgetId_ == 0) {
         if (processor_.liveSceneRuntime().hasLiveSceneContent()
             && processor_.liveSceneRuntime().handleMouseDrag(
@@ -1736,6 +1823,7 @@ void ScenePerformComponent::mouseDrag(const juce::MouseEvent& e)
 
 void ScenePerformComponent::mouseUp(const juce::MouseEvent& e)
 {
+    overlayRepaintNeeded_ = true;
     endActiveGestures();
 
     if (jackDragSrcId_ != 0) {
@@ -2062,6 +2150,7 @@ void ScenePerformComponent::showBoundWidgetContextMenu(const model::SceneWidgetM
 
 void ScenePerformComponent::mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel)
 {
+    overlayRepaintNeeded_ = true;
     const auto sp = toSceneCoords(e.position);
     model::SceneWidgetModel wheelWidget{};
     bool foundWheelParam = false;
@@ -2426,6 +2515,7 @@ void ScenePerformComponent::openRackBrowserModal(uint64_t widgetId)
 
 bool ScenePerformComponent::keyPressed(const juce::KeyPress& key)
 {
+    overlayRepaintNeeded_ = true;
     if (rackBrowserOverlay_ && rackBrowserOverlay_->isVisible()) {
         if (key == juce::KeyPress::escapeKey) {
             closeRackBrowserOverlay();
@@ -2485,6 +2575,7 @@ bool ScenePerformComponent::keyPressed(const juce::KeyPress& key)
 
 bool ScenePerformComponent::keyStateChanged(bool)
 {
+    overlayRepaintNeeded_ = true;
     if (!processor_.liveSceneRuntime().hasLiveSceneContent())
         return false;
     const int watchedKeys[] = { 'W', 'A', 'S', 'D', 'Q', 'E', 'R', ' ',

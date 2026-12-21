@@ -113,6 +113,9 @@ struct CachedLlamaSession {
     std::string loadedPath;
     int loadedGpuLayers = -1;
     std::array<CachedLoraSlot, 4> loraSlots{};
+    std::atomic<bool> modelLoaded{false};
+    std::atomic<uint64_t> activitySeq{0};
+    std::atomic<int> inFlightRequests{0};
 
     juce::ThreadPool* getOrCreatePool()
     {
@@ -150,6 +153,7 @@ struct CachedLlamaSession {
             if (model != nullptr) {
                 llama_model_free(model);
                 model = nullptr;
+                modelLoaded.store(false, std::memory_order_release);
             }
             if (backendInited) {
                 llama_backend_free();
@@ -194,16 +198,79 @@ llama_adapter_lora* resolveOrLoadLoraLocked(
     if (slot.adapter != nullptr && slot.loadedPath == pathUtf8)
         return slot.adapter;
 
-    if (slot.adapter != nullptr) {
-        llama_adapter_lora_free(slot.adapter);
-        slot.adapter = nullptr;
-        slot.loadedPath.clear();
-    }
+    // Keep at most ONE LoRA adapter resident in RAM at any time so multi-stage
+    // runs (DSP -> UI) don't pin multiple adapters simultaneously.
+    sess.clearAdaptersLocked();
 
     slot.adapter = llama_adapter_lora_init(sess.model, pathUtf8.c_str());
     if (slot.adapter != nullptr)
         slot.loadedPath = pathUtf8;
     return slot.adapter;
+}
+
+void querySystemMemoryStatus(uint64_t& outAvailPhysMb, uint32_t& outMemoryLoadPct) noexcept
+{
+    outAvailPhysMb = 0;
+    outMemoryLoadPct = 0;
+#if defined(_WIN32)
+    MEMORYSTATUSEX ms{};
+    ms.dwLength = sizeof(ms);
+    if (GlobalMemoryStatusEx(&ms)) {
+        outAvailPhysMb = static_cast<uint64_t>(ms.ullAvailPhys / (1024ull * 1024ull));
+        outMemoryLoadPct = static_cast<uint32_t>(ms.dwMemoryLoad);
+    }
+#endif
+}
+
+void scheduleIdleUnloadIfQuiet(uint64_t seqAtFinish)
+{
+    auto& sess = cachedSession();
+    if (sess.shuttingDown.load(std::memory_order_acquire))
+        return;
+    if (juce::MessageManager::getInstanceWithoutCreating() == nullptr)
+        return;
+
+    uint64_t availMb = 0;
+    uint32_t memLoadPct = 0;
+    querySystemMemoryStatus(availMb, memLoadPct);
+    const int delayMs = LocalGgufClient::computeIdleUnloadDelayMs(availMb, memLoadPct);
+
+    juce::MessageManager::callAsync([delayMs, seqAtFinish]() {
+        auto& s = cachedSession();
+        if (s.shuttingDown.load(std::memory_order_acquire))
+            return;
+        juce::Timer::callAfterDelay(delayMs, [seqAtFinish]() {
+            auto& sessInner = cachedSession();
+            if (sessInner.shuttingDown.load(std::memory_order_acquire))
+                return;
+            if (sessInner.inFlightRequests.load(std::memory_order_acquire) != 0)
+                return;
+            if (sessInner.activitySeq.load(std::memory_order_acquire) != seqAtFinish)
+                return;
+            if (!sessInner.modelLoaded.load(std::memory_order_acquire))
+                return;
+            if (auto* pool = sessInner.getOrCreatePool()) {
+                pool->addJob([seqAtFinish]() {
+                    auto& sJob = cachedSession();
+                    std::lock_guard<std::mutex> lock(sJob.mu);
+                    if (sJob.shuttingDown.load(std::memory_order_acquire))
+                        return;
+                    if (sJob.inFlightRequests.load(std::memory_order_acquire) != 0)
+                        return;
+                    if (sJob.activitySeq.load(std::memory_order_acquire) != seqAtFinish)
+                        return;
+                    sJob.clearAdaptersLocked();
+                    if (sJob.model != nullptr) {
+                        llama_model_free(sJob.model);
+                        sJob.model = nullptr;
+                        sJob.loadedPath.clear();
+                        sJob.loadedGpuLayers = -1;
+                        sJob.modelLoaded.store(false, std::memory_order_release);
+                    }
+                });
+            }
+        });
+    });
 }
 #endif
 
@@ -869,6 +936,9 @@ void LocalGgufClient::requestPatchJsonAsync(
         return;
     }
 
+    sessRoot.activitySeq.fetch_add(1, std::memory_order_acq_rel);
+    sessRoot.inFlightRequests.fetch_add(1, std::memory_order_acq_rel);
+
     pool->addJob([prefs = std::move(prefs),
                                  prompt = std::move(prompt),
                                  contextSliceJson = std::move(contextSliceJson),
@@ -878,6 +948,21 @@ void LocalGgufClient::requestPatchJsonAsync(
                                  onComplete = std::move(onComplete),
                                  onProgress = std::move(onProgress)]() mutable {
         auto& sess = cachedSession();
+        struct RequestLifetimeGuard {
+            CachedLlamaSession& s;
+            ~RequestLifetimeGuard()
+            {
+                if (s.mu.try_lock()) {
+                    s.clearAdaptersLocked();
+                    s.mu.unlock();
+                }
+                const int rem = s.inFlightRequests.fetch_sub(1, std::memory_order_acq_rel) - 1;
+                const uint64_t seq = s.activitySeq.fetch_add(1, std::memory_order_acq_rel) + 1;
+                if (rem <= 0 && !s.shuttingDown.load(std::memory_order_acquire))
+                    scheduleIdleUnloadIfQuiet(seq);
+            }
+        } lifetimeGuard{sess};
+
         auto finish = [&](ByokResponse r) {
             if (!sess.shuttingDown.load(std::memory_order_acquire))
                 dispatchCompleteAsync(cancelFlag, std::move(onComplete), std::move(r));
@@ -917,6 +1002,7 @@ void LocalGgufClient::requestPatchJsonAsync(
             if (sess.model != nullptr) {
                 llama_model_free(sess.model);
                 sess.model = nullptr;
+                sess.modelLoaded.store(false, std::memory_order_release);
             }
             struct ModelLoadAbortCtx {
                 const std::atomic<bool>* shuttingDown = nullptr;
@@ -940,6 +1026,7 @@ void LocalGgufClient::requestPatchJsonAsync(
                 if (sess.model != nullptr) {
                     llama_model_free(sess.model);
                     sess.model = nullptr;
+                    sess.modelLoaded.store(false, std::memory_order_release);
                 }
                 return;
             }
@@ -950,6 +1037,7 @@ void LocalGgufClient::requestPatchJsonAsync(
             }
             sess.loadedPath = pathStr;
             sess.loadedGpuLayers = hw.effectiveGpuLayers;
+            sess.modelLoaded.store(true, std::memory_order_release);
         }
 
         const std::string grammarText = prefs.assistLocalUseGrammar ? loadGrammarTextOrFallback(prefs) : std::string{};
@@ -1040,6 +1128,22 @@ void LocalGgufClient::requestPatchJsonAsync(
 #endif
 }
 
+int LocalGgufClient::computeIdleUnloadDelayMs(uint64_t availPhysMb, uint32_t memoryLoadPct) noexcept
+{
+    if ((availPhysMb > 0 && availPhysMb < 3072ull) || memoryLoadPct >= 75u)
+        return 5000;
+    return 45000;
+}
+
+bool LocalGgufClient::isModelLoadedInMemory() noexcept
+{
+#if PLUGIT_HAS_LOCAL_LLM
+    return cachedSession().modelLoaded.load(std::memory_order_acquire);
+#else
+    return false;
+#endif
+}
+
 void LocalGgufClient::unloadCachedModel()
 {
 #if PLUGIT_HAS_LOCAL_LLM
@@ -1051,6 +1155,22 @@ void LocalGgufClient::unloadCachedModel()
         sess.model = nullptr;
         sess.loadedPath.clear();
         sess.loadedGpuLayers = -1;
+        sess.modelLoaded.store(false, std::memory_order_release);
+    }
+#endif
+}
+
+void LocalGgufClient::unloadCachedModelAsync()
+{
+#if PLUGIT_HAS_LOCAL_LLM
+    auto& sess = cachedSession();
+    if (sess.shuttingDown.load(std::memory_order_acquire)
+        || !sess.modelLoaded.load(std::memory_order_acquire))
+        return;
+    if (auto* pool = sess.getOrCreatePool()) {
+        pool->addJob([]() {
+            LocalGgufClient::unloadCachedModel();
+        });
     }
 #endif
 }

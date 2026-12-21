@@ -586,3 +586,15 @@ TEST_CASE("Multi-LoRA discovery, dummy fallback, GBNF loading & 2-Stage Orchestr
     std::error_code ec;
     std::filesystem::remove_all(tempLoraDir, ec);
 }
+
+TEST_CASE("LocalGgufClient idle RAM auto-unload policy adapts to system memory pressure", "[assist][local_llm]")
+{
+    REQUIRE(LocalGgufClient::computeIdleUnloadDelayMs(2048, 50) == 5000);
+    REQUIRE(LocalGgufClient::computeIdleUnloadDelayMs(8192, 80) == 5000);
+    REQUIRE(LocalGgufClient::computeIdleUnloadDelayMs(8192, 45) == 45000);
+
+    REQUIRE_FALSE(LocalGgufClient::isModelLoadedInMemory());
+    LocalGgufClient::unloadCachedModel();
+    LocalGgufClient::unloadCachedModelAsync();
+    REQUIRE_FALSE(LocalGgufClient::isModelLoadedInMemory());
+}

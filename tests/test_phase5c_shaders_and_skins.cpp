@@ -157,3 +157,38 @@ TEST_CASE("PlugitAudioProcessor pushes VisualTelemetry in processBlock with zero
 
     proc.releaseResources();
 }
+
+TEST_CASE("SceneGpuRenderer::validateFragmentShaderSafety permits all built-in presets and rejects GPU-hang loops",
+          "[phase5c][shaders][safety]")
+{
+    std::string reason;
+    for (const auto& s : ShaderPresets::catalog()) {
+        INFO("preset=" << s.id);
+        REQUIRE(SceneGpuRenderer::validateFragmentShaderSafety(s.fragmentSource, reason));
+        REQUIRE(reason.empty());
+    }
+
+    const std::string validCustom =
+        "#version 330 core\n"
+        "// while we wait for inspiration\n"
+        "/* do something nice */\n"
+        "out vec4 fragColor;\n"
+        "void main() {\n"
+        "    float acc = 0.0;\n"
+        "    for (int i = 0; i < 64; ++i) { acc += 0.01; }\n"
+        "    fragColor = vec4(acc, acc, acc, 1.0);\n"
+        "}\n";
+    REQUIRE(SceneGpuRenderer::validateFragmentShaderSafety(validCustom, reason));
+
+    REQUIRE_FALSE(SceneGpuRenderer::validateFragmentShaderSafety(
+        "void main() { while (true) {} }", reason));
+    REQUIRE_FALSE(SceneGpuRenderer::validateFragmentShaderSafety(
+        "void main() { float x = 0.0; do { x += 1.0; } while (x < 10.0); }", reason));
+    REQUIRE_FALSE(SceneGpuRenderer::validateFragmentShaderSafety(
+        "void main() { for (;;) {} }", reason));
+    REQUIRE_FALSE(SceneGpuRenderer::validateFragmentShaderSafety(
+        "void main() { for (int i = 0; i < 512; ++i) {} }", reason));
+    REQUIRE_FALSE(SceneGpuRenderer::validateFragmentShaderSafety(
+        "void main() { for (int a=0;a<2;++a) { for (int b=0;b<2;++b) { for (int c=0;c<2;++c) { for (int d=0;d<2;++d) {} } } } }",
+        reason));
+}

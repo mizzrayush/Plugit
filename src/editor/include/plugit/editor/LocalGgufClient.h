@@ -108,6 +108,9 @@ public:
         std::function<void(std::string)> onProgress = {});
 
     static void unloadCachedModel();
+    static void unloadCachedModelAsync();
+    [[nodiscard]] static bool isModelLoadedInMemory() noexcept;
+    [[nodiscard]] static int computeIdleUnloadDelayMs(uint64_t availPhysMb, uint32_t memoryLoadPct) noexcept;
 };
 
 } // namespace plugit::editor
