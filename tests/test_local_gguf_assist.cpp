@@ -367,18 +367,22 @@ TEST_CASE("Multi-LoRA discovery, dummy fallback, GBNF loading & 2-Stage Orchestr
     plugit::nodes::NodeRegistry reg;
     plugit::nodes::registerAllBuiltinNodes(reg);
 
-    // 1. Repository assets/models/ has 4 valid GGUF v3 LoRAs (dummy placeholders or real trained adapters) + plugit_json.gbnf
+    // 1. Repository assets/models/ has tracked plugit_json.gbnf; lora_*.gguf are gitignored on clean CI checkouts
     StudioPreferences prefs;
     prefs.suppressDiskSave = true;
     prefs.assistLocalModelPath = (std::filesystem::path(PLUGIT_REPO_ROOT) / "assets" / "models" / "model.gguf").string();
 
     const auto repoSuite = LocalGgufClient::inspectMultiLoraSuite(prefs);
     REQUIRE(repoSuite.grammarReady);
-    REQUIRE(repoSuite.placeholderCount + repoSuite.readyCount == 4);
+    REQUIRE(repoSuite.placeholderCount + repoSuite.readyCount <= 4);
     for (const auto& ad : repoSuite.adapters) {
-        REQUIRE(ad.fileInfo.exists);
-        REQUIRE(ad.fileInfo.validMagic);
-        REQUIRE(ad.ready == !ad.fileInfo.isPlaceholder);
+        if (ad.fileInfo.exists) {
+            REQUIRE(ad.fileInfo.validMagic);
+            REQUIRE(ad.ready == !ad.fileInfo.isPlaceholder);
+        } else {
+            REQUIRE_FALSE(ad.ready);
+            REQUIRE_FALSE(ad.fileInfo.diagnostic.empty());
+        }
     }
     const std::string grammarTxt = LocalGgufClient::loadGrammarTextOrFallback(prefs);
     REQUIRE(grammarTxt.find("root") != std::string::npos);
