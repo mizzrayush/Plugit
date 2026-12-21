@@ -392,4 +392,215 @@ std::vector<Mat4> MeshGenerator::generateCloneTransforms(
     return out;
 }
 
+MeshData MeshGenerator::createCatenaryTube(
+    Vec3 start,
+    Vec3 end,
+    float sag,
+    float radius,
+    float forwardBowZ,
+    uint32_t lengthSegs,
+    uint32_t radialSegs)
+{
+    MeshData mesh;
+    const uint32_t lSegs = std::clamp(lengthSegs, 4u, 64u);
+    const uint32_t rSegs = std::clamp(radialSegs, 4u, 24u);
+    const float rad = std::max(0.004f, radius);
+
+    auto evalCurve = [&](float t) noexcept -> Vec3 {
+        const float arc = 4.0f * t * (1.0f - t);
+        return {
+            start.x * (1.0f - t) + end.x * t,
+            start.y * (1.0f - t) + end.y * t - sag * arc,
+            start.z * (1.0f - t) + end.z * t + forwardBowZ * arc
+        };
+    };
+
+    std::vector<Vec3> pts(lSegs + 1u);
+    for (uint32_t i = 0; i <= lSegs; ++i)
+        pts[i] = evalCurve(static_cast<float>(i) / static_cast<float>(lSegs));
+
+    Vec3 prevT{0.0f, 1.0f, 0.0f};
+    Vec3 normal{1.0f, 0.0f, 0.0f};
+    for (uint32_t i = 0; i <= lSegs; ++i) {
+        const Vec3 tDir = (i == 0)
+            ? (pts[1] - pts[0])
+            : ((i == lSegs) ? (pts[lSegs] - pts[lSegs - 1u]) : (pts[i + 1u] - pts[i - 1u]));
+        Vec3 tang = (tDir.lengthSq() > 1.0e-10f) ? tDir.normalized() : Vec3{1.0f, 0.0f, 0.0f};
+
+        if (i == 0) {
+            const Vec3 ref = (std::abs(tang.z) < 0.9f) ? Vec3{0.0f, 0.0f, 1.0f} : Vec3{0.0f, 1.0f, 0.0f};
+            normal = Vec3::cross(tang, ref).normalized();
+        } else {
+            // Parallel transport frame to prevent twisting on vertical cables
+            const Vec3 axis = Vec3::cross(prevT, tang);
+            const float sinA = axis.length();
+            if (sinA > 1.0e-5f) {
+                const float cosA = std::clamp(Vec3::dot(prevT, tang), -1.0f, 1.0f);
+                const Vec3 k = axis * (1.0f / sinA);
+                normal = normal * cosA + Vec3::cross(k, normal) * sinA + k * (Vec3::dot(k, normal) * (1.0f - cosA));
+            }
+            normal = (normal - tang * Vec3::dot(normal, tang));
+            normal = (normal.lengthSq() > 1.0e-10f) ? normal.normalized() : Vec3{1.0f, 0.0f, 0.0f};
+        }
+        prevT = tang;
+        const Vec3 binorm = Vec3::cross(tang, normal).normalized();
+        const float v = static_cast<float>(i) / static_cast<float>(lSegs);
+
+        for (uint32_t j = 0; j < rSegs; ++j) {
+            const float ang = (static_cast<float>(j) / static_cast<float>(rSegs)) * kTauF;
+            const Vec3 nrm = (normal * std::cos(ang) + binorm * std::sin(ang)).normalized();
+            MeshVertex mv;
+            mv.pos = pts[i] + nrm * rad;
+            mv.normal = nrm;
+            mv.uv = {static_cast<float>(j) / static_cast<float>(rSegs), v};
+            mesh.vertices.push_back(mv);
+        }
+    }
+
+    for (uint32_t i = 0; i < lSegs; ++i) {
+        for (uint32_t j = 0; j < rSegs; ++j) {
+            const uint32_t jn = (j + 1u) % rSegs;
+            const uint32_t a = i * rSegs + j;
+            const uint32_t b = i * rSegs + jn;
+            const uint32_t c = (i + 1u) * rSegs + jn;
+            const uint32_t d = (i + 1u) * rSegs + j;
+            mesh.indices.push_back(a);
+            mesh.indices.push_back(b);
+            mesh.indices.push_back(c);
+            mesh.indices.push_back(a);
+            mesh.indices.push_back(c);
+            mesh.indices.push_back(d);
+        }
+    }
+
+    // Watertight end caps
+    auto addCap = [&](uint32_t ringStart, Vec3 center, Vec3 capNormal, bool flipWinding) {
+        const uint32_t cIdx = static_cast<uint32_t>(mesh.vertices.size());
+        MeshVertex cv;
+        cv.pos = center;
+        cv.normal = capNormal;
+        cv.uv = {0.5f, 0.5f};
+        mesh.vertices.push_back(cv);
+        for (uint32_t j = 0; j < rSegs; ++j) {
+            const uint32_t a = ringStart + j;
+            const uint32_t b = ringStart + ((j + 1u) % rSegs);
+            if (flipWinding) {
+                mesh.indices.push_back(cIdx);
+                mesh.indices.push_back(b);
+                mesh.indices.push_back(a);
+            } else {
+                mesh.indices.push_back(cIdx);
+                mesh.indices.push_back(a);
+                mesh.indices.push_back(b);
+            }
+        }
+    };
+    const Vec3 tStart = (pts[1] - pts[0]).lengthSq() > 1.0e-10f ? (pts[1] - pts[0]).normalized() : Vec3{0.0f, 0.0f, 1.0f};
+    const Vec3 tEnd = (pts[lSegs] - pts[lSegs - 1u]).lengthSq() > 1.0e-10f ? (pts[lSegs] - pts[lSegs - 1u]).normalized() : Vec3{0.0f, 0.0f, -1.0f};
+    addCap(0u, pts[0], tStart * -1.0f, true);
+    addCap(lSegs * rSegs, pts[lSegs], tEnd, false);
+
+    mesh.computeBounds();
+    mesh.valid = true;
+    return mesh;
+}
+
+namespace {
+void appendCylinderZ(MeshData& mesh, float radius, float z0, float z1, uint32_t segs)
+{
+    const uint32_t rSegs = std::max(3u, segs);
+    const uint32_t baseSide = static_cast<uint32_t>(mesh.vertices.size());
+    for (uint32_t j = 0; j < rSegs; ++j) {
+        const float a = (static_cast<float>(j) / static_cast<float>(rSegs)) * kTauF;
+        const float ca = std::cos(a), sa = std::sin(a);
+        const Vec3 nrm{ca, sa, 0.0f};
+        mesh.vertices.push_back({{ca * radius, sa * radius, z0}, nrm, {static_cast<float>(j) / rSegs, 0.0f}});
+        mesh.vertices.push_back({{ca * radius, sa * radius, z1}, nrm, {static_cast<float>(j) / rSegs, 1.0f}});
+    }
+    for (uint32_t j = 0; j < rSegs; ++j) {
+        const uint32_t jn = (j + 1u) % rSegs;
+        const uint32_t a = baseSide + j * 2u;
+        const uint32_t b = baseSide + j * 2u + 1u;
+        const uint32_t c = baseSide + jn * 2u + 1u;
+        const uint32_t d = baseSide + jn * 2u;
+        mesh.indices.push_back(a); mesh.indices.push_back(d); mesh.indices.push_back(c);
+        mesh.indices.push_back(a); mesh.indices.push_back(c); mesh.indices.push_back(b);
+    }
+
+    auto addDisc = [&](float z, float nz) {
+        const uint32_t cIdx = static_cast<uint32_t>(mesh.vertices.size());
+        mesh.vertices.push_back({{0.0f, 0.0f, z}, {0.0f, 0.0f, nz}, {0.5f, 0.5f}});
+        const uint32_t ring = static_cast<uint32_t>(mesh.vertices.size());
+        for (uint32_t j = 0; j < rSegs; ++j) {
+            const float a = (static_cast<float>(j) / static_cast<float>(rSegs)) * kTauF;
+            const float ca = std::cos(a), sa = std::sin(a);
+            mesh.vertices.push_back({{ca * radius, sa * radius, z}, {0.0f, 0.0f, nz}, {0.5f + 0.5f * ca, 0.5f + 0.5f * sa}});
+        }
+        for (uint32_t j = 0; j < rSegs; ++j) {
+            const uint32_t v0 = ring + j;
+            const uint32_t v1 = ring + ((j + 1u) % rSegs);
+            if (nz > 0.0f) {
+                mesh.indices.push_back(cIdx); mesh.indices.push_back(v0); mesh.indices.push_back(v1);
+            } else {
+                mesh.indices.push_back(cIdx); mesh.indices.push_back(v1); mesh.indices.push_back(v0);
+            }
+        }
+    };
+    addDisc(z0, -1.0f);
+    addDisc(z1, 1.0f);
+}
+
+void appendBox(MeshData& mesh, Vec3 minP, Vec3 maxP)
+{
+    const Vec3 p[8] = {
+        {minP.x, minP.y, minP.z}, {maxP.x, minP.y, minP.z}, {maxP.x, maxP.y, minP.z}, {minP.x, maxP.y, minP.z},
+        {minP.x, minP.y, maxP.z}, {maxP.x, minP.y, maxP.z}, {maxP.x, maxP.y, maxP.z}, {minP.x, maxP.y, maxP.z}
+    };
+    const int faces[6][4] = {
+        {4, 5, 6, 7}, {1, 0, 3, 2}, {3, 7, 6, 2}, {0, 1, 5, 4}, {5, 1, 2, 6}, {0, 4, 7, 3}
+    };
+    const Vec3 norms[6] = {
+        {0, 0, 1}, {0, 0, -1}, {0, 1, 0}, {0, -1, 0}, {1, 0, 0}, {-1, 0, 0}
+    };
+    for (int f = 0; f < 6; ++f) {
+        const uint32_t base = static_cast<uint32_t>(mesh.vertices.size());
+        mesh.vertices.push_back({p[faces[f][0]], norms[f], {0, 0}});
+        mesh.vertices.push_back({p[faces[f][1]], norms[f], {1, 0}});
+        mesh.vertices.push_back({p[faces[f][2]], norms[f], {1, 1}});
+        mesh.vertices.push_back({p[faces[f][3]], norms[f], {0, 1}});
+        mesh.indices.push_back(base + 0); mesh.indices.push_back(base + 1); mesh.indices.push_back(base + 2);
+        mesh.indices.push_back(base + 0); mesh.indices.push_back(base + 2); mesh.indices.push_back(base + 3);
+    }
+}
+} // namespace
+
+MeshData MeshGenerator::createKnobPointerMesh(float radius, float height)
+{
+    MeshData mesh;
+    const float r = std::max(0.05f, radius);
+    const float h = std::max(0.05f, height);
+    // Skirt base + main knurled barrel along +Z faceplate normal
+    appendCylinderZ(mesh, r * 1.12f, 0.0f, h * 0.25f, 20u);
+    appendCylinderZ(mesh, r, h * 0.25f, h, 20u);
+    // Raised indicator pointer bar along +Y (rotates visibly around Z)
+    const float barHalfW = r * 0.14f;
+    appendBox(mesh, {-barHalfW, r * 0.12f, h * 0.90f}, {barHalfW, r * 1.04f, h * 1.22f});
+    mesh.computeBounds();
+    mesh.valid = true;
+    return mesh;
+}
+
+MeshData MeshGenerator::createPatchJackMesh(float radius, float depth)
+{
+    MeshData mesh;
+    const float r = std::max(0.04f, radius);
+    const float d = std::max(0.04f, depth);
+    // Hexagonal Eurorack nut base + round barrel socket along +Z
+    appendCylinderZ(mesh, r * 1.18f, 0.0f, d * 0.55f, 6u);
+    appendCylinderZ(mesh, r * 0.72f, d * 0.55f, d, 14u);
+    mesh.computeBounds();
+    mesh.valid = true;
+    return mesh;
+}
+
 } // namespace plugit::core::scene

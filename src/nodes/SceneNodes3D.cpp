@@ -697,6 +697,220 @@ private:
     std::atomic<float> cvRate_{0.0f};
 };
 
+// 17. scene3d.control — Physical 3D Knob / Slider / Button / Toggle
+class Scene3DControlNode final : public SceneGraphNodeBase {
+public:
+    const char* getTypeId() const noexcept override { return "scene3d.control"; }
+    std::span<const core::PortDescriptor> getPorts() const noexcept override
+    {
+        static constexpr core::PortDescriptor kP[] = {
+            {"materialIn", core::SignalType::SceneMaterial, false},
+            {"modIn",      core::SignalType::CV,            false},
+            {"objectOut",  core::SignalType::SceneObject,   true},
+            {"cvOut",      core::SignalType::CV,            true},
+            {"trigOut",    core::SignalType::CV,            true},
+        };
+        return kP;
+    }
+    std::span<const core::ParameterDescriptor> getParameters() const noexcept override
+    {
+        static constexpr core::ParameterDescriptor kP[] = {
+            {"kind",   "Kind",   0.0f,   3.0f, 0.0f, 1.0f, "", "Knob|Slider|Button|Toggle", 1.0f},
+            {"value",  "Value",  0.0f,   1.0f, 0.5f, 1.0f, ""},
+            {"x",      "Pos X", -20.0f, 20.0f, 0.0f, 1.0f, ""},
+            {"y",      "Pos Y", -20.0f, 20.0f, 0.0f, 1.0f, ""},
+            {"z",      "Pos Z", -20.0f, 20.0f, 0.0f, 1.0f, ""},
+            {"rotX",   "Rot X", -360.0f, 360.0f, 0.0f, 1.0f, "deg"},
+            {"rotY",   "Rot Y", -360.0f, 360.0f, 0.0f, 1.0f, "deg"},
+            {"rotZ",   "Rot Z", -360.0f, 360.0f, 0.0f, 1.0f, "deg"},
+            {"scale",  "Scale",  0.05f, 10.0f, 1.0f, 1.0f, ""},
+            {"travel", "Travel", 0.1f,   2.0f, 0.6f, 1.0f, "m"},
+            {"color",  "Color",  0.0f,   7.0f, 0.0f, 1.0f, "", "Cyan|Amber|Coral|Emerald|Violet|White|Gold|Red", 1.0f},
+        };
+        return kP;
+    }
+    void prepare(double, size_t) override {}
+    void reset() noexcept override
+    {
+        prevVal_ = value_.load(std::memory_order_relaxed);
+        trigHoldSamples_ = 0;
+    }
+    void setParameter(uint32_t idx, float v) noexcept override
+    {
+        if (idx == 0) desc_.kind = static_cast<core::scene::Control3DKind>(std::clamp(static_cast<int>(std::round(v)), 0, 3));
+        else if (idx == 1) {
+            const float c = std::clamp(std::isfinite(v) ? v : 0.0f, 0.0f, 1.0f);
+            value_.store(c, std::memory_order_relaxed);
+            desc_.value = c;
+        }
+        else if (idx == 2) desc_.position.x = v;
+        else if (idx == 3) desc_.position.y = v;
+        else if (idx == 4) desc_.position.z = v;
+        else if (idx == 5) desc_.rotationDeg.x = v;
+        else if (idx == 6) desc_.rotationDeg.y = v;
+        else if (idx == 7) desc_.rotationDeg.z = v;
+        else if (idx == 8) desc_.scale = std::clamp(v, 0.05f, 10.0f);
+        else if (idx == 9) desc_.travel = std::clamp(v, 0.1f, 2.0f);
+        else if (idx == 10) desc_.colorIndex = static_cast<uint8_t>(std::clamp(static_cast<int>(std::round(v)), 0, 7));
+    }
+    [[nodiscard]] const core::scene::Control3DDesc* asControl3D() const noexcept override { return &desc_; }
+    void processSubBlock(const core::ProcessContext& ctx, std::span<const core::PortView> inputs, std::span<core::PortView> outputs) noexcept override
+    {
+        if (!outputs.empty())
+            emit3dToken(outputs[0], 3017.0);
+        const float val = value_.load(std::memory_order_relaxed);
+        if (val >= 0.5f && prevVal_ < 0.5f)
+            trigHoldSamples_ = static_cast<int>(core::kSubBlockSize);
+        prevVal_ = val;
+
+        const size_t n = std::min(ctx.numSamples, core::kSubBlockSize);
+        const bool hasMod = (inputs.size() > 1u && !inputs[1].audioOrCv.empty());
+        if (outputs.size() > 1u && !outputs[1].audioOrCv.empty()) {
+            for (size_t s = 0; s < n; ++s) {
+                const float m = hasMod ? inputs[1].audioOrCv[s] : 0.0f;
+                outputs[1].audioOrCv[s] = std::isfinite(m) ? (val + m) : val;
+            }
+        }
+        if (outputs.size() > 2u && !outputs[2].audioOrCv.empty()) {
+            for (size_t s = 0; s < n; ++s) {
+                outputs[2].audioOrCv[s] = (trigHoldSamples_ > 0) ? 1.0f : 0.0f;
+                if (trigHoldSamples_ > 0) --trigHoldSamples_;
+            }
+        }
+    }
+
+private:
+    core::scene::Control3DDesc desc_{};
+    std::atomic<float> value_{0.5f};
+    float prevVal_ = 0.5f;
+    int trigHoldSamples_ = 0;
+};
+
+// 18. scene3d.jack — Physical 3D Eurorack Patch Jack (Audio/CV Passthrough + Live LED Level)
+class Scene3DJackNode final : public SceneGraphNodeBase {
+public:
+    const char* getTypeId() const noexcept override { return "scene3d.jack"; }
+    std::span<const core::PortDescriptor> getPorts() const noexcept override
+    {
+        static constexpr core::PortDescriptor kP[] = {
+            {"signalIn",   core::SignalType::Audio,         false},
+            {"cvIn",       core::SignalType::CV,            false},
+            {"materialIn", core::SignalType::SceneMaterial, false},
+            {"objectOut",  core::SignalType::SceneObject,   true},
+            {"signalOut",  core::SignalType::Audio,         true},
+            {"cvOut",      core::SignalType::CV,            true},
+        };
+        return kP;
+    }
+    std::span<const core::ParameterDescriptor> getParameters() const noexcept override
+    {
+        static constexpr core::ParameterDescriptor kP[] = {
+            {"direction",  "Direction",   0.0f,   1.0f, 0.0f, 1.0f, "", "Input|Output", 1.0f},
+            {"signalKind", "Signal Kind", 0.0f,   1.0f, 0.0f, 1.0f, "", "Audio|CV", 1.0f},
+            {"x",          "Pos X",     -20.0f,  20.0f, 0.0f, 1.0f, ""},
+            {"y",          "Pos Y",     -20.0f,  20.0f, 0.0f, 1.0f, ""},
+            {"z",          "Pos Z",     -20.0f,  20.0f, 0.0f, 1.0f, ""},
+            {"rotX",       "Rot X",    -360.0f, 360.0f, 0.0f, 1.0f, "deg"},
+            {"rotY",       "Rot Y",    -360.0f, 360.0f, 0.0f, 1.0f, "deg"},
+            {"rotZ",       "Rot Z",    -360.0f, 360.0f, 0.0f, 1.0f, "deg"},
+            {"scale",      "Scale",      0.05f,  10.0f, 1.0f, 1.0f, ""},
+            {"color",      "Color",      0.0f,    7.0f, 1.0f, 1.0f, "", "Cyan|Amber|Coral|Emerald|Violet|White|Gold|Red", 1.0f},
+        };
+        return kP;
+    }
+    void prepare(double, size_t) override {}
+    void reset() noexcept override { liveLevel_.store(0.0f, std::memory_order_relaxed); }
+    void setParameter(uint32_t idx, float v) noexcept override
+    {
+        if (idx == 0) desc_.isOutput = (v >= 0.5f);
+        else if (idx == 1) desc_.signalKind = static_cast<uint8_t>(std::clamp(static_cast<int>(std::round(v)), 0, 1));
+        else if (idx == 2) desc_.position.x = v;
+        else if (idx == 3) desc_.position.y = v;
+        else if (idx == 4) desc_.position.z = v;
+        else if (idx == 5) desc_.rotationDeg.x = v;
+        else if (idx == 6) desc_.rotationDeg.y = v;
+        else if (idx == 7) desc_.rotationDeg.z = v;
+        else if (idx == 8) desc_.scale = std::clamp(v, 0.05f, 10.0f);
+        else if (idx == 9) desc_.colorIndex = static_cast<uint8_t>(std::clamp(static_cast<int>(std::round(v)), 0, 7));
+    }
+    [[nodiscard]] const core::scene::Jack3DDesc* asJack3D() const noexcept override { return &desc_; }
+    [[nodiscard]] float liveSignalLevel() const noexcept override { return liveLevel_.load(std::memory_order_relaxed); }
+    void processSubBlock(const core::ProcessContext& ctx, std::span<const core::PortView> inputs, std::span<core::PortView> outputs) noexcept override
+    {
+        if (!outputs.empty())
+            emit3dToken(outputs[0], 3018.0);
+        const size_t n = std::min(ctx.numSamples, core::kSubBlockSize);
+        float peak = 0.0f;
+        const bool hasAud = (!inputs.empty() && !inputs[0].audioOrCv.empty());
+        if (outputs.size() > 1u && !outputs[1].audioOrCv.empty()) {
+            for (size_t s = 0; s < n; ++s) {
+                const float v = hasAud ? inputs[0].audioOrCv[s] : 0.0f;
+                const float clean = std::isfinite(v) ? v : 0.0f;
+                outputs[1].audioOrCv[s] = clean;
+                peak = std::max(peak, std::abs(clean));
+            }
+        }
+        const bool hasCv = (inputs.size() > 1u && !inputs[1].audioOrCv.empty());
+        if (outputs.size() > 2u && !outputs[2].audioOrCv.empty()) {
+            for (size_t s = 0; s < n; ++s) {
+                const float v = hasCv ? inputs[1].audioOrCv[s] : 0.0f;
+                const float clean = std::isfinite(v) ? v : 0.0f;
+                outputs[2].audioOrCv[s] = clean;
+                peak = std::max(peak, std::abs(clean));
+            }
+        }
+        liveLevel_.store(std::clamp(peak, 0.0f, 1.0f), std::memory_order_relaxed);
+    }
+
+private:
+    core::scene::Jack3DDesc desc_{};
+    std::atomic<float> liveLevel_{0.0f};
+};
+
+// 19. scene3d.cable — Explicit Sagging 3D Catenary Patch Cable Between Two 3D Jacks
+class Scene3DCableNode final : public SceneGraphNodeBase {
+public:
+    const char* getTypeId() const noexcept override { return "scene3d.cable"; }
+    std::span<const core::PortDescriptor> getPorts() const noexcept override
+    {
+        static constexpr core::PortDescriptor kP[] = {
+            {"jackA",      core::SignalType::SceneObject,   false},
+            {"jackB",      core::SignalType::SceneObject,   false},
+            {"materialIn", core::SignalType::SceneMaterial, false},
+            {"objectOut",  core::SignalType::SceneObject,   true},
+        };
+        return kP;
+    }
+    std::span<const core::ParameterDescriptor> getParameters() const noexcept override
+    {
+        static constexpr core::ParameterDescriptor kP[] = {
+            {"sag",       "Gravity Sag", 0.0f,   2.5f, 0.55f,  1.0f, "m"},
+            {"thickness", "Thickness",   0.008f, 0.12f, 0.032f, 1.0f, "m"},
+            {"bowZ",      "Forward Bow", 0.0f,   1.5f, 0.25f,  1.0f, "m"},
+            {"color",     "Color",       0.0f,   7.0f, 2.0f,   1.0f, "", "Cyan|Amber|Coral|Emerald|Violet|White|Gold|Red", 1.0f},
+        };
+        return kP;
+    }
+    void prepare(double, size_t) override {}
+    void reset() noexcept override {}
+    void setParameter(uint32_t idx, float v) noexcept override
+    {
+        if (idx == 0) desc_.sag = std::clamp(v, 0.0f, 2.5f);
+        else if (idx == 1) desc_.thickness = std::clamp(v, 0.008f, 0.12f);
+        else if (idx == 2) desc_.bowZ = std::clamp(v, 0.0f, 1.5f);
+        else if (idx == 3) desc_.colorIndex = static_cast<uint8_t>(std::clamp(static_cast<int>(std::round(v)), 0, 7));
+    }
+    [[nodiscard]] const core::scene::Cable3DDesc* asCable3D() const noexcept override { return &desc_; }
+    void processSubBlock(const core::ProcessContext&, std::span<const core::PortView>, std::span<core::PortView> outputs) noexcept override
+    {
+        if (!outputs.empty())
+            emit3dToken(outputs[0], 3019.0);
+    }
+
+private:
+    core::scene::Cable3DDesc desc_{};
+};
+
 } // namespace
 
 void register_scene3d_view(NodeRegistry& r) { r.registerType<Scene3DViewNode>("Scene 3D View", "Scene 3D"); }
@@ -715,6 +929,9 @@ void register_scene3d_join(NodeRegistry& r) { r.registerType<Scene3DJoinNode>("S
 void register_scene3d_subdivide(NodeRegistry& r) { r.registerType<Scene3DSubdivideNode>("Scene 3D Subdivide", "Scene 3D"); }
 void register_scene3d_displace(NodeRegistry& r) { r.registerType<Scene3DDisplaceNode>("Scene 3D Displace", "Scene 3D"); }
 void register_scene3d_particles(NodeRegistry& r) { r.registerType<Scene3DParticlesNode>("Scene 3D Particles", "Scene 3D"); }
+void register_scene3d_control(NodeRegistry& r) { r.registerType<Scene3DControlNode>("Scene 3D Control", "Scene 3D"); }
+void register_scene3d_jack(NodeRegistry& r) { r.registerType<Scene3DJackNode>("Scene 3D Jack", "Scene 3D"); }
+void register_scene3d_cable(NodeRegistry& r) { r.registerType<Scene3DCableNode>("Scene 3D Cable", "Scene 3D"); }
 
 void registerSceneNodes3D(NodeRegistry& r)
 {
@@ -734,6 +951,9 @@ void registerSceneNodes3D(NodeRegistry& r)
     register_scene3d_subdivide(r);
     register_scene3d_displace(r);
     register_scene3d_particles(r);
+    register_scene3d_control(r);
+    register_scene3d_jack(r);
+    register_scene3d_cable(r);
 }
 
 } // namespace plugit::nodes

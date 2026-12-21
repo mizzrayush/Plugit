@@ -385,4 +385,41 @@ struct World3DBlockMapDesc {
     std::string asciiLayout; // '.', '#', '/', '\\', 'A', 'V', '=', '~', 'I', 'S', '^', 'o', 'G', 'C', 'P'
 };
 
+// Interactive 3D Modular Hardware Controls, Patch Jacks & Catenary Cables
+enum class Control3DKind : uint8_t {
+    Knob = 0,
+    Slider = 1,
+    Button = 2,
+    Toggle = 3
+};
+
+struct Control3DDesc {
+    Control3DKind kind = Control3DKind::Knob;
+    float value = 0.5f;
+    Vec3 position{0.0f, 0.0f, 0.0f};
+    Vec3 rotationDeg{0.0f, 0.0f, 0.0f};
+    float scale = 1.0f;
+    float travel = 0.6f;
+    float minAngleDeg = -135.0f;
+    float maxAngleDeg = 135.0f;
+    uint8_t colorIndex = 0; // 0..7 palette index
+};
+
+struct Jack3DDesc {
+    bool isOutput = false;
+    uint8_t signalKind = 0; // 0 = Audio, 1 = CV
+    Vec3 position{0.0f, 0.0f, 0.0f};
+    Vec3 rotationDeg{0.0f, 0.0f, 0.0f};
+    float scale = 1.0f;
+    uint8_t colorIndex = 1; // 0..7 palette index
+};
+
+struct Cable3DDesc {
+    float sag = 0.55f;
+    float thickness = 0.032f;
+    float bowZ = 0.25f;
+    uint8_t colorIndex = 2; // 0..7 palette index
+    uint32_t segments = 20u;
+};
+
 } // namespace plugit::core::scene

@@ -11,12 +11,12 @@
 
 | Metric | Verified Value | Details |
 | :--- | :--- | :--- |
-| **Built-in Nodes** | `614` | Across `67` categories & `33` namespaces, `7` typed signal streams |
+| **Built-in Nodes** | `617` | Across `67` categories & `33` namespaces, `7` typed signal streams |
 | **Scene Studio UI Widgets** | `48` | `SceneWidgetKind` (`0..47`) + OpenGL 3.3 shaders, 3D PBR, QuickJS & WebView2 |
 | **Showcase Patches** | `56` | Hand-crafted playable instruments, FX racks, shaders, and demos |
 | **Datit v2 DSP Scripts** | `73` | Live-coded sample-accurate examples & building blocks |
 | **GLSL Shader Presets** | `35` | `#version 330 core` audio- and parameter-reactive fragment shaders |
-| **Interactive Help Patches** | `610` | Per-node `.plugit` documentation patches |
+| **Interactive Help Patches** | `613` | Per-node `.plugit` documentation patches |
 | **Learn Tutorials** | `75` | Structured interactive lessons in the built-in Learn catalog |
 | **Architecture Decisions** | `18` | `ADR-001` through `ADR-018` |
 | **Codebase Scale** | `782` files / `245,127` LOC | `src/` + `sdk/` + `tests/` (`811` files / `252,291` LOC incl. tools & ML pipeline) |
@@ -118,11 +118,11 @@ Plugit provides **`614` built-in nodes** across **`67` categories** and **`33` n
 | **Modulation, Containers, Poly & Microtonal** | `73` | `mod.*` (`36`), `sub.*` (`22`), `cv.*` (`8`), `poly.*` (`7`) — ADSR, DAHDSR, AHD, LFO, slew, env follower, `mod.poly_module`, `mod.parallel_module`, `mod.rack_canvas`, `mod.quantizer_edo`, `mod.scala_mapper`, `mod.just_intonation` |
 | **Samplers & Clips** | `10` | `sampler.*` (`10`) — `sampler.multi_zone`, `sampler.clip_track`, `sampler.slicer`, `sampler.drum_pad16`, `sampler.granular_cloud`, `sampler.partials` (plus `gen.sampler` & `gen.multisampler` under Generators) |
 | **Routing, Buses, I/O, Math, Logic & Analysis** | `157` | `math.*` (`26`), `data.*` (`25`), `route.*` (`21`, incl. `route.matrix_8x8` & Mid/Side), `logic.*` (`19`), `util.*` (`17`, incl. `util.recorder`, `util.audio_player`, `util.folder_list`, `util.file_info`, `util.gamepad`, `util.keyboard`), `bus.*` (`14`), `ana.*` (`12`, LUFS, True Peak, FFT, Pitch, Onset), `sys.*` (`10`), `core.*` (`9`, incl. `core.audio_out_bus` up to 16 stereo / 32 ch), `conv.*` (`3`), `audio.*` (`1`) |
-| **Scene 2D, 3D PBR, Surfaces & UI Nodes** | `90` | `scene.*` (`26`), `scene3d.*` (`26`), `ui.*` (`23`), `surface.*` (`8`), `scene2d.*` (`7`) — Full procedural UI, 3D PBR, Jolt physics, spatial audio, and 2D game world graphs |
+| **Scene 2D, 3D PBR, Surfaces & UI Nodes** | `93` | `scene.*` (`26`), `scene3d.*` (`29`, incl. interactive 3D controls, jacks & catenary cables), `ui.*` (`23`), `surface.*` (`8`), `scene2d.*` (`7`) — Full procedural UI, 3D PBR, Jolt physics, spatial audio, 3D modular racks, and 2D game world graphs |
 | **ARA2, Machine Learning & Plugin Hosting** | `6` | `ara.*` (`4`: `clip_reader`, `pitch_editor`, `time_align`, `harmony_gen`), `ml.onnx_runtime` (`1`), `host.vst3` (`1`) |
-| **Total Unique Built-in Nodes** | **`614`** | Exact sum across all `33` namespaces |
+| **Total Unique Built-in Nodes** | **`617`** | Exact sum across all `33` namespaces |
 
-*Counts above are grouped strictly by `typeId` namespace prefix so every node is counted exactly once (`81 + 68 + 79 + 25 + 25 + 73 + 10 + 157 + 90 + 6 = 614`).*
+*Counts above are grouped strictly by `typeId` namespace prefix so every node is counted exactly once (`81 + 68 + 79 + 25 + 25 + 73 + 10 + 157 + 93 + 6 = 617`).*
 
 ---
 
@@ -229,9 +229,10 @@ Built on the **Celemony ARA SDK 2.3.0** (`ADR-016`), Plugit provides full offlin
 
 Plugit extends modular audio into interactive 3D visuals, spatial soundscapes, and playable audio-reactive games (`ADR-006`).
 
-### 3D Engine (`scene3d.*` — `26` Nodes)
+### 3D Engine (`scene3d.*` — `29` Nodes)
 
 - **GPU PBR Viewport:** OpenGL 3.3 FBO-backed PBR renderer (`Viewport3D` + `OpenGl3DPbrEngine`) supporting procedural shapes, imported 3D models, PBR materials (`scene3d.material`, `scene3d.material_mix`), and procedural `surface.*` networks (`8` nodes).
+- **Interactive 3D Modular Hardware:** Physical ray-picked 3D knobs, sliders, buttons, and toggles (`scene3d.control`), 3D Eurorack patch jacks (`scene3d.jack`) with live signal-level glow, and sagging/draggable 3D catenary patch cables (`scene3d.cable` + automatic live 3D cables between patched jacks).
 - **Jolt Physics Simulation:** Rigid bodies, collision shapes, and physical joints (`scene3d.physics`, `scene3d.body`, `scene3d.joint`) controllable via audio/CV/MIDI/gamepad signals.
 - **3D Spatial Audio:** Spatialized sound emitters (`scene3d.sound`), listener transforms (`scene3d.listener`), and acoustic reverb zones (`scene3d.reverb_zone`).
 

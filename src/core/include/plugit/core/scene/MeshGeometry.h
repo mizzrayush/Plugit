@@ -98,6 +98,16 @@ private:
 class MeshGenerator {
 public:
     [[nodiscard]] static MeshData createParametric(Shape3DKind kind, float radius = 0.5f, uint32_t segs = 24);
+    [[nodiscard]] static MeshData createCatenaryTube(
+        Vec3 start,
+        Vec3 end,
+        float sag = 0.55f,
+        float radius = 0.032f,
+        float forwardBowZ = 0.25f,
+        uint32_t lengthSegs = 20,
+        uint32_t radialSegs = 8);
+    [[nodiscard]] static MeshData createKnobPointerMesh(float radius = 0.28f, float height = 0.24f);
+    [[nodiscard]] static MeshData createPatchJackMesh(float radius = 0.14f, float depth = 0.12f);
     [[nodiscard]] static MeshData skinMeshToPose(const MeshData& src, uint32_t clipIndex, float timeSec);
     [[nodiscard]] static std::vector<Mat4> generateCloneTransforms(
         const CloneArrayDesc& desc,

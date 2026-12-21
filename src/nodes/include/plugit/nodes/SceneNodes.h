@@ -65,6 +65,10 @@ public:
     [[nodiscard]] virtual const core::scene::World2DDesc* asWorld2D() const noexcept { return nullptr; }
     [[nodiscard]] virtual const core::scene::Sprite2DDesc* asSprite2D() const noexcept { return nullptr; }
     [[nodiscard]] virtual const core::scene::World3DBlockMapDesc* asWorld3DBlockMap() const noexcept { return nullptr; }
+    [[nodiscard]] virtual const core::scene::Control3DDesc* asControl3D() const noexcept { return nullptr; }
+    [[nodiscard]] virtual const core::scene::Jack3DDesc* asJack3D() const noexcept { return nullptr; }
+    [[nodiscard]] virtual const core::scene::Cable3DDesc* asCable3D() const noexcept { return nullptr; }
+    [[nodiscard]] virtual float liveSignalLevel() const noexcept { return 0.0f; }
     [[nodiscard]] virtual core::scene::SceneScriptWorker* asScriptWorker() noexcept { return nullptr; }
     [[nodiscard]] virtual uint32_t consumePendingBurst() noexcept { return 0; }
     virtual void setRuntimeBodyId(uint64_t) noexcept {}

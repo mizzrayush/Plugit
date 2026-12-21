@@ -99,6 +99,9 @@ public:
     [[nodiscard]] uint64_t selected3DNodeId() const noexcept { return selected3DNodeId_; }
     [[nodiscard]] uint64_t lastPicked3DNodeId() const noexcept { return lastPicked3DNodeId_; }
     [[nodiscard]] uint64_t pickTriggerCount() const noexcept { return pickTriggerCount_; }
+    [[nodiscard]] uint64_t active3DControlNodeId() const noexcept { return active3DControlNodeId_; }
+    [[nodiscard]] uint64_t dragging3DJackSrcId() const noexcept { return dragging3DJackSrcId_; }
+    [[nodiscard]] size_t rendered3DCableCount() const noexcept { return rendered3DCableCount_; }
 
     void setPausedWhenHidden(bool paused) noexcept { pausedWhenHidden_ = paused; }
     [[nodiscard]] bool isPausedWhenHidden() const noexcept { return pausedWhenHidden_; }
@@ -154,6 +157,21 @@ private:
     juce::Rectangle<float> lastViewportBounds_{0.0f, 0.0f, 320.0f, 200.0f};
 
     std::array<core::scene::MeshData, 7> parametricMeshes_{};
+    core::scene::MeshData knobMesh_{};
+    core::scene::MeshData jackMesh_{};
+    std::unordered_map<uint64_t, core::scene::MeshData> dynamicCableMeshes_;
+    core::scene::MeshData dragPreviewCableMesh_{};
+    struct Jack3DWorldInfo {
+        uint64_t nodeId = 0;
+        core::scene::Vec3 worldPos{};
+        core::scene::Vec3 worldNormal{0.0f, 0.0f, 1.0f};
+        bool isOutput = false;
+        uint8_t signalKind = 0;
+        uint8_t colorIndex = 1;
+        float liveLevel = 0.0f;
+    };
+    std::unordered_map<uint64_t, Jack3DWorldInfo> jackWorldInfos_;
+    size_t rendered3DCableCount_ = 0;
     bool parametricReady_ = false;
     std::unordered_map<uint64_t, core::scene::MeshData> derivedMeshes_;
     std::unordered_map<uint64_t, uint64_t> derivedMeshHashes_;
@@ -224,6 +242,17 @@ private:
     uint64_t capturedScriptElemId_ = 0;
     uint64_t lastPicked3DNodeId_ = 0;
     uint64_t pickTriggerCount_ = 0;
+
+    // Interactive 3D modular controls & draggable 3D catenary patch cables
+    uint64_t active3DControlNodeId_ = 0;
+    core::scene::Control3DKind active3DControlKind_ = core::scene::Control3DKind::Knob;
+    float active3DControlStartVal_ = 0.5f;
+    uint64_t dragging3DJackSrcId_ = 0;
+    bool dragging3DJackSrcIsOutput_ = true;
+    uint8_t dragging3DJackSignalKind_ = 0;
+    uint64_t dragging3DJackMovingCableId_ = 0;
+    uint64_t hovered3DJackDstId_ = 0;
+    core::scene::Vec3 dragCableEndWorld_{};
 };
 
 } // namespace plugit::runtime

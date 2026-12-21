@@ -119,6 +119,7 @@ add_executable(plugit_runtime_tests
     test_phase5d_jolt_spatial.cpp
     test_phase5d_live_scene.cpp
     test_phase5d_opengl_pbr.cpp
+    test_scene3d_modular_controls_and_cables.cpp
     test_phase5d_quickjs_game.cpp
     test_phase5d_studio_editors.cpp
     test_hardening_wave1_audio_theme.cpp

@@ -147,12 +147,74 @@ bool forwardCapturedPointerToScript(
     return eng.dispatchPointerEvent(canvasIdx, elemId, eventName, lx, ly, 0.0f);
 }
 
+ColorRgba modularPaletteColor(uint8_t idx) noexcept
+{
+    static constexpr ColorRgba kPal[8] = {
+        {0.13f, 0.83f, 0.93f, 1.0f}, // 0 Cyan
+        {0.96f, 0.62f, 0.04f, 1.0f}, // 1 Amber
+        {0.98f, 0.44f, 0.34f, 1.0f}, // 2 Coral
+        {0.13f, 0.77f, 0.37f, 1.0f}, // 3 Emerald
+        {0.66f, 0.33f, 0.97f, 1.0f}, // 4 Violet
+        {0.92f, 0.95f, 0.98f, 1.0f}, // 5 White
+        {0.98f, 0.80f, 0.08f, 1.0f}, // 6 Gold
+        {0.94f, 0.27f, 0.27f, 1.0f}, // 7 Red
+    };
+    return kPal[idx & 7u];
+}
+
+Ray3 computePacketCameraRay(const Scene3DRenderPacket& packet, float normX, float normY) noexcept
+{
+    const float w = static_cast<float>(std::max(1, packet.width));
+    const float h = static_cast<float>(std::max(1, packet.height));
+    const float aspect = w / h;
+    const Vec3 fwd = (packet.cameraTarget - packet.cameraEye).normalized();
+    Vec3 right = Vec3::cross(fwd, packet.cameraUp).normalized();
+    if (right.lengthSq() < 1.0e-5f) right = {1.0f, 0.0f, 0.0f};
+    const Vec3 up = Vec3::cross(right, fwd).normalized();
+    const float ndcX = std::clamp(normX, 0.0f, 1.0f) * 2.0f - 1.0f;
+    const float ndcY = 1.0f - std::clamp(normY, 0.0f, 1.0f) * 2.0f;
+
+    Ray3 ray{};
+    if (packet.orthographic) {
+        ray.origin = packet.cameraEye
+                   + right * (ndcX * packet.orthoHalfHeight * aspect)
+                   + up * (ndcY * packet.orthoHalfHeight);
+        ray.dir = fwd;
+    } else {
+        const float tanHalfFov = std::tan(std::clamp(packet.fovDeg, 5.0f, 170.0f) * kDegToRad * 0.5f);
+        ray.origin = packet.cameraEye;
+        ray.dir = (fwd + right * (ndcX * aspect * tanHalfFov) + up * (ndcY * tanHalfFov)).normalized();
+    }
+    return ray;
+}
+
+bool intersectRayWithPlane(const Ray3& ray, Vec3 planePt, Vec3 planeNormal, Vec3& outHit) noexcept
+{
+    const float denom = Vec3::dot(ray.dir, planeNormal);
+    if (std::abs(denom) < 1.0e-5f)
+        return false;
+    const float t = Vec3::dot(planePt - ray.origin, planeNormal) / denom;
+    if (t <= 0.01f || t > 200.0f)
+        return false;
+    outHit = ray.origin + ray.dir * t;
+    return true;
+}
+
+float pointToRayDistance(Vec3 pt, const Ray3& ray) noexcept
+{
+    const Vec3 v = pt - ray.origin;
+    const float proj = std::max(0.0f, Vec3::dot(v, ray.dir));
+    return (v - ray.dir * proj).length();
+}
+
 } // namespace
 
 LiveSceneRuntime::LiveSceneRuntime()
 {
     for (int i = 0; i < 7; ++i)
         parametricMeshes_[static_cast<size_t>(i)] = MeshGenerator::createParametric(static_cast<Shape3DKind>(i), 0.5f, 18);
+    knobMesh_ = MeshGenerator::createKnobPointerMesh(0.28f, 0.24f);
+    jackMesh_ = MeshGenerator::createPatchJackMesh(0.14f, 0.12f);
     parametricReady_ = true;
 }
 
@@ -639,10 +701,30 @@ void LiveSceneRuntime::append3DSubgraph(
         uint64_t id = 0;
         Mat4 parentMat = Mat4::identity();
     };
+    if (!parametricReady_) {
+        for (int i = 0; i < 7; ++i)
+            parametricMeshes_[static_cast<size_t>(i)] = MeshGenerator::createParametric(static_cast<Shape3DKind>(i), 0.5f, 18);
+        knobMesh_ = MeshGenerator::createKnobPointerMesh(0.28f, 0.24f);
+        jackMesh_ = MeshGenerator::createPatchJackMesh(0.14f, 0.12f);
+        parametricReady_ = true;
+    }
     std::unordered_set<uint64_t> visited;
     std::vector<StackEntry> stack = {{rootNodeId, Mat4::identity()}};
     lastPacketObjNodeIds_.clear();
     mergedParticles_.clear();
+    jackWorldInfos_.clear();
+    rendered3DCableCount_ = 0;
+
+    struct ExplicitCableReq {
+        uint64_t nodeId = 0;
+        uint64_t jackA = 0;
+        uint64_t jackB = 0;
+        Cable3DDesc desc{};
+        PbrMaterialDesc mat{};
+        bool hasCustomMat = false;
+        std::optional<SurfaceProgramDesc> surf;
+    };
+    std::vector<ExplicitCableReq> explicitCables;
 
     while (!stack.empty()) {
         const auto entry = stack.back();
@@ -762,6 +844,107 @@ void LiveSceneRuntime::append3DSubgraph(
             }
             packet.instancedBatches.push_back(std::move(batch));
             continue;
+        } else if (n->typeId == "scene3d.control") {
+            const auto kind = static_cast<Control3DKind>(std::clamp(static_cast<int>(std::round(readParam(*n, "kind", 0.0f))), 0, 3));
+            const float val = std::clamp(readParam(*n, "value", 0.5f), 0.0f, 1.0f);
+            const Vec3 pos{readParam(*n, "x", 0.0f), readParam(*n, "y", 0.0f), readParam(*n, "z", 0.0f)};
+            const Vec3 rot{readParam(*n, "rotX", 0.0f), readParam(*n, "rotY", 0.0f), readParam(*n, "rotZ", 0.0f)};
+            const float sc = std::clamp(readParam(*n, "scale", 1.0f), 0.05f, 10.0f);
+            const float travel = std::clamp(readParam(*n, "travel", 0.6f), 0.1f, 2.0f);
+            const auto colorIdx = static_cast<uint8_t>(std::clamp(static_cast<int>(std::round(readParam(*n, "color", 0.0f))), 0, 7));
+            const ColorRgba accent = modularPaletteColor(colorIdx);
+
+            std::optional<SurfaceProgramDesc> surf;
+            const bool hasMatIn = !collectUpstreamIds(doc, n->id, core::SignalType::SceneMaterial, 0).empty();
+            PbrMaterialDesc mat = hasMatIn
+                ? resolveMaterialChain(doc, n->id, surf)
+                : calibratedPbrPreset(PbrMaterialPreset::Chrome);
+            if (!hasMatIn) {
+                mat.albedo = {0.16f, 0.19f, 0.24f, 1.0f};
+                mat.metallic = 0.45f;
+                mat.roughness = 0.36f;
+                mat.emission = accent;
+                mat.emissionIntensity = (active3DControlNodeId_ == n->id) ? 1.1f : (0.18f + 0.55f * val);
+            }
+            const Mat4 baseMat = Mat4::multiply(entry.parentMat, Mat4::fromTrs(pos, rot, {sc, sc, sc}));
+
+            if (kind == Control3DKind::Knob) {
+                const float angleDeg = 135.0f - val * 270.0f; // Clockwise around +Z for higher values
+                const Mat4 model = Mat4::multiply(baseMat, Mat4::fromTrs({0, 0, 0}, {0, 0, angleDeg}, {1, 1, 1}));
+                packet.objects.push_back({&knobMesh_, model, mat, surf, false, false});
+                lastPacketObjNodeIds_.push_back(n->id);
+            } else if (kind == Control3DKind::Slider) {
+                PbrMaterialDesc railMat = calibratedPbrPreset(PbrMaterialPreset::Chrome);
+                railMat.albedo = {0.07f, 0.08f, 0.11f, 1.0f};
+                railMat.metallic = 0.2f;
+                railMat.roughness = 0.65f;
+                const Mat4 railM = Mat4::multiply(baseMat, Mat4::fromTrs({0, 0, 0.02f}, {0, 0, 0}, {0.10f, travel + 0.14f, 0.06f}));
+                packet.objects.push_back({&parametricMeshes_[0], railM, railMat, std::nullopt, false, false});
+                lastPacketObjNodeIds_.push_back(n->id);
+
+                const float yOff = (val - 0.5f) * travel;
+                const Mat4 capM = Mat4::multiply(baseMat, Mat4::fromTrs({0, yOff, 0.10f}, {0, 0, 0}, {0.26f, 0.16f, 0.18f}));
+                packet.objects.push_back({&parametricMeshes_[0], capM, mat, surf, false, false});
+                lastPacketObjNodeIds_.push_back(n->id);
+            } else if (kind == Control3DKind::Button) {
+                const float pressZ = (val >= 0.5f) ? 0.02f : 0.08f;
+                mat.emissionIntensity = (val >= 0.5f) ? 1.4f : 0.15f;
+                const Mat4 btnM = Mat4::multiply(baseMat, Mat4::fromTrs({0, 0, pressZ}, {0, 0, 0}, {0.32f, 0.32f, 0.14f}));
+                packet.objects.push_back({&parametricMeshes_[0], btnM, mat, surf, false, false});
+                lastPacketObjNodeIds_.push_back(n->id);
+            } else { // Toggle
+                const float tiltX = (val >= 0.5f) ? -28.0f : 28.0f;
+                PbrMaterialDesc batMat = calibratedPbrPreset(PbrMaterialPreset::Chrome);
+                batMat.emission = accent;
+                batMat.emissionIntensity = (val >= 0.5f) ? 0.9f : 0.12f;
+                const Mat4 batM = Mat4::multiply(baseMat, Mat4::fromTrs({0, 0, 0.14f}, {90.0f + tiltX, 0, 0}, {0.10f, 0.30f, 0.10f}));
+                packet.objects.push_back({&parametricMeshes_[2], batM, batMat, surf, false, false});
+                lastPacketObjNodeIds_.push_back(n->id);
+            }
+        } else if (n->typeId == "scene3d.jack") {
+            const bool isOut = (readParam(*n, "direction", 0.0f) >= 0.5f);
+            const auto sigKind = static_cast<uint8_t>(std::clamp(static_cast<int>(std::round(readParam(*n, "signalKind", 0.0f))), 0, 1));
+            const Vec3 pos{readParam(*n, "x", 0.0f), readParam(*n, "y", 0.0f), readParam(*n, "z", 0.0f)};
+            const Vec3 rot{readParam(*n, "rotX", 0.0f), readParam(*n, "rotY", 0.0f), readParam(*n, "rotZ", 0.0f)};
+            const float sc = std::clamp(readParam(*n, "scale", 1.0f), 0.05f, 10.0f);
+            const auto colorIdx = static_cast<uint8_t>(std::clamp(static_cast<int>(std::round(readParam(*n, "color", 1.0f))), 0, 7));
+            const ColorRgba accent = modularPaletteColor(colorIdx);
+            const float lvl = sn ? sn->liveSignalLevel() : 0.0f;
+
+            std::optional<SurfaceProgramDesc> surf;
+            const bool hasMatIn = !collectUpstreamIds(doc, n->id, core::SignalType::SceneMaterial, 0).empty();
+            PbrMaterialDesc mat = hasMatIn
+                ? resolveMaterialChain(doc, n->id, surf)
+                : calibratedPbrPreset(PbrMaterialPreset::Chrome);
+            const bool hi = (hovered3DJackDstId_ == n->id || dragging3DJackSrcId_ == n->id);
+            if (!hasMatIn) {
+                mat.albedo = isOut ? ColorRgba{0.78f, 0.80f, 0.84f, 1.0f} : ColorRgba{0.34f, 0.37f, 0.42f, 1.0f};
+                mat.metallic = 0.88f;
+                mat.roughness = 0.24f;
+                mat.emission = accent;
+                mat.emissionIntensity = hi ? 1.5f : (0.15f + 0.9f * lvl);
+            }
+
+            const Mat4 model = Mat4::multiply(entry.parentMat, Mat4::fromTrs(pos, rot, {sc, sc, sc}));
+            packet.objects.push_back({&jackMesh_, model, mat, surf, false, false});
+            lastPacketObjNodeIds_.push_back(n->id);
+
+            const Vec3 worldPos = model.transformPoint({0.0f, 0.0f, 0.0f});
+            const Vec3 worldNormal = (model.transformPoint({0.0f, 0.0f, 1.0f}) - worldPos).normalized();
+            jackWorldInfos_[n->id] = {n->id, worldPos, worldNormal, isOut, sigKind, colorIdx, lvl};
+        } else if (n->typeId == "scene3d.cable") {
+            ExplicitCableReq req;
+            req.nodeId = n->id;
+            const auto inA = collectUpstreamIds(doc, n->id, core::SignalType::SceneObject, 0);
+            const auto inB = collectUpstreamIds(doc, n->id, core::SignalType::SceneObject, 1);
+            if (!inA.empty()) req.jackA = inA[0];
+            if (!inB.empty()) req.jackB = inB[0];
+            if (sn && sn->asCable3D())
+                req.desc = *sn->asCable3D();
+            req.hasCustomMat = !collectUpstreamIds(doc, n->id, core::SignalType::SceneMaterial, 0).empty();
+            if (req.hasCustomMat)
+                req.mat = resolveMaterialChain(doc, n->id, req.surf);
+            explicitCables.push_back(std::move(req));
         } else if (n->typeId == "scene3d.shape" || n->typeId == "scene3d.model"
                    || n->typeId == "scene3d.subdivide" || n->typeId == "scene3d.displace"
                    || n->typeId == "scene3d.join")
@@ -801,6 +984,86 @@ void LiveSceneRuntime::append3DSubgraph(
     }
 
     packet.particles = mergedParticles_;
+
+    // Post-pass: emit explicit scene3d.cable catenary tubes & live auto-cables between patched 3D jacks
+    auto pairKey = [](uint64_t a, uint64_t b) noexcept -> uint64_t {
+        const uint64_t lo = std::min(a, b);
+        const uint64_t hi = std::max(a, b);
+        return hashCombine64(lo, hi);
+    };
+    std::unordered_set<uint64_t> coveredPairs;
+
+    for (const auto& req : explicitCables) {
+        const auto itA = jackWorldInfos_.find(req.jackA);
+        const auto itB = jackWorldInfos_.find(req.jackB);
+        if (itA == jackWorldInfos_.end() || itB == jackWorldInfos_.end())
+            continue;
+        coveredPairs.insert(pairKey(req.jackA, req.jackB));
+        const Vec3 pA = itA->second.worldPos + itA->second.worldNormal * 0.10f;
+        const Vec3 pB = itB->second.worldPos + itB->second.worldNormal * 0.10f;
+        auto& mesh = dynamicCableMeshes_[req.nodeId];
+        mesh = MeshGenerator::createCatenaryTube(pA, pB, req.desc.sag, req.desc.thickness, req.desc.bowZ, req.desc.segments, 8u);
+        PbrMaterialDesc mat = req.hasCustomMat ? req.mat : calibratedPbrPreset(PbrMaterialPreset::Chrome);
+        if (!req.hasCustomMat) {
+            const ColorRgba c = modularPaletteColor(req.desc.colorIndex);
+            mat.albedo = c;
+            mat.metallic = 0.08f;
+            mat.roughness = 0.42f;
+            mat.emission = c;
+            mat.emissionIntensity = 0.12f + 0.5f * std::max(itA->second.liveLevel, itB->second.liveLevel);
+        }
+        packet.objects.push_back({&mesh, Mat4::identity(), mat, req.surf, false, false});
+        lastPacketObjNodeIds_.push_back(0u); // Cables don't block picking jacks behind them
+        ++rendered3DCableCount_;
+    }
+
+    for (const auto& c : doc.cables()) {
+        if (c.signalType != core::SignalType::Audio && c.signalType != core::SignalType::CV)
+            continue;
+        const auto itSrc = jackWorldInfos_.find(c.srcNodeId);
+        const auto itDst = jackWorldInfos_.find(c.dstNodeId);
+        if (itSrc == jackWorldInfos_.end() || itDst == jackWorldInfos_.end())
+            continue;
+        if (coveredPairs.contains(pairKey(c.srcNodeId, c.dstNodeId)))
+            continue;
+        const Vec3 pA = itSrc->second.worldPos + itSrc->second.worldNormal * 0.10f;
+        const Vec3 pB = itDst->second.worldPos + itDst->second.worldNormal * 0.10f;
+        const uint64_t cacheKey = 0xCABA000000000000ULL ^ c.id;
+        auto& mesh = dynamicCableMeshes_[cacheKey];
+        mesh = MeshGenerator::createCatenaryTube(pA, pB, 0.48f, 0.032f, 0.24f, 18u, 8u);
+        PbrMaterialDesc mat;
+        const ColorRgba col = modularPaletteColor(c.signalType == core::SignalType::CV ? 0u : 1u);
+        mat.albedo = col;
+        mat.metallic = 0.06f;
+        mat.roughness = 0.45f;
+        mat.emission = col;
+        mat.emissionIntensity = 0.10f + 0.65f * itSrc->second.liveLevel;
+        packet.objects.push_back({&mesh, Mat4::identity(), mat, std::nullopt, false, false});
+        lastPacketObjNodeIds_.push_back(0u);
+        ++rendered3DCableCount_;
+    }
+
+    if (dragging3DJackSrcId_ != 0) {
+        if (const auto itS = jackWorldInfos_.find(dragging3DJackSrcId_); itS != jackWorldInfos_.end()) {
+            const Vec3 pStart = itS->second.worldPos + itS->second.worldNormal * 0.10f;
+            Vec3 pEnd = dragCableEndWorld_;
+            if (hovered3DJackDstId_ != 0) {
+                if (const auto itD = jackWorldInfos_.find(hovered3DJackDstId_); itD != jackWorldInfos_.end())
+                    pEnd = itD->second.worldPos + itD->second.worldNormal * 0.10f;
+            }
+            dragPreviewCableMesh_ = MeshGenerator::createCatenaryTube(pStart, pEnd, 0.35f, 0.034f, 0.20f, 18u, 8u);
+            PbrMaterialDesc mat;
+            const ColorRgba col = modularPaletteColor(dragging3DJackSignalKind_ == 1u ? 0u : 1u);
+            mat.albedo = col;
+            mat.metallic = 0.1f;
+            mat.roughness = 0.35f;
+            mat.emission = col;
+            mat.emissionIntensity = (hovered3DJackDstId_ != 0) ? 1.35f : 0.65f;
+            packet.objects.push_back({&dragPreviewCableMesh_, Mat4::identity(), mat, std::nullopt, false, false});
+            lastPacketObjNodeIds_.push_back(0u);
+            ++rendered3DCableCount_;
+        }
+    }
 
     if (packet.lights.empty()) {
         Light3DDesc defLight;
@@ -922,7 +1185,8 @@ void LiveSceneRuntime::tickAndRender(
                 || n.typeId == "scene3d.particles" || n.typeId == "scene3d.body"
                 || n.typeId == "scene3d.model" || n.typeId == "scene3d.join"
                 || n.typeId == "scene3d.subdivide" || n.typeId == "scene3d.displace"
-                || n.typeId == "scene3d.group")
+                || n.typeId == "scene3d.group" || n.typeId == "scene3d.control"
+                || n.typeId == "scene3d.jack" || n.typeId == "scene3d.cable")
             {
                 next3D = true;
             }
@@ -1204,6 +1468,8 @@ juce::Image LiveSceneRuntime::renderMaterialSpherePreview(
     if (!parametricReady_) {
         for (int i = 0; i < 7; ++i)
             parametricMeshes_[static_cast<size_t>(i)] = MeshGenerator::createParametric(static_cast<Shape3DKind>(i), 0.5f, 18);
+        knobMesh_ = MeshGenerator::createKnobPointerMesh(0.28f, 0.24f);
+        jackMesh_ = MeshGenerator::createPatchJackMesh(0.14f, 0.12f);
         parametricReady_ = true;
     }
 
@@ -1262,6 +1528,115 @@ bool LiveSceneRuntime::handleMouseDown(PlugitAudioProcessor& proc, juce::Point<f
     if (zones_.onMouseDown(localPt, bounds, rightClick)) {
         zones_.publishToBank(*proc.spatialAudioEngine().inputBank());
         return true;
+    }
+
+    const float topNormY = (localPt.y - bounds.getY()) / std::max(1.0f, bounds.getHeight());
+
+    // Interactive 3D Modular Jacks & Physical Controls (twist/slide/click/patch before camera orbit)
+    if (!editObjectsMode_ && !lastPacket_.objects.empty()) {
+        size_t hitIdx = 0;
+        float hitDist = 0.0f;
+        if (pbrRenderer_.pickObjectRay(lastPacket_, nx, topNormY, hitIdx, hitDist) && hitIdx < lastPacketObjNodeIds_.size()) {
+            const uint64_t pickedNodeId = lastPacketObjNodeIds_[hitIdx];
+            if (pickedNodeId != 0) {
+                std::string pickedType;
+                bool jackIsOut = false;
+                uint8_t jackSigKind = 0;
+                uint64_t existingSrcId = 0;
+                uint64_t existingCableId = 0;
+                Control3DKind ctrlKind = Control3DKind::Knob;
+                float ctrlVal = 0.5f;
+                bool didMutateGraph = false;
+                {
+                    std::lock_guard<std::mutex> lock(proc.modelMutex());
+                    auto& doc = proc.patchDocument();
+                    if (const auto* n = doc.findNode(pickedNodeId)) {
+                        pickedType = n->typeId;
+                        if (pickedType == "scene3d.jack") {
+                            jackIsOut = (readParam(*n, "direction", 0.0f) >= 0.5f);
+                            jackSigKind = static_cast<uint8_t>(std::clamp(static_cast<int>(std::round(readParam(*n, "signalKind", 0.0f))), 0, 1));
+                            if (rightClick) {
+                                std::vector<uint64_t> toRemove;
+                                for (const auto& c : doc.cables()) {
+                                    if ((c.dstNodeId == pickedNodeId || c.srcNodeId == pickedNodeId)
+                                        && (c.signalType == core::SignalType::Audio || c.signalType == core::SignalType::CV)
+                                        && jackWorldInfos_.contains(c.srcNodeId) && jackWorldInfos_.contains(c.dstNodeId))
+                                    {
+                                        toRemove.push_back(c.id);
+                                    }
+                                }
+                                if (!toRemove.empty()) {
+                                    doc.commitHistoryCheckpoint("Disconnect 3D Patch Cable");
+                                    for (uint64_t cid : toRemove)
+                                        doc.removeCable(cid, false);
+                                    didMutateGraph = true;
+                                }
+                            } else if (!jackIsOut) {
+                                for (const auto& c : doc.cables()) {
+                                    if (c.dstNodeId == pickedNodeId
+                                        && (c.signalType == core::SignalType::Audio || c.signalType == core::SignalType::CV)
+                                        && jackWorldInfos_.contains(c.srcNodeId))
+                                    {
+                                        existingCableId = c.id;
+                                        existingSrcId = c.srcNodeId;
+                                        jackSigKind = (c.signalType == core::SignalType::CV) ? 1u : 0u;
+                                        break;
+                                    }
+                                }
+                                if (existingCableId != 0) {
+                                    doc.commitHistoryCheckpoint("Move 3D Patch Cable");
+                                    doc.removeCable(existingCableId, false);
+                                    didMutateGraph = true;
+                                }
+                            }
+                        } else if (pickedType == "scene3d.control" && !rightClick) {
+                            ctrlKind = static_cast<Control3DKind>(std::clamp(static_cast<int>(std::round(readParam(*n, "kind", 0.0f))), 0, 3));
+                            ctrlVal = std::clamp(readParam(*n, "value", 0.5f), 0.0f, 1.0f);
+                            if (ctrlKind == Control3DKind::Toggle) {
+                                doc.commitHistoryCheckpoint("Toggle 3D Control");
+                                doc.setNodeParam(pickedNodeId, "value", (ctrlVal >= 0.5f) ? 0.0f : 1.0f, false);
+                            } else if (ctrlKind == Control3DKind::Button) {
+                                doc.setNodeParam(pickedNodeId, "value", 1.0f, false);
+                            } else {
+                                doc.commitHistoryCheckpoint("Adjust 3D Control");
+                            }
+                        }
+                    }
+                }
+                if (didMutateGraph)
+                    proc.recompileGraph();
+                if (pickedType == "scene3d.jack") {
+                    lastPicked3DNodeId_ = pickedNodeId;
+                    ++pickTriggerCount_;
+                    if (rightClick)
+                        return true;
+                    if (existingSrcId != 0) {
+                        dragging3DJackSrcId_ = existingSrcId;
+                        dragging3DJackSrcIsOutput_ = true;
+                        dragging3DJackMovingCableId_ = existingCableId;
+                    } else {
+                        dragging3DJackSrcId_ = pickedNodeId;
+                        dragging3DJackSrcIsOutput_ = jackIsOut;
+                        dragging3DJackMovingCableId_ = 0;
+                    }
+                    dragging3DJackSignalKind_ = jackSigKind;
+                    hovered3DJackDstId_ = 0;
+                    if (const auto it = jackWorldInfos_.find(pickedNodeId); it != jackWorldInfos_.end())
+                        dragCableEndWorld_ = it->second.worldPos;
+                    return true;
+                }
+                if (pickedType == "scene3d.control" && !rightClick) {
+                    lastPicked3DNodeId_ = pickedNodeId;
+                    ++pickTriggerCount_;
+                    if (ctrlKind != Control3DKind::Toggle) {
+                        active3DControlNodeId_ = pickedNodeId;
+                        active3DControlKind_ = ctrlKind;
+                        active3DControlStartVal_ = ctrlVal;
+                    }
+                    return true;
+                }
+            }
+        }
     }
 
     if (rightClick) return false;
@@ -1342,7 +1717,6 @@ bool LiveSceneRuntime::handleMouseDown(PlugitAudioProcessor& proc, juce::Point<f
         capturedScriptCanvasIdx_ = hitCid;
         capturedScriptElemId_ = hitEid;
     }
-    const float topNormY = (localPt.y - bounds.getY()) / std::max(1.0f, bounds.getHeight());
 
     // Runtime 3D Object Ray-Pick -> DSP Parameter Binding (MNodes / Viewport3D)
     if (!editObjectsMode_ && !lastPacket_.objects.empty()) {
@@ -1457,6 +1831,52 @@ bool LiveSceneRuntime::handleMouseDrag(PlugitAudioProcessor& proc, juce::Point<f
     }
 
     const float fine = shiftDown ? 0.2f : 1.0f;
+    if (active3DControlNodeId_ != 0 && (active3DControlKind_ == Control3DKind::Knob || active3DControlKind_ == Control3DKind::Slider)) {
+        std::lock_guard<std::mutex> lock(proc.modelMutex());
+        auto& doc = proc.patchDocument();
+        if (const auto* n = doc.findNode(active3DControlNodeId_)) {
+            const float cur = readParam(*n, "value", active3DControlStartVal_);
+            const float next = std::clamp(cur - delta.y * 0.005f * fine, 0.0f, 1.0f);
+            doc.setNodeParam(active3DControlNodeId_, "value", next, false);
+        }
+        return true;
+    }
+    if (dragging3DJackSrcId_ != 0 && !lastPacket_.objects.empty()) {
+        const float topNormY = (localPt.y - bounds.getY()) / std::max(1.0f, bounds.getHeight());
+        const Ray3 ray = computePacketCameraRay(lastPacket_, nx, topNormY);
+        if (const auto itS = jackWorldInfos_.find(dragging3DJackSrcId_); itS != jackWorldInfos_.end()) {
+            Vec3 hitPlane{};
+            if (intersectRayWithPlane(ray, itS->second.worldPos, itS->second.worldNormal, hitPlane))
+                dragCableEndWorld_ = hitPlane;
+            else
+                dragCableEndWorld_ = ray.origin + ray.dir * 4.0f;
+        }
+        hovered3DJackDstId_ = 0;
+        size_t hitIdx = 0;
+        float hitDist = 0.0f;
+        if (pbrRenderer_.pickObjectRay(lastPacket_, nx, topNormY, hitIdx, hitDist) && hitIdx < lastPacketObjNodeIds_.size()) {
+            const uint64_t cand = lastPacketObjNodeIds_[hitIdx];
+            if (cand != 0 && cand != dragging3DJackSrcId_) {
+                if (const auto itD = jackWorldInfos_.find(cand); itD != jackWorldInfos_.end()) {
+                    if (itD->second.isOutput != dragging3DJackSrcIsOutput_ && itD->second.signalKind == dragging3DJackSignalKind_)
+                        hovered3DJackDstId_ = cand;
+                }
+            }
+        }
+        if (hovered3DJackDstId_ == 0) {
+            float bestD = 0.38f;
+            for (const auto& [jid, info] : jackWorldInfos_) {
+                if (jid == dragging3DJackSrcId_) continue;
+                if (info.isOutput == dragging3DJackSrcIsOutput_ || info.signalKind != dragging3DJackSignalKind_) continue;
+                const float d = pointToRayDistance(info.worldPos, ray);
+                if (d < bestD) {
+                    bestD = d;
+                    hovered3DJackDstId_ = jid;
+                }
+            }
+        }
+        return true;
+    }
     if (editObjectsMode_ && selected3DNodeId_ != 0) {
         std::lock_guard<std::mutex> lock(proc.modelMutex());
         auto& doc = proc.patchDocument();
@@ -1541,6 +1961,47 @@ void LiveSceneRuntime::handleMouseUp(PlugitAudioProcessor& proc, bool cancelEsca
         capturedScriptElemId_ = 0;
     }
 
+    if (active3DControlNodeId_ != 0) {
+        if (active3DControlKind_ == Control3DKind::Button) {
+            std::lock_guard<std::mutex> lock(proc.modelMutex());
+            proc.patchDocument().setNodeParam(active3DControlNodeId_, "value", 0.0f, false);
+        }
+        active3DControlNodeId_ = 0;
+    }
+
+    if (dragging3DJackSrcId_ != 0) {
+        bool needRecompile = false;
+        if (!cancelEscape && hovered3DJackDstId_ != 0 && hovered3DJackDstId_ != dragging3DJackSrcId_) {
+            const uint64_t outId = dragging3DJackSrcIsOutput_ ? dragging3DJackSrcId_ : hovered3DJackDstId_;
+            const uint64_t inId  = dragging3DJackSrcIsOutput_ ? hovered3DJackDstId_ : dragging3DJackSrcId_;
+            const bool isCv = (dragging3DJackSignalKind_ == 1u);
+            const core::SignalType sigType = isCv ? core::SignalType::CV : core::SignalType::Audio;
+            const uint32_t srcPort = isCv ? 2u : 1u; // scene3d.jack: out 1=signalOut(Audio), 2=cvOut(CV)
+            const uint32_t dstPort = isCv ? 1u : 0u; // scene3d.jack: in  0=signalIn(Audio),  1=cvIn(CV)
+            std::lock_guard<std::mutex> lock(proc.modelMutex());
+            auto& doc = proc.patchDocument();
+            bool exists = false;
+            for (const auto& c : doc.cables()) {
+                if (c.signalType == sigType && c.srcNodeId == outId && c.srcPort == srcPort
+                    && c.dstNodeId == inId && c.dstPort == dstPort)
+                {
+                    exists = true;
+                    break;
+                }
+            }
+            if (!exists) {
+                doc.commitHistoryCheckpoint("Patch 3D Cable");
+                doc.addCable(sigType, outId, srcPort, inId, dstPort, false);
+                needRecompile = true;
+            }
+        }
+        dragging3DJackSrcId_ = 0;
+        hovered3DJackDstId_ = 0;
+        dragging3DJackMovingCableId_ = 0;
+        if (needRecompile)
+            proc.recompileGraph();
+    }
+
     if (grabbedBodyId_ != 0) {
         const float velLen = std::hypot(lastDragVel_.x, lastDragVel_.y);
         proc.physicsWorld().flickBody(grabbedBodyId_, {lastDragVel_.x * 0.45f, -lastDragVel_.y * 0.45f, -velLen * 0.2f});
@@ -1549,9 +2010,31 @@ void LiveSceneRuntime::handleMouseUp(PlugitAudioProcessor& proc, bool cancelEsca
     orbitingCamera_ = false;
 }
 
-bool LiveSceneRuntime::handleMouseDoubleClick(PlugitAudioProcessor&, juce::Point<float> localPt, juce::Rectangle<float> bounds)
+bool LiveSceneRuntime::handleMouseDoubleClick(PlugitAudioProcessor& proc, juce::Point<float> localPt, juce::Rectangle<float> bounds)
 {
-    return zones_.onMouseDoubleClick(localPt, bounds);
+    if (zones_.onMouseDoubleClick(localPt, bounds))
+        return true;
+    if (!editObjectsMode_ && !lastPacket_.objects.empty() && bounds.contains(localPt)) {
+        const float nx = (localPt.x - bounds.getX()) / std::max(1.0f, bounds.getWidth());
+        const float topNormY = (localPt.y - bounds.getY()) / std::max(1.0f, bounds.getHeight());
+        size_t hitIdx = 0;
+        float hitDist = 0.0f;
+        if (pbrRenderer_.pickObjectRay(lastPacket_, nx, topNormY, hitIdx, hitDist) && hitIdx < lastPacketObjNodeIds_.size()) {
+            const uint64_t pickedId = lastPacketObjNodeIds_[hitIdx];
+            if (pickedId != 0) {
+                std::lock_guard<std::mutex> lock(proc.modelMutex());
+                auto& doc = proc.patchDocument();
+                if (const auto* n = doc.findNode(pickedId); n && n->typeId == "scene3d.control") {
+                    const auto kind = static_cast<Control3DKind>(std::clamp(static_cast<int>(std::round(readParam(*n, "kind", 0.0f))), 0, 3));
+                    const float defVal = (kind == Control3DKind::Knob || kind == Control3DKind::Slider) ? 0.5f : 0.0f;
+                    doc.commitHistoryCheckpoint("Reset 3D Control");
+                    doc.setNodeParam(pickedId, "value", defVal, false);
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
 }
 
 bool LiveSceneRuntime::handleMouseWheel(PlugitAudioProcessor& proc, juce::Point<float> localPt, juce::Rectangle<float> bounds, float wheelDeltaY, bool shiftDown)
@@ -1561,6 +2044,28 @@ bool LiveSceneRuntime::handleMouseWheel(PlugitAudioProcessor& proc, juce::Point<
     if (forwardPointerToScripts(proc, activeScriptNodeIds_, localPt, bounds, "wheel", wheelDeltaY))
         return true;
     if (has3DContent_ && bounds.contains(localPt)) {
+        if (!editObjectsMode_ && !lastPacket_.objects.empty()) {
+            const float nx = (localPt.x - bounds.getX()) / std::max(1.0f, bounds.getWidth());
+            const float topNormY = (localPt.y - bounds.getY()) / std::max(1.0f, bounds.getHeight());
+            size_t hitIdx = 0;
+            float hitDist = 0.0f;
+            if (pbrRenderer_.pickObjectRay(lastPacket_, nx, topNormY, hitIdx, hitDist) && hitIdx < lastPacketObjNodeIds_.size()) {
+                const uint64_t pickedId = lastPacketObjNodeIds_[hitIdx];
+                if (pickedId != 0) {
+                    std::lock_guard<std::mutex> lock(proc.modelMutex());
+                    auto& doc = proc.patchDocument();
+                    if (const auto* n = doc.findNode(pickedId); n && n->typeId == "scene3d.control") {
+                        const auto kind = static_cast<Control3DKind>(std::clamp(static_cast<int>(std::round(readParam(*n, "kind", 0.0f))), 0, 3));
+                        if (kind == Control3DKind::Knob || kind == Control3DKind::Slider) {
+                            const float cur = readParam(*n, "value", 0.5f);
+                            const float step = (wheelDeltaY > 0.0f ? 0.04f : -0.04f) * (shiftDown ? 0.25f : 1.0f);
+                            doc.setNodeParam(pickedId, "value", std::clamp(cur + step, 0.0f, 1.0f), false);
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
         camDistance_ = std::clamp(camDistance_ * (wheelDeltaY > 0.0f ? 0.9f : 1.1f), 0.5f, 80.0f);
         proc.spatialAudioEngine().inputBank()->setMouseState(
             proc.spatialAudioEngine().inputBank()->mouseX(),

@@ -1,0 +1,45 @@
+{
+  "exportConfig": {
+    "bundleId": "com.plugit.help.scene3d_jack",
+    "companyName": "Plugit",
+    "isMidiEffect": false,
+    "isSynth": true,
+    "manufacturerCode": "Plgt",
+    "needsMidiInput": true,
+    "needsMidiOutput": false,
+    "pluginCode": "S3Jk",
+    "pluginName": "Help3DJack",
+    "version": "1.0.0"
+  },
+  "graph": {
+    "cableTies": [],
+    "cables": [
+      {"dstNodeId": 2, "dstPort": 0, "id": 10, "joints": [], "signalType": "SceneObject", "srcNodeId": 3, "srcPort": 0},
+      {"dstNodeId": 2, "dstPort": 0, "id": 11, "joints": [], "signalType": "SceneObject", "srcNodeId": 4, "srcPort": 0},
+      {"dstNodeId": 3, "dstPort": 0, "id": 12, "joints": [], "signalType": "Audio", "srcNodeId": 5, "srcPort": 0},
+      {"dstNodeId": 4, "dstPort": 0, "id": 13, "joints": [], "signalType": "Audio", "srcNodeId": 3, "srcPort": 1},
+      {"dstNodeId": 1, "dstPort": 0, "id": 14, "joints": [], "signalType": "Audio", "srcNodeId": 4, "srcPort": 1},
+      {"dstNodeId": 1, "dstPort": 1, "id": 15, "joints": [], "signalType": "Audio", "srcNodeId": 4, "srcPort": 1}
+    ],
+    "groupFrames": [
+      {
+        "accentColor": 4280472558,
+        "bounds": {"h": 340.0, "w": 820.0, "x": 40.0, "y": 60.0},
+        "comment": "Drag from Output Jack to Input Jack to patch a live 3D catenary cable. Right-click a jack to disconnect.",
+        "id": 9,
+        "title": "Help: Scene 3D Jack (scene3d.jack)"
+      }
+    ],
+    "masterAudioOutNodeId": 1,
+    "nodes": [
+      {"bypassed": false, "customAccentColor": 0, "customHeight": 0.0, "explicitVisiblePins": [], "hiddenUnconnected": false, "id": 1, "label": "Audio Out", "lockedParams": [], "params": {"gain": 0.75}, "pos": {"x": 760.0, "y": 240.0}, "state": {}, "typeId": "core.audio_out", "viewMode": 0},
+      {"bypassed": false, "customAccentColor": 0, "customHeight": 0.0, "explicitVisiblePins": [], "hiddenUnconnected": false, "id": 2, "label": "3D View", "lockedParams": [], "params": {}, "pos": {"x": 520.0, "y": 130.0}, "state": {}, "typeId": "scene3d.view", "viewMode": 0},
+      {"bypassed": false, "customAccentColor": 0, "customHeight": 0.0, "explicitVisiblePins": [], "hiddenUnconnected": false, "id": 3, "label": "Osc Out Jack", "lockedParams": [], "params": {"color": 1.0, "direction": 1.0, "signalKind": 0.0, "x": -0.7, "y": 0.6, "z": 0.1}, "pos": {"x": 280.0, "y": 240.0}, "state": {}, "typeId": "scene3d.jack", "viewMode": 0},
+      {"bypassed": false, "customAccentColor": 0, "customHeight": 0.0, "explicitVisiblePins": [], "hiddenUnconnected": false, "id": 4, "label": "Out In Jack", "lockedParams": [], "params": {"color": 1.0, "direction": 0.0, "signalKind": 0.0, "x": 0.7, "y": 0.6, "z": 0.1}, "pos": {"x": 520.0, "y": 240.0}, "state": {}, "typeId": "scene3d.jack", "viewMode": 0},
+      {"bypassed": false, "customAccentColor": 0, "customHeight": 0.0, "explicitVisiblePins": [], "hiddenUnconnected": false, "id": 5, "label": "Oscillator", "lockedParams": [], "params": {"freqHz": 261.63, "level": 0.35, "waveform": 0.0}, "pos": {"x": 80.0, "y": 240.0}, "state": {}, "typeId": "osc.basic", "viewMode": 0}
+    ]
+  },
+  "meta": {"author": "Plugit", "category": "Scene 3D", "name": "Help: Scene 3D Jack", "patchId": "", "pluginRole": "instrument"},
+  "scene": {"accentColor": 4281908728, "backgroundColor": 4279375132, "gpuShaderEnabled": true, "height": 520.0, "panelTitle": "3D Patch Jacks", "shaderPresetId": "obsidian_grid", "skin": "ObsidianCyan", "widgets": [], "width": 920.0},
+  "schemaVersion": 1
+}

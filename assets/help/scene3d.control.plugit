@@ -1,0 +1,45 @@
+{
+  "exportConfig": {
+    "bundleId": "com.plugit.help.scene3d_control",
+    "companyName": "Plugit",
+    "isMidiEffect": false,
+    "isSynth": true,
+    "manufacturerCode": "Plgt",
+    "needsMidiInput": true,
+    "needsMidiOutput": false,
+    "pluginCode": "S3Ct",
+    "pluginName": "Help3DControl",
+    "version": "1.0.0"
+  },
+  "graph": {
+    "cableTies": [],
+    "cables": [
+      {"dstNodeId": 2, "dstPort": 0, "id": 10, "joints": [], "signalType": "SceneObject", "srcNodeId": 3, "srcPort": 0},
+      {"dstNodeId": 2, "dstPort": 0, "id": 11, "joints": [], "signalType": "SceneObject", "srcNodeId": 4, "srcPort": 0},
+      {"dstNodeId": 5, "dstPort": 0, "id": 12, "joints": [], "signalType": "Audio", "srcNodeId": 6, "srcPort": 0},
+      {"dstNodeId": 1, "dstPort": 0, "id": 13, "joints": [], "signalType": "Audio", "srcNodeId": 5, "srcPort": 0},
+      {"dstNodeId": 1, "dstPort": 1, "id": 14, "joints": [], "signalType": "Audio", "srcNodeId": 5, "srcPort": 0}
+    ],
+    "groupFrames": [
+      {
+        "accentColor": 4280472558,
+        "bounds": {"h": 340.0, "w": 820.0, "x": 40.0, "y": 60.0},
+        "comment": "Drag 3D knobs/sliders vertically, click toggles/buttons, double-click to reset, scroll to nudge.",
+        "id": 9,
+        "title": "Help: Scene 3D Control (scene3d.control)"
+      }
+    ],
+    "masterAudioOutNodeId": 1,
+    "nodes": [
+      {"bypassed": false, "customAccentColor": 0, "customHeight": 0.0, "explicitVisiblePins": [], "hiddenUnconnected": false, "id": 1, "label": "Audio Out", "lockedParams": [], "params": {"gain": 0.8}, "pos": {"x": 760.0, "y": 240.0}, "state": {}, "typeId": "core.audio_out", "viewMode": 0},
+      {"bypassed": false, "customAccentColor": 0, "customHeight": 0.0, "explicitVisiblePins": [], "hiddenUnconnected": false, "id": 2, "label": "3D View", "lockedParams": [], "params": {}, "pos": {"x": 520.0, "y": 130.0}, "state": {}, "typeId": "scene3d.view", "viewMode": 0},
+      {"bypassed": false, "customAccentColor": 0, "customHeight": 0.0, "explicitVisiblePins": [], "hiddenUnconnected": false, "id": 3, "label": "3D Knob", "lockedParams": [], "params": {"color": 0.0, "kind": 0.0, "scale": 1.0, "value": 0.5, "x": -0.6, "y": 0.6, "z": 0.2}, "pos": {"x": 140.0, "y": 120.0}, "state": {}, "typeId": "scene3d.control", "viewMode": 0},
+      {"bypassed": false, "customAccentColor": 0, "customHeight": 0.0, "explicitVisiblePins": [], "hiddenUnconnected": false, "id": 4, "label": "3D Slider", "lockedParams": [], "params": {"color": 1.0, "kind": 1.0, "scale": 1.0, "travel": 0.8, "value": 0.65, "x": 0.6, "y": 0.6, "z": 0.2}, "pos": {"x": 300.0, "y": 120.0}, "state": {}, "typeId": "scene3d.control", "viewMode": 0},
+      {"bypassed": false, "customAccentColor": 0, "customHeight": 0.0, "explicitVisiblePins": [], "hiddenUnconnected": false, "id": 5, "label": "SVF Filter", "lockedParams": [], "params": {"cutoffHz": 1800.0, "resonance": 0.35}, "pos": {"x": 420.0, "y": 290.0}, "state": {}, "typeId": "flt.svf", "viewMode": 0},
+      {"bypassed": false, "customAccentColor": 0, "customHeight": 0.0, "explicitVisiblePins": [], "hiddenUnconnected": false, "id": 6, "label": "Oscillator", "lockedParams": [], "params": {"freqHz": 220.0, "level": 0.4, "waveform": 1.0}, "pos": {"x": 140.0, "y": 290.0}, "state": {}, "typeId": "osc.basic", "viewMode": 0}
+    ]
+  },
+  "meta": {"author": "Plugit", "category": "Scene 3D", "name": "Help: Scene 3D Control", "patchId": "", "pluginRole": "instrument"},
+  "scene": {"accentColor": 4281908728, "backgroundColor": 4279375132, "gpuShaderEnabled": true, "height": 520.0, "panelTitle": "3D Physical Controls", "shaderPresetId": "obsidian_grid", "skin": "ObsidianCyan", "widgets": [], "width": 920.0},
+  "schemaVersion": 1
+}
