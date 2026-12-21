@@ -2,7 +2,9 @@
 #include "plugit/model/SceneModel.h"
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstdlib>
+#include <string>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -806,6 +808,129 @@ void coerceExpectedStringFields(nlohmann::json& obj, std::initializer_list<const
     }
 }
 
+bool parseFlexBool(const nlohmann::json& v, bool& outVal)
+{
+    if (v.is_boolean()) {
+        outVal = v.get<bool>();
+        return true;
+    }
+    if (v.is_number_integer()) {
+        outVal = (v.get<int64_t>() != 0);
+        return true;
+    }
+    if (v.is_number_unsigned()) {
+        outVal = (v.get<uint64_t>() != 0);
+        return true;
+    }
+    if (v.is_number_float()) {
+        const double d = v.get<double>();
+        if (!std::isfinite(d))
+            return false;
+        outVal = (std::abs(d) > 1e-6);
+        return true;
+    }
+    if (v.is_string()) {
+        std::string s = v.get<std::string>();
+        while (!s.empty() && std::isspace(static_cast<unsigned char>(s.front()))) s.erase(s.begin());
+        while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back()))) s.pop_back();
+        std::transform(s.begin(), s.end(), s.begin(),
+                       [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+        if (s == "true" || s == "1" || s == "yes" || s == "on") {
+            outVal = true;
+            return true;
+        }
+        if (s == "false" || s == "0" || s == "no" || s == "off") {
+            outVal = false;
+            return true;
+        }
+    }
+    return false;
+}
+
+bool jsonBoolFlag(const nlohmann::json& obj, const char* key, bool fallback)
+{
+    if (!obj.is_object() || !obj.contains(key))
+        return fallback;
+    bool parsed = fallback;
+    return parseFlexBool(obj[key], parsed) ? parsed : fallback;
+}
+
+void coerceExpectedBoolFields(nlohmann::json& obj, std::initializer_list<const char*> keys)
+{
+    if (!obj.is_object())
+        return;
+    for (const char* k : keys) {
+        if (!obj.contains(k))
+            continue;
+        auto& v = obj[k];
+        if (v.is_boolean())
+            continue;
+        bool parsed = false;
+        if (parseFlexBool(v, parsed))
+            obj[k] = parsed;
+        else
+            obj.erase(k);
+    }
+}
+
+bool parseFlexNumber(const std::string& raw, nlohmann::json& outJson)
+{
+    std::string s = raw;
+    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.front()))) s.erase(s.begin());
+    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back()))) s.pop_back();
+    if (s.empty())
+        return false;
+
+    const bool hasFloatHint = (s.find('.') != std::string::npos || s.find('e') != std::string::npos || s.find('E') != std::string::npos);
+    if (!hasFloatHint) {
+        try {
+            size_t pos = 0;
+            const int64_t iv = std::stoll(s, &pos);
+            if (pos == s.size()) {
+                outJson = iv;
+                return true;
+            }
+        } catch (...) {
+            // Fall through to double parsing
+        }
+    }
+    try {
+        size_t pos = 0;
+        const double dv = std::stod(s, &pos);
+        if (pos == s.size() && std::isfinite(dv)) {
+            outJson = dv;
+            return true;
+        }
+    } catch (...) {
+        return false;
+    }
+    return false;
+}
+
+void coerceExpectedNumberFields(nlohmann::json& obj, std::initializer_list<const char*> keys)
+{
+    if (!obj.is_object())
+        return;
+    for (const char* k : keys) {
+        if (!obj.contains(k))
+            continue;
+        const auto& v = obj[k];
+        if (v.is_number())
+            continue;
+        if (v.is_boolean()) {
+            obj[k] = v.get<bool>() ? 1.0 : 0.0;
+        } else if (v.is_string()) {
+            nlohmann::json parsed;
+            if (parseFlexNumber(v.get<std::string>(), parsed))
+                obj[k] = parsed;
+            else
+                obj.erase(k);
+        } else {
+            obj.erase(k);
+        }
+    }
+}
+
 void sanitizeCandidateSceneAndGraphFields(nlohmann::json& docObj)
 {
     if (!docObj.is_object())
@@ -813,6 +938,18 @@ void sanitizeCandidateSceneAndGraphFields(nlohmann::json& docObj)
 
     if (docObj.contains("meta") && docObj["meta"].is_object())
         coerceExpectedStringFields(docObj["meta"], {"patchId", "name", "author", "category", "pluginRole"});
+
+    if (docObj.contains("exportConfig") && docObj["exportConfig"].is_object()) {
+        auto& ec = docObj["exportConfig"];
+        coerceExpectedBoolFields(ec, {
+            "isSynth", "needsMidiInput", "needsMidiOutput", "isMidiEffect",
+            "supportsMidi2", "auxOutputStereoFallback", "exposeHqOversamplingHeader", "enableAra2"
+        });
+        if (ec.contains("installerConfig") && ec["installerConfig"].is_object())
+            coerceExpectedBoolFields(ec["installerConfig"], {"generateIss", "buildSetupExe"});
+        if (ec.contains("signingConfig") && ec["signingConfig"].is_object())
+            coerceExpectedBoolFields(ec["signingConfig"], {"enabled"});
+    }
 
     if (docObj.contains("scene") && docObj["scene"].is_object()) {
         auto& sc = docObj["scene"];
@@ -824,16 +961,53 @@ void sanitizeCandidateSceneAndGraphFields(nlohmann::json& docObj)
             "knobStyle", "sliderStyle", "toggleStyle", "keyboardStyle", "meterStyle",
             "dockPosition", "webUiHtml", "webUiCss", "webUiJs", "backgroundImageDataBase64"
         });
+        coerceExpectedBoolFields(sc, {
+            "snapToGrid", "panelLocked", "gridInFront", "gpuShaderEnabled", "morphLockPositions",
+            "showSectionPlates", "hasWoodCheeks", "noSectionBadges", "singleAccentOnly",
+            "uppercaseLabels", "cornerScrews", "bevelChrome", "useWebViewUi"
+        });
+        coerceExpectedNumberFields(sc, {
+            "width", "height", "gridSize", "cableAlpha", "backgroundImageMode",
+            "activeStateIndex", "morphPadX", "morphPadY", "borderRadiusPx",
+            "borderOpacity", "letterTracking", "dockSizePx"
+        });
         if (sc.contains("widgets") && sc["widgets"].is_array()) {
             for (auto& w : sc["widgets"]) {
                 if (!w.is_object())
                     continue;
                 coerceExpectedStringFields(w, {"kind", "label", "tooltip", "imagePath"});
+                coerceExpectedBoolFields(w, {"filmstripHorizontal"});
+                coerceExpectedNumberFields(w, {"id", "scopeNodeId", "appearanceNodeId", "parentWidgetId", "filmstripFrames"});
+                if (w.contains("bounds") && w["bounds"].is_object())
+                    coerceExpectedNumberFields(w["bounds"], {"x", "y", "w", "h"});
+                if (w.contains("layer") && w["layer"].is_object()) {
+                    coerceExpectedBoolFields(w["layer"], {"visible", "locked"});
+                    coerceExpectedNumberFields(w["layer"], {"parentGroupId"});
+                }
+                if (w.contains("knobMod") && w["knobMod"].is_object()) {
+                    coerceExpectedBoolFields(w["knobMod"], {"modulationDisplay", "relativeDepth", "rangeWhileMoving"});
+                    coerceExpectedNumberFields(w["knobMod"], {"modAmount"});
+                }
+                if (w.contains("jack") && w["jack"].is_object()) {
+                    coerceExpectedBoolFields(w["jack"], {"isOutput", "multipleCables", "normalledCv"});
+                    coerceExpectedNumberFields(w["jack"], {"signalType", "cableAlpha", "connAlpha"});
+                }
                 if (w.contains("style") && w["style"].is_object()) {
                     normalizeColorFields(w["style"]);
                     coerceExpectedStringFields(w["style"], {
                         "tabLabels", "widgetStyle", "itemsList", "shaderPresetId",
                         "customFragmentShader", "stepperFormat", "pickParamName"
+                    });
+                    coerceExpectedBoolFields(w["style"], {"snapGrid"});
+                    coerceExpectedNumberFields(w["style"], {
+                        "fontSize", "cornerRadius", "shadowBlur", "gridDiv", "tabGroupIndex",
+                        "tabPageIndex", "tabOrder", "stepCount", "ringCount", "pickParamNodeId"
+                    });
+                }
+                if (w.contains("shape") && w["shape"].is_object()) {
+                    coerceExpectedNumberFields(w["shape"], {
+                        "shapeType", "polygonSides", "strokeWidth", "arcStartDeg",
+                        "arcEndDeg", "shadowOffsetX", "shadowOffsetY"
                     });
                 }
                 for (const char* bk : {"binding", "bindingY"}) {
@@ -841,8 +1015,22 @@ void sanitizeCandidateSceneAndGraphFields(nlohmann::json& docObj)
                         coerceExpectedStringFields(w[bk], {
                             "targetParamName", "exposedParamId", "unit", "prefix", "suffix", "choiceLabels"
                         });
+                        coerceExpectedBoolFields(w[bk], {"polyModulatable"});
+                        coerceExpectedNumberFields(w[bk], {
+                            "targetNodeId", "min", "max", "defaultValue", "default", "skew", "dawSlot"
+                        });
                     }
                 }
+            }
+        }
+        if (sc.contains("layerGroups") && sc["layerGroups"].is_array()) {
+            for (auto& lg : sc["layerGroups"]) {
+                if (!lg.is_object())
+                    continue;
+                coerceExpectedBoolFields(lg, {"visible", "locked"});
+                coerceExpectedNumberFields(lg, {"id", "parentGroupId"});
+                if (lg.contains("bounds") && lg["bounds"].is_object())
+                    coerceExpectedNumberFields(lg["bounds"], {"x", "y", "w", "h"});
             }
         }
     }
@@ -850,16 +1038,33 @@ void sanitizeCandidateSceneAndGraphFields(nlohmann::json& docObj)
     auto sanitizeGraph = [&](auto& self, nlohmann::json& g) -> void {
         if (!g.is_object())
             return;
+        coerceExpectedNumberFields(g, {"masterAudioOutNodeId"});
         if (g.contains("nodes") && g["nodes"].is_array()) {
             for (auto& n : g["nodes"]) {
                 if (!n.is_object())
                     continue;
                 coerceExpectedStringFields(n, {"typeId", "label"});
+                coerceExpectedBoolFields(n, {"bypassed", "hiddenUnconnected"});
+                coerceExpectedNumberFields(n, {"id", "viewMode", "customHeight"});
+                if (n.contains("pos") && n["pos"].is_object())
+                    coerceExpectedNumberFields(n["pos"], {"x", "y"});
                 if (n.contains("params") && n["params"].is_object()) {
                     std::vector<std::string> badParamKeys;
                     for (auto it = n["params"].begin(); it != n["params"].end(); ++it) {
-                        if (!it.value().is_number())
-                            badParamKeys.push_back(it.key());
+                        if (it.value().is_number())
+                            continue;
+                        if (it.value().is_boolean()) {
+                            it.value() = it.value().get<bool>() ? 1.0 : 0.0;
+                            continue;
+                        }
+                        if (it.value().is_string()) {
+                            nlohmann::json parsed;
+                            if (parseFlexNumber(it.value().get<std::string>(), parsed)) {
+                                it.value() = parsed.get<double>();
+                                continue;
+                            }
+                        }
+                        badParamKeys.push_back(it.key());
                     }
                     for (const auto& bk : badParamKeys)
                         n["params"].erase(bk);
@@ -870,8 +1075,10 @@ void sanitizeCandidateSceneAndGraphFields(nlohmann::json& docObj)
         }
         if (g.contains("cables") && g["cables"].is_array()) {
             for (auto& c : g["cables"]) {
-                if (c.is_object())
+                if (c.is_object()) {
                     coerceExpectedStringFields(c, {"signalType"});
+                    coerceExpectedNumberFields(c, {"id", "srcNodeId", "srcPort", "dstNodeId", "dstPort"});
+                }
             }
         }
     };
@@ -920,10 +1127,10 @@ AssistTurnRecord AssistEngine::applyExternalPatchJson(
     const bool hasFullGraph = candidatePatchJson.is_object()
         && candidatePatchJson.contains("graph") && candidatePatchJson["graph"].is_object()
         && candidatePatchJson["graph"].contains("nodes") && candidatePatchJson["graph"]["nodes"].is_array()
-        && !candidatePatchJson.value("partial", false);
+        && !jsonBoolFlag(candidatePatchJson, "partial", false);
 
     const bool isPartialDelta = !hasFullGraph
-        || (options.scope == AssistEditScope::UiAndShaderOnly && !candidatePatchJson.value("replaceAll", false))
+        || (options.scope == AssistEditScope::UiAndShaderOnly && !jsonBoolFlag(candidatePatchJson, "replaceAll", false))
         || (options.scope == AssistEditScope::BackendDspOnly);
 
     if (isPartialDelta) {

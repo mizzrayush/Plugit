@@ -82,6 +82,13 @@ SettingsAiAssistTab::SettingsAiAssistTab(StudioPreferences& prefs, runtime::Plug
                         juce::Label::textColourId,
                         (info.validMagic && !info.isPlaceholder) ? theme::live(ThemeToken::WireCv) : juce::Colour(0xfff59e0bu));
                     safeThis->statusLbl_.setText(juce::String(info.diagnostic), juce::dontSendNotification);
+                    StudioPreferences tmp = safeThis->prefs_;
+                    safeThis->applyPreferencesTo(tmp);
+                    const auto suite = LocalGgufClient::inspectMultiLoraSuite(tmp);
+                    safeThis->loraStatusLbl_.setColour(
+                        juce::Label::textColourId,
+                        suite.readyCount > 0 ? theme::live(ThemeToken::WireCv) : theme::live(ThemeToken::SecondaryText));
+                    safeThis->loraStatusLbl_.setText(juce::String(suite.summaryText), juce::dontSendNotification);
                 }
             });
     };
@@ -161,6 +168,14 @@ SettingsAiAssistTab::SettingsAiAssistTab(StudioPreferences& prefs, runtime::Plug
     mcpSyncToggle_.setToggleState(prefs_.mcpLiveSyncEnabled, juce::dontSendNotification);
     addAndMakeVisible(mcpSyncToggle_);
 
+    multiLoraToggle_.setToggleState(prefs_.assistLocalMultiLoraEnabled, juce::dontSendNotification);
+    multiLoraToggle_.setTooltip("Automatically route DSP, UI/Shaders, Edit, and Game scopes to lora_<role>.gguf adapters when real weights exist");
+    addAndMakeVisible(multiLoraToggle_);
+
+    grammarToggle_.setToggleState(prefs_.assistLocalUseGrammar, juce::dontSendNotification);
+    grammarToggle_.setTooltip("Constrain local GGUF output tokens with assets/models/plugit_json.gbnf so syntax errors cannot occur");
+    addAndMakeVisible(grammarToggle_);
+
     exportMcpbBtn_.setColour(juce::TextButton::buttonColourId, theme::live(ThemeToken::Hover));
     exportMcpbBtn_.setColour(juce::TextButton::textColourOffId, theme::live(ThemeToken::MainAccent));
     exportMcpbBtn_.onClick = [this]() {
@@ -205,7 +220,9 @@ SettingsAiAssistTab::SettingsAiAssistTab(StudioPreferences& prefs, runtime::Plug
         const int id = providerCombo_.getSelectedId();
         if (id == 1) {
             statusLbl_.setColour(juce::Label::textColourId, theme::live(ThemeToken::WireCv));
-            statusLbl_.setText("Offline Deterministic Assist Engine READY (613 nodes, 0 API keys required).", juce::dontSendNotification);
+            statusLbl_.setText("Offline Deterministic Assist Engine READY ("
+                                   + juce::String(processor_.registry().count())
+                                   + " nodes, 0 API keys required).", juce::dontSendNotification);
             return;
         }
         if (id == 2) {
@@ -213,10 +230,14 @@ SettingsAiAssistTab::SettingsAiAssistTab(StudioPreferences& prefs, runtime::Plug
             applyPreferencesTo(tmp);
             const auto info = LocalGgufClient::inspectModelFile(LocalGgufClient::resolveModelPath(tmp));
             const auto hw = LocalGgufClient::probeHardwareStatus(tmp);
+            const auto suite = LocalGgufClient::inspectMultiLoraSuite(tmp);
             const bool realOk = info.exists && info.validMagic && !info.isPlaceholder;
             statusLbl_.setColour(juce::Label::textColourId,
                                  realOk ? theme::live(ThemeToken::WireCv) : juce::Colour(0xfff59e0bu));
             statusLbl_.setText(juce::String(info.diagnostic + " | " + hw.summaryText), juce::dontSendNotification);
+            loraStatusLbl_.setColour(juce::Label::textColourId,
+                                     suite.readyCount > 0 ? theme::live(ThemeToken::WireCv) : theme::live(ThemeToken::SecondaryText));
+            loraStatusLbl_.setText(juce::String(suite.summaryText), juce::dontSendNotification);
             return;
         }
         StudioPreferences tmpPrefs = prefs_;
@@ -248,11 +269,18 @@ SettingsAiAssistTab::SettingsAiAssistTab(StudioPreferences& prefs, runtime::Plug
 
     const auto initInfo = LocalGgufClient::inspectModelFile(LocalGgufClient::resolveModelPath(prefs_));
     const auto initHw = LocalGgufClient::probeHardwareStatus(prefs_);
+    const auto initSuite = LocalGgufClient::inspectMultiLoraSuite(prefs_);
     statusLbl_.setFont(10.5f);
     statusLbl_.setColour(juce::Label::textColourId,
                          (initInfo.validMagic && !initInfo.isPlaceholder) ? theme::live(ThemeToken::WireCv) : theme::live(ThemeToken::MainAccent));
     statusLbl_.setText(juce::String(initInfo.diagnostic + " | " + initHw.summaryText), juce::dontSendNotification);
     addAndMakeVisible(statusLbl_);
+
+    loraStatusLbl_.setFont(10.0f);
+    loraStatusLbl_.setColour(juce::Label::textColourId,
+                             initSuite.readyCount > 0 ? theme::live(ThemeToken::WireCv) : theme::live(ThemeToken::SecondaryText));
+    loraStatusLbl_.setText(juce::String(initSuite.summaryText), juce::dontSendNotification);
+    addAndMakeVisible(loraStatusLbl_);
 
     const auto inboxDir = StudioPreferences::prefsFile().getParentDirectory().getChildFile("mcp_inbox");
     inboxInfoLbl_.setFont(10.5f);
@@ -297,6 +325,8 @@ void SettingsAiAssistTab::applyPreferencesTo(StudioPreferences& target) const
     target.assistStyleFolder = styleFolderEdit_.getText().trim().toStdString();
     target.assistStyleEnabled = styleEnableToggle_.getToggleState();
     target.mcpLiveSyncEnabled = mcpSyncToggle_.getToggleState();
+    target.assistLocalMultiLoraEnabled = multiLoraToggle_.getToggleState();
+    target.assistLocalUseGrammar = grammarToggle_.getToggleState();
 }
 
 void SettingsAiAssistTab::paint(juce::Graphics& g)
@@ -307,42 +337,42 @@ void SettingsAiAssistTab::paint(juce::Graphics& g)
 void SettingsAiAssistTab::resized()
 {
     auto b = getLocalBounds();
-    hdrLbl_.setBounds(b.removeFromTop(22));
-    b.removeFromTop(6);
+    hdrLbl_.setBounds(b.removeFromTop(20));
+    b.removeFromTop(4);
 
     auto placeRow = [&](juce::Label& l, juce::Component& c) {
-        auto r = b.removeFromTop(24);
+        auto r = b.removeFromTop(22);
         l.setBounds(r.removeFromLeft(144));
         c.setBounds(r);
-        b.removeFromTop(5);
+        b.removeFromTop(4);
     };
 
     placeRow(providerLbl_, providerCombo_);
 
     {
-        auto r = b.removeFromTop(24);
+        auto r = b.removeFromTop(22);
         localModelLbl_.setBounds(r.removeFromLeft(144));
         browseModelBtn_.setBounds(r.removeFromRight(84));
         r.removeFromRight(6);
         localModelEdit_.setBounds(r);
-        b.removeFromTop(5);
+        b.removeFromTop(4);
     }
 
     {
-        auto r = b.removeFromTop(24);
+        auto r = b.removeFromTop(22);
         gpuModeLbl_.setBounds(r.removeFromLeft(144));
         const int halfW = std::max(80, (r.getWidth() - 6) / 2);
         gpuModeCombo_.setBounds(r.removeFromLeft(halfW));
         r.removeFromLeft(6);
         gpuLayersCombo_.setBounds(r);
-        b.removeFromTop(5);
+        b.removeFromTop(4);
     }
 
     placeRow(tokenLimitLbl_, tokenLimitCombo_);
     {
-        auto wr = b.removeFromTop(15);
+        auto wr = b.removeFromTop(14);
         tokenWarnLbl_.setBounds(wr.withTrimmedLeft(144));
-        b.removeFromTop(4);
+        b.removeFromTop(3);
     }
 
     placeRow(endpointLbl_, endpointEdit_);
@@ -350,28 +380,43 @@ void SettingsAiAssistTab::resized()
     placeRow(keyLbl_, keyEdit_);
 
     {
-        auto r = b.removeFromTop(24);
+        auto r = b.removeFromTop(22);
         styleLbl_.setBounds(r.removeFromLeft(144));
         browseStyleBtn_.setBounds(r.removeFromRight(84));
         r.removeFromRight(6);
         styleFolderEdit_.setBounds(r);
+        b.removeFromTop(5);
+    }
+
+    {
+        auto r = b.removeFromTop(22);
+        const int half = std::max(120, (r.getWidth() - 8) / 2);
+        styleEnableToggle_.setBounds(r.removeFromLeft(half));
+        r.removeFromLeft(8);
+        mcpSyncToggle_.setBounds(r);
+        b.removeFromTop(3);
+    }
+    {
+        auto r = b.removeFromTop(22);
+        const int half = std::max(120, (r.getWidth() - 8) / 2);
+        multiLoraToggle_.setBounds(r.removeFromLeft(half));
+        r.removeFromLeft(8);
+        grammarToggle_.setBounds(r);
         b.removeFromTop(6);
     }
 
-    styleEnableToggle_.setBounds(b.removeFromTop(22));
-    b.removeFromTop(3);
-    mcpSyncToggle_.setBounds(b.removeFromTop(22));
-    b.removeFromTop(8);
-    auto btnRow = b.removeFromTop(26);
+    auto btnRow = b.removeFromTop(25);
     exportMcpbBtn_.setBounds(btnRow.removeFromLeft(195));
     btnRow.removeFromLeft(8);
     copyMcpConfigBtn_.setBounds(btnRow.removeFromLeft(175));
     btnRow.removeFromLeft(8);
     testByokBtn_.setBounds(btnRow.removeFromLeft(168));
-    b.removeFromTop(6);
-    statusLbl_.setBounds(b.removeFromTop(22));
-    b.removeFromTop(3);
-    inboxInfoLbl_.setBounds(b.removeFromTop(18));
+    b.removeFromTop(5);
+    statusLbl_.setBounds(b.removeFromTop(18));
+    b.removeFromTop(2);
+    loraStatusLbl_.setBounds(b.removeFromTop(17));
+    b.removeFromTop(2);
+    inboxInfoLbl_.setBounds(b.removeFromTop(17));
 }
 
 } // namespace plugit::editor

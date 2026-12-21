@@ -1,0 +1,28 @@
+# Strict JSON Object GBNF Grammar for llama.cpp (llama_sampler_init_grammar)
+# Based on official llama.cpp json.gbnf: forces a single RFC 8259 JSON object at root
+# with zero leading/trailing prose and zero unquoted symbols (e.g. u_textColor / 0xFF...).
+
+root   ::= object
+value  ::= object | array | string | number | ("true" | "false" | "null") ws
+
+object ::=
+  "{" ws (
+            string ":" ws value
+    ("," ws string ":" ws value)*
+  )? "}" ws
+
+array  ::=
+  "[" ws (
+            value
+    ("," ws value)*
+  )? "]" ws
+
+string ::=
+  "\"" (
+    [^"\\\x7F\x00-\x1F] |
+    "\\" (["\\/bfnrt] | "u" [0-9a-fA-F]{4})
+  )* "\"" ws
+
+number ::= ("-"? ([0-9] | [1-9] [0-9]{0,15})) ("." [0-9]+)? ([eE] [-+]? [0-9] [0-9]{0,15})? ws
+
+ws ::= | " " | "\n" [ \t]{0,20}

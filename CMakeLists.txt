@@ -14,6 +14,7 @@ option(PLUGIT_ENABLE_WEBVIEW2 "Enable opt-in JUCE 8 WebView2 UI when WebView2 SD
 option(PLUGIT_ENABLE_ARA2 "Fetch Celemony ARA_SDK and enable ARA2 support" ON)
 option(PLUGIT_ENABLE_LOCAL_LLM "Enable built-in offline model.gguf LLM runtime in PlugitStudio via llama.cpp" ON)
 option(PLUGIT_LLM_GPU_AUTO "Enable Vulkan/CUDA GPU acceleration for local GGUF LLM when SDKs are available" ON)
+option(PLUGIT_ENABLE_ONNX "Enable generic ml.onnx_runtime node via prebuilt ONNX Runtime on Windows" ON)
 
 include(FetchContent)
 
@@ -202,6 +203,48 @@ if(PLUGIT_ENABLE_LOCAL_LLM AND (PLUGIT_BUILD_STUDIO OR PLUGIT_BUILD_TESTS))
     endif()
 endif()
 
+set(PLUGIT_HAS_ONNX 0 CACHE INTERNAL "Whether ONNX Runtime is enabled and found")
+set(PLUGIT_ONNX_DLL_PATH "" CACHE INTERNAL "Path to onnxruntime.dll")
+if(WIN32 AND PLUGIT_ENABLE_ONNX)
+    FetchContent_Declare(
+        onnxruntime
+        URL https://github.com/microsoft/onnxruntime/releases/download/v1.20.1/onnxruntime-win-x64-1.20.1.zip
+        URL_HASH SHA256=78D447051E48BD2E1E778BBA378BEC4ECE11191C9E538CF7B2C4A4565E8F5581
+        DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+    )
+    FetchContent_MakeAvailable(onnxruntime)
+    if(EXISTS "${onnxruntime_SOURCE_DIR}/lib/onnxruntime.lib"
+       AND EXISTS "${onnxruntime_SOURCE_DIR}/lib/onnxruntime.dll"
+       AND EXISTS "${onnxruntime_SOURCE_DIR}/include/onnxruntime_cxx_api.h")
+        if(NOT TARGET plugit_onnxruntime)
+            add_library(plugit_onnxruntime SHARED IMPORTED GLOBAL)
+            set_target_properties(plugit_onnxruntime PROPERTIES
+                IMPORTED_IMPLIB "${onnxruntime_SOURCE_DIR}/lib/onnxruntime.lib"
+                IMPORTED_LOCATION "${onnxruntime_SOURCE_DIR}/lib/onnxruntime.dll"
+                INTERFACE_INCLUDE_DIRECTORIES "${onnxruntime_SOURCE_DIR}/include"
+                INTERFACE_LINK_OPTIONS "/DELAYLOAD:onnxruntime.dll"
+                INTERFACE_LINK_LIBRARIES "delayimp"
+            )
+        endif()
+        set(PLUGIT_HAS_ONNX 1 CACHE INTERNAL "Whether ONNX Runtime is enabled and found")
+        set(PLUGIT_ONNX_DLL_PATH "${onnxruntime_SOURCE_DIR}/lib/onnxruntime.dll" CACHE INTERNAL "Path to onnxruntime.dll")
+        message(STATUS "Plugit: ONNX Runtime v1.20.1 enabled (${onnxruntime_SOURCE_DIR}, delay-loaded)")
+    else()
+        message(WARNING "Plugit: PLUGIT_ENABLE_ONNX=ON but expected files not found in ${onnxruntime_SOURCE_DIR}")
+    endif()
+endif()
+
+function(plugit_copy_onnxruntime tgt)
+    if(PLUGIT_HAS_ONNX AND TARGET ${tgt} AND NOT "${PLUGIT_ONNX_DLL_PATH}" STREQUAL "")
+        add_custom_command(TARGET ${tgt} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${PLUGIT_ONNX_DLL_PATH}"
+                "$<TARGET_FILE_DIR:${tgt}>/onnxruntime.dll"
+            COMMENT "Copying onnxruntime.dll beside ${tgt}"
+        )
+    endif()
+endfunction()
+
 # ------------------------------------------------------------------------------
 # 6-Layer Strict DAG Libraries (Lower layers NEVER depend on higher layers)
 # ------------------------------------------------------------------------------
@@ -266,6 +309,7 @@ if(PLUGIT_BUILD_STUDIO)
             COMMENT "Copying PlugitHostWorker beside PlugitStudio executable"
         )
     endif()
+    plugit_copy_onnxruntime(PlugitStudio_Standalone)
 
     target_compile_definitions(PlugitStudio
         PRIVATE

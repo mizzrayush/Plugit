@@ -34,6 +34,9 @@ TEST_CASE("Phase 6C UI Modals: AssistDiffDialogComponent previews diff, audition
     proc.prepareToPlay(48000.0, 64);
 
     StudioPreferences prefs;
+    prefs.suppressDiskSave = true;
+    prefs.assistEngineMode = "Deterministic";
+    prefs.assistByokProvider = "Offline";
     {
         std::lock_guard<std::mutex> lock(proc.modelMutex());
         LabRecipe baseR;
@@ -67,8 +70,10 @@ TEST_CASE("Phase 6C UI Modals: StyleEditorModalComponent edits hex/prose rules, 
     std::filesystem::remove_all(dir, ec);
 
     StudioPreferences prefs;
-    REQUIRE_FALSE(prefs.assistStyleEnabled);
     prefs.suppressDiskSave = true;
+    prefs.assistEngineMode = "Deterministic";
+    prefs.assistByokProvider = "Offline";
+    REQUIRE_FALSE(prefs.assistStyleEnabled);
     StyleEditorModalComponent editor(prefs, dir);
     editor.setSize(780, 560);
 

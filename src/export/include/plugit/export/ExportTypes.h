@@ -246,6 +246,7 @@ struct ExportValidationReport {
     bool valid = false;
     bool useWebViewUi = false;
     bool enableAra2 = false;
+    bool usesOnnxRuntime = false;
     ExportTargetPlatform targetPlatform = ExportTargetPlatform::Windows;
     std::string araFactoryId;
     std::string araDocumentArchiveId;

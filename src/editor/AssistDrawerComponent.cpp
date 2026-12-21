@@ -135,7 +135,7 @@ AssistDrawerComponent::AssistDrawerComponent(runtime::PlugitAudioProcessor& proc
     addAndMakeVisible(histViewport_);
 
     engDetBtn_.setTooltip("Built-in instant deterministic DSP & patch planner");
-    engLocalBtn_.setTooltip("Offline local LLM (assets/models/model.gguf) with GPU/CPU acceleration");
+    engLocalBtn_.setTooltip("Offline local LLM (assets/models/model.gguf + specialist LoRAs + GBNF grammar) with GPU/CPU acceleration");
     engCloudBtn_.setTooltip("Cloud / Ollama BYOK API endpoint configured in Settings");
     engDetBtn_.onClick = [this]() { setEngineMode("Deterministic"); };
     engLocalBtn_.onClick = [this]() { setEngineMode("Local"); };
@@ -280,7 +280,14 @@ void AssistDrawerComponent::setEngineMode(const std::string& mode)
             lastSwatchNote_ = "Placeholder model.gguf - fallback to Det";
         else {
             const auto hw = LocalGgufClient::probeHardwareStatus(prefs_);
-            lastSwatchNote_ = juce::String(hw.willUseGpu ? (hw.gpuBackend + " GPU ready") : "Local CPU ready");
+            const auto suite = LocalGgufClient::inspectMultiLoraSuite(prefs_);
+            if (suite.readyCount > 0)
+                lastSwatchNote_ = juce::String(hw.willUseGpu ? (hw.gpuBackend + " GPU") : "Local CPU")
+                    + " (" + juce::String(suite.readyCount) + "/4 LoRAs)";
+            else
+                lastSwatchNote_ = juce::String(hw.willUseGpu ? (hw.gpuBackend + " GPU ready") : "Local CPU ready")
+                    + (prefs_.assistLocalUseGrammar ? " + GBNF" : "");
+            engLocalBtn_.setTooltip("Offline local LLM (" + juce::String(suite.summaryText) + ")");
         }
     } else if (prefs_.assistEngineMode == "Cloud" && !AssistByokClient::isConfigured(prefs_)) {
         lastSwatchNote_ = "Set BYOK endpoint/key in Settings";
@@ -533,7 +540,14 @@ void AssistDrawerComponent::submitPrompt(bool dryRunDiffOnly)
         cancelAsync_ = std::make_shared<std::atomic<bool>>(false);
         requestInFlight_ = true;
         refreshModeButtonsUi();
-        lastSwatchNote_ = useLocal ? "Running local model.gguf..." : ("Querying " + juce::String(prefs_.assistByokProvider) + "...");
+        bool runTwoStage = false;
+        const auto activeLora = useLocal
+            ? LocalGgufClient::selectLoraForRequest(prefs_, opts, q, sliceJson, &runTwoStage)
+            : LocalLoraRole::None;
+        lastSwatchNote_ = !useLocal
+            ? ("Querying " + juce::String(prefs_.assistByokProvider) + "...")
+            : (runTwoStage ? "Running 2-stage LoRA (DSP -> UI)..."
+                           : (activeLora != LocalLoraRole::None ? "Running specialist LoRA..." : "Running local model.gguf..."));
         repaint();
 
         juce::Component::SafePointer<AssistDrawerComponent> safeThis(this);

@@ -574,3 +574,54 @@ TEST_CASE("AssistEngine applyExternalPatchJson deduplicates colliding LLM node I
     REQUIRE(doc.scene().widgets[0].label == "42");
     REQUIRE(doc.scene().widgets[0].accentColor == 0xffa855f7u);
 }
+
+TEST_CASE("AssistEngine applyExternalPatchJson coerces numeric booleans and stringified numbers safely", "[phase6c][assist]")
+{
+    NodeRegistry reg;
+    registerAllBuiltinNodes(reg);
+    PatchDocument doc;
+    AssistExecutionOptions opts;
+    opts.scope = AssistEditScope::CreateNew;
+
+    const nlohmann::json numericBools = {
+        {"schemaVersion", 1},
+        {"partial", 0},
+        {"meta", {{"name", "Nocturne 80s"}, {"pluginRole", "instrument"}}},
+        {"graph", {
+            {"nodes", {
+                {{"id", 1}, {"typeId", "core.midi_in"}, {"label", "MIDI In"}, {"bypassed", 0}, {"pos", {{"x", 40}, {"y", 100}}}},
+                {{"id", 2}, {"typeId", "osc.wavetable"}, {"label", "Osc"}, {"bypassed", 0}, {"pos", {{"x", 220}, {"y", 100}}}, {"params", {{"morph", "0.35"}, {"level", 0.7}}}},
+                {{"id", 3}, {"typeId", "core.audio_out"}, {"label", "Out"}, {"bypassed", 0}, {"pos", {{"x", 420}, {"y", 100}}}}
+            }},
+            {"cables", {
+                {{"id", 10}, {"signalType", "Audio"}, {"srcNodeId", 2}, {"srcPort", 0}, {"dstNodeId", 3}, {"dstPort", 0}}
+            }}
+        }},
+        {"scene", {
+            {"width", "920"}, {"height", 520},
+            {"hasWoodCheeks", 1},
+            {"gpuShaderEnabled", 1},
+            {"cornerScrews", 0},
+            {"bevelChrome", 1},
+            {"widgets", {
+                {{"id", 301}, {"kind", "RotaryKnob"}, {"label", "Morph"},
+                 {"bounds", {{"x", "24"}, {"y", 64}, {"w", 90}, {"h", 112}}},
+                 {"layer", {{"visible", 1}, {"locked", 0}}},
+                 {"binding", {{"targetNodeId", 2}, {"targetParamName", "morph"}, {"min", 0.0}, {"max", 1.0}, {"polyModulatable", 1}}}}
+            }}
+        }}
+    };
+
+    const auto rec = AssistEngine::applyExternalPatchJson(doc, numericBools, "Numeric booleans", opts, reg);
+    REQUIRE(rec.appliedToDocument);
+    REQUIRE(rec.validation.sanity.compiledOk);
+    REQUIRE(doc.scene().hasWoodCheeks == true);
+    REQUIRE(doc.scene().cornerScrews == false);
+    REQUIRE(doc.scene().bevelChrome == true);
+    REQUIRE(doc.scene().gpuShaderEnabled == true);
+    REQUIRE(doc.scene().widgets.size() == 1);
+    REQUIRE(doc.scene().widgets[0].visible == true);
+    REQUIRE(doc.scene().widgets[0].locked == false);
+    REQUIRE(doc.scene().widgets[0].x == 24.0f);
+    REQUIRE(doc.scene().widgets[0].binding.polyModulatable == true);
+}

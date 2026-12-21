@@ -98,6 +98,11 @@ Copy-Item $StudioExe (Join-Path $AppStage "PlugitStudio.exe")
 Copy-Item $WorkerExe (Join-Path $AppStage "PlugitHostWorker.exe")
 Copy-Item $CliExe    (Join-Path $AppStage "plugit-cli.exe")
 Copy-Item $McpExe    (Join-Path $AppStage "plugit-mcp.exe")
+$OnnxDll = Join-Path (Split-Path -Parent $StudioExe) "onnxruntime.dll"
+if (Test-Path $OnnxDll) {
+    Copy-Item $OnnxDll (Join-Path $AppStage "onnxruntime.dll")
+    Write-Host "    bundled onnxruntime.dll"
+}
 if (Test-Path $McpbFile) { Copy-Item $McpbFile (Join-Path $AppStage "plugit-docs.mcpb") }
 
 # Copy CRT fallback DLLs next to EXE + copy vc_redist.x64.exe for system-wide VC runtime install
@@ -112,12 +117,13 @@ if ($VcRedistExe) {
     Write-Host "    bundled vc_redist.x64.exe"
 }
 
-# Copy runtime assets & docs cleanly (keep only active model.gguf in assets\models\, never alternate/backup .gguf variants)
+# Copy runtime assets & docs cleanly (keep active model.gguf, specialist lora_*.gguf & plugit_json.gbnf; strip stray backup base models)
 $ModelsStage = Join-Path $AppStage "assets\models"
 if (Test-Path $ModelsStage) { Remove-Item -Recurse -Force $ModelsStage }
 Copy-Item -Recurse -Force (Join-Path $RepoRoot "assets") (Join-Path $AppStage "assets")
 if (Test-Path $ModelsStage) {
-    Get-ChildItem -Path $ModelsStage -Filter "*.gguf" | Where-Object { $_.Name -ne "model.gguf" } | Remove-Item -Force
+    $KeepGgufs = @("model.gguf", "lora_dsp.gguf", "lora_ui.gguf", "lora_edit.gguf", "lora_game.gguf")
+    Get-ChildItem -Path $ModelsStage -Filter "*.gguf" | Where-Object { $_.Name -notin $KeepGgufs } | Remove-Item -Force
 }
 Copy-Item (Join-Path $RepoRoot "tools\installer\EULA.txt") (Join-Path $StageDir "EULA.txt")
 Copy-Item (Join-Path $RepoRoot "tools\installer\EULA.txt") (Join-Path $AppStage "LICENSE.txt")
@@ -227,7 +233,7 @@ $IssLines.Add("[Components]")
 $IssLines.Add("Name: ""core""; Description: ""Plugit Studio & Sandboxed VST3 Host Worker""; Types: full studio custom; Flags: fixed")
 $IssLines.Add("Name: ""assets""; Description: ""Factory Library, Showcases, Audio Samples & 600+ Help Patches""; Types: full studio custom")
 if (-not $ExcludeAiModel) {
-    $IssLines.Add("Name: ""aimodel""; Description: ""Offline Local AI Model (assets\models\model.gguf)""; Types: full studio custom")
+    $IssLines.Add("Name: ""aimodel""; Description: ""Offline Local AI Model, Specialist LoRAs & JSON Grammar (assets\models)""; Types: full studio custom")
 }
 $IssLines.Add("Name: ""cli""; Description: ""Command-Line Exporter (plugit-cli) & Offline MCP Docs Server""; Types: full custom")
 if (-not $ExcludeSdk) {

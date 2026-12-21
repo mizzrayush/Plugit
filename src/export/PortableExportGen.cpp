@@ -110,6 +110,7 @@ std::string PortableExportGen::renderPortableCMakeLists(
        << "set(PLUGIT_BUILD_STUDIO OFF CACHE BOOL \"\" FORCE)\n"
        << "set(PLUGIT_BUILD_TESTS OFF CACHE BOOL \"\" FORCE)\n"
        << "set(PLUGIT_ENABLE_WEBVIEW2 OFF CACHE BOOL \"WebView2 is Windows-only\" FORCE)\n"
+       << "set(PLUGIT_ENABLE_ONNX OFF CACHE BOOL \"ONNX Runtime is Windows-only\" FORCE)\n"
        << "set(PLUGIT_ENABLE_ARA2 " << (report.enableAra2 ? "ON" : "OFF") << " CACHE BOOL \"\" FORCE)\n\n";
 
     if (isMac) {

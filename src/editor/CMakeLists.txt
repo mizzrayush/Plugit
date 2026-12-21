@@ -27,6 +27,7 @@ add_library(plugit_editor STATIC
     InlineLinearPhaseEqView.cpp
     InlineStretchNodeView.cpp
     InlineNeuralNodeView.cpp
+    InlineOnnxNodeView.cpp
     InlineMultisamplerNodeView.cpp
     MultisampleZoneEditorDialog.cpp
     InlineWaveformEditors.cpp
@@ -87,6 +88,7 @@ add_library(plugit_editor STATIC
     ReferenceImageDecoder.cpp
     AssistByokClient.cpp
     LocalGgufClient.cpp
+    LocalGgufLoraOrchestrator.cpp
     SettingsAiAssistTab.cpp
     LabDrawerComponent.cpp
     LabDrawerCards.cpp

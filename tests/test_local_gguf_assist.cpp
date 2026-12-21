@@ -1,6 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include "plugit/editor/AssistDrawerComponent.h"
 #include "plugit/editor/LocalGgufClient.h"
+#include "plugit/editor/LocalGgufLoraOrchestrator.h"
 #include "plugit/editor/SettingsAiAssistTab.h"
 #include "plugit/model/McpDocsIndex.h"
 #include "plugit/nodes/CoreNodes.h"
@@ -358,4 +359,230 @@ TEST_CASE("LocalGgufClient resolveMaxGenerationTokens & SettingsAiAssistTab toke
     REQUIRE(parsedJson["scene"]["accentColor"].get<uint64_t>() == 0xffa855f7ull);
     REQUIRE(parsedJson["scene"]["widgets"][0]["style"]["textColor"].is_number_unsigned());
     REQUIRE(parsedJson["scene"]["widgets"][0]["style"]["bgColor"].is_number_unsigned());
+}
+
+TEST_CASE("Multi-LoRA discovery, dummy fallback, GBNF loading & 2-Stage Orchestrator work end-to-end",
+          "[assist][local_llm][multilora]")
+{
+    plugit::nodes::NodeRegistry reg;
+    plugit::nodes::registerAllBuiltinNodes(reg);
+
+    // 1. Repository assets/models/ has 4 valid GGUF v3 LoRAs (dummy placeholders or real trained adapters) + plugit_json.gbnf
+    StudioPreferences prefs;
+    prefs.suppressDiskSave = true;
+    prefs.assistLocalModelPath = (std::filesystem::path(PLUGIT_REPO_ROOT) / "assets" / "models" / "model.gguf").string();
+
+    const auto repoSuite = LocalGgufClient::inspectMultiLoraSuite(prefs);
+    REQUIRE(repoSuite.grammarReady);
+    REQUIRE(repoSuite.placeholderCount + repoSuite.readyCount == 4);
+    for (const auto& ad : repoSuite.adapters) {
+        REQUIRE(ad.fileInfo.exists);
+        REQUIRE(ad.fileInfo.validMagic);
+        REQUIRE(ad.ready == !ad.fileInfo.isPlaceholder);
+    }
+    const std::string grammarTxt = LocalGgufClient::loadGrammarTextOrFallback(prefs);
+    REQUIRE(grammarTxt.find("root") != std::string::npos);
+    REQUIRE(grammarTxt.find("object") != std::string::npos);
+
+    // 1b. Isolated temp folder with dummy placeholders cleanly falls back to LocalLoraRole::None (no crash)
+    const auto tempDummyDir = std::filesystem::temp_directory_path() / "plugit_test_dummy_loras";
+    std::filesystem::create_directories(tempDummyDir);
+    auto writeDummyLora = [&](const char* name) {
+        std::ofstream ofs(tempDummyDir / name, std::ios::binary | std::ios::trunc);
+        uint8_t hdr[24] = { 'G','G','U','F', 3,0,0,0, 0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0 };
+        ofs.write(reinterpret_cast<const char*>(hdr), sizeof(hdr));
+    };
+    writeDummyLora("model.gguf");
+    writeDummyLora("lora_dsp.gguf");
+    writeDummyLora("lora_ui.gguf");
+    writeDummyLora("lora_edit.gguf");
+    writeDummyLora("lora_game.gguf");
+
+    StudioPreferences dummyPrefs;
+    dummyPrefs.suppressDiskSave = true;
+    dummyPrefs.assistLocalModelPath = (tempDummyDir / "model.gguf").string();
+    const auto dummySuite = LocalGgufClient::inspectMultiLoraSuite(dummyPrefs);
+    REQUIRE(dummySuite.placeholderCount == 4);
+    REQUIRE(dummySuite.readyCount == 0);
+    REQUIRE_FALSE(dummySuite.twoStageCreateReady);
+
+    AssistExecutionOptions opts;
+    opts.scope = AssistEditScope::CreateNew;
+    bool twoStage = true;
+    REQUIRE(LocalGgufClient::selectLoraForRequest(dummyPrefs, opts, "build a synth", nlohmann::json::object(), &twoStage)
+            == LocalLoraRole::None);
+    REQUIRE_FALSE(twoStage);
+    {
+        std::error_code dummyEc;
+        std::filesystem::remove_all(tempDummyDir, dummyEc);
+    }
+
+    // 2. Temp folder with mock non-dummy LoRA headers (>= 64 KB, tensorCount=8) routes cleanly to all 4 roles + 2-Stage
+    const auto tempLoraDir = std::filesystem::temp_directory_path() / "plugit_test_real_loras";
+    std::filesystem::create_directories(tempLoraDir);
+    auto writeRealMockLora = [&](const char* name) {
+        std::ofstream ofs(tempLoraDir / name, std::ios::binary | std::ios::trunc);
+        uint8_t hdr[24] = { 'G','G','U','F', 3,0,0,0, 8,0,0,0,0,0,0,0, 1,0,0,0,0,0,0,0 };
+        ofs.write(reinterpret_cast<const char*>(hdr), sizeof(hdr));
+        std::vector<char> pad(70 * 1024, 0);
+        ofs.write(pad.data(), static_cast<std::streamsize>(pad.size()));
+    };
+    writeRealMockLora("lora_dsp.gguf");
+    writeRealMockLora("lora_ui.gguf");
+    writeRealMockLora("lora_edit.gguf");
+    writeRealMockLora("lora_game.gguf");
+
+    prefs.assistLocalLoraDir = tempLoraDir.string();
+    const auto activeSuite = LocalGgufClient::inspectMultiLoraSuite(prefs);
+    REQUIRE(activeSuite.readyCount == 4);
+    REQUIRE(activeSuite.twoStageCreateReady);
+
+    opts.scope = AssistEditScope::CreateNew;
+    REQUIRE(LocalGgufClient::selectLoraForRequest(prefs, opts, "Dreamy wavetable synth with tube shader", {}, &twoStage)
+            == LocalLoraRole::Dsp);
+    REQUIRE(twoStage);
+    REQUIRE(LocalGgufClient::selectLoraForRequest(prefs, opts, "3D Jolt physics marble arena game no synth", {}, &twoStage)
+            == LocalLoraRole::Game);
+    REQUIRE_FALSE(twoStage);
+
+    opts.scope = AssistEditScope::UiAndShaderOnly;
+    REQUIRE(LocalGgufClient::selectLoraForRequest(prefs, opts, "Restyle neon glass", {}, &twoStage)
+            == LocalLoraRole::Ui);
+    opts.scope = AssistEditScope::ModifyCurrent;
+    REQUIRE(LocalGgufClient::selectLoraForRequest(prefs, opts, "Increase filter resonance", {}, &twoStage)
+            == LocalLoraRole::Edit);
+    opts.scope = AssistEditScope::BackendDspOnly;
+    REQUIRE(LocalGgufClient::selectLoraForRequest(prefs, opts, "Wire reverb to Decay knob", {}, &twoStage)
+            == LocalLoraRole::Dsp);
+
+    // 3. Verify 2-Stage Orchestrator extracts deep subgraph params and merges Stage 1 DSP + Stage 2 UI validly
+    const nlohmann::json stage1Dsp = {
+        {"graph", {
+            {"masterAudioOutNodeId", 3},
+            {"nodes", {
+                {{"id", 1}, {"typeId", "core.midi_in"}, {"label", "MIDI In"}, {"pos", {{"x", 60}, {"y", 140}}}},
+                {{"id", 2}, {"typeId", "mod.poly_module"}, {"label", "Poly"}, {"pos", {{"x", 260}, {"y", 140}}},
+                 {"params", {{"voices", 8.0}, {"gain", 0.72}}},
+                 {"subgraph", {
+                     {"nodes", {
+                         {{"id", 11}, {"typeId", "poly.voice_info"}, {"label", "Voice"}, {"pos", {{"x", 40}, {"y", 80}}}},
+                         {{"id", 12}, {"typeId", "osc.wavetable"}, {"label", "Wave"}, {"pos", {{"x", 220}, {"y", 60}}}, {"params", {{"morph", 0.4}, {"level", 0.85}}}},
+                         {{"id", 13}, {"typeId", "flt.moog_ladder_nl"}, {"label", "Ladder"}, {"pos", {{"x", 420}, {"y", 60}}}, {"params", {{"cutoffHz", 2400.0}, {"resonance", 0.32}}}},
+                         {{"id", 14}, {"typeId", "mod.adsr"}, {"label", "Env"}, {"pos", {{"x", 220}, {"y", 220}}}, {"params", {{"attack", 0.04}, {"release", 0.65}}}},
+                         {{"id", 15}, {"typeId", "util.gain"}, {"label", "VCA"}, {"pos", {{"x", 580}, {"y", 100}}}, {"params", {{"gain", 0.0}}}},
+                         {{"id", 16}, {"typeId", "poly.audio_out"}, {"label", "Voice Out"}, {"pos", {{"x", 740}, {"y", 100}}}}
+                     }},
+                     {"cables", {
+                         {{"id", 101}, {"signalType", "CV"}, {"srcNodeId", 11}, {"srcPort", 0}, {"dstNodeId", 12}, {"dstPort", 0}},
+                         {{"id", 102}, {"signalType", "Audio"}, {"srcNodeId", 12}, {"srcPort", 0}, {"dstNodeId", 13}, {"dstPort", 0}},
+                         {{"id", 103}, {"signalType", "Audio"}, {"srcNodeId", 13}, {"srcPort", 0}, {"dstNodeId", 15}, {"dstPort", 0}},
+                         {{"id", 104}, {"signalType", "CV"}, {"srcNodeId", 11}, {"srcPort", 2}, {"dstNodeId", 14}, {"dstPort", 0}},
+                         {{"id", 105}, {"signalType", "CV"}, {"srcNodeId", 14}, {"srcPort", 0}, {"dstNodeId", 15}, {"dstPort", 1}},
+                         {{"id", 106}, {"signalType", "Audio"}, {"srcNodeId", 15}, {"srcPort", 0}, {"dstNodeId", 16}, {"dstPort", 0}},
+                         {{"id", 107}, {"signalType", "Audio"}, {"srcNodeId", 15}, {"srcPort", 0}, {"dstNodeId", 16}, {"dstPort", 1}}
+                     }}
+                 }}},
+                {{"id", 3}, {"typeId", "core.audio_out"}, {"label", "Audio Out"}, {"pos", {{"x", 560}, {"y", 140}}}}
+            }},
+            {"cables", {
+                {{"id", 201}, {"signalType", "Midi"}, {"srcNodeId", 1}, {"srcPort", 0}, {"dstNodeId", 2}, {"dstPort", 0}},
+                {{"id", 202}, {"signalType", "Audio"}, {"srcNodeId", 2}, {"srcPort", 0}, {"dstNodeId", 3}, {"dstPort", 0}},
+                {{"id", 203}, {"signalType", "Audio"}, {"srcNodeId", 2}, {"srcPort", 1}, {"dstNodeId", 3}, {"dstPort", 1}}
+            }}
+        }},
+        {"widgetBindings", {
+            {{"id", 501}, {"targetNodeId", 13}, {"targetParamName", "cutoffHz"}}
+        }}
+    };
+
+    opts.scope = AssistEditScope::CreateNew;
+    const auto stage2Ctx = LocalGgufLoraOrchestrator::buildStage2UiContextSlice(
+        "Build 'NOCTURNE 86' wavetable synth", stage1Dsp, opts);
+    REQUIRE(stage2Ctx["mode"] == "ui_and_shader");
+    REQUIRE(stage2Ctx["bindableParams"].size() >= 3);
+    REQUIRE(stage2Ctx["scene"].contains("backgroundColor"));
+    REQUIRE(stage2Ctx["scene"].contains("accentColor"));
+
+    const std::string synthPrompt = LocalGgufLoraOrchestrator::buildStage2UiPrompt("warm 80s pad", stage2Ctx);
+    REQUIRE(synthPrompt.find("front panel") != std::string::npos);
+    REQUIRE(synthPrompt.find("keyboard") != std::string::npos);
+
+    nlohmann::json fxCtx = stage2Ctx;
+    fxCtx["role"] = "effect";
+    const std::string fxPrompt = LocalGgufLoraOrchestrator::buildStage2UiPrompt("tape reverb rack", fxCtx);
+    REQUIRE(fxPrompt.find("FX rack panel") != std::string::npos);
+    REQUIRE(fxPrompt.find("no keyboard") != std::string::npos);
+
+    const std::string webPrompt = LocalGgufLoraOrchestrator::buildStage2UiPrompt("make a webview2 neon synth", stage2Ctx);
+    REQUIRE(webPrompt.find("WebView2") != std::string::npos);
+
+    const nlohmann::json stage2Ui = {
+        {"partial", true},
+        {"scene", {
+            {"width", 920}, {"height", 520}, {"panelTitle", "NOCTURNE 86"},
+            {"lookMode", "Glass"}, {"knobStyle", "ceramic_3d"},
+            {"backgroundColor", 4279046684u}, {"accentColor", 4280472558u},
+            {"widgets", {
+                {{"id", 501}, {"kind", "RotaryKnob"}, {"label", "Cutoff"}, {"bounds", {{"x", 40}, {"y", 80}, {"w", 84}, {"h", 104}}}},
+                {{"id", 502}, {"kind", "Keyboard"}, {"label", "Keys"}, {"bounds", {{"x", 20}, {"y", 406}, {"w", 880}, {"h", 96}}}}
+            }}
+        }}
+    };
+
+    nlohmann::json mergedPatch;
+    std::string mergeErr;
+    REQUIRE(LocalGgufLoraOrchestrator::mergeTwoStageCreateResults(
+        "Build 'NOCTURNE 86' wavetable synth", stage1Dsp, stage2Ui, opts, mergedPatch, mergeErr));
+    REQUIRE(mergedPatch["scene"]["widgets"][0]["binding"]["targetNodeId"] == 13);
+    REQUIRE(mergedPatch["scene"]["widgets"][0]["binding"]["targetParamName"] == "cutoffHz");
+
+    PatchDocument doc;
+    std::string docErr;
+    REQUIRE(doc.fromJson(mergedPatch, reg, &docErr));
+    const auto rep = PatchValidator::validateAndRepair(doc, reg, true, 3);
+    REQUIRE(rep.sanity.compiledOk);
+
+    // Restyle-only Stage 2 response (no widgets, not WebView2) triggers zero-overlap safety-net layout
+    const nlohmann::json restyleOnlyUi = {
+        {"partial", true},
+        {"scene", {
+            {"lookMode", "Day"},
+            {"cornerScrews", true},
+            {"customFragmentShader", "#version 330 core\nin vec2 v_uv;\nout vec4 fragColor;\nvoid main(){fragColor=vec4(v_uv,0.5,1.0);}"}
+        }}
+    };
+    nlohmann::json fallbackMerged;
+    REQUIRE(LocalGgufLoraOrchestrator::mergeTwoStageCreateResults(
+        "warm dreamy 80s analog polysynth pad", stage1Dsp, restyleOnlyUi, opts, fallbackMerged, mergeErr));
+    REQUIRE(fallbackMerged["scene"]["lookMode"] == "Day");
+    REQUIRE(fallbackMerged["scene"]["cornerScrews"] == true);
+    REQUIRE(fallbackMerged["scene"]["customFragmentShader"].get<std::string>().find("#version 330 core") != std::string::npos);
+    const auto& fbWidgets = fallbackMerged["scene"]["widgets"];
+    REQUIRE(fbWidgets.size() >= 4);
+    bool hasKb = false;
+    bool hasBoundKnob = false;
+    for (const auto& w : fbWidgets) {
+        if (w["kind"] == "Keyboard") hasKb = true;
+        if (w["kind"] == "RotaryKnob" && w.contains("binding") && w["binding"].value("targetNodeId", 0) > 0)
+            hasBoundKnob = true;
+    }
+    REQUIRE(hasKb);
+    REQUIRE(hasBoundKnob);
+
+    // WebView2 UI leaves native widgets array empty
+    const nlohmann::json webViewUi = {
+        {"partial", true},
+        {"scene", {
+            {"useWebViewUi", true},
+            {"webUiHtml", "<div class='app'>Hello Synth</div>"},
+            {"widgets", nlohmann::json::array()}
+        }}
+    };
+    nlohmann::json wvMerged;
+    REQUIRE(LocalGgufLoraOrchestrator::mergeTwoStageCreateResults(
+        "make a webview2 synth", stage1Dsp, webViewUi, opts, wvMerged, mergeErr));
+    REQUIRE(wvMerged["scene"]["widgets"].empty());
+
+    std::error_code ec;
+    std::filesystem::remove_all(tempLoraDir, ec);
 }

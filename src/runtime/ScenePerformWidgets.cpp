@@ -85,7 +85,8 @@ void ScenePerformComponent::filesDropped(const juce::StringArray& files, int x, 
                         if (nm->typeId != "util.audio_player" && nm->typeId != "util.folder_list"
                             && nm->typeId != "util.file_info" && nm->typeId != "fx.convolver"
                             && nm->typeId != "fx.ir_loader" && nm->typeId != "gen.sampler"
-                            && nm->typeId != "fx.neural_amp" && nm->typeId != "gen.multisampler")
+                            && nm->typeId != "fx.neural_amp" && nm->typeId != "ml.onnx_runtime"
+                            && nm->typeId != "gen.multisampler")
                             recompile = true;
                     }
                 }

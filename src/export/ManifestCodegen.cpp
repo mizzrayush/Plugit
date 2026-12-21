@@ -468,6 +468,9 @@ std::string ManifestCodegen::renderCMakeLists(const ExportValidationReport& repo
         if (std::filesystem::exists(cache / "ara_sdk-src", ec)) {
             os << "set(FETCHCONTENT_SOURCE_DIR_ARA_SDK \"" << cmakePath(cache / "ara_sdk-src") << "\" CACHE PATH \"\" FORCE)\n";
         }
+        if (std::filesystem::exists(cache / "onnxruntime-src", ec)) {
+            os << "set(FETCHCONTENT_SOURCE_DIR_ONNXRUNTIME \"" << cmakePath(cache / "onnxruntime-src") << "\" CACHE PATH \"\" FORCE)\n";
+        }
         os << "\n";
     }
 
@@ -477,6 +480,7 @@ std::string ManifestCodegen::renderCMakeLists(const ExportValidationReport& repo
 
     os << "set(PLUGIT_ENABLE_WEBVIEW2 " << (report.useWebViewUi ? "ON" : "OFF") << " CACHE BOOL \"\" FORCE)\n"
        << "set(PLUGIT_ENABLE_ARA2 " << (report.enableAra2 ? "ON" : "OFF") << " CACHE BOOL \"\" FORCE)\n"
+       << "set(PLUGIT_ENABLE_ONNX " << (report.usesOnnxRuntime ? "ON" : "OFF") << " CACHE BOOL \"\" FORCE)\n"
        << "set(PLUGIT_SDK_DIR \"" << sdkPath << "\" CACHE PATH \"Path to Plugit SDK root\")\n"
        << "add_subdirectory(\"${PLUGIT_SDK_DIR}\" plugit_sdk EXCLUDE_FROM_ALL)\n\n"
        << "set(TARGET_FORMATS" << targetFormats << ")\n"
@@ -536,6 +540,14 @@ std::string ManifestCodegen::renderCMakeLists(const ExportValidationReport& repo
            << "foreach(_fmt_target " << slug << "_Standalone " << slug << "_VST3 " << slug << "_CLAP)\n"
            << "    if(TARGET ${_fmt_target})\n"
            << "        target_sources(${_fmt_target} PRIVATE $<TARGET_OBJECTS:" << slug << "_custom_nodes>)\n"
+           << "    endif()\n"
+           << "endforeach()\n\n";
+    }
+
+    if (report.usesOnnxRuntime) {
+        os << "foreach(_fmt_target " << slug << "_Standalone " << slug << "_VST3 " << slug << "_CLAP)\n"
+           << "    if(TARGET ${_fmt_target} AND PLUGIT_HAS_ONNX)\n"
+           << "        plugit_copy_onnxruntime(${_fmt_target})\n"
            << "    endif()\n"
            << "endforeach()\n\n";
     }

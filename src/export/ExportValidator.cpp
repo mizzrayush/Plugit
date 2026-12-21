@@ -222,12 +222,14 @@ ExportValidationReport ExportValidator::validate(
     (void)hasVst3;
 
     bool hasAraNodes = false;
+    bool hasOnnxNodes = false;
     for (const auto& tid : report.usedNodeTypeIds) {
-        if (tid.rfind("ara.", 0) == 0) {
+        if (tid.rfind("ara.", 0) == 0)
             hasAraNodes = true;
-            break;
-        }
+        if (tid == "ml.onnx_runtime")
+            hasOnnxNodes = true;
     }
+    report.usesOnnxRuntime = hasOnnxNodes;
     report.enableAra2 = report.resolvedConfig.enableAra2 || hasAraNodes;
     report.resolvedConfig.enableAra2 = report.enableAra2;
     report.araFactoryId = !report.resolvedConfig.araFactoryId.empty()
@@ -288,6 +290,15 @@ ExportValidationReport ExportValidator::validate(
                 0,
             });
         }
+        if (report.usesOnnxRuntime) {
+            report.issues.push_back({
+                ExportValidationIssue::Severity::Warning,
+                "ONNX_RUNTIME_WINDOWS_ONLY",
+                "Patch uses ml.onnx_runtime; prebuilt ONNX Runtime is Windows-only (ADR-013), so macOS source exports "
+                "set PLUGIT_ENABLE_ONNX=OFF and run the node in passthrough mode.",
+                0,
+            });
+        }
         if (report.resolvedConfig.installerConfig.generateIss
             || report.resolvedConfig.installerConfig.buildSetupExe
             || report.resolvedConfig.signingConfig.enabled) {
@@ -305,6 +316,15 @@ ExportValidationReport ExportValidator::validate(
                 "LINUX_WEBVIEW_UNSUPPORTED",
                 "Patch uses Windows WebView2 HTML UI; Linux exports set PLUGIT_ENABLE_WEBVIEW2=OFF "
                 "and fall back to native GPU/JUCE UI rendering.",
+                0,
+            });
+        }
+        if (report.usesOnnxRuntime) {
+            report.issues.push_back({
+                ExportValidationIssue::Severity::Warning,
+                "ONNX_RUNTIME_WINDOWS_ONLY",
+                "Patch uses ml.onnx_runtime; prebuilt ONNX Runtime is Windows-only (ADR-013), so Linux exports "
+                "set PLUGIT_ENABLE_ONNX=OFF and run the node in passthrough mode.",
                 0,
             });
         }

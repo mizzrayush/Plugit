@@ -1,0 +1,10 @@
+Place Gemini 4 Neon generated *.jsonl batch files in this folder before running:
+
+  dsp_*.jsonl   -> DSP & Backend Architect examples (backend_dsp_only / create DSP + bindings)
+  ui_*.jsonl    -> Plugit UI & Shader Designer examples (ui_and_shader / OpenGL 330 / WebView2)
+  edit_*.jsonl  -> Patch Modifier surgical delta examples (partial: true)
+  game_*.jsonl  -> Pure 3D Jolt & 2D Arcade Game examples (pluginRole: game)
+
+Then run from repository root:
+  python model_training/extract_and_seed_lora_datasets.py --neon-dir model_training/neon_drops --out build/dataset_work/lora_raw
+  python model_training/validate_lora_datasets.py --in-dir build/dataset_work/lora_raw --out-dir build/dataset_work/lora_ready

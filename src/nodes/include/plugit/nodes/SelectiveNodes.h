@@ -696,6 +696,7 @@ void register_core_audio_out_bus(NodeRegistry&);
 void register_flt_linear_phase_eq(NodeRegistry&);
 void register_fx_stretch_pitch(NodeRegistry&);
 void register_fx_neural_amp(NodeRegistry&);
+void register_ml_onnx_runtime(NodeRegistry&);
 
 // Phase 7 Wave 4 (Section N): Multisampler (SFZ / DFD)
 void register_gen_multisampler(NodeRegistry&);

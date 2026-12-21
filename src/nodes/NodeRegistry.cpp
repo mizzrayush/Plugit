@@ -135,6 +135,7 @@ void registerAllBuiltinNodes(NodeRegistry& registry)
     register_flt_linear_phase_eq(registry);
     register_fx_stretch_pitch(registry);
     register_fx_neural_amp(registry);
+    register_ml_onnx_runtime(registry);
     register_gen_multisampler(registry);
     register_ara_clip_reader(registry);
     register_ara_pitch_editor(registry);

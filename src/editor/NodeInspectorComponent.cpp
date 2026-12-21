@@ -939,6 +939,7 @@ void NodeInspectorComponent::rebuildFields()
             || nm->typeId == "gen.sampler"
             || nm->typeId == "osc.wavetable_user"
             || nm->typeId == "fx.neural_amp"
+            || nm->typeId == "ml.onnx_runtime"
             || nm->typeId == "gen.multisampler")
             appendAudioPlayerFileRow(nm->id);
 

@@ -230,12 +230,24 @@ std::string InstallerCodegen::renderIssScript(const InstallerRenderInput& input)
         os << "Source: \"" << escapeIssQuoted(normalizeWinPath(srcClap)) << "\"; "
            << "DestDir: \"" << escapeIssQuoted(clapDst) << "\"; "
            << "Components: clap; Flags: ignoreversion\n";
+        if (input.report.usesOnnxRuntime) {
+            const auto srcOnnx = artefactsDir / "CLAP" / "onnxruntime.dll";
+            os << "Source: \"" << escapeIssQuoted(normalizeWinPath(srcOnnx)) << "\"; "
+               << "DestDir: \"" << escapeIssQuoted(clapDst) << "\"; "
+               << "Components: clap; Flags: ignoreversion skipifsourcedoesntexist\n";
+        }
     }
     if (hasStandalone) {
         const auto srcExe = artefactsDir / "Standalone" / (name + ".exe");
         os << "Source: \"" << escapeIssQuoted(normalizeWinPath(srcExe)) << "\"; "
            << "DestDir: \"" << escapeIssQuoted(saDst) << "\"; "
            << "Components: standalone; Flags: ignoreversion\n";
+        if (input.report.usesOnnxRuntime) {
+            const auto srcOnnx = artefactsDir / "Standalone" / "onnxruntime.dll";
+            os << "Source: \"" << escapeIssQuoted(normalizeWinPath(srcOnnx)) << "\"; "
+               << "DestDir: \"" << escapeIssQuoted(saDst) << "\"; "
+               << "Components: standalone; Flags: ignoreversion skipifsourcedoesntexist\n";
+        }
     }
     if (hasSamples) {
         os << "Source: \"" << escapeIssQuoted(normalizeWinPath(ic.samplePackPath)) << "\"; "

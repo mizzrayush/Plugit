@@ -1,9 +1,12 @@
 #include "plugit/editor/LocalGgufClient.h"
+#include "plugit/editor/LocalGgufLoraOrchestrator.h"
 #include "plugit/model/McpDocsIndex.h"
 #include "plugit/nodes/CoreNodes.h"
 #include <juce_events/juce_events.h>
 #include <algorithm>
+#include <array>
 #include <chrono>
+#include <cmath>
 #include <cstring>
 #include <fstream>
 #include <iomanip>
@@ -95,29 +98,64 @@ void detectPrimaryGpuAdapter(std::string& outName, uint64_t& outVramMb)
 #endif
 }
 
-juce::ThreadPool& sharedLocalLlmPool()
-{
-    static juce::ThreadPool kPool(1);
-    return kPool;
-}
-
 #if PLUGIT_HAS_LOCAL_LLM
+struct CachedLoraSlot {
+    llama_adapter_lora* adapter = nullptr;
+    std::string loadedPath;
+};
+
 struct CachedLlamaSession {
     std::mutex mu;
+    std::atomic<bool> shuttingDown{false};
+    std::unique_ptr<juce::ThreadPool> pool;
     bool backendInited = false;
     llama_model* model = nullptr;
     std::string loadedPath;
     int loadedGpuLayers = -1;
+    std::array<CachedLoraSlot, 4> loraSlots{};
+
+    juce::ThreadPool* getOrCreatePool()
+    {
+        if (shuttingDown.load(std::memory_order_acquire))
+            return nullptr;
+        if (!pool)
+            pool = std::make_unique<juce::ThreadPool>(1);
+        return pool.get();
+    }
+
+    void clearAdaptersLocked()
+    {
+        for (auto& slot : loraSlots) {
+            if (slot.adapter != nullptr) {
+                llama_adapter_lora_free(slot.adapter);
+                slot.adapter = nullptr;
+            }
+            slot.loadedPath.clear();
+        }
+    }
 
     ~CachedLlamaSession()
     {
-        if (model != nullptr) {
-            llama_model_free(model);
-            model = nullptr;
+        shuttingDown.store(true, std::memory_order_release);
+        bool allWorkersStopped = true;
+        if (pool) {
+            allWorkersStopped = pool->removeAllJobs(true, 1000);
+            if (allWorkersStopped)
+                pool.reset();
+            else
+                pool.release(); // Process exit (e.g. ExitProcess killed worker mid-I/O): avoid CRT teardown hang/crash
         }
-        if (backendInited) {
-            llama_backend_free();
-            backendInited = false;
+        if (allWorkersStopped && mu.try_lock()) {
+            clearAdaptersLocked();
+            if (model != nullptr) {
+                llama_model_free(model);
+                model = nullptr;
+            }
+            if (backendInited) {
+                llama_backend_free();
+                backendInited = false;
+            }
+            mu.unlock();
         }
     }
 };
@@ -126,6 +164,46 @@ CachedLlamaSession& cachedSession()
 {
     static CachedLlamaSession kSess;
     return kSess;
+}
+
+llama_adapter_lora* resolveOrLoadLoraLocked(
+    CachedLlamaSession& sess,
+    const StudioPreferences& prefs,
+    LocalLoraRole role)
+{
+    if (role == LocalLoraRole::None || !prefs.assistLocalMultiLoraEnabled || sess.model == nullptr)
+        return nullptr;
+
+    const int idx = static_cast<int>(role) - 1;
+    if (idx < 0 || idx >= static_cast<int>(sess.loraSlots.size()))
+        return nullptr;
+
+    const auto loraPath = LocalGgufClient::resolveLoraDirectory(prefs) / LocalGgufLoraOrchestrator::loraFileName(role);
+    const auto info = LocalGgufClient::inspectLoraAdapterFile(role, loraPath);
+    auto& slot = sess.loraSlots[static_cast<size_t>(idx)];
+    if (!info.ready) {
+        if (slot.adapter != nullptr) {
+            llama_adapter_lora_free(slot.adapter);
+            slot.adapter = nullptr;
+        }
+        slot.loadedPath.clear();
+        return nullptr;
+    }
+
+    const std::string pathUtf8 = fsPathToUtf8(loraPath);
+    if (slot.adapter != nullptr && slot.loadedPath == pathUtf8)
+        return slot.adapter;
+
+    if (slot.adapter != nullptr) {
+        llama_adapter_lora_free(slot.adapter);
+        slot.adapter = nullptr;
+        slot.loadedPath.clear();
+    }
+
+    slot.adapter = llama_adapter_lora_init(sess.model, pathUtf8.c_str());
+    if (slot.adapter != nullptr)
+        slot.loadedPath = pathUtf8;
+    return slot.adapter;
 }
 #endif
 
@@ -312,6 +390,8 @@ void dispatchCompleteAsync(
     ByokResponse r)
 {
     if (cancelFlag && cancelFlag->load(std::memory_order_acquire))
+        return;
+    if (juce::MessageManager::getInstanceWithoutCreating() == nullptr)
         return;
     juce::MessageManager::callAsync([r = std::move(r), cancelFlag, cb = std::move(onComplete)]() mutable {
         if (cancelFlag && cancelFlag->load(std::memory_order_acquire))
@@ -500,6 +580,255 @@ std::string LocalGgufClient::buildLocalSystemInstructions(
     return sys.str();
 }
 
+#if PLUGIT_HAS_LOCAL_LLM
+struct SinglePassOutcome {
+    bool completed = false;
+    bool cancelled = false;
+    bool hitEog = false;
+    bool usedGrammar = false;
+    int generatedTokens = 0;
+    int genBudget = 0;
+    LocalLoraRole appliedLora = LocalLoraRole::None;
+    std::string rawGenerated;
+    std::string error;
+};
+
+SinglePassOutcome runSingleInferenceLocked(
+    CachedLlamaSession& sess,
+    const StudioPreferences& prefs,
+    const LocalLlmHardwareStatus& hw,
+    LocalLoraRole requestedLora,
+    const std::string& sysInstr,
+    const std::string& userMsgText,
+    int maxGen,
+    const std::string& grammarText,
+    std::string_view progressPrefix,
+    const std::shared_ptr<std::atomic<bool>>& cancelFlag,
+    const std::function<void(std::string)>& progress)
+{
+    SinglePassOutcome out;
+    out.genBudget = maxGen;
+    const llama_vocab* vocab = llama_model_get_vocab(sess.model);
+    if (vocab == nullptr) {
+        out.error = "Local GGUF model missing vocabulary.";
+        return out;
+    }
+
+    const std::string fullPrompt =
+        "<|im_start|>system\n" + sysInstr + "<|im_end|>\n"
+        "<|im_start|>user\n" + userMsgText + "<|im_end|>\n"
+        "<|im_start|>assistant\n";
+
+    std::vector<llama_token> promptTokens(fullPrompt.size() + 32);
+    const int32_t nPrompt = llama_tokenize(
+        vocab, fullPrompt.c_str(), static_cast<int32_t>(fullPrompt.size()),
+        promptTokens.data(), static_cast<int32_t>(promptTokens.size()), true, true);
+    if (nPrompt <= 0) {
+        out.error = "Failed to tokenize prompt for local GGUF model.";
+        return out;
+    }
+    promptTokens.resize(static_cast<size_t>(nPrompt));
+
+    const int desiredCtx = std::max(prefs.assistLocalContextSize, nPrompt + maxGen + 64);
+    const int ctxSize = std::clamp(desiredCtx, 1024, 16384);
+    if (nPrompt + 32 >= ctxSize) {
+        out.error = "Prompt exceeds local context window (" + std::to_string(nPrompt) + " tokens).";
+        return out;
+    }
+
+    llama_context_params cparams = llama_context_default_params();
+    cparams.n_ctx = static_cast<uint32_t>(ctxSize);
+    cparams.n_batch = 512;
+    cparams.n_threads = hw.cpuThreads;
+    cparams.n_threads_batch = hw.cpuThreads;
+
+    llama_context* ctx = llama_init_from_model(sess.model, cparams);
+    if (ctx == nullptr) {
+        out.error = "Failed to create llama_context for local model.";
+        return out;
+    }
+
+    llama_adapter_lora* loraAdapter = resolveOrLoadLoraLocked(sess, prefs, requestedLora);
+    if (loraAdapter != nullptr) {
+        float scale = 1.0f;
+        if (llama_set_adapters_lora(ctx, &loraAdapter, 1, &scale) == 0)
+            out.appliedLora = requestedLora;
+    } else {
+        llama_set_adapters_lora(ctx, nullptr, 0, nullptr);
+    }
+
+    auto sparams = llama_sampler_chain_default_params();
+    llama_sampler* smpl = llama_sampler_chain_init(sparams);
+    llama_sampler_chain_add(smpl, llama_sampler_init_top_k(20));
+    llama_sampler_chain_add(smpl, llama_sampler_init_top_p(0.80f, 1));
+    llama_sampler_chain_add(smpl, llama_sampler_init_temp(0.20f));
+    llama_sampler_chain_add(smpl, llama_sampler_init_dist(42u));
+
+    llama_sampler* grmr = nullptr;
+    if (prefs.assistLocalUseGrammar && !grammarText.empty()) {
+        grmr = llama_sampler_init_grammar(vocab, grammarText.c_str(), "root");
+        out.usedGrammar = (grmr != nullptr);
+    }
+
+    llama_batch_ext* batch = llama_batch_ext_init(ctx);
+    auto cleanup = [&]() {
+        if (batch != nullptr) { llama_batch_ext_free(batch); batch = nullptr; }
+        if (grmr != nullptr) { llama_sampler_free(grmr); grmr = nullptr; }
+        if (smpl != nullptr) { llama_sampler_free(smpl); smpl = nullptr; }
+        if (ctx != nullptr) { llama_free(ctx); ctx = nullptr; }
+    };
+
+    const int32_t chunkMax = static_cast<int32_t>(cparams.n_batch);
+    llama_pos curPos = 0;
+
+    progress(std::string(progressPrefix) + (hw.willUseGpu ? " Prefill (GPU)..." : " Prefill (CPU)..."));
+    for (int32_t off = 0; off < nPrompt; off += chunkMax) {
+        if (cancelFlag && cancelFlag->load(std::memory_order_acquire)) {
+            out.cancelled = true;
+            cleanup();
+            return out;
+        }
+        llama_batch_ext_clear(batch);
+        const int32_t count = std::min(chunkMax, nPrompt - off);
+        for (int32_t i = 0; i < count; ++i) {
+            const int32_t idx = llama_batch_ext_add_token(batch, 0, promptTokens[static_cast<size_t>(off + i)]);
+            const llama_pos p = curPos++;
+            llama_batch_ext_set_pos(batch, idx, &p);
+            llama_batch_ext_set_output_logits(batch, idx, (off + i) == (nPrompt - 1));
+        }
+        if (llama_process(ctx, LLAMA_PROCESS_TYPE_DECODE, batch) != 0) {
+            cleanup();
+            out.error = "llama_process failed during prompt prefill.";
+            return out;
+        }
+    }
+
+    const auto genStart = std::chrono::steady_clock::now();
+    JsonBraceTracker jsonTracker;
+    const int genBudget = std::min(maxGen, ctxSize - nPrompt - 4);
+    out.genBudget = genBudget;
+    std::vector<llama_token_data> curData;
+    const int32_t nVocab = llama_vocab_n_tokens(vocab);
+
+    while (out.generatedTokens < genBudget) {
+        if (cancelFlag && cancelFlag->load(std::memory_order_acquire)) {
+            out.cancelled = true;
+            cleanup();
+            return out;
+        }
+
+        llama_token newTok = llama_sampler_sample(smpl, ctx, -1);
+        if (grmr != nullptr) {
+            llama_token_data td{newTok, 1.0f, 0.0f};
+            llama_token_data_array tda{&td, 1, -1, false};
+            llama_sampler_apply(grmr, &tda);
+            if (td.logit == -INFINITY) {
+                const float* logits = llama_get_logits_ith(ctx, -1);
+                if (logits != nullptr && nVocab > 0) {
+                    if (curData.size() != static_cast<size_t>(nVocab))
+                        curData.resize(static_cast<size_t>(nVocab));
+                    for (int32_t tid = 0; tid < nVocab; ++tid)
+                        curData[static_cast<size_t>(tid)] = {tid, logits[tid], 0.0f};
+                    llama_token_data_array curArr{curData.data(), curData.size(), -1, false};
+                    llama_sampler_apply(grmr, &curArr);
+                    llama_sampler_apply(smpl, &curArr);
+                    if (curArr.selected >= 0 && static_cast<size_t>(curArr.selected) < curData.size())
+                        newTok = curData[static_cast<size_t>(curArr.selected)].id;
+                }
+            }
+        }
+
+        llama_sampler_accept(smpl, newTok);
+        if (grmr != nullptr)
+            llama_sampler_accept(grmr, newTok);
+
+        if (llama_vocab_is_eog(vocab, newTok)) {
+            out.hitEog = true;
+            break;
+        }
+
+        char pieceBuf[256]{};
+        const int pieceLen = llama_token_to_piece(vocab, newTok, pieceBuf, sizeof(pieceBuf), 0, false);
+        if (pieceLen > 0) {
+            const std::string_view piece(pieceBuf, static_cast<size_t>(pieceLen));
+            out.rawGenerated.append(piece);
+            jsonTracker.feed(piece);
+        }
+        ++out.generatedTokens;
+
+        if (jsonTracker.complete) {
+            out.hitEog = true;
+            break;
+        }
+
+        if ((out.generatedTokens % 16) == 0) {
+            const double sec = std::max(0.05, std::chrono::duration<double>(std::chrono::steady_clock::now() - genStart).count());
+            const double tps = static_cast<double>(out.generatedTokens) / sec;
+            std::ostringstream pmsg;
+            pmsg << progressPrefix << " " << (hw.willUseGpu ? "GPU" : "CPU") << ": " << out.generatedTokens
+                 << " tok (" << std::fixed << std::setprecision(1) << tps << " t/s)";
+            progress(pmsg.str());
+        }
+
+        llama_batch_ext_clear(batch);
+        const int32_t idx = llama_batch_ext_add_token(batch, 0, newTok);
+        const llama_pos p = curPos++;
+        llama_batch_ext_set_pos(batch, idx, &p);
+        llama_batch_ext_set_output_logits(batch, idx, true);
+        if (llama_process(ctx, LLAMA_PROCESS_TYPE_DECODE, batch) != 0)
+            break;
+    }
+
+    cleanup();
+    out.completed = true;
+    return out;
+}
+
+bool parseCandidateOutputJson(
+    const SinglePassOutcome& pass,
+    const model::AssistExecutionOptions& options,
+    const LocalLlmHardwareStatus& hw,
+    nlohmann::json& outJson,
+    std::string& outDiag)
+{
+    std::string parseErr;
+    const std::string modeTag = (pass.appliedLora != LocalLoraRole::None)
+        ? (std::string("LoRA:") + LocalGgufLoraOrchestrator::roleKey(pass.appliedLora))
+        : (hw.willUseGpu ? hw.gpuBackend : "CPU");
+
+    if (AssistByokClient::extractCandidatePatchJson(pass.rawGenerated, outJson, parseErr)) {
+        outDiag = "Local GGUF (" + std::to_string(pass.generatedTokens) + " tok, " + modeTag
+            + (pass.usedGrammar ? ", GBNF)" : ")");
+        return true;
+    }
+    if (options.scope == model::AssistEditScope::UiAndShaderOnly
+        && pass.rawGenerated.find("mainImage") != std::string::npos) {
+        outJson = {{"partial", true}, {"customFragmentShader", pass.rawGenerated}};
+        outDiag = "Local GGUF shader (" + std::to_string(pass.generatedTokens) + " tok)";
+        return true;
+    }
+    try {
+        const size_t a = pass.rawGenerated.find('{');
+        const size_t b = pass.rawGenerated.rfind('}');
+        if (a != std::string::npos && b != std::string::npos && b > a) {
+            const auto j = nlohmann::json::parse(pass.rawGenerated.substr(a, b - a + 1));
+            if (j.is_object() && (j.contains("scene") || j.contains("paramUpdates") || j.contains("addNodes")
+                                  || j.contains("graph") || j.contains("widgetBindings")
+                                  || j.contains("customFragmentShader") || j.contains("webUiHtml"))) {
+                outJson = j;
+                outDiag = "Local GGUF delta (" + std::to_string(pass.generatedTokens) + " tok, " + modeTag + ")";
+                return true;
+            }
+        }
+    } catch (...) {}
+
+    outDiag = (!pass.hitEog && pass.generatedTokens >= pass.genBudget)
+        ? ("Local model reached token budget (" + std::to_string(pass.generatedTokens) + " tok) before completing JSON.")
+        : (parseErr.empty() ? "Local model returned unrecognized output." : parseErr);
+    return false;
+}
+#endif
+
 void LocalGgufClient::requestPatchJsonAsync(
     StudioPreferences prefs,
     std::string prompt,
@@ -529,7 +858,18 @@ void LocalGgufClient::requestPatchJsonAsync(
     dispatchCompleteAsync(cancelFlag, std::move(onComplete), std::move(r));
     return;
 #else
-    sharedLocalLlmPool().addJob([prefs = std::move(prefs),
+    auto& sessRoot = cachedSession();
+    auto* pool = sessRoot.getOrCreatePool();
+    if (pool == nullptr) {
+        ByokResponse r;
+        r.usedRemote = false;
+        r.success = false;
+        r.diagnostic = "Local LLM worker shutting down.";
+        dispatchCompleteAsync(cancelFlag, std::move(onComplete), std::move(r));
+        return;
+    }
+
+    pool->addJob([prefs = std::move(prefs),
                                  prompt = std::move(prompt),
                                  contextSliceJson = std::move(contextSliceJson),
                                  options,
@@ -537,11 +877,16 @@ void LocalGgufClient::requestPatchJsonAsync(
                                  cancelFlag = std::move(cancelFlag),
                                  onComplete = std::move(onComplete),
                                  onProgress = std::move(onProgress)]() mutable {
+        auto& sess = cachedSession();
         auto finish = [&](ByokResponse r) {
-            dispatchCompleteAsync(cancelFlag, std::move(onComplete), std::move(r));
+            if (!sess.shuttingDown.load(std::memory_order_acquire))
+                dispatchCompleteAsync(cancelFlag, std::move(onComplete), std::move(r));
         };
         auto progress = [&](std::string msg) {
-            if (!onProgress || (cancelFlag && cancelFlag->load(std::memory_order_acquire)))
+            if (sess.shuttingDown.load(std::memory_order_acquire)
+                || !onProgress
+                || (cancelFlag && cancelFlag->load(std::memory_order_acquire))
+                || juce::MessageManager::getInstanceWithoutCreating() == nullptr)
                 return;
             juce::MessageManager::callAsync([m = std::move(msg), cancelFlag, cb = onProgress]() mutable {
                 if (cancelFlag && cancelFlag->load(std::memory_order_acquire))
@@ -556,8 +901,11 @@ void LocalGgufClient::requestPatchJsonAsync(
         const auto hw = probeHardwareStatus(prefs);
         const std::string pathStr = fsPathToUtf8(modelPath);
 
-        auto& sess = cachedSession();
         std::lock_guard<std::mutex> lock(sess.mu);
+        if (sess.shuttingDown.load(std::memory_order_acquire)
+            || (cancelFlag && cancelFlag->load(std::memory_order_acquire))) {
+            return;
+        }
         if (!sess.backendInited) {
             llama_backend_init();
             sess.backendInited = true;
@@ -565,13 +913,36 @@ void LocalGgufClient::requestPatchJsonAsync(
 
         if (sess.model == nullptr || sess.loadedPath != pathStr || sess.loadedGpuLayers != hw.effectiveGpuLayers) {
             progress("Loading " + modelPath.filename().string() + (hw.willUseGpu ? " (GPU)..." : " (CPU)..."));
+            sess.clearAdaptersLocked();
             if (sess.model != nullptr) {
                 llama_model_free(sess.model);
                 sess.model = nullptr;
             }
+            struct ModelLoadAbortCtx {
+                const std::atomic<bool>* shuttingDown = nullptr;
+                const std::atomic<bool>* cancelFlag = nullptr;
+            } abortCtx{&sess.shuttingDown, cancelFlag.get()};
             llama_model_params mparams = llama_model_default_params();
             mparams.n_gpu_layers = hw.effectiveGpuLayers;
+            mparams.progress_callback = [](float /*progress*/, void* ud) -> bool {
+                const auto* ac = static_cast<const ModelLoadAbortCtx*>(ud);
+                if (ac == nullptr) return true;
+                if (ac->shuttingDown && ac->shuttingDown->load(std::memory_order_acquire))
+                    return false;
+                if (ac->cancelFlag && ac->cancelFlag->load(std::memory_order_acquire))
+                    return false;
+                return true;
+            };
+            mparams.progress_callback_user_data = &abortCtx;
             sess.model = llama_model_load_from_file(pathStr.c_str(), mparams);
+            if (sess.shuttingDown.load(std::memory_order_acquire)
+                || (cancelFlag && cancelFlag->load(std::memory_order_acquire))) {
+                if (sess.model != nullptr) {
+                    llama_model_free(sess.model);
+                    sess.model = nullptr;
+                }
+                return;
+            }
             if (sess.model == nullptr) {
                 resp.diagnostic = "Failed to load GGUF model: " + pathStr;
                 finish(std::move(resp));
@@ -581,174 +952,89 @@ void LocalGgufClient::requestPatchJsonAsync(
             sess.loadedGpuLayers = hw.effectiveGpuLayers;
         }
 
-        const llama_vocab* vocab = llama_model_get_vocab(sess.model);
-        const std::string sysInstr = buildLocalSystemInstructions(options, prompt);
-        std::ostringstream userMsg;
-        userMsg << prompt << "\nContext:\n" << contextSliceJson.dump();
-
-        const std::string fullPrompt =
-            "<|im_start|>system\n" + sysInstr + "<|im_end|>\n"
-            "<|im_start|>user\n" + userMsg.str() + "<|im_end|>\n"
-            "<|im_start|>assistant\n";
-
-        std::vector<llama_token> promptTokens(fullPrompt.size() + 32);
-        const int32_t nPrompt = llama_tokenize(
-            vocab, fullPrompt.c_str(), static_cast<int32_t>(fullPrompt.size()),
-            promptTokens.data(), static_cast<int32_t>(promptTokens.size()), true, true);
-        if (nPrompt <= 0) {
-            resp.diagnostic = "Failed to tokenize prompt for local GGUF model.";
-            finish(std::move(resp));
-            return;
-        }
-        promptTokens.resize(static_cast<size_t>(nPrompt));
-
+        const std::string grammarText = prefs.assistLocalUseGrammar ? loadGrammarTextOrFallback(prefs) : std::string{};
+        bool runTwoStage = false;
+        const LocalLoraRole selectedRole = selectLoraForRequest(prefs, options, prompt, contextSliceJson, &runTwoStage);
         const int maxGen = resolveMaxGenerationTokens(prefs, options);
-        const int desiredCtx = std::max(prefs.assistLocalContextSize, nPrompt + maxGen + 64);
-        const int ctxSize = std::clamp(desiredCtx, 1024, 16384);
-        if (nPrompt + 32 >= ctxSize) {
-            resp.diagnostic = "Prompt exceeds local context window (" + std::to_string(nPrompt) + " tokens).";
-            finish(std::move(resp));
-            return;
-        }
 
-        llama_context_params cparams = llama_context_default_params();
-        cparams.n_ctx = static_cast<uint32_t>(ctxSize);
-        cparams.n_batch = 512;
-        cparams.n_threads = hw.cpuThreads;
-        cparams.n_threads_batch = hw.cpuThreads;
+        if (runTwoStage) {
+            // Stage 1: DSP LoRA generates validated audio graph
+            auto dspOpts = options;
+            dspOpts.scope = model::AssistEditScope::BackendDspOnly;
+            const std::string dspSys = buildLocalSystemInstructions(dspOpts, prompt);
+            const nlohmann::json dspCtx = LocalGgufLoraOrchestrator::buildStage1DspContextSlice(prompt, contextSliceJson);
+            const int dspBudget = std::min(maxGen, 2048);
 
-        llama_context* ctx = llama_init_from_model(sess.model, cparams);
-        if (ctx == nullptr) {
-            resp.diagnostic = "Failed to create llama_context for " + modelPath.filename().string();
-            finish(std::move(resp));
-            return;
-        }
-
-        auto sparams = llama_sampler_chain_default_params();
-        llama_sampler* smpl = llama_sampler_chain_init(sparams);
-        llama_sampler_chain_add(smpl, llama_sampler_init_top_k(20));
-        llama_sampler_chain_add(smpl, llama_sampler_init_top_p(0.80f, 1));
-        llama_sampler_chain_add(smpl, llama_sampler_init_temp(0.20f));
-        llama_sampler_chain_add(smpl, llama_sampler_init_dist(42u));
-
-        llama_batch_ext* batch = llama_batch_ext_init(ctx);
-        const int32_t chunkMax = static_cast<int32_t>(cparams.n_batch);
-        llama_pos curPos = 0;
-
-        progress(hw.willUseGpu ? "Prefill (GPU)..." : "Prefill (CPU)...");
-        for (int32_t off = 0; off < nPrompt; off += chunkMax) {
-            if (cancelFlag && cancelFlag->load(std::memory_order_acquire))
-                break;
-            llama_batch_ext_clear(batch);
-            const int32_t count = std::min(chunkMax, nPrompt - off);
-            for (int32_t i = 0; i < count; ++i) {
-                const int32_t idx = llama_batch_ext_add_token(batch, 0, promptTokens[static_cast<size_t>(off + i)]);
-                const llama_pos p = curPos++;
-                llama_batch_ext_set_pos(batch, idx, &p);
-                llama_batch_ext_set_output_logits(batch, idx, (off + i) == (nPrompt - 1));
-            }
-            if (llama_process(ctx, LLAMA_PROCESS_TYPE_DECODE, batch) != 0) {
-                llama_batch_ext_free(batch);
-                llama_sampler_free(smpl);
-                llama_free(ctx);
-                resp.diagnostic = "llama_process failed during prompt prefill.";
+            const auto pass1 = runSingleInferenceLocked(
+                sess, prefs, hw, LocalLoraRole::Dsp, dspSys,
+                prompt + "\nContext:\n" + dspCtx.dump(), dspBudget, grammarText,
+                "Stage 1/2 (DSP LoRA):", cancelFlag, progress);
+            if (pass1.cancelled)
+                return;
+            if (!pass1.completed) {
+                resp.diagnostic = pass1.error;
                 finish(std::move(resp));
                 return;
             }
-        }
-
-        const auto genStart = std::chrono::steady_clock::now();
-        std::string rawGenerated;
-        JsonBraceTracker jsonTracker;
-        int generatedCount = 0;
-        const int genBudget = std::min(maxGen, ctxSize - nPrompt - 4);
-        bool hitEog = false;
-
-        while (generatedCount < genBudget) {
-            if (cancelFlag && cancelFlag->load(std::memory_order_acquire))
-                break;
-
-            const llama_token newTok = llama_sampler_sample(smpl, ctx, -1);
-            llama_sampler_accept(smpl, newTok);
-            if (llama_vocab_is_eog(vocab, newTok)) {
-                hitEog = true;
-                break;
+            nlohmann::json dspJson;
+            std::string dspDiag;
+            if (!parseCandidateOutputJson(pass1, dspOpts, hw, dspJson, dspDiag)) {
+                resp.diagnostic = "Stage 1 (DSP LoRA): " + dspDiag;
+                finish(std::move(resp));
+                return;
             }
 
-            char pieceBuf[256]{};
-            const int pieceLen = llama_token_to_piece(vocab, newTok, pieceBuf, sizeof(pieceBuf), 0, false);
-            if (pieceLen > 0) {
-                const std::string_view piece(pieceBuf, static_cast<size_t>(pieceLen));
-                rawGenerated.append(piece);
-                jsonTracker.feed(piece);
+            // Stage 2: UI LoRA generates aligned front panel, shaders & widget bindings for Pass 1 nodes
+            auto uiOpts = options;
+            uiOpts.scope = model::AssistEditScope::UiAndShaderOnly;
+            const std::string uiSys = buildLocalSystemInstructions(uiOpts, prompt);
+            const nlohmann::json uiCtx = LocalGgufLoraOrchestrator::buildStage2UiContextSlice(prompt, dspJson, options);
+            const std::string uiPrompt = LocalGgufLoraOrchestrator::buildStage2UiPrompt(prompt, uiCtx);
+            const int uiBudget = std::min(maxGen, 2048);
+
+            const auto pass2 = runSingleInferenceLocked(
+                sess, prefs, hw, LocalLoraRole::Ui, uiSys,
+                uiPrompt + "\nContext:\n" + uiCtx.dump(), uiBudget, grammarText,
+                "Stage 2/2 (UI LoRA):", cancelFlag, progress);
+            if (pass2.cancelled)
+                return;
+
+            nlohmann::json uiJson = nlohmann::json::object();
+            std::string uiDiag;
+            const bool uiOk = pass2.completed && parseCandidateOutputJson(pass2, uiOpts, hw, uiJson, uiDiag);
+
+            std::string mergeErr;
+            if (LocalGgufLoraOrchestrator::mergeTwoStageCreateResults(
+                    prompt, dspJson, uiJson, options, resp.candidatePatchJson, mergeErr)) {
+                resp.success = true;
+                resp.diagnostic = "2-Stage Multi-LoRA (" + std::to_string(pass1.generatedTokens + pass2.generatedTokens)
+                    + " tok, dsp+ui" + (uiOk ? "" : " w/ fallback UI") + ")";
+            } else {
+                resp.diagnostic = mergeErr;
             }
-            ++generatedCount;
-
-            if (jsonTracker.complete) {
-                hitEog = true;
-                break;
-            }
-
-            if ((generatedCount % 16) == 0) {
-                const double sec = std::max(0.05, std::chrono::duration<double>(std::chrono::steady_clock::now() - genStart).count());
-                const double tps = static_cast<double>(generatedCount) / sec;
-                std::ostringstream pmsg;
-                pmsg << "Local " << (hw.willUseGpu ? "GPU" : "CPU") << ": " << generatedCount
-                     << " tok (" << std::fixed << std::setprecision(1) << tps << " t/s)";
-                progress(pmsg.str());
-            }
-
-            llama_batch_ext_clear(batch);
-            const int32_t idx = llama_batch_ext_add_token(batch, 0, newTok);
-            const llama_pos p = curPos++;
-            llama_batch_ext_set_pos(batch, idx, &p);
-            llama_batch_ext_set_output_logits(batch, idx, true);
-            const int dret = llama_process(ctx, LLAMA_PROCESS_TYPE_DECODE, batch);
-            if (dret != 0)
-                break;
-        }
-
-        llama_batch_ext_free(batch);
-        llama_sampler_free(smpl);
-        llama_free(ctx);
-
-        if (cancelFlag && cancelFlag->load(std::memory_order_acquire))
+            finish(std::move(resp));
             return;
-
-        std::string parseErr;
-        if (AssistByokClient::extractCandidatePatchJson(rawGenerated, resp.candidatePatchJson, parseErr)) {
-            resp.success = true;
-            resp.diagnostic = "Local GGUF (" + std::to_string(generatedCount) + " tok, " + (hw.willUseGpu ? hw.gpuBackend : "CPU") + ")";
-        } else if (options.scope == model::AssistEditScope::UiAndShaderOnly
-                   && rawGenerated.find("mainImage") != std::string::npos) {
-            resp.candidatePatchJson = {
-                {"partial", true},
-                {"customFragmentShader", rawGenerated}
-            };
-            resp.success = true;
-            resp.diagnostic = "Local GGUF shader (" + std::to_string(generatedCount) + " tok)";
-        } else {
-            // Also accept partial delta JSON objects returned in ModifyCurrent/UiAndShaderOnly!
-            try {
-                const size_t a = rawGenerated.find('{');
-                const size_t b = rawGenerated.rfind('}');
-                if (a != std::string::npos && b != std::string::npos && b > a) {
-                    const auto j = nlohmann::json::parse(rawGenerated.substr(a, b - a + 1));
-                    if (j.is_object() && (j.contains("scene") || j.contains("paramUpdates") || j.contains("addNodes")
-                                          || j.contains("graph") || j.contains("widgetBindings")
-                                          || j.contains("customFragmentShader") || j.contains("webUiHtml"))) {
-                        resp.candidatePatchJson = j;
-                        resp.success = true;
-                        resp.diagnostic = "Local GGUF delta (" + std::to_string(generatedCount) + " tok)";
-                    }
-                }
-            } catch (...) {}
-            if (!resp.success) {
-                resp.diagnostic = (!hitEog && generatedCount >= genBudget)
-                    ? ("Local model reached token budget (" + std::to_string(generatedCount) + " tok) before completing JSON.")
-                    : (parseErr.empty() ? "Local model returned unrecognized output." : parseErr);
-            }
         }
+
+        // Single-pass execution (base model.gguf, or specialist edit/ui/dsp/game LoRA)
+        const std::string sysInstr = buildLocalSystemInstructions(options, prompt);
+        const std::string userMsgText = prompt + "\nContext:\n" + contextSliceJson.dump();
+        const std::string prefix = (selectedRole != LocalLoraRole::None)
+            ? (std::string("LoRA:") + LocalGgufLoraOrchestrator::roleKey(selectedRole))
+            : std::string("Local");
+
+        const auto pass = runSingleInferenceLocked(
+            sess, prefs, hw, selectedRole, sysInstr, userMsgText, maxGen, grammarText,
+            prefix, cancelFlag, progress);
+        if (pass.cancelled)
+            return;
+        if (!pass.completed) {
+            resp.diagnostic = pass.error;
+            finish(std::move(resp));
+            return;
+        }
+
+        resp.success = parseCandidateOutputJson(pass, options, hw, resp.candidatePatchJson, resp.diagnostic);
         finish(std::move(resp));
     });
 #endif
@@ -759,6 +1045,7 @@ void LocalGgufClient::unloadCachedModel()
 #if PLUGIT_HAS_LOCAL_LLM
     auto& sess = cachedSession();
     std::lock_guard<std::mutex> lock(sess.mu);
+    sess.clearAdaptersLocked();
     if (sess.model != nullptr) {
         llama_model_free(sess.model);
         sess.model = nullptr;

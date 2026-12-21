@@ -36,3 +36,9 @@ plugit.txt
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# Python caches & large local AI model weights / raw synthetic JSONL drops
+__pycache__/
+*.pyc
+assets/models/*.gguf
+model_training/neon_drops/*.jsonl

@@ -44,10 +44,13 @@ private:
     juce::TextButton browseStyleBtn_{"Browse..."};
     juce::ToggleButton styleEnableToggle_{"Enable Style Rules & References Image Extraction"};
     juce::ToggleButton mcpSyncToggle_{"Enable plugit-mcp Live Studio Undo Sync Bridge"};
+    juce::ToggleButton multiLoraToggle_{"Use Specialist LoRAs (dsp / ui / edit / game)"};
+    juce::ToggleButton grammarToggle_{"Enforce GBNF JSON Grammar"};
     juce::TextButton exportMcpbBtn_{"Export plugit-docs.mcpb..."};
     juce::TextButton copyMcpConfigBtn_{"Copy MCP Client JSON"};
     juce::TextButton testByokBtn_{"Test Engine / Endpoint"};
     juce::Label statusLbl_;
+    juce::Label loraStatusLbl_;
     juce::Label inboxInfoLbl_;
     std::unique_ptr<juce::FileChooser> chooser_;
 };

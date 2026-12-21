@@ -76,6 +76,8 @@ add_library(plugit_nodes STATIC
     LinearPhaseEqNode.cpp
     StretchPitchNode.cpp
     NeuralAmpNode.cpp
+    OnnxRuntimeNode.cpp
+    onnx/OnnxRuntimeLoader.cpp
     MultisamplerNode.cpp
     FlagshipParityNodes6B.cpp
     FlagshipParityNodes6B_Part2.cpp
@@ -96,3 +98,11 @@ target_link_libraries(plugit_nodes
     PUBLIC
         plugit_core
 )
+
+target_compile_definitions(plugit_nodes
+    PUBLIC
+        PLUGIT_HAS_ONNX=$<BOOL:${PLUGIT_HAS_ONNX}>
+)
+if(PLUGIT_HAS_ONNX)
+    target_link_libraries(plugit_nodes PUBLIC plugit_onnxruntime)
+endif()

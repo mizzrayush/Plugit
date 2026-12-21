@@ -155,6 +155,9 @@ public:
     std::string assistEngineMode{"Deterministic"}; // "Deterministic" | "Local" | "Cloud"
     int assistEditScope = 0;                       // 0=CreateNew, 1=ModifyCurrent, 2=UiAndShaderOnly, 3=BackendDspOnly
     std::string assistLocalModelPath;              // Empty -> auto-resolve assets/models/model.gguf
+    std::string assistLocalLoraDir;                // Empty -> auto-resolve directory containing model.gguf
+    bool assistLocalUseGrammar = true;             // Enforce plugit_json.gbnf RFC 8259 grammar constraint
+    bool assistLocalMultiLoraEnabled = true;       // Automatically load/switch specialist lora_<role>.gguf adapters
     std::string assistLocalGpuMode{"Auto"};        // "Auto" | "GPU" | "CPU"
     int assistLocalGpuLayers = 99;                 // Layers to offload to GPU when supported
     int assistLocalThreads = 0;                    // 0 -> auto CPU thread count

@@ -74,6 +74,9 @@ TEST_CASE("Wave2 Editor: StyleEditorModalComponent exposes meters/wood/font & As
     proc.prepareToPlay(48000.0, 256);
 
     StudioPreferences prefs;
+    prefs.suppressDiskSave = true;
+    prefs.assistEngineMode = "Deterministic";
+    prefs.assistByokProvider = "Offline";
     const auto tmpStyle = std::filesystem::temp_directory_path() / "plugit_wave2_style_modal";
     std::error_code ec;
     std::filesystem::remove_all(tmpStyle, ec);

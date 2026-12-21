@@ -401,6 +401,12 @@ void NodeCanvasComponent::syncInlineNodeComponents()
                        v->onRequestLoadModel = [this](uint64_t id) { openAssetPickerForNode(id); };
                        return v;
                    });
+    syncTypedViews("ml.onnx_runtime", 160.0f, 70.0f, inlineOnnxViews_,
+                   [this](uint64_t nid) {
+                       auto v = std::make_unique<InlineOnnxNodeView>(processor_, nid);
+                       v->onRequestLoadModel = [this](uint64_t id) { openAssetPickerForNode(id); };
+                       return v;
+                   });
     syncTypedViews("gen.multisampler", 160.0f, 60.0f, inlineMultisamplerViews_,
                    [this](uint64_t nid) {
                        auto v = std::make_unique<InlineMultisamplerNodeView>(processor_, nid);

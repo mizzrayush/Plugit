@@ -1,0 +1,85 @@
+{
+  "schemaVersion": 1,
+  "meta": {
+    "name": "Help — ONNX Runtime (Generic .onnx Inference)",
+    "category": "Effects",
+    "author": "Plugit",
+    "pluginRole": "effect"
+  },
+  "exportConfig": {
+    "pluginName": "PlugitOnnxRuntimeHelp",
+    "companyName": "Plugit",
+    "bundleId": "com.plugit.help.onnx_runtime",
+    "manufacturerCode": "Plgt",
+    "pluginCode": "Onxr",
+    "version": "1.0.0",
+    "isSynth": false,
+    "needsMidiInput": false,
+    "needsMidiOutput": false,
+    "isMidiEffect": false,
+    "runtimeAssetPolicy": "embed",
+    "formats": ["Standalone", "VST3", "CLAP"]
+  },
+  "graph": {
+    "masterAudioOutNodeId": 3,
+    "nodes": [
+      { "id": 1, "typeId": "core.audio_in", "label": "Audio In", "pos": { "x": 80, "y": 140 }, "params": {} },
+      {
+        "id": 2,
+        "typeId": "ml.onnx_runtime",
+        "label": "ONNX Runtime",
+        "pos": { "x": 320, "y": 110 },
+        "params": {
+          "frameSize": 2.0,
+          "channels": 0.0,
+          "inputGainDb": 0.0,
+          "outputGainDb": 0.0,
+          "mix": 1.0,
+          "threads": 1.0
+        },
+        "state": {
+          "source": "assets/onnx/gain_half_demo.onnx",
+          "assetPath": "assets/onnx/gain_half_demo.onnx"
+        }
+      },
+      { "id": 3, "typeId": "core.audio_out", "label": "Audio Out", "pos": { "x": 620, "y": 140 }, "params": { "gain": 1.0 } }
+    ],
+    "cables": [
+      { "id": 1, "signalType": "Audio", "srcNodeId": 1, "srcPort": 0, "dstNodeId": 2, "dstPort": 0 },
+      { "id": 2, "signalType": "Audio", "srcNodeId": 1, "srcPort": 1, "dstNodeId": 2, "dstPort": 1 },
+      { "id": 3, "signalType": "Audio", "srcNodeId": 2, "srcPort": 0, "dstNodeId": 3, "dstPort": 0 },
+      { "id": 4, "signalType": "Audio", "srcNodeId": 2, "srcPort": 1, "dstNodeId": 3, "dstPort": 1 }
+    ]
+  },
+  "scene": {
+    "width": 860,
+    "height": 420,
+    "skin": "ObsidianCyan",
+    "panelTitle": "ONNX RUNTIME — Generic .onnx Model Host",
+    "widgets": [
+      {
+        "id": 1, "kind": "RotaryKnob", "label": "Input Gain",
+        "bounds": { "x": 36, "y": 88, "w": 120, "h": 126 },
+        "binding": { "targetNodeId": 2, "targetParamName": "inputGainDb", "label": "Input Gain", "min": -24.0, "max": 24.0, "default": 0.0, "unit": "dB", "dawSlot": 0 }
+      },
+      {
+        "id": 2, "kind": "RotaryKnob", "label": "Output Gain",
+        "bounds": { "x": 176, "y": 88, "w": 120, "h": 126 },
+        "binding": { "targetNodeId": 2, "targetParamName": "outputGainDb", "label": "Output Gain", "min": -24.0, "max": 24.0, "default": 0.0, "unit": "dB", "dawSlot": 1 }
+      },
+      {
+        "id": 3, "kind": "RotaryKnob", "label": "Mix",
+        "bounds": { "x": 316, "y": 88, "w": 120, "h": 126 },
+        "binding": { "targetNodeId": 2, "targetParamName": "mix", "label": "Mix", "min": 0.0, "max": 1.0, "default": 1.0, "unit": "", "dawSlot": 2 }
+      },
+      {
+        "id": 4, "kind": "FileDrop", "label": "Load .onnx Model",
+        "bounds": { "x": 462, "y": 96, "w": 220, "h": 92 }, "scopeNodeId": 2
+      },
+      {
+        "id": 5, "kind": "SpectrumAnalyzer", "label": "OUTPUT SPECTRUM",
+        "bounds": { "x": 40, "y": 236, "w": 780, "h": 148 }
+      }
+    ]
+  }
+}

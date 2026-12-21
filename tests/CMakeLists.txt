@@ -77,6 +77,7 @@ add_executable(plugit_tests
     test_phase7_mpe_ump.cpp
     test_ara2_core_and_dsp.cpp
     test_ara2_harmony_midi_history.cpp
+    test_onnx_runtime_node.cpp
     "${DATIT_EQUIV_DSP_HDR}"
     "${DATIT_EQUIV_SPEC_HDR}"
 )
@@ -101,6 +102,7 @@ target_link_libraries(plugit_tests
         plugit_mcp_core
         Catch2::Catch2WithMain
 )
+plugit_copy_onnxruntime(plugit_tests)
 
 include(Catch)
 # ADR-013 / 7.8: Phase 7 suites carry the [phase7] Catch2 tag and the matching
@@ -168,6 +170,7 @@ add_executable(plugit_runtime_tests
     test_ara2_model_export_and_ui.cpp
     test_cross_platform_export_and_wsl.cpp
     test_local_gguf_assist.cpp
+    test_onnx_runtime_ui.cpp
     ${CMAKE_SOURCE_DIR}/sdk/examples/CustomSaturatorNode.cpp
     ${CMAKE_SOURCE_DIR}/sdk/examples/CustomFilterNode.cpp
 )
@@ -199,6 +202,7 @@ target_link_libraries(plugit_runtime_tests
         Catch2::Catch2WithMain
         juce::juce_recommended_config_flags
 )
+plugit_copy_onnxruntime(plugit_runtime_tests)
 
 if(TARGET PlugitHostWorker AND TARGET PlugitCrashDummy_VST3)
     add_dependencies(plugit_runtime_tests PlugitHostWorker PlugitCrashDummy_VST3)

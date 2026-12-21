@@ -295,6 +295,9 @@ void StudioPreferences::load()
         }
         assistEditScope = std::clamp(j.value("assistEditScope", 0), 0, 3);
         assistLocalModelPath = j.value("assistLocalModelPath", std::string{});
+        assistLocalLoraDir = j.value("assistLocalLoraDir", std::string{});
+        assistLocalUseGrammar = j.value("assistLocalUseGrammar", true);
+        assistLocalMultiLoraEnabled = j.value("assistLocalMultiLoraEnabled", true);
         assistLocalGpuMode = j.value("assistLocalGpuMode", std::string{"Auto"});
         assistLocalGpuLayers = std::clamp(j.value("assistLocalGpuLayers", 99), 0, 999);
         assistLocalThreads = std::clamp(j.value("assistLocalThreads", 0), 0, 128);
@@ -492,6 +495,9 @@ void StudioPreferences::save() const
         {"assistEngineMode", assistEngineMode},
         {"assistEditScope", assistEditScope},
         {"assistLocalModelPath", assistLocalModelPath},
+        {"assistLocalLoraDir", assistLocalLoraDir},
+        {"assistLocalUseGrammar", assistLocalUseGrammar},
+        {"assistLocalMultiLoraEnabled", assistLocalMultiLoraEnabled},
         {"assistLocalGpuMode", assistLocalGpuMode},
         {"assistLocalGpuLayers", assistLocalGpuLayers},
         {"assistLocalThreads", assistLocalThreads},

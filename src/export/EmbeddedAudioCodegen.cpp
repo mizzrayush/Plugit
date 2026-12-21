@@ -59,6 +59,7 @@ bool isEmbeddableAudioNodeType(std::string_view tid) noexcept
         || tid == "gen.sampler"
         || tid == "osc.wavetable_user"
         || tid == "fx.neural_amp"
+        || tid == "ml.onnx_runtime"
         || tid == "gen.multisampler";
 }
 
@@ -202,13 +203,17 @@ bool collectEmbeddedAudioAssets(
                             return false;
                         }
                         if (totalBytes + bytes.size() > kMaxEmbeddedAudioAssetTotalBytes) {
-                            errOut = "Embedded audio assets exceed the 32 MB export limit.";
+                            errOut = (tid == "ml.onnx_runtime")
+                                ? "Embedded ONNX model exceeds the 32 MB export limit; switch runtimeAssetPolicy to 'user_supplied' instead."
+                                : "Embedded audio assets exceed the 32 MB export limit.";
                             return false;
                         }
                         totalBytes += bytes.size();
                         const std::string uriPrefix = (tid == "util.audio_player")
                             ? "embedded://audio_player/"
-                            : ((tid == "fx.neural_amp") ? "embedded://neural_amp/" : "embedded://audio_asset/");
+                            : ((tid == "fx.neural_amp")
+                                ? "embedded://neural_amp/"
+                                : ((tid == "ml.onnx_runtime") ? "embedded://onnx_model/" : "embedded://audio_asset/"));
                         uri = uriPrefix + std::to_string(outAssets.size()) + "/"
                             + sanitizeAssetSegment(core::dsp::pathToUtf8(resolved.filename()));
                         dedup.emplace(key, uri);

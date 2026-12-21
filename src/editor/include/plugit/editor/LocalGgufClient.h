@@ -3,6 +3,7 @@
 #include "plugit/editor/StudioPreferences.h"
 #include "plugit/model/AssistEngine.h"
 #include "plugit/model/PatchDocument.h"
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <filesystem>
@@ -12,6 +13,14 @@
 #include <string_view>
 
 namespace plugit::editor {
+
+enum class LocalLoraRole : uint8_t {
+    None = 0,
+    Dsp  = 1,
+    Ui   = 2,
+    Edit = 3,
+    Game = 4
+};
 
 struct GgufFileInfo {
     bool exists = false;
@@ -23,6 +32,25 @@ struct GgufFileInfo {
     uint64_t kvCount = 0;
     std::string resolvedPath;
     std::string diagnostic;
+};
+
+struct LoraAdapterInfo {
+    LocalLoraRole role = LocalLoraRole::None;
+    std::string roleKey;   // "dsp" | "ui" | "edit" | "game"
+    std::string fileName;  // "lora_dsp.gguf", etc.
+    GgufFileInfo fileInfo;
+    bool ready = false;    // exists && validMagic && !isPlaceholder (tensorCount > 0 && size >= 64 KB)
+};
+
+struct MultiLoraSuiteStatus {
+    std::filesystem::path loraDirectory;
+    std::filesystem::path grammarPath;
+    bool grammarReady = false;
+    std::array<LoraAdapterInfo, 4> adapters{};
+    int readyCount = 0;
+    int placeholderCount = 0;
+    bool twoStageCreateReady = false;
+    std::string summaryText;
 };
 
 struct LocalLlmHardwareStatus {
@@ -41,9 +69,23 @@ class LocalGgufClient {
 public:
     [[nodiscard]] static std::filesystem::path defaultModelPath();
     [[nodiscard]] static std::filesystem::path resolveModelPath(const StudioPreferences& prefs);
+    [[nodiscard]] static std::filesystem::path resolveLoraDirectory(const StudioPreferences& prefs);
+    [[nodiscard]] static std::filesystem::path resolveGrammarPath(const StudioPreferences& prefs);
+    [[nodiscard]] static std::string loadGrammarTextOrFallback(const StudioPreferences& prefs);
+
     [[nodiscard]] static GgufFileInfo inspectModelFile(const std::filesystem::path& path);
+    [[nodiscard]] static LoraAdapterInfo inspectLoraAdapterFile(LocalLoraRole role, const std::filesystem::path& path);
+    [[nodiscard]] static MultiLoraSuiteStatus inspectMultiLoraSuite(const StudioPreferences& prefs);
+
     [[nodiscard]] static LocalLlmHardwareStatus probeHardwareStatus(const StudioPreferences& prefs);
     [[nodiscard]] static bool isRealModelReady(const StudioPreferences& prefs);
+
+    [[nodiscard]] static LocalLoraRole selectLoraForRequest(
+        const StudioPreferences& prefs,
+        const model::AssistExecutionOptions& options,
+        std::string_view prompt,
+        const nlohmann::json& contextSliceJson,
+        bool* outRunTwoStageCreate = nullptr);
 
     [[nodiscard]] static std::string buildLocalSystemInstructions(
         const model::AssistExecutionOptions& options,
