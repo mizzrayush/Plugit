@@ -198,7 +198,7 @@ private:
     bool has2DOverlay_ = false;
     bool hasLiveContent_ = false;
     bool has3DContent_ = false;
-    bool wants60Fps_ = true;
+    bool wants60Fps_ = false;
     bool pausedWhenHidden_ = false;
     bool nodeShowZones_ = false;
     uint64_t zoneDescHash_ = 0;

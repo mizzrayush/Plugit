@@ -5,6 +5,7 @@
 #include "plugit/runtime/ShaderPresets.h"
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <vector>
@@ -80,8 +81,9 @@ std::string stripGlslCommentsAndDirectives(std::string_view src)
     return out;
 }
 
-bool checkForHeaderSafety(std::string_view cond, std::string& outReason)
+bool checkForHeaderSafety(std::string_view cond, double& outBoundEstimate, std::string& outReason)
 {
+    outBoundEstimate = 16.0;
     size_t nonWs = 0;
     while (nonWs < cond.size() && std::isspace(static_cast<unsigned char>(cond[nonWs])))
         ++nonWs;
@@ -90,6 +92,8 @@ bool checkForHeaderSafety(std::string_view cond, std::string& outReason)
         return false;
     }
 
+    double maxBound = 0.0;
+    bool sawNumericBound = false;
     // Check numeric literals appearing in comparison bounds inside the condition clause.
     for (size_t i = 0; i < cond.size(); ++i) {
         const char c = cond[i];
@@ -117,8 +121,13 @@ bool checkForHeaderSafety(std::string_view cond, std::string& outReason)
                 outReason = "Loop iteration count exceeds 128 safety limit in custom fragment shader";
                 return false;
             }
+            if (val > 0.0) {
+                sawNumericBound = true;
+                maxBound = std::max(maxBound, val);
+            }
         }
     }
+    outBoundEstimate = sawNumericBound ? std::max(1.0, maxBound) : 16.0;
     return true;
 }
 
@@ -133,7 +142,7 @@ bool SceneGpuRenderer::validateFragmentShaderSafety(std::string_view glsl, std::
     }
 
     const std::string cleaned = stripGlslCommentsAndDirectives(glsl);
-    std::vector<int> activeForBraceDepths;
+    std::vector<std::pair<int, double>> activeForLoops;
     int braceDepth = 0;
 
     for (size_t i = 0; i < cleaned.size(); ++i) {
@@ -145,8 +154,8 @@ bool SceneGpuRenderer::validateFragmentShaderSafety(std::string_view glsl, std::
         if (c == '}') {
             if (braceDepth > 0)
                 --braceDepth;
-            while (!activeForBraceDepths.empty() && activeForBraceDepths.back() > braceDepth)
-                activeForBraceDepths.pop_back();
+            while (!activeForLoops.empty() && activeForLoops.back().first > braceDepth)
+                activeForLoops.pop_back();
             continue;
         }
         if (!isIdentChar(c))
@@ -185,12 +194,20 @@ bool SceneGpuRenderer::validateFragmentShaderSafety(std::string_view glsl, std::
                 return false;
             }
             const std::string_view cond(cleaned.data() + semi1 + 1, semi2 - (semi1 + 1));
-            if (!checkForHeaderSafety(cond, outReason))
+            double boundEst = 16.0;
+            if (!checkForHeaderSafety(cond, boundEst, outReason))
                 return false;
 
-            const int nextNesting = static_cast<int>(activeForBraceDepths.size()) + 1;
+            const int nextNesting = static_cast<int>(activeForLoops.size()) + 1;
             if (nextNesting > 3) {
                 outReason = "Excessive nested loops (>3) in custom fragment shader";
+                return false;
+            }
+            double nestedProduct = boundEst;
+            for (const auto& parentLoop : activeForLoops)
+                nestedProduct *= parentLoop.second;
+            if (nestedProduct > 192.0) {
+                outReason = "Nested loop product exceeds 192 safety limit in custom fragment shader";
                 return false;
             }
             // Peek ahead for '{' so we pop this loop when its body closes.
@@ -198,7 +215,7 @@ bool SceneGpuRenderer::validateFragmentShaderSafety(std::string_view glsl, std::
             while (body < cleaned.size() && std::isspace(static_cast<unsigned char>(cleaned[body])))
                 ++body;
             if (body < cleaned.size() && cleaned[body] == '{')
-                activeForBraceDepths.push_back(braceDepth + 1);
+                activeForLoops.emplace_back(braceDepth + 1, boundEst);
             i = q - 1;
         }
     }
@@ -246,6 +263,10 @@ void SceneGpuRenderer::detach()
         glContext_.detach();
         attached_ = false;
     }
+    overlayUploadedOnce_.store(false, std::memory_order_release);
+    failedInsetKeys_.clear();
+    activeProgramIsCustom_ = false;
+    slowCustomFrameStreak_ = 0;
 }
 
 void SceneGpuRenderer::uploadUiOverlay(const juce::Image& image)
@@ -278,13 +299,15 @@ void SceneGpuRenderer::uploadUiOverlay(const juce::Image& image)
     overlayStagingW_ = w;
     overlayStagingH_ = h;
     overlayDirty_ = true;
+    overlayUploadedOnce_.store(true, std::memory_order_release);
 }
 
 bool SceneGpuRenderer::hasOverlayPixelsForTest() const
 {
     std::lock_guard<std::mutex> lock(const_cast<std::mutex&>(overlayMutex_));
+    const size_t expected = static_cast<size_t>(overlayStagingW_) * static_cast<size_t>(overlayStagingH_) * 4u;
     return overlayStagingW_ > 0 && overlayStagingH_ > 0
-        && overlayStagingRgba_.size() == static_cast<size_t>(overlayStagingW_) * static_cast<size_t>(overlayStagingH_) * 4u;
+        && (overlayStagingRgba_.size() == expected || overlayUploadedOnce_.load(std::memory_order_acquire));
 }
 
 const char* SceneGpuRenderer::defaultShaderIdForSkin(model::SceneSkinPreset skin) noexcept
@@ -320,6 +343,8 @@ void SceneGpuRenderer::updateShaderConfig(
         desiredCustomGlsl_ = customGlsl;
         desiredSkin_ = skin;
         shaderDirty_ = true;
+        customShaderCircuitBroken_ = false;
+        circuitBrokenShaderKey_.clear();
 
         const bool isMp = (presetId == "custom")
             && (customGlsl.find("mainImage") != std::string::npos
@@ -333,7 +358,7 @@ void SceneGpuRenderer::updateShaderConfig(
     }
 }
 
-void SceneGpuRenderer::updateTelemetry(const core::VisualTelemetryFrame& frame)
+void SceneGpuRenderer::updateTelemetry(const core::VisualTelemetryFrame& frame, bool triggerGlRepaint)
 {
     rms_.store(0.5f * (frame.rmsL + frame.rmsR), std::memory_order_relaxed);
     peak_.store(std::max(frame.peakL, frame.peakR), std::memory_order_relaxed);
@@ -376,7 +401,7 @@ void SceneGpuRenderer::updateTelemetry(const core::VisualTelemetryFrame& frame)
         }
         multipassFbo_.setZonesAndKeys(zRects, zStates, zCount, kBits);
     }
-    if (attached_)
+    if (attached_ && triggerGlRepaint)
         glContext_.triggerRepaint();
 }
 
@@ -476,6 +501,10 @@ void SceneGpuRenderer::newOpenGLContextCreated()
 void SceneGpuRenderer::openGLContextClosing()
 {
     insetPrograms_.clear();
+    failedInsetKeys_.clear();
+    activeProgramIsCustom_ = false;
+    slowCustomFrameStreak_ = 0;
+    overlayUploadedOnce_.store(false, std::memory_order_release);
     gl3dEngine_.release(glContext_);
     multipassFbo_.release(glContext_);
     posAttr_.reset();
@@ -500,21 +529,29 @@ void SceneGpuRenderer::openGLContextClosing()
 void SceneGpuRenderer::rebuildShader(
     const std::string& presetId,
     const std::string& customGlsl,
-    model::SceneSkinPreset skin)
+    model::SceneSkinPreset skin,
+    bool forceFallbackDefault)
 {
+    auto pickSkinDefaultFrag = [skin]() -> std::string {
+        if (const auto* def = ShaderPresets::find(defaultShaderIdForSkin(skin)))
+            return def->fragmentSource;
+        return ShaderPresets::catalog().front().fragmentSource;
+    };
+
     std::string fragSrc;
     std::string safetyErr;
+    bool tryingCustom = false;
     const bool useGlassFrost = (skin == model::SceneSkinPreset::GlassLight)
         && (presetId.empty() || presetId == "minimal_matte"
             || (presetId == "custom" && customGlsl.empty()));
-    if (presetId == "custom" && !customGlsl.empty()) {
+    if (forceFallbackDefault) {
+        fragSrc = pickSkinDefaultFrag();
+    } else if (presetId == "custom" && !customGlsl.empty()) {
         if (validateFragmentShaderSafety(customGlsl, safetyErr)) {
             fragSrc = customGlsl;
+            tryingCustom = true;
         } else {
-            if (const auto* def = ShaderPresets::find(defaultShaderIdForSkin(skin)))
-                fragSrc = def->fragmentSource;
-            else
-                fragSrc = ShaderPresets::catalog().front().fragmentSource;
+            fragSrc = pickSkinDefaultFrag();
         }
     } else if (useGlassFrost) {
         if (const auto* frost = ShaderPresets::find("frost_crystal_glass"))
@@ -524,14 +561,10 @@ void SceneGpuRenderer::rebuildShader(
     } else if (presetId != "custom") {
         if (const auto* p = ShaderPresets::find(presetId))
             fragSrc = p->fragmentSource;
-        else if (const auto* def = ShaderPresets::find(defaultShaderIdForSkin(skin)))
-            fragSrc = def->fragmentSource;
         else
-            fragSrc = ShaderPresets::catalog().front().fragmentSource;
-    } else if (const auto* def = ShaderPresets::find(defaultShaderIdForSkin(skin))) {
-        fragSrc = def->fragmentSource;
+            fragSrc = pickSkinDefaultFrag();
     } else {
-        fragSrc = ShaderPresets::catalog().front().fragmentSource;
+        fragSrc = pickSkinDefaultFrag();
     }
 
     const std::string vertSrc = ShaderPresets::sharedVertexShader();
@@ -539,59 +572,74 @@ void SceneGpuRenderer::rebuildShader(
         const auto* s = juce::gl::glGetString(name);
         return s ? reinterpret_cast<const char*>(s) : "unknown";
     };
+    const std::string glVendor = safeGlStr(juce::gl::GL_VENDOR);
+    const std::string glRenderer = safeGlStr(juce::gl::GL_RENDERER);
+    const std::string glVersion = safeGlStr(juce::gl::GL_VERSION);
     const ShaderCache diskCache;
-    const std::string cacheKey = ShaderCache::computeKey(
-        vertSrc, fragSrc,
-        safeGlStr(juce::gl::GL_VENDOR),
-        safeGlStr(juce::gl::GL_RENDERER),
-        safeGlStr(juce::gl::GL_VERSION));
 
-    auto prog = std::make_unique<juce::OpenGLShaderProgram>(glContext_);
-    bool loadedFromBinary = false;
-    {
-        uint32_t binFmt = 0;
-        std::vector<uint8_t> binBytes;
-        if (diskCache.tryLoad(cacheKey, binFmt, binBytes) && !binBytes.empty()) {
-            const auto pid = prog->getProgramID();
-            if (pid != 0 && juce::gl::glProgramBinary != nullptr) {
-                juce::gl::glProgramBinary(pid, static_cast<GLenum>(binFmt),
-                                          binBytes.data(), static_cast<GLsizei>(binBytes.size()));
-                GLint linkOk = 0;
-                glContext_.extensions.glGetProgramiv(pid, juce::gl::GL_LINK_STATUS, &linkOk);
-                loadedFromBinary = (linkOk == juce::gl::GL_TRUE);
-            }
-        }
-    }
-
-    if (!loadedFromBinary) {
-        if (!prog->addVertexShader(vertSrc)
-            || !prog->addFragmentShader(fragSrc)
-            || !prog->link())
+    auto compileCandidate = [&](const std::string& fSrc, std::string& outCompileErr) -> std::unique_ptr<juce::OpenGLShaderProgram> {
+        const std::string cacheKey = ShaderCache::computeKey(vertSrc, fSrc, glVendor, glRenderer, glVersion);
+        auto p = std::make_unique<juce::OpenGLShaderProgram>(glContext_);
+        bool loadedFromBinary = false;
         {
-            const std::string compileErr = prog->getLastError().toStdString();
-            std::lock_guard<std::mutex> lock(shaderMutex_);
-            lastError_ = safetyErr.empty() ? compileErr : (safetyErr + " | " + compileErr);
-            return;
-        }
-        const auto pid = prog->getProgramID();
-        if (pid != 0 && juce::gl::glGetProgramBinary != nullptr) {
-            GLint binLen = 0;
-            glContext_.extensions.glGetProgramiv(pid, juce::gl::GL_PROGRAM_BINARY_LENGTH, &binLen);
-            if (binLen > 0 && binLen < 16 * 1024 * 1024) {
-                std::vector<uint8_t> binBytes(static_cast<size_t>(binLen));
-                GLsizei outLen = 0;
-                GLenum outFmt = 0;
-                juce::gl::glGetProgramBinary(pid, binLen, &outLen, &outFmt, binBytes.data());
-                if (outLen > 0)
-                    diskCache.store(cacheKey, static_cast<uint32_t>(outFmt), binBytes.data(), static_cast<size_t>(outLen));
+            uint32_t binFmt = 0;
+            std::vector<uint8_t> binBytes;
+            if (diskCache.tryLoad(cacheKey, binFmt, binBytes) && !binBytes.empty()) {
+                const auto pid = p->getProgramID();
+                if (pid != 0 && juce::gl::glProgramBinary != nullptr) {
+                    juce::gl::glProgramBinary(pid, static_cast<GLenum>(binFmt),
+                                              binBytes.data(), static_cast<GLsizei>(binBytes.size()));
+                    GLint linkOk = 0;
+                    glContext_.extensions.glGetProgramiv(pid, juce::gl::GL_LINK_STATUS, &linkOk);
+                    loadedFromBinary = (linkOk == juce::gl::GL_TRUE);
+                }
             }
         }
+        if (!loadedFromBinary) {
+            if (!p->addVertexShader(vertSrc) || !p->addFragmentShader(fSrc) || !p->link()) {
+                outCompileErr = p->getLastError().toStdString();
+                return nullptr;
+            }
+            const auto pid = p->getProgramID();
+            if (pid != 0 && juce::gl::glGetProgramBinary != nullptr) {
+                GLint binLen = 0;
+                glContext_.extensions.glGetProgramiv(pid, juce::gl::GL_PROGRAM_BINARY_LENGTH, &binLen);
+                if (binLen > 0 && binLen < 16 * 1024 * 1024) {
+                    std::vector<uint8_t> binBytes(static_cast<size_t>(binLen));
+                    GLsizei outLen = 0;
+                    GLenum outFmt = 0;
+                    juce::gl::glGetProgramBinary(pid, binLen, &outLen, &outFmt, binBytes.data());
+                    if (outLen > 0)
+                        diskCache.store(cacheKey, static_cast<uint32_t>(outFmt), binBytes.data(), static_cast<size_t>(outLen));
+                }
+            }
+        }
+        return p;
+    };
+
+    std::string compileErr;
+    auto prog = compileCandidate(fragSrc, compileErr);
+    bool fellBackToDefault = false;
+    if (!prog && tryingCustom) {
+        std::string fbErr;
+        prog = compileCandidate(pickSkinDefaultFrag(), fbErr);
+        fellBackToDefault = (prog != nullptr);
+    }
+    if (!prog) {
+        std::lock_guard<std::mutex> lock(shaderMutex_);
+        lastError_ = safetyErr.empty() ? compileErr : (safetyErr + " | " + compileErr);
+        activeProgramIsCustom_ = false;
+        slowCustomFrameStreak_ = 0;
+        return;
     }
 
     {
         std::lock_guard<std::mutex> lock(shaderMutex_);
-        lastError_ = safetyErr;
+        if (!forceFallbackDefault)
+            lastError_ = !safetyErr.empty() ? safetyErr : compileErr;
     }
+    activeProgramIsCustom_ = tryingCustom && !fellBackToDefault;
+    slowCustomFrameStreak_ = 0;
     posAttr_.reset();
     uRes_.reset(); uTime_.reset(); uRms_.reset(); uPeak_.reset(); uAccent_.reset(); uXy_.reset(); uSpec_.reset();
     for (auto& up : uParams_) up.reset();
@@ -612,9 +660,10 @@ void SceneGpuRenderer::rebuildShader(
         uParams_[i] = std::make_unique<juce::OpenGLShaderProgram::Uniform>(*program_, kParamNames[i]);
 }
 
-void SceneGpuRenderer::renderPresetShader(int w, int h)
+bool SceneGpuRenderer::renderPresetShader(int w, int h)
 {
     bool needRebuild = false;
+    bool circuitBroken = false;
     std::string localPresetId;
     std::string localCustomGlsl;
     model::SceneSkinPreset localSkin = model::SceneSkinPreset::ObsidianCyan;
@@ -626,16 +675,18 @@ void SceneGpuRenderer::renderPresetShader(int w, int h)
             localPresetId = desiredPresetId_;
             localCustomGlsl = desiredCustomGlsl_;
             localSkin = desiredSkin_;
+            circuitBroken = customShaderCircuitBroken_;
+            failedInsetKeys_.clear();
         }
     }
     if (needRebuild)
-        rebuildShader(localPresetId, localCustomGlsl, localSkin);
+        rebuildShader(localPresetId, localCustomGlsl, localSkin, circuitBroken);
 
     juce::gl::glBindFramebuffer(juce::gl::GL_FRAMEBUFFER, glContext_.getFrameBufferID());
     juce::gl::glViewport(0, 0, w, h);
     juce::OpenGLHelpers::clear(juce::Colour(0xff0b1016));
     if (!program_ || !posAttr_ || vbo_ == 0)
-        return;
+        return needRebuild;
 
     program_->use();
     if (uRes_)  uRes_->set(static_cast<float>(w), static_cast<float>(h));
@@ -667,6 +718,7 @@ void SceneGpuRenderer::renderPresetShader(int w, int h)
     if (juce::gl::glBindVertexArray != nullptr)
         juce::gl::glBindVertexArray(0);
     juce::gl::glUseProgram(0);
+    return needRebuild;
 }
 
 void SceneGpuRenderer::compositeUiOverlay(int w, int h)
@@ -759,12 +811,17 @@ SceneGpuRenderer::CachedInsetProgram* SceneGpuRenderer::resolveInsetProgram(
         const auto* s = juce::gl::glGetString(name);
         return s ? reinterpret_cast<const char*>(s) : "unknown";
     };
+    const std::string glVendor = safeGlStr(juce::gl::GL_VENDOR);
+    const std::string glRenderer = safeGlStr(juce::gl::GL_RENDERER);
+    const std::string glVersion = safeGlStr(juce::gl::GL_VERSION);
     const std::string vertSrc = ShaderPresets::sharedVertexShader();
-    const std::string key = ShaderCache::computeKey(
-        vertSrc, fragSrc,
-        safeGlStr(juce::gl::GL_VENDOR),
-        safeGlStr(juce::gl::GL_RENDERER),
-        safeGlStr(juce::gl::GL_VERSION));
+    std::string key = ShaderCache::computeKey(vertSrc, fragSrc, glVendor, glRenderer, glVersion);
+
+    if (failedInsetKeys_.contains(key)) {
+        const auto* def = ShaderPresets::find(defaultShaderIdForSkin(fallbackSkin));
+        fragSrc = def ? def->fragmentSource : ShaderPresets::catalog().front().fragmentSource;
+        key = ShaderCache::computeKey(vertSrc, fragSrc, glVendor, glRenderer, glVersion);
+    }
 
     if (const auto it = insetPrograms_.find(key); it != insetPrograms_.end())
         return it->second.get();
@@ -789,8 +846,17 @@ SceneGpuRenderer::CachedInsetProgram* SceneGpuRenderer::resolveInsetProgram(
     if (!loadedFromBinary) {
         if (!prog->addVertexShader(vertSrc) || !prog->addFragmentShader(fragSrc) || !prog->link()) {
             const std::string compileErr = prog->getLastError().toStdString();
-            std::lock_guard<std::mutex> lock(shaderMutex_);
-            lastError_ = safetyErr.empty() ? compileErr : (safetyErr + " | " + compileErr);
+            failedInsetKeys_.insert(key);
+            {
+                std::lock_guard<std::mutex> lock(shaderMutex_);
+                lastError_ = safetyErr.empty() ? compileErr : (safetyErr + " | " + compileErr);
+            }
+            if (!ins.customGlsl.empty()) {
+                GpuInsetDescriptor fallbackIns = ins;
+                fallbackIns.customGlsl.clear();
+                fallbackIns.presetId = defaultShaderIdForSkin(fallbackSkin);
+                return resolveInsetProgram(fallbackIns, fallbackSkin);
+            }
             return nullptr;
         }
         const auto pid = prog->getProgramID();
@@ -947,6 +1013,8 @@ void SceneGpuRenderer::renderOpenGL()
     });
 
     bool drewBackdrop = false;
+    bool justRebuilt = false;
+    const auto glT0 = std::chrono::steady_clock::now();
     if (!hasScene3DInset && processor_.liveSceneRuntime().has3DContent() && gl3dEngine_.isInitialized()) {
         if (processor_.liveSceneRuntime().copy3DRenderSnapshot(glSnapshot_)) {
             gl3dEngine_.renderPacket(glContext_, glSnapshot_.packet, w, h);
@@ -959,7 +1027,7 @@ void SceneGpuRenderer::renderOpenGL()
             drewBackdrop = true;
     }
     if (!drewBackdrop)
-        renderPresetShader(w, h);
+        justRebuilt = renderPresetShader(w, h);
 
     model::SceneSkinPreset localSkin = model::SceneSkinPreset::ObsidianCyan;
     {
@@ -969,6 +1037,27 @@ void SceneGpuRenderer::renderOpenGL()
 
     if (!localInsets.empty())
         renderGpuInsets(localInsets, w, h, localSkin);
+
+    const double drawMs = std::chrono::duration<double, std::milli>(
+        std::chrono::steady_clock::now() - glT0).count();
+    if (!justRebuilt && (activeProgramIsCustom_ || useMultipass_.load(std::memory_order_acquire))) {
+        if (drawMs > 100.0) {
+            if (++slowCustomFrameStreak_ >= 2) {
+                slowCustomFrameStreak_ = 0;
+                activeProgramIsCustom_ = false;
+                useMultipass_.store(false, std::memory_order_release);
+                {
+                    std::lock_guard<std::mutex> lock(shaderMutex_);
+                    customShaderCircuitBroken_ = true;
+                    circuitBrokenShaderKey_ = desiredCustomGlsl_;
+                    lastError_ = "Custom shader disabled (exceeded 100 ms/frame GPU budget — fell back to safe preset)";
+                }
+                rebuildShader(defaultShaderIdForSkin(localSkin), {}, localSkin, true);
+            }
+        } else {
+            slowCustomFrameStreak_ = 0;
+        }
+    }
 
     compositeUiOverlay(w, h);
 }

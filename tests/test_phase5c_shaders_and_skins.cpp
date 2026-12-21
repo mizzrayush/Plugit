@@ -191,4 +191,10 @@ TEST_CASE("SceneGpuRenderer::validateFragmentShaderSafety permits all built-in p
     REQUIRE_FALSE(SceneGpuRenderer::validateFragmentShaderSafety(
         "void main() { for (int a=0;a<2;++a) { for (int b=0;b<2;++b) { for (int c=0;c<2;++c) { for (int d=0;d<2;++d) {} } } } }",
         reason));
+    REQUIRE_FALSE(SceneGpuRenderer::validateFragmentShaderSafety(
+        "void main() { for (int i=0;i<64;++i) { for (int j=0;j<64;++j) {} } }",
+        reason));
+    REQUIRE(SceneGpuRenderer::validateFragmentShaderSafety(
+        "void main() { for (int y=-1;y<=1;++y) { for (int x=-1;x<=1;++x) {} } }",
+        reason));
 }

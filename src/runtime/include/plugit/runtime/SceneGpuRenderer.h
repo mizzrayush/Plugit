@@ -13,6 +13,7 @@
 #include <optional>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace plugit::runtime {
@@ -56,11 +57,12 @@ public:
     void updateViewportSize(int width, int height, float scale) noexcept;
     void uploadUiOverlay(const juce::Image& image);
     [[nodiscard]] bool hasOverlayPixelsForTest() const;
+    [[nodiscard]] bool hasUploadedOverlay() const noexcept { return overlayUploadedOnce_.load(std::memory_order_acquire); }
     void updateShaderConfig(const std::string& presetId, const std::string& customGlsl,
                             uint32_t accentArgb, float xyX, float xyY,
                             model::SceneSkinPreset skin = model::SceneSkinPreset::ObsidianCyan);
     void updateParamUniforms(const std::array<float, 8>& paramValues) noexcept;
-    void updateTelemetry(const core::VisualTelemetryFrame& frame);
+    void updateTelemetry(const core::VisualTelemetryFrame& frame, bool triggerGlRepaint = true);
     void updateGpuInsets(std::vector<GpuInsetDescriptor> insets);
     [[nodiscard]] size_t activeGpuInsetCountForTest() const;
     [[nodiscard]] std::vector<GpuInsetDescriptor> gpuInsetsForTest() const;
@@ -93,9 +95,9 @@ private:
     void newOpenGLContextCreated() override;
     void renderOpenGL() override;
     void openGLContextClosing() override;
-    void rebuildShader(const std::string& presetId, const std::string& customGlsl, model::SceneSkinPreset skin);
+    void rebuildShader(const std::string& presetId, const std::string& customGlsl, model::SceneSkinPreset skin, bool forceFallbackDefault = false);
     CachedInsetProgram* resolveInsetProgram(const GpuInsetDescriptor& ins, model::SceneSkinPreset fallbackSkin);
-    void renderPresetShader(int w, int h);
+    bool renderPresetShader(int w, int h);
     void renderGpuInsets(const std::vector<GpuInsetDescriptor>& insets, int fullW, int fullH, model::SceneSkinPreset fallbackSkin);
     void compositeUiOverlay(int w, int h);
 
@@ -108,7 +110,12 @@ private:
     std::string desiredCustomGlsl_;
     model::SceneSkinPreset desiredSkin_{model::SceneSkinPreset::ObsidianCyan};
     bool shaderDirty_ = true;
+    bool customShaderCircuitBroken_ = false;
+    std::string circuitBrokenShaderKey_;
     std::string lastError_;
+
+    bool activeProgramIsCustom_ = false;
+    int slowCustomFrameStreak_ = 0;
 
     std::unique_ptr<juce::OpenGLShaderProgram> program_;
     std::unique_ptr<juce::OpenGLShaderProgram::Attribute> posAttr_;
@@ -129,6 +136,7 @@ private:
     int overlayStagingW_ = 0;
     int overlayStagingH_ = 0;
     bool overlayDirty_ = false;
+    std::atomic<bool> overlayUploadedOnce_{false};
     std::unique_ptr<juce::OpenGLShaderProgram> overlayProg_;
     unsigned int overlayVao_ = 0;
     unsigned int overlayVbo_ = 0;
@@ -145,6 +153,7 @@ private:
     mutable std::mutex insetMutex_;
     std::vector<GpuInsetDescriptor> gpuInsets_;
     std::unordered_map<std::string, std::unique_ptr<CachedInsetProgram>> insetPrograms_;
+    std::unordered_set<std::string> failedInsetKeys_;
     OpenGl3DPbrEngine gl3dEngine_;
     OpenGlMultipassFbo multipassFbo_;
     Scene3DRenderSnapshot glSnapshot_{};

@@ -325,7 +325,7 @@ void ScenePerformComponent::timerCallback()
 
         const bool needOverlayUpload = overlayRepaintNeeded_
             || (overlayHash != lastOverlayStateHash_)
-            || !gpuRenderer_.hasOverlayPixelsForTest()
+            || !gpuRenderer_.hasUploadedOverlay()
             || (hasLiveAnimatedWidget && (hasAudioActivity || isLivePlaying));
         if (needOverlayUpload) {
             paintOverlayAndUpload();
@@ -335,7 +335,12 @@ void ScenePerformComponent::timerCallback()
         } else {
             ++overlayIdleFrames_;
         }
-        gpuRenderer_.updateTelemetry(latestTelemetry_);
+        const bool triggerGl = needOverlayUpload
+            || liveScene.has3DContent()
+            || hasAudioActivity
+            || isLivePlaying
+            || ((overlayIdleFrames_ % 2) == 0);
+        gpuRenderer_.updateTelemetry(latestTelemetry_, triggerGl);
     } else {
         if (gpuRenderer_.isContextActive())
             gpuRenderer_.detach();

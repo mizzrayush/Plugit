@@ -1204,7 +1204,7 @@ void StudioEditor::timerCallback()
         configureTopLevelWindowButtons();
 
     ++animationTickCounter_;
-    if (meterBar_) meterBar_->repaint();
+    if (meterBar_ && (animationTickCounter_ % 3) == 0) meterBar_->repaint();
     {
         const bool stPlay = processor_.standalonePlaying();
         const bool lvPlay = processor_.livePlaying();
@@ -1246,7 +1246,7 @@ void StudioEditor::timerCallback()
                 processor_.liveSceneRuntime().tickAndRender(processor_, tele, 360, 220, 1.0f / 30.0f);
             }
         }
-        if (animDirty || slowTick)
+        if (animDirty || (animationTickCounter_ % 3) == 0)
             canvas_.repaint();
     }
     if (prefs_.mcpLiveSyncEnabled && (animationTickCounter_ % 30) == 0)
