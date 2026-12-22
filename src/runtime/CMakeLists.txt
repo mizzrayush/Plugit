@@ -6,6 +6,8 @@ add_library(plugit_runtime STATIC
     AraTimelinePainter.cpp
     AraInspectorOverlay.cpp
     AraTimelineInteraction.cpp
+    DynamicEqWidget.cpp
+    LicenseOverlayComponent.cpp
     JuceAudioCodecBridge.cpp
     PlugitExportedProcessor.cpp
     UserPresetStore.cpp

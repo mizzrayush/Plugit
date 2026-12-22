@@ -1,6 +1,7 @@
 #pragma once
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "plugit/runtime/DevicePresetBrowserOverlay.h"
+#include "plugit/runtime/DynamicEqWidget.h"
 #include "plugit/runtime/PlugitAudioProcessor.h"
 #include "plugit/runtime/RackCanvasRuntime.h"
 #include "plugit/runtime/SceneGpuRenderer.h"
@@ -44,6 +45,8 @@ public:
     void dismissNumericEntryPopover();
     void refreshUiNow();
     void notifyPatchReloaded();
+    void syncCustomNativeViews();
+    [[nodiscard]] size_t mountedCustomNativeViewCount() const noexcept { return customNativeViews_.size(); }
     [[nodiscard]] const SceneGpuRenderer& gpuRendererForTest() const noexcept { return gpuRenderer_; }
     [[nodiscard]] int qwertyMidiOctave() const noexcept { return qwertyOctave_; }
     [[nodiscard]] int qwertyMidiVelocity() const noexcept { return qwertyVelocity_; }
@@ -185,6 +188,13 @@ private:
     uint64_t lastOverlayStateHash_ = 0;
     int overlayIdleFrames_ = 0;
     std::unordered_map<uint64_t, InsetMouseState> insetMouseStates_;
+    DynamicEqInteractionState eqState_{};
+    struct MountedCustomNativeView {
+        std::string typeId;
+        uint64_t nodeId = 0;
+        std::unique_ptr<juce::Component> comp;
+    };
+    std::unordered_map<uint64_t, MountedCustomNativeView> customNativeViews_;
 };
 
 } // namespace plugit::runtime

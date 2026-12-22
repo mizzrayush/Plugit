@@ -113,6 +113,13 @@ std::string ManifestCodegen::renderManifestHeader(const ExportValidationReport& 
        << "inline constexpr int kRealtimeOversampling = " << cfg.realtimeOversampling << ";\n"
        << "inline constexpr int kOfflineOversampling = " << cfg.offlineOversampling << ";\n"
        << "inline constexpr bool kExposeHqOversamplingHeader = " << (cfg.exposeHqOversamplingHeader ? "true" : "false") << ";\n"
+       << "inline constexpr bool kEnableNetworking = " << (cfg.enableNetworking ? "true" : "false") << ";\n"
+       << "inline constexpr bool kLicensingUiEnabled = " << (cfg.licensingUi.enabled ? "true" : "false") << ";\n"
+       << "inline constexpr const char* kLicensingVendorName = \"" << escapeCppString(cfg.licensingUi.vendorName) << "\";\n"
+       << "inline constexpr const char* kLicensingPurchaseUrl = \"" << escapeCppString(cfg.licensingUi.purchaseUrl) << "\";\n"
+       << "inline constexpr const char* kLicensingActivationUrl = \"" << escapeCppString(cfg.licensingUi.activationEndpointUrl) << "\";\n"
+       << "inline constexpr int kLicensingTrialDays = " << std::clamp(cfg.licensingUi.trialDays, 0, 365) << ";\n"
+       << "inline constexpr bool kLicensingAllowOfflineKey = " << (cfg.licensingUi.allowOfflineKeyFile ? "true" : "false") << ";\n"
        << "inline constexpr bool kSupportsClapPolyMod = " << (anyPolyMod ? "true" : "false") << ";\n"
        << "inline constexpr bool kEnableAra2 = " << (report.enableAra2 ? "true" : "false") << ";\n"
        << "inline constexpr const char* kAraFactoryId = \"" << escapeCppString(report.araFactoryId) << "\";\n"
@@ -363,6 +370,13 @@ juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
     spec.realtimeOversampling = plugit::generated::kRealtimeOversampling;
     spec.offlineOversampling = plugit::generated::kOfflineOversampling;
     spec.exposeHqOversamplingHeader = plugit::generated::kExposeHqOversamplingHeader;
+    spec.enableNetworking = plugit::generated::kEnableNetworking;
+    spec.licensingUi.enabled = plugit::generated::kLicensingUiEnabled;
+    spec.licensingUi.vendorName = plugit::generated::kLicensingVendorName;
+    spec.licensingUi.purchaseUrl = plugit::generated::kLicensingPurchaseUrl;
+    spec.licensingUi.activationEndpointUrl = plugit::generated::kLicensingActivationUrl;
+    spec.licensingUi.trialDays = plugit::generated::kLicensingTrialDays;
+    spec.licensingUi.allowOfflineKeyFile = plugit::generated::kLicensingAllowOfflineKey;
     spec.patchJson = plugit::generated::getEmbeddedPatchJson();
     spec.registerNodesFn = &plugit::generated::registerUsedPlugitNodes;
     for (const auto& p : plugit::generated::getExposedParameters()) {
@@ -535,8 +549,8 @@ std::string ManifestCodegen::renderCMakeLists(const ExportValidationReport& repo
                 os << "    custom_nodes/" << std::to_string(ci) << "_" << fname << "\n";
         }
         os << ")\n"
-           << "target_include_directories(" << slug << "_custom_nodes PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} \"${PLUGIT_SDK_DIR}/sdk/include\")\n"
-           << "target_link_libraries(" << slug << "_custom_nodes PRIVATE plugit_nodes plugit_core)\n"
+           << "target_include_directories(" << slug << "_custom_nodes PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} \"${PLUGIT_SDK_DIR}/sdk/include\" \"${PLUGIT_SDK_DIR}/src/runtime/include\")\n"
+           << "target_link_libraries(" << slug << "_custom_nodes PRIVATE plugit_nodes plugit_core juce::juce_gui_basics)\n"
            << "foreach(_fmt_target " << slug << "_Standalone " << slug << "_VST3 " << slug << "_CLAP)\n"
            << "    if(TARGET ${_fmt_target})\n"
            << "        target_sources(${_fmt_target} PRIVATE $<TARGET_OBJECTS:" << slug << "_custom_nodes>)\n"
@@ -558,7 +572,7 @@ std::string ManifestCodegen::renderCMakeLists(const ExportValidationReport& repo
     os << ")\n"
        << "target_compile_definitions(" << slug << " PRIVATE\n"
        << (report.useWebViewUi ? "    PLUGIT_EXPORT_WEBVIEW=1\n" : "    JUCE_WEB_BROWSER=0\n")
-       << "    JUCE_USE_CURL=0\n"
+       << (cfg.enableNetworking ? "    JUCE_USE_CURL=1\n    PLUGIT_EXPORT_NETWORKING=1\n" : "    JUCE_USE_CURL=0\n")
        << "    JUCE_VST3_CAN_REPLACE_VST2=0\n"
        << "    JUCE_DISPLAY_SPLASH_SCREEN=0\n"
        << ")\n\n"
@@ -567,9 +581,9 @@ std::string ManifestCodegen::renderCMakeLists(const ExportValidationReport& repo
        << "    juce::juce_recommended_config_flags\n"
        << "    juce::juce_recommended_warning_flags\n"
        << ")\n\n"
-       << "option(PLUGIT_CUSTOM_LICENSING \"Enable custom maker licensing hooks\" OFF)\n"
+       << "option(PLUGIT_CUSTOM_LICENSING \"Enable custom maker licensing hooks\" " << (cfg.licensingUi.enabled ? "ON" : "OFF") << ")\n"
        << "if(PLUGIT_CUSTOM_LICENSING)\n"
-       << "    target_compile_definitions(" << slug << " PRIVATE PLUGIT_CUSTOM_LICENSING=1)\n"
+       << "    target_compile_definitions(" << slug << " PRIVATE PLUGIT_CUSTOM_LICENSING=1" << (cfg.licensingUi.enabled ? " PLUGIT_ENABLE_LICENSING_UI=1" : "") << ")\n"
        << "endif()\n";
     return os.str();
 }

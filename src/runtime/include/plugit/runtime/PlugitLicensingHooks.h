@@ -27,6 +27,8 @@ struct LicenseContext {
 struct LicenseState {
     bool authorized = true;
     int32_t statusCode = 0;
+    int32_t trialDaysRemaining = 0;
+    const char* statusMessage = "";
 };
 
 } // namespace plugit::runtime::licensing
@@ -113,6 +115,12 @@ inline bool invokeOnStateQuery(const LicenseContext& ctx, LicenseState& stateOut
     return plugit_license_on_state_query(&ctx, &stateOut) != 0;
 }
 
+inline bool invokeOnActivate(const LicenseContext&, const char*, const char*, LicenseState& stateOut) noexcept
+{
+    stateOut = {true, 0, 0, "Activated"};
+    return true;
+}
+
 } // namespace plugit::runtime::licensing
 
 #else // Default build: ZERO licensing symbols compiled
@@ -133,7 +141,13 @@ inline constexpr bool invokeOnPeriodicCheck(const LicenseContext&, LicenseState&
 
 inline constexpr bool invokeOnStateQuery(const LicenseContext&, LicenseState& stateOut) noexcept
 {
-    stateOut = {true, 0};
+    stateOut = {true, 0, 0, ""};
+    return true;
+}
+
+inline constexpr bool invokeOnActivate(const LicenseContext&, const char*, const char*, LicenseState& stateOut) noexcept
+{
+    stateOut = {true, 0, 0, ""};
     return true;
 }
 

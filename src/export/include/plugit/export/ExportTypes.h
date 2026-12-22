@@ -240,7 +240,7 @@ struct ExportValidationIssue {
 // Phase 7 (7.34): a generated `ExportManifest.h` that grows past this cap means
 // the factory bank was not de-duplicated. Fail before CMake instead of writing
 // a header the compiler will choke on.
-inline constexpr size_t kMaxRenderedManifestBytes = 512u * 1024u;
+inline constexpr size_t kMaxRenderedManifestBytes = 2u * 1024u * 1024u;
 
 struct ExportValidationReport {
     bool valid = false;

@@ -41,6 +41,8 @@ struct RuntimeConfig {
     int realtimeOversampling{1};
     int offlineOversampling{1};
     bool exposeHqOversamplingHeader{false};
+    bool enableNetworking{false};
+    model::LicensingUiConfig licensingUi{};
 };
 
 // Lock-free SPSC ring buffer for injecting UI keyboard MIDI into processBlock().
@@ -232,8 +234,8 @@ public:
     void addOutboundEventsToQueue(const clap_output_events* out_events,
                                   const juce::MidiBuffer& midiBuffer,
                                   int sampleOffset) override;
-    [[nodiscard]] core::ClapPolyModTable& clapPolyModTable() noexcept { return polyModTable_; }
-    [[nodiscard]] const core::ClapPolyModTable& clapPolyModTable() const noexcept { return polyModTable_; }
+    [[nodiscard]] core::ClapPolyModTable& clapPolyModTable() noexcept { return *polyModTable_; }
+    [[nodiscard]] const core::ClapPolyModTable& clapPolyModTable() const noexcept { return *polyModTable_; }
 
     // Thread-safe model access & live graph recompilation (non-audio threads)
     [[nodiscard]] nodes::NodeRegistry& registry() noexcept { return registry_; }
@@ -457,7 +459,7 @@ private:
     std::array<float, core::kSubBlockSize> osInR_{};
     std::array<std::array<float, core::kSubBlockSize>, 4> osSidechainInL_{};
     std::array<std::array<float, core::kSubBlockSize>, 4> osSidechainInR_{};
-    std::array<std::array<float, core::kSubBlockSize>, 6> osExtraIn_{};
+    std::array<std::array<float, core::kSubBlockSize>, core::kMaxMainAudioChannels - 2> osExtraIn_{};
     std::array<float, core::kSubBlockSize> osChunkOutL_{};
     std::array<float, core::kSubBlockSize> osChunkOutR_{};
     std::unique_ptr<OversampleAuxScratch> auxOversampleScratch_;
@@ -468,7 +470,7 @@ private:
     std::atomic<bool> pendingNonRealtimeRecompile_{false};
     std::atomic<bool> softSafetyLimiterEnabled_{true};
     std::atomic<core::dsp::OversampleFilterMode> osFilterMode_{core::dsp::OversampleFilterMode::MinimumPhaseIIR};
-    std::array<std::array<float, core::kSubBlockSize>, 6> subBlockAudioOutExtra_{};
+    std::array<std::array<float, core::kSubBlockSize>, core::kMaxMainAudioChannels - 2> subBlockAudioOutExtra_{};
     std::array<std::array<float, core::kSubBlockSize>, core::kMaxAuxOutputBuses> subBlockAuxOutL_{};
     std::array<std::array<float, core::kSubBlockSize>, core::kMaxAuxOutputBuses> subBlockAuxOutR_{};
     std::array<std::atomic<float>, core::kMaxAuxOutputBuses> auxBusPeakL_{};
@@ -510,7 +512,7 @@ private:
     std::atomic<int> probeEventCount_{0};
     core::VisualTelemetryBridge visualTelemetry_;
     std::array<float, 16> cvTelemetryScratch_{};
-    core::ClapPolyModTable polyModTable_;
+    std::unique_ptr<core::ClapPolyModTable> polyModTable_;
     std::array<core::MidiEvent, 128> clapDirectMidiScratch_{};
     size_t clapDirectMidiCount_ = 0;
 

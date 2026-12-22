@@ -108,6 +108,8 @@ SceneEditComponent::SceneEditComponent(runtime::PlugitAudioProcessor& processor)
         m.addItem(17, "Inset 3D Viewport");
         m.addItem(18, "Inset Script Canvas");
         m.addItem(19, "ARA2 Pitch & Warp Timeline");
+        m.addItem(20, "Dynamic EQ 24 (Pro-Q)");
+        m.addItem(21, "Custom C++ UI Slot");
         juce::Component::SafePointer<SceneEditComponent> safeThis(this);
         m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&addDisplaysMenuBtn_), [safeThis](int r) {
             if (!safeThis || r <= 0) return;
@@ -117,9 +119,9 @@ SceneEditComponent::SceneEditComponent(runtime::PlugitAudioProcessor& processor)
                 K::FileDrop, K::MidiDragExporter, K::Image, K::FilmStrip,
                 K::LedReadout, K::AnalogVuDual, K::TapeReelMeter,
                 K::ShaderViewport, K::Viewport3D, K::ScriptCanvas,
-                K::AraTimelineEditor
+                K::AraTimelineEditor, K::DynamicEq, K::CustomNativeView
             };
-            if (r >= 1 && r <= 19) safeThis->spawnWidget(kMap[r - 1]);
+            if (r >= 1 && r <= 21) safeThis->spawnWidget(kMap[r - 1]);
         });
     };
 
@@ -718,6 +720,31 @@ SceneEditComponent::SceneEditComponent(runtime::PlugitAudioProcessor& processor)
     relDepthToggle_.onClick = [this]() { applyInspectorChanges(); };
     inspectorContent_.addAndMakeVisible(relDepthToggle_);
 
+    responsiveLayoutToggle_.setColour(juce::ToggleButton::textColourId, juce::Colour(theme::kTextPrimary));
+    responsiveLayoutToggle_.setTooltip("Expand the scene canvas to fill the resized window instead of letterboxing");
+    responsiveLayoutToggle_.onClick = [this]() {
+        if (updatingInspector_) return;
+        {
+            std::lock_guard<std::mutex> lock(processor_.modelMutex());
+            auto& doc = processor_.patchDocument();
+            doc.commitHistoryCheckpoint("Toggle Responsive Resize");
+            doc.scene().responsiveLayout = responsiveLayoutToggle_.getToggleState();
+        }
+        canvasArea_.repaint();
+    };
+    inspectorContent_.addAndMakeVisible(responsiveLayoutToggle_);
+
+    auto setupAnchorToggle = [this](juce::ToggleButton& btn, const char* tip) {
+        btn.setColour(juce::ToggleButton::textColourId, juce::Colour(theme::kTextPrimary));
+        btn.setTooltip(tip);
+        btn.onClick = [this]() { applyInspectorChanges(); };
+        inspectorContent_.addAndMakeVisible(btn);
+    };
+    setupAnchorToggle(anchorLeftToggle_, "Anchor Left (pair with Right to stretch horizontally)");
+    setupAnchorToggle(anchorRightToggle_, "Anchor Right (pin to right edge or stretch horizontally)");
+    setupAnchorToggle(anchorTopToggle_, "Anchor Top (pair with Bottom to stretch vertically)");
+    setupAnchorToggle(anchorBottomToggle_, "Anchor Bottom (pin to bottom edge or stretch vertically)");
+
     targetParamCombo_.onChange = [this]() { applyInspectorChanges(); };
     inspectorContent_.addAndMakeVisible(targetParamCombo_);
 
@@ -960,6 +987,11 @@ void SceneEditComponent::refreshInspector(bool syncLookStudio)
         pickParamCombo_.setSelectedId(1, juce::dontSendNotification);
         modRingToggle_.setToggleState(false, juce::dontSendNotification);
         relDepthToggle_.setToggleState(false, juce::dontSendNotification);
+        responsiveLayoutToggle_.setToggleState(sc.responsiveLayout, juce::dontSendNotification);
+        anchorLeftToggle_.setToggleState(true, juce::dontSendNotification);
+        anchorRightToggle_.setToggleState(false, juce::dontSendNotification);
+        anchorTopToggle_.setToggleState(true, juce::dontSendNotification);
+        anchorBottomToggle_.setToggleState(false, juce::dontSendNotification);
         targetParamCombo_.setSelectedId(1, juce::dontSendNotification);
         dawSlotCombo_.setSelectedId(1, juce::dontSendNotification);
         appearanceCombo_.setSelectedId(1, juce::dontSendNotification);
@@ -1010,6 +1042,11 @@ void SceneEditComponent::refreshInspector(bool syncLookStudio)
     pickParamCombo_.setSelectedId(pickId, juce::dontSendNotification);
     modRingToggle_.setToggleState(w->modulationDisplay, juce::dontSendNotification);
     relDepthToggle_.setToggleState(w->knobRelativeDepth, juce::dontSendNotification);
+    responsiveLayoutToggle_.setToggleState(sc.responsiveLayout, juce::dontSendNotification);
+    anchorLeftToggle_.setToggleState(w->anchorLeft, juce::dontSendNotification);
+    anchorRightToggle_.setToggleState(w->anchorRight, juce::dontSendNotification);
+    anchorTopToggle_.setToggleState(w->anchorTop, juce::dontSendNotification);
+    anchorBottomToggle_.setToggleState(w->anchorBottom, juce::dontSendNotification);
     tabGroupCombo_.setSelectedId(w->tabGroupIndex >= 0 ? (w->tabGroupIndex + 2) : 1, juce::dontSendNotification);
     tabPageCombo_.setSelectedId(std::clamp(w->tabPageIndex, 0, 3) + 1, juce::dontSendNotification);
 
@@ -1090,6 +1127,10 @@ void SceneEditComponent::applyInspectorChanges()
         }
         w->modulationDisplay = modRingToggle_.getToggleState();
         w->knobRelativeDepth = relDepthToggle_.getToggleState();
+        w->anchorLeft = anchorLeftToggle_.getToggleState();
+        w->anchorRight = anchorRightToggle_.getToggleState();
+        w->anchorTop = anchorTopToggle_.getToggleState();
+        w->anchorBottom = anchorBottomToggle_.getToggleState();
         w->stereoPairGroup = stereoGroupEdit_.getText().trim().toStdString();
         w->binding.dawSlotIndex = dawSlotCombo_.getSelectedId() - 2;
         w->tabGroupIndex = tabGroupCombo_.getSelectedId() - 2;
@@ -1185,6 +1226,8 @@ void SceneEditComponent::spawnWidget(model::SceneWidgetKind kind)
         case model::SceneWidgetKind::Viewport3D:          w.label = "3D VIEW"; w.w = 280; w.h = 180; break;
         case model::SceneWidgetKind::ScriptCanvas:        w.label = "CANVAS"; w.w = 280; w.h = 180; break;
         case model::SceneWidgetKind::AraTimelineEditor:   w.label = "ARA2 TIMELINE"; w.w = 560; w.h = 260; break;
+        case model::SceneWidgetKind::DynamicEq:           w.label = "DYNAMIC EQ 24"; w.w = 560; w.h = 260; break;
+        case model::SceneWidgetKind::CustomNativeView:    w.label = "Custom C++ UI"; w.w = 320; w.h = 220; break;
         default:                                          w.label = model::widgetKindToStr(kind); w.w = 150; w.h = 84; break;
         }
         newId = doc.addSceneWidget(std::move(w), true);
@@ -1850,7 +1893,16 @@ void SceneEditComponent::resized()
     placeRow(pickParamCombo_, 22);
     placeRow(pickImageBtn_, 22);
     placeRow(modRingToggle_, 20, 3);
-    placeRow(relDepthToggle_, 20, 6);
+    placeRow(relDepthToggle_, 20, 3);
+    placeRow(responsiveLayoutToggle_, 20, 3);
+    {
+        const int aw = std::max(28, (contentW - 12) / 4);
+        anchorLeftToggle_.setBounds(0, y, aw, 20);
+        anchorRightToggle_.setBounds(aw + 4, y, aw, 20);
+        anchorTopToggle_.setBounds((aw + 4) * 2, y, aw, 20);
+        anchorBottomToggle_.setBounds((aw + 4) * 3, y, aw, 20);
+        y += 26;
+    }
     {
         const int swW = std::max(26, (contentW - 24) / 5);
         for (int i = 0; i < 5; ++i)

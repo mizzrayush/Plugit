@@ -91,7 +91,7 @@ using SignalType = plugit::core::SignalType;
 // ZERO locks, and bounded O(N) math inside processSubBlock().
 class CustomNodeBase : public plugit::core::NodeProcessor {
 public:
-    static constexpr size_t kMaxCustomParams = 32;
+    static constexpr size_t kMaxCustomParams = 64;
 
     CustomNodeBase() noexcept
     {

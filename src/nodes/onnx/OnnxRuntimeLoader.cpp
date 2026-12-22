@@ -71,13 +71,37 @@ void populateSessionMeta(Ort::Session& session, OnnxSessionHandle& out)
     }
 }
 
-Ort::SessionOptions makeSessionOptions(int threads)
+using OrtAppendDmlFn = OrtStatus*(ORT_API_CALL*)(OrtSessionOptions* options, int device_id);
+
+OrtAppendDmlFn findDirectMlAppendFn() noexcept
 {
+    HMODULE hDll = GetModuleHandleW(L"onnxruntime.dll");
+    if (hDll == nullptr)
+        return nullptr;
+    return reinterpret_cast<OrtAppendDmlFn>(
+        GetProcAddress(hDll, "OrtSessionOptionsAppendExecutionProvider_DML"));
+}
+
+Ort::SessionOptions makeSessionOptions(int threads, bool tryDirectMl, bool& outDmlRequested)
+{
+    outDmlRequested = false;
     Ort::SessionOptions opts;
     opts.SetIntraOpNumThreads(std::clamp(threads, 1, 4));
     opts.SetInterOpNumThreads(1);
     opts.SetExecutionMode(ExecutionMode::ORT_SEQUENTIAL);
     opts.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
+    if (tryDirectMl) {
+        if (auto appendDml = findDirectMlAppendFn()) {
+            // DirectML execution provider requires memory pattern disabled & sequential execution.
+            opts.DisableMemPattern();
+            OrtStatus* st = appendDml(opts, 0);
+            if (st == nullptr) {
+                outDmlRequested = true;
+            } else {
+                Ort::GetApi().ReleaseStatus(st);
+            }
+        }
+    }
     return opts;
 }
 
@@ -92,6 +116,14 @@ OnnxSessionHandle::OnnxSessionHandle() = default;
 OnnxSessionHandle::~OnnxSessionHandle() = default;
 OnnxSessionHandle::OnnxSessionHandle(OnnxSessionHandle&&) noexcept = default;
 OnnxSessionHandle& OnnxSessionHandle::operator=(OnnxSessionHandle&&) noexcept = default;
+
+bool isDirectMlAvailable()
+{
+    std::string ignored;
+    if (!ensureOnnxRuntimeLoaded(ignored))
+        return false;
+    return findDirectMlAppendFn() != nullptr;
+}
 
 bool ensureOnnxRuntimeLoaded(std::string& errOut)
 {
@@ -182,7 +214,8 @@ bool OnnxSessionHandle::runFloat(
 std::unique_ptr<OnnxSessionHandle> createSessionFromFile(
     const std::string& utf8Path,
     int threads,
-    std::string& errOut)
+    std::string& errOut,
+    OnnxDevicePreference devicePref)
 {
     if (!ensureOnnxRuntimeLoaded(errOut))
         return nullptr;
@@ -191,8 +224,26 @@ std::unique_ptr<OnnxSessionHandle> createSessionFromFile(
         const auto fsPath = core::dsp::utf8ToPath(utf8Path);
         auto handle = std::make_unique<OnnxSessionHandle>();
         handle->impl = std::make_unique<OnnxSessionHandle::Impl>();
-        auto opts = makeSessionOptions(threads);
-        handle->impl->session = std::make_unique<Ort::Session>(*g_ortEnv, fsPath.c_str(), opts);
+        const bool wantDml = (devicePref != OnnxDevicePreference::Cpu);
+        bool usedDml = false;
+        if (wantDml) {
+            bool dmlAttached = false;
+            auto dmlOpts = makeSessionOptions(threads, true, dmlAttached);
+            if (dmlAttached) {
+                try {
+                    handle->impl->session = std::make_unique<Ort::Session>(*g_ortEnv, fsPath.c_str(), dmlOpts);
+                    usedDml = true;
+                } catch (...) {
+                    handle->impl->session.reset();
+                }
+            }
+        }
+        if (!handle->impl->session) {
+            bool ignored = false;
+            auto cpuOpts = makeSessionOptions(threads, false, ignored);
+            handle->impl->session = std::make_unique<Ort::Session>(*g_ortEnv, fsPath.c_str(), cpuOpts);
+        }
+        handle->activeProvider = usedDml ? "DirectML GPU" : "CPU";
         populateSessionMeta(*handle->impl->session, *handle);
         handle->modelName = core::dsp::pathToUtf8(fsPath.filename());
         if (handle->inputName.empty() || handle->outputName.empty()) {
@@ -214,7 +265,8 @@ std::unique_ptr<OnnxSessionHandle> createSessionFromMemory(
     std::span<const uint8_t> modelBytes,
     const std::string& displayName,
     int threads,
-    std::string& errOut)
+    std::string& errOut,
+    OnnxDevicePreference devicePref)
 {
     if (!ensureOnnxRuntimeLoaded(errOut))
         return nullptr;
@@ -226,9 +278,28 @@ std::unique_ptr<OnnxSessionHandle> createSessionFromMemory(
     try {
         auto handle = std::make_unique<OnnxSessionHandle>();
         handle->impl = std::make_unique<OnnxSessionHandle::Impl>();
-        auto opts = makeSessionOptions(threads);
-        handle->impl->session = std::make_unique<Ort::Session>(
-            *g_ortEnv, modelBytes.data(), modelBytes.size(), opts);
+        const bool wantDml = (devicePref != OnnxDevicePreference::Cpu);
+        bool usedDml = false;
+        if (wantDml) {
+            bool dmlAttached = false;
+            auto dmlOpts = makeSessionOptions(threads, true, dmlAttached);
+            if (dmlAttached) {
+                try {
+                    handle->impl->session = std::make_unique<Ort::Session>(
+                        *g_ortEnv, modelBytes.data(), modelBytes.size(), dmlOpts);
+                    usedDml = true;
+                } catch (...) {
+                    handle->impl->session.reset();
+                }
+            }
+        }
+        if (!handle->impl->session) {
+            bool ignored = false;
+            auto cpuOpts = makeSessionOptions(threads, false, ignored);
+            handle->impl->session = std::make_unique<Ort::Session>(
+                *g_ortEnv, modelBytes.data(), modelBytes.size(), cpuOpts);
+        }
+        handle->activeProvider = usedDml ? "DirectML GPU" : "CPU";
         populateSessionMeta(*handle->impl->session, *handle);
         handle->modelName = core::dsp::pathToUtf8(core::dsp::utf8ToPath(displayName).filename());
         if (handle->inputName.empty() || handle->outputName.empty()) {
@@ -255,6 +326,11 @@ OnnxSessionHandle::~OnnxSessionHandle() = default;
 OnnxSessionHandle::OnnxSessionHandle(OnnxSessionHandle&&) noexcept = default;
 OnnxSessionHandle& OnnxSessionHandle::operator=(OnnxSessionHandle&&) noexcept = default;
 
+bool isDirectMlAvailable()
+{
+    return false;
+}
+
 bool ensureOnnxRuntimeLoaded(std::string& errOut)
 {
     errOut = "Built without PLUGIT_ENABLE_ONNX";
@@ -272,14 +348,14 @@ bool OnnxSessionHandle::runFloat(
 }
 
 std::unique_ptr<OnnxSessionHandle> createSessionFromFile(
-    const std::string&, int, std::string& errOut)
+    const std::string&, int, std::string& errOut, OnnxDevicePreference)
 {
     errOut = "Built without PLUGIT_ENABLE_ONNX";
     return nullptr;
 }
 
 std::unique_ptr<OnnxSessionHandle> createSessionFromMemory(
-    std::span<const uint8_t>, const std::string&, int, std::string& errOut)
+    std::span<const uint8_t>, const std::string&, int, std::string& errOut, OnnxDevicePreference)
 {
     errOut = "Built without PLUGIT_ENABLE_ONNX";
     return nullptr;

@@ -193,7 +193,7 @@ uint64_t PatchDocument::addNode(const nodes::NodeRegistry& registry, const std::
 
     if (typeId == "core.poly_container" || typeId == "core.macro_group"
         || typeId == "mod.poly_module" || typeId == "mod.parallel_module"
-        || typeId == "mod.module" || typeId == "mod.subgraph") {
+        || typeId == "mod.module" || typeId == "mod.subgraph" || typeId == "mod.zdf_subgraph") {
         nm.subgraph = std::make_unique<PatchDocument>();
         nm.subgraph->minNextId_ = 10000 + id * 1000;
         nm.subgraph->nextId_ = nm.subgraph->minNextId_;
@@ -533,7 +533,7 @@ void PatchDocument::compileNestedSubgraphs(double sampleRate, size_t maxSubBlock
                             if (!entry.nestedPools)
                                 entry.nestedPools = std::make_unique<std::array<std::unordered_map<uint64_t, SubgraphVoiceEntry>, core::kMaxPolyVoices>>();
                             selfVoiceFn(selfVoiceFn, sn, entry.processor.get(), *entry.nestedPools, effectiveSr);
-                        } else if (sn.typeId == "core.macro_group" || sn.typeId == "mod.module" || sn.typeId == "mod.subgraph") {
+                        } else if (sn.typeId == "core.macro_group" || sn.typeId == "mod.module" || sn.typeId == "mod.subgraph" || sn.typeId == "mod.zdf_subgraph") {
                             sn.subgraph->syncMacroGroupPorts(sn);
                             if (auto* macroEntry = dynamic_cast<nodes::MacroGroupNode*>(entry.processor.get())) {
                                 auto dPorts = sn.processor ? sn.processor->getPorts() : std::span<const core::PortDescriptor>{};
@@ -553,6 +553,12 @@ void PatchDocument::compileNestedSubgraphs(double sampleRate, size_t maxSubBlock
                                 std::vector<std::string> pn; pn.reserve(pv.size());
                                 for (const auto& pd : pv) pn.push_back(pd.name);
                                 if (!pv.empty()) subEntry->setDynamicPorts(std::move(pv), std::move(pn));
+                            } else if (auto* zdfEntry = dynamic_cast<nodes::ZdfSubgraphNode*>(entry.processor.get())) {
+                                auto dPorts = sn.processor ? sn.processor->getPorts() : std::span<const core::PortDescriptor>{};
+                                std::vector<core::PortDescriptor> pv(dPorts.begin(), dPorts.end());
+                                std::vector<std::string> pn; pn.reserve(pv.size());
+                                for (const auto& pd : pv) pn.push_back(pd.name);
+                                if (!pv.empty()) zdfEntry->setDynamicPorts(std::move(pv), std::move(pn));
                             }
 
                             if (!entry.nestedPools)
@@ -632,6 +638,12 @@ void PatchDocument::compileNestedSubgraphs(double sampleRate, size_t maxSubBlock
                                     ms->tape = std::move(mRes.tape);
                                     ms->bakedOsFactor = nestedOs;
                                     if (auto oldS = subNode->swapSnapshot(std::move(ms)))
+                                        pendingRetiredResources_.push_back(std::move(oldS));
+                                } else if (auto* zdfNode = dynamic_cast<nodes::ZdfSubgraphNode*>(entry.processor.get())) {
+                                    auto ms = std::make_unique<nodes::MacroSnapshot6B>();
+                                    ms->tape = std::move(mRes.tape);
+                                    ms->bakedOsFactor = nestedOs;
+                                    if (auto oldS = zdfNode->swapSnapshot(std::move(ms)))
                                         pendingRetiredResources_.push_back(std::move(oldS));
                                 }
                             }
@@ -756,7 +768,7 @@ void PatchDocument::compileNestedSubgraphs(double sampleRate, size_t maxSubBlock
 
         if (n.typeId == "core.poly_container" || n.typeId == "mod.poly_module" || n.typeId == "mod.parallel_module") {
             compileVoicePoolNode(compileVoicePoolNode, n, n.processor.get(), n.voicePools, sampleRate);
-        } else if (n.typeId == "core.macro_group" || n.typeId == "mod.module" || n.typeId == "mod.subgraph") {
+        } else if (n.typeId == "core.macro_group" || n.typeId == "mod.module" || n.typeId == "mod.subgraph" || n.typeId == "mod.zdf_subgraph") {
             syncMacroGroupPorts(n);
             auto mRes = n.subgraph->compile(containerSr, maxSubBlockSize, registry);
             for (auto& rn : n.subgraph->takePendingRetiredNodes())
@@ -782,6 +794,12 @@ void PatchDocument::compileNestedSubgraphs(double sampleRate, size_t maxSubBlock
                     snap->tape = std::move(mRes.tape);
                     snap->bakedOsFactor = containerOs;
                     if (auto oldSnap = subNode->swapSnapshot(std::move(snap)))
+                        pendingRetiredResources_.push_back(std::move(oldSnap));
+                } else if (auto* zdfNode = dynamic_cast<nodes::ZdfSubgraphNode*>(n.processor.get())) {
+                    auto snap = std::make_unique<nodes::MacroSnapshot6B>();
+                    snap->tape = std::move(mRes.tape);
+                    snap->bakedOsFactor = containerOs;
+                    if (auto oldSnap = zdfNode->swapSnapshot(std::move(snap)))
                         pendingRetiredResources_.push_back(std::move(oldSnap));
                 }
             }

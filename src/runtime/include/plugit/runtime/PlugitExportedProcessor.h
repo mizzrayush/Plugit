@@ -72,6 +72,8 @@ struct ExportedPluginSpec {
     int realtimeOversampling = 1;
     int offlineOversampling = 1;
     bool exposeHqOversamplingHeader = false;
+    bool enableNetworking = false;
+    model::LicensingUiConfig licensingUi{};
 };
 
 // AudioProcessor hosting a self-contained exported Plugit patch with exact DAW parameters

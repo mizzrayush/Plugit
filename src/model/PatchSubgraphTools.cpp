@@ -69,7 +69,8 @@ void PatchDocument::syncMacroGroupPorts(NodeModel& groupNode)
     auto* macro = dynamic_cast<nodes::MacroGroupNode*>(groupNode.processor.get());
     auto* mod = dynamic_cast<nodes::ModuleContainerNode*>(groupNode.processor.get());
     auto* sub = dynamic_cast<nodes::SubgraphContainerNode*>(groupNode.processor.get());
-    if ((!macro && !mod && !sub) || !groupNode.subgraph)
+    auto* zdf = dynamic_cast<nodes::ZdfSubgraphNode*>(groupNode.processor.get());
+    if ((!macro && !mod && !sub && !zdf) || !groupNode.subgraph)
         return;
 
     struct Entry {
@@ -91,6 +92,7 @@ void PatchDocument::syncMacroGroupPorts(NodeModel& groupNode)
         if (macro) macro->clearDynamicPorts();
         if (mod) mod->clearDynamicPorts();
         if (sub) sub->clearDynamicPorts();
+        if (zdf) zdf->clearDynamicPorts();
         return;
     }
 
@@ -127,6 +129,8 @@ void PatchDocument::syncMacroGroupPorts(NodeModel& groupNode)
         mod->setDynamicPorts(std::move(descs), std::move(names));
     else if (sub)
         sub->setDynamicPorts(std::move(descs), std::move(names));
+    else if (zdf)
+        zdf->setDynamicPorts(std::move(descs), std::move(names));
 }
 
 uint64_t PatchDocument::encapsulateSelectionIntoSubgraph(

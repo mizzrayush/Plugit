@@ -8,7 +8,7 @@ TEST_CASE("Phase 0 core layers link and expose invariants", "[phase0][smoke]")
 {
     REQUIRE(plugit::core::getCoreAbiVersion() == 1);
     REQUIRE(plugit::core::kSubBlockSize == 64);
-    REQUIRE(plugit::core::kMaxPolyVoices == 32);
+    REQUIRE(plugit::core::kMaxPolyVoices == 128);
     REQUIRE(plugit::core::kMaxStudioDawParameters == 128);
 
     plugit::nodes::NodeRegistry registry;

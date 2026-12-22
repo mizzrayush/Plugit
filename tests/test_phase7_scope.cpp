@@ -191,10 +191,10 @@ TEST_CASE("Phase 7: documented node count matches SelectiveNodes.h", "[phase7][d
             ++count;
 
     INFO("declared register_* functions: " << count);
-    REQUIRE(count == 617);
+    REQUIRE(count == 621);
 
     // The docs must state the same number, so adding a node without a doc update fails here.
     const auto roadmap = readFileText(root / "docs/05_MASTER_ROADMAP.md");
-    REQUIRE(roadmap.find("`617`") != std::string::npos);
-    REQUIRE(roadmap.find("617` Built-in Nodes") != std::string::npos);
+    REQUIRE(roadmap.find("`621`") != std::string::npos);
+    REQUIRE(roadmap.find("621` Built-in Nodes") != std::string::npos);
 }

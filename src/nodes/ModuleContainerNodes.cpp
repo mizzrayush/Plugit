@@ -31,8 +31,8 @@ inline void redirectContainerAudioBuffers(
     c.hostAudioInRight = inR;
     c.hostAudioOutLeft = outL;
     c.hostAudioOutRight = outR;
-    std::fill_n(c.hostAudioIn, 8, nullptr);
-    std::fill_n(c.hostAudioOut, 8, nullptr);
+    std::fill_n(c.hostAudioIn, core::kMaxMainAudioChannels, nullptr);
+    std::fill_n(c.hostAudioOut, core::kMaxMainAudioChannels, nullptr);
     c.hostAudioIn[0] = inL;
     c.hostAudioIn[1] = inR;
     c.hostAudioOut[0] = outL;
@@ -1074,8 +1074,240 @@ private:
 
 } // namespace
 
+// ============================================================================
+// ZDF 1-Sample Feedback Subgraph (mod.zdf_subgraph)
+// ============================================================================
+std::span<const PortDescriptor> ZdfSubgraphNode::getPorts() const noexcept
+{
+    if (!dynamicPorts_.empty())
+        return dynamicPorts_;
+    static constexpr PortDescriptor kPorts[] = {
+        {"midiIn", SignalType::Midi, false},
+        {"audioInL", SignalType::Audio, false},
+        {"audioInR", SignalType::Audio, false},
+        {"cvIn1", SignalType::CV, false},
+        {"cvIn2", SignalType::CV, false},
+        {"outL", SignalType::Audio, true},
+        {"outR", SignalType::Audio, true},
+    };
+    return kPorts;
+}
+
+std::span<const ParameterDescriptor> ZdfSubgraphNode::getParameters() const noexcept
+{
+    static constexpr ParameterDescriptor kParams[] = {
+        {"gain", "Output Gain", 0.0f, 2.0f, 1.0f, 1.0f, ""},
+        {"dryWet", "Dry/Wet", 0.0f, 1.0f, 1.0f, 1.0f, ""},
+        {"enable", "Enable", 0.0f, 1.0f, 1.0f, 1.0f, "", "Off|On", 1.0f},
+        {"oversample", "Oversample", 0.0f, 2.0f, 0.0f, 1.0f, "", "1x|2x|4x", 1.0f},
+        {"dcBlock", "DC Block", 0.0f, 1.0f, 0.0f, 1.0f, "", "Off|On", 1.0f},
+    };
+    return kParams;
+}
+
+void ZdfSubgraphNode::setDynamicPorts(std::vector<PortDescriptor> ports, std::vector<std::string> names)
+{
+    dynamicPortNames_ = std::move(names);
+    dynamicPorts_ = std::move(ports);
+    size_t inCnt = 0, outCnt = 0;
+    for (size_t i = 0; i < dynamicPorts_.size() && i < dynamicPortNames_.size(); ++i) {
+        dynamicPorts_[i].name = dynamicPortNames_[i].c_str();
+        if (dynamicPorts_[i].isOutput) ++outCnt;
+        else ++inCnt;
+    }
+    dynSampleBuf_.assign(std::max<size_t>(1, inCnt + outCnt), 0.0f);
+    dynInViews_.resize(inCnt);
+    dynOutViews_.resize(outCnt);
+}
+
+void ZdfSubgraphNode::clearDynamicPorts()
+{
+    dynamicPorts_.clear();
+    dynamicPortNames_.clear();
+    dynSampleBuf_.clear();
+    dynInViews_.clear();
+    dynOutViews_.clear();
+}
+
+void ZdfSubgraphNode::prepare(double sr, size_t)
+{
+    sampleRate_ = std::max(8000.0, sr);
+    oversampler_.reset();
+    if (localBusBank_)
+        localBusBank_->reset();
+    reset();
+    updateLatencyCache();
+}
+
+void ZdfSubgraphNode::reset() noexcept
+{
+    oversampler_.reset();
+    smoothEnable_ = enableParam_.load(std::memory_order_relaxed);
+    dcPrevInL_ = dcPrevOutL_ = 0.0f;
+    dcPrevInR_ = dcPrevOutR_ = 0.0f;
+    if (localBusBank_)
+        localBusBank_->reset();
+}
+
+void ZdfSubgraphNode::setParameter(uint32_t idx, float value) noexcept
+{
+    if (idx == 0) gainParam_.store(std::clamp(value, 0.0f, 2.0f), std::memory_order_relaxed);
+    else if (idx == 1) dryWetParam_.store(std::clamp(value, 0.0f, 1.0f), std::memory_order_relaxed);
+    else if (idx == 2) enableParam_.store(value >= 0.5f ? 1.0f : 0.0f, std::memory_order_relaxed);
+    else if (idx == 3) {
+        oversampleParam_.store(std::clamp(static_cast<int>(std::round(value)), 0, 2), std::memory_order_relaxed);
+        updateLatencyCache();
+    } else if (idx == 4) {
+        dcBlockParam_.store(value >= 0.5f, std::memory_order_relaxed);
+    }
+}
+
+void ZdfSubgraphNode::updateLatencyCache() noexcept
+{
+    uint32_t lat = ownedSnapshot_ && ownedSnapshot_->tape ? ownedSnapshot_->tape->totalLatencySamples : 0u;
+    if (dynamicPorts_.empty()) {
+        const int osFactor = oversampleChoiceToFactor(oversampleParam_.load(std::memory_order_relaxed));
+        if (osFactor > 1) {
+            const uint32_t f = static_cast<uint32_t>(osFactor);
+            lat = ((lat + f - 1u) / f) + static_cast<uint32_t>(dsp::StereoOversampler::latencySamples(osFactor));
+        }
+    }
+    cachedLatencySamples_.store(lat, std::memory_order_relaxed);
+}
+
+std::unique_ptr<RetiredResource> ZdfSubgraphNode::swapSnapshot(std::unique_ptr<MacroSnapshot6B> next)
+{
+    activeSnapshot_.store(next.get(), std::memory_order_seq_cst);
+    auto old = std::move(ownedSnapshot_);
+    ownedSnapshot_ = std::move(next);
+    updateLatencyCache();
+    return old;
+}
+
+void ZdfSubgraphNode::processSubBlock(
+    const ProcessContext& ctx, std::span<const PortView> inputs, std::span<PortView> outputs) noexcept
+{
+    const size_t n = std::min(ctx.numSamples, kSubBlockSize);
+    auto* snap = activeSnapshot_.load(std::memory_order_acquire);
+    const float gain = gainParam_.load(std::memory_order_relaxed);
+    const float mix = dryWetParam_.load(std::memory_order_relaxed);
+    const float targetEnable = enableParam_.load(std::memory_order_relaxed);
+    const bool useDcBlock = dcBlockParam_.load(std::memory_order_relaxed);
+    const float smoothCoeff = std::exp(-1.0f / std::max(1.0f, static_cast<float>(sampleRate_) * 0.005f));
+    const float dcR = std::clamp(1.0f - static_cast<float>(2.0 * 3.14159265358979323846 * 10.0 / sampleRate_), 0.9f, 0.9999f);
+
+    if (outputs.size() < 2)
+        return;
+
+    const float* inL = (!dynamicPorts_.empty() || inputs.size() < 2) ? nullptr : inputs[1].audioOrCv.data();
+    const float* inR = (!dynamicPorts_.empty() || inputs.size() < 3) ? nullptr : inputs[2].audioOrCv.data();
+    float* outL = outputs[0].audioOrCv.data();
+    float* outR = outputs[1].audioOrCv.data();
+
+    if (!snap || !snap->tape) {
+        for (size_t s = 0; s < n; ++s) {
+            outL[s] = inL ? inL[s] : 0.0f;
+            outR[s] = inR ? inR[s] : 0.0f;
+        }
+        return;
+    }
+
+    if (!dynamicPorts_.empty()) {
+        // Zero-alloc per-sample bridge for dynamic subgraph ports
+        const size_t inN = std::min(inputs.size(), dynInViews_.size());
+        const size_t outN = std::min(outputs.size(), dynOutViews_.size());
+        for (size_t s = 0; s < n; ++s) {
+            for (size_t i = 0; i < inN; ++i) {
+                dynSampleBuf_[i] = (inputs[i].audioOrCv.size() > s) ? inputs[i].audioOrCv[s] : 0.0f;
+                dynInViews_[i] = inputs[i];
+                if (inputs[i].type == SignalType::Audio || inputs[i].type == SignalType::CV)
+                    dynInViews_[i].audioOrCv = std::span<float>(&dynSampleBuf_[i], 1);
+            }
+            for (size_t o = 0; o < outN; ++o) {
+                dynSampleBuf_[inN + o] = 0.0f;
+                dynOutViews_[o] = outputs[o];
+                if (outputs[o].type == SignalType::Audio || outputs[o].type == SignalType::CV)
+                    dynOutViews_[o].audioOrCv = std::span<float>(&dynSampleBuf_[inN + o], 1);
+            }
+            const SubgraphIoBridge bridge{
+                std::span<const PortView>(dynInViews_.data(), inN),
+                std::span<PortView>(dynOutViews_.data(), outN)
+            };
+            ProcessContext sCtx = ctx;
+            sCtx.numSamples = 1;
+            sCtx.samplePosition = ctx.samplePosition + s;
+            sCtx.subgraphBridge = &bridge;
+            sCtx.localBusBank = localBusBank_.get();
+            snap->tape->executeSubBlock(sCtx);
+            smoothEnable_ = targetEnable + smoothCoeff * (smoothEnable_ - targetEnable);
+            const float wMix = mix * smoothEnable_;
+            for (size_t o = 0; o < outN; ++o) {
+                if ((outputs[o].type == SignalType::Audio || outputs[o].type == SignalType::CV)
+                    && outputs[o].audioOrCv.size() > s) {
+                    const float wet = std::isfinite(dynSampleBuf_[inN + o]) ? dynSampleBuf_[inN + o] : 0.0f;
+                    outputs[o].audioOrCv[s] = wet * wMix * gain;
+                }
+            }
+        }
+        return;
+    }
+
+    const size_t inMidiCnt = (!inputs.empty() && inputs[0].midiCount != nullptr) ? *inputs[0].midiCount : 0;
+    const MidiEvent* inMidiData = !inputs.empty() ? inputs[0].midiEvents.data() : nullptr;
+    const float* cv1 = (inputs.size() > 3 && inputs[3].audioOrCv.size() >= n) ? inputs[3].audioOrCv.data() : nullptr;
+    const float* cv2 = (inputs.size() > 4 && inputs[4].audioOrCv.size() >= n) ? inputs[4].audioOrCv.data() : nullptr;
+
+    for (size_t s = 0; s < n; ++s) {
+        const float dL = inL ? inL[s] : 0.0f;
+        const float dR = inR ? inR[s] : 0.0f;
+        float wL = 0.0f;
+        float wR = 0.0f;
+
+        size_t sMidiCnt = 0;
+        if (inMidiData != nullptr) {
+            for (size_t m = 0; m < inMidiCnt && sMidiCnt < sampleMidiScratch_.size(); ++m) {
+                if (inMidiData[m].sampleOffset == static_cast<uint32_t>(s)) {
+                    auto ev = inMidiData[m];
+                    ev.sampleOffset = 0;
+                    sampleMidiScratch_[sMidiCnt++] = ev;
+                }
+            }
+        }
+        sampleCvScratch_[0] = cv1 ? cv1[s] : 0.0f;
+        sampleCvScratch_[1] = cv2 ? cv2[s] : 0.0f;
+
+        ProcessContext sCtx = ctx;
+        sCtx.numSamples = 1;
+        sCtx.samplePosition = ctx.samplePosition + s;
+        sCtx.sampleRate = sampleRate_;
+        redirectContainerAudioBuffers(sCtx, &dL, &dR, &wL, &wR);
+        sCtx.hostMidiIn = std::span<const MidiEvent>(sampleMidiScratch_.data(), sMidiCnt);
+        sCtx.parentCvInputs = sampleCvScratch_;
+        sCtx.localBusBank = localBusBank_.get();
+        sCtx.subgraphBridge = nullptr;
+
+        snap->tape->executeSubBlock(sCtx);
+
+        if (useDcBlock) {
+            const float yL = wL - dcPrevInL_ + dcR * dcPrevOutL_;
+            dcPrevInL_ = wL; dcPrevOutL_ = yL; wL = yL;
+            const float yR = wR - dcPrevInR_ + dcR * dcPrevOutR_;
+            dcPrevInR_ = wR; dcPrevOutR_ = yR; wR = yR;
+        }
+
+        wL = std::isfinite(wL) ? wL : 0.0f;
+        wR = std::isfinite(wR) ? wR : 0.0f;
+
+        smoothEnable_ = targetEnable + smoothCoeff * (smoothEnable_ - targetEnable);
+        const float wMix = mix * smoothEnable_;
+        outL[s] = (dL * (1.0f - wMix) + wL * wMix) * gain;
+        outR[s] = (dR * (1.0f - wMix) + wR * wMix) * gain;
+    }
+}
+
 void register_mod_module(NodeRegistry& reg)        { reg.registerType<ModuleContainerNode>("Module Container", "Containers"); }
 void register_mod_subgraph(NodeRegistry& reg)      { reg.registerType<SubgraphContainerNode>("Subgraph Container", "Containers"); }
+void register_mod_zdf_subgraph(NodeRegistry& reg)  { reg.registerType<ZdfSubgraphNode>("ZDF 1-Sample Subgraph", "Containers"); }
 void register_mod_poly_module(NodeRegistry& reg)   { reg.registerType<PolyModuleNode>("Poly Module (32v)", "Containers"); }
 void register_mod_parallel_module(NodeRegistry& reg) { reg.registerType<ParallelModuleNode>("Parallel Copies (32x)", "Containers"); }
 void register_poly_voices(NodeRegistry& reg)       { reg.registerType<PolyVoicesInfoNode>("Poly / Copy Status", "Polyphony"); }
@@ -1086,6 +1318,7 @@ void registerContainerNodes6B(NodeRegistry& reg)
 {
     register_mod_module(reg);
     register_mod_subgraph(reg);
+    register_mod_zdf_subgraph(reg);
     register_mod_poly_module(reg);
     register_mod_parallel_module(reg);
     register_poly_voices(reg);

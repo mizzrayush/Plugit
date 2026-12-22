@@ -190,6 +190,16 @@ ExportDialogComponent::ExportDialogComponent(runtime::PlugitAudioProcessor& proc
         true);
     addAndMakeVisible(offlineOversampleBox_);
     setupToggle(exposeHqHeaderToggle_, false);
+    setupToggle(enableNetworkingToggle_, false);
+    setupToggle(licensingUiToggle_, false);
+    StudioAccessibility::configureButton(
+        enableNetworkingToggle_,
+        "Allow HTTPS (CURL)",
+        "Opt-in JUCE_USE_CURL=1 for exported binaries (strictly OFF by default)");
+    StudioAccessibility::configureButton(
+        licensingUiToggle_,
+        "Licensing and Trial UI",
+        "Opt-in built-in commercial activation and trial overlay (strictly OFF by default)");
     StudioAccessibility::configureButton(
         exposeHqHeaderToggle_,
         "Expose HQ Oversampling Header",
@@ -300,6 +310,18 @@ ExportDialogComponent::ExportDialogComponent(runtime::PlugitAudioProcessor& proc
     setupPackagingEdit(pkgSamplePackLbl_, pkgSamplePackEdit_, "External SamplePack Path",
                        "Optional companion .plugsamplepack bundled cleanly beside the installer",
                        "Optional path/to/pack.plugsamplepack");
+    setupPackagingEdit(licVendorLbl_, licVendorEdit_, "Licensing Vendor Name",
+                       "Displayed inside the opt-in commercial licensing overlay",
+                       "Optional vendor name");
+    setupPackagingEdit(licTrialDaysLbl_, licTrialDaysEdit_, "Trial Days",
+                       "Local trial duration in days (0 disables trial button)",
+                       "14");
+    setupPackagingEdit(licPurchaseUrlLbl_, licPurchaseUrlEdit_, "Purchase HTTPS URL",
+                       "Optional https:// purchase link shown in the licensing overlay",
+                       "https://example.com/buy");
+    setupPackagingEdit(licActivateUrlLbl_, licActivateUrlEdit_, "Activation API HTTPS URL",
+                       "Optional https:// JSON endpoint for built-in key activation/deactivation",
+                       "https://api.example.com/license");
     updatePackagingSummaryLabel();
 
     diagnosticsBox_.setMultiLine(true);
@@ -377,6 +399,8 @@ void ExportDialogComponent::loadFromDocument()
     midiOutToggle_.setToggleState(cfg.needsMidiOutput, juce::dontSendNotification);
     supportsMidi2Toggle_.setToggleState(cfg.supportsMidi2, juce::dontSendNotification);
     enableAra2Toggle_.setToggleState(cfg.enableAra2, juce::dontSendNotification);
+    enableNetworkingToggle_.setToggleState(cfg.enableNetworking, juce::dontSendNotification);
+    licensingUiToggle_.setToggleState(cfg.licensingUi.enabled, juce::dontSendNotification);
 
     // Select persisted target platform and resolve format tokens accordingly.
     const auto platform = exporter::parseTargetPlatform(cfg.targetPlatform);
@@ -428,6 +452,10 @@ void ExportDialogComponent::loadFromDocument()
     pkgIconEdit_.setText(cfg.installerConfig.iconPath, juce::dontSendNotification);
     pkgPubUrlEdit_.setText(cfg.installerConfig.publisherUrl, juce::dontSendNotification);
     pkgSamplePackEdit_.setText(cfg.installerConfig.samplePackPath, juce::dontSendNotification);
+    licVendorEdit_.setText(cfg.licensingUi.vendorName, juce::dontSendNotification);
+    licTrialDaysEdit_.setText(juce::String(cfg.licensingUi.trialDays), juce::dontSendNotification);
+    licPurchaseUrlEdit_.setText(cfg.licensingUi.purchaseUrl, juce::dontSendNotification);
+    licActivateUrlEdit_.setText(cfg.licensingUi.activationEndpointUrl, juce::dontSendNotification);
     updatePackagingSummaryLabel();
     refreshCustomNodesRow();
 }
@@ -447,6 +475,8 @@ void ExportDialogComponent::saveConfigToDocument()
     cfg.needsMidiOutput = midiOutToggle_.getToggleState();
     cfg.supportsMidi2 = supportsMidi2Toggle_.getToggleState();
     cfg.enableAra2 = enableAra2Toggle_.getToggleState();
+    cfg.enableNetworking = enableNetworkingToggle_.getToggleState();
+    cfg.licensingUi.enabled = licensingUiToggle_.getToggleState();
     cfg.isMidiEffect = false;
     cfg.targetPlatform = exporter::targetPlatformName(selectedTargetPlatform());
     cfg.exportFormats.clear();
@@ -473,6 +503,11 @@ void ExportDialogComponent::saveConfigToDocument()
     cfg.installerConfig.iconPath = pkgIconEdit_.getText().trim().toStdString();
     cfg.installerConfig.publisherUrl = pkgPubUrlEdit_.getText().trim().toStdString();
     cfg.installerConfig.samplePackPath = pkgSamplePackEdit_.getText().trim().toStdString();
+    cfg.licensingUi.vendorName = licVendorEdit_.getText().trim().toStdString();
+    if (licTrialDaysEdit_.getText().trim().isNotEmpty())
+        cfg.licensingUi.trialDays = std::clamp(licTrialDaysEdit_.getText().trim().getIntValue(), 0, 365);
+    cfg.licensingUi.purchaseUrl = licPurchaseUrlEdit_.getText().trim().toStdString();
+    cfg.licensingUi.activationEndpointUrl = licActivateUrlEdit_.getText().trim().toStdString();
     cfg.signingConfig.enabled = signBinariesToggle_.getToggleState();
     {
         const std::string certText = signCertEdit_.getText().trim().toStdString();
@@ -883,10 +918,11 @@ void ExportDialogComponent::updatePackagingSummaryLabel()
 {
     const bool anyOn = generateIssToggle_.getToggleState()
                     || buildSetupExeToggle_.getToggleState()
-                    || signBinariesToggle_.getToggleState();
+                    || signBinariesToggle_.getToggleState()
+                    || licensingUiToggle_.getToggleState();
     const juce::String arrow = packagingPanelExpanded_ ? "v " : "> ";
     const juce::String state = anyOn ? " (Active)" : " (OFF)";
-    packagingExpandBtn_.setButtonText(arrow + "Windows Installer & Signing" + state);
+    packagingExpandBtn_.setButtonText(arrow + "Packaging, Signing & Licensing" + state);
 }
 
 void ExportDialogComponent::setPackagingPanelExpanded(bool expanded)
@@ -907,6 +943,14 @@ void ExportDialogComponent::setPackagingPanelExpanded(bool expanded)
     pkgPubUrlEdit_.setVisible(expanded);
     pkgSamplePackLbl_.setVisible(expanded);
     pkgSamplePackEdit_.setVisible(expanded);
+    licVendorLbl_.setVisible(expanded);
+    licVendorEdit_.setVisible(expanded);
+    licTrialDaysLbl_.setVisible(expanded);
+    licTrialDaysEdit_.setVisible(expanded);
+    licPurchaseUrlLbl_.setVisible(expanded);
+    licPurchaseUrlEdit_.setVisible(expanded);
+    licActivateUrlLbl_.setVisible(expanded);
+    licActivateUrlEdit_.setVisible(expanded);
     updatePackagingSummaryLabel();
     resized();
     repaint();
@@ -1199,6 +1243,8 @@ void ExportDialogComponent::setControlsEnabled(bool enabled)
     midiOutToggle_.setEnabled(enabled);
     supportsMidi2Toggle_.setEnabled(enabled);
     enableAra2Toggle_.setEnabled(enabled);
+    enableNetworkingToggle_.setEnabled(enabled);
+    licensingUiToggle_.setEnabled(enabled);
     auxBusesBox_.setEnabled(enabled);
     hqOversampleBox_.setEnabled(enabled);
     offlineOversampleBox_.setEnabled(enabled);
@@ -1447,6 +1493,10 @@ void ExportDialogComponent::resized()
     {
         auto pkgHdr = card.removeFromTop(22);
         packagingExpandBtn_.setBounds(pkgHdr.removeFromLeft(std::min(270, pkgHdr.getWidth())));
+        pkgHdr.removeFromLeft(std::min(16, pkgHdr.getWidth()));
+        enableNetworkingToggle_.setBounds(pkgHdr.removeFromLeft(std::min(118, pkgHdr.getWidth())));
+        pkgHdr.removeFromLeft(std::min(8, pkgHdr.getWidth()));
+        licensingUiToggle_.setBounds(pkgHdr.removeFromLeft(std::min(104, pkgHdr.getWidth())));
         card.removeFromTop(4);
     }
     if (packagingPanelExpanded_) {
@@ -1473,6 +1523,10 @@ void ExportDialogComponent::resized()
         layoutPkgPair(card.removeFromTop(24), pkgEulaLbl_, pkgEulaEdit_, pkgIconLbl_, pkgIconEdit_);
         card.removeFromTop(4);
         layoutPkgPair(card.removeFromTop(24), pkgPubUrlLbl_, pkgPubUrlEdit_, pkgSamplePackLbl_, pkgSamplePackEdit_);
+        card.removeFromTop(4);
+        layoutPkgPair(card.removeFromTop(24), licVendorLbl_, licVendorEdit_, licTrialDaysLbl_, licTrialDaysEdit_);
+        card.removeFromTop(4);
+        layoutPkgPair(card.removeFromTop(24), licPurchaseUrlLbl_, licPurchaseUrlEdit_, licActivateUrlLbl_, licActivateUrlEdit_);
         card.removeFromTop(6);
     }
 

@@ -79,6 +79,8 @@ add_executable(plugit_tests
     test_ara2_harmony_midi_history.cpp
     test_onnx_runtime_node.cpp
     test_ai_generation_policy.cpp
+    test_commercial_wave5_anchors_poly_atmos_dml.cpp
+    test_commercial_wave6_eq_zdf.cpp
     "${DATIT_EQUIV_DSP_HDR}"
     "${DATIT_EQUIV_SPEC_HDR}"
 )
@@ -173,7 +175,9 @@ add_executable(plugit_runtime_tests
     test_cross_platform_export_and_wsl.cpp
     test_local_gguf_assist.cpp
     test_onnx_runtime_ui.cpp
+    test_commercial_wave6_runtime_ui.cpp
     ${CMAKE_SOURCE_DIR}/sdk/examples/CustomSaturatorNode.cpp
+    ${CMAKE_SOURCE_DIR}/sdk/examples/CustomSaturatorUi.cpp
     ${CMAKE_SOURCE_DIR}/sdk/examples/CustomFilterNode.cpp
 )
 

@@ -74,6 +74,7 @@ add_library(plugit_nodes STATIC
     SystemUtilFolderListNode.cpp
     SystemUtilFileInfoNode.cpp
     LinearPhaseEqNode.cpp
+    DynamicEqNode.cpp
     StretchPitchNode.cpp
     NeuralAmpNode.cpp
     OnnxRuntimeNode.cpp

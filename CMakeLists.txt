@@ -234,6 +234,7 @@ if(WIN32 AND PLUGIT_ENABLE_ONNX)
     endif()
 endif()
 
+set(PLUGIT_DIRECTML_DLL_PATH "" CACHE INTERNAL "Optional path to DirectML.dll")
 function(plugit_copy_onnxruntime tgt)
     if(PLUGIT_HAS_ONNX AND TARGET ${tgt} AND NOT "${PLUGIT_ONNX_DLL_PATH}" STREQUAL "")
         add_custom_command(TARGET ${tgt} POST_BUILD
@@ -242,6 +243,14 @@ function(plugit_copy_onnxruntime tgt)
                 "$<TARGET_FILE_DIR:${tgt}>/onnxruntime.dll"
             COMMENT "Copying onnxruntime.dll beside ${tgt}"
         )
+        if(NOT "${PLUGIT_DIRECTML_DLL_PATH}" STREQUAL "" AND EXISTS "${PLUGIT_DIRECTML_DLL_PATH}")
+            add_custom_command(TARGET ${tgt} POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                    "${PLUGIT_DIRECTML_DLL_PATH}"
+                    "$<TARGET_FILE_DIR:${tgt}>/DirectML.dll"
+                COMMENT "Copying DirectML.dll beside ${tgt}"
+            )
+        endif()
     endif()
 endfunction()
 

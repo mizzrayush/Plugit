@@ -133,6 +133,7 @@ void registerAllBuiltinNodes(NodeRegistry& registry)
     register_midi_mpe_out(registry);
     register_core_audio_out_bus(registry);
     register_flt_linear_phase_eq(registry);
+    register_flt_dynamic_eq_24(registry);
     register_fx_stretch_pitch(registry);
     register_fx_neural_amp(registry);
     register_ml_onnx_runtime(registry);

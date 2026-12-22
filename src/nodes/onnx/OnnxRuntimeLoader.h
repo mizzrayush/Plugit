@@ -8,7 +8,14 @@
 
 namespace plugit::nodes::onnx {
 
+enum class OnnxDevicePreference : int {
+    Auto = 0,
+    Cpu = 1,
+    DirectMl = 2
+};
+
 bool ensureOnnxRuntimeLoaded(std::string& errOut);
+bool isDirectMlAvailable();
 
 struct OnnxSessionHandle {
     struct Impl;
@@ -18,6 +25,7 @@ struct OnnxSessionHandle {
     std::vector<int64_t> inputDims;
     std::vector<int64_t> outputDims;
     std::string modelName;
+    std::string activeProvider{"CPU"};
 
     OnnxSessionHandle();
     ~OnnxSessionHandle();
@@ -38,12 +46,14 @@ struct OnnxSessionHandle {
 std::unique_ptr<OnnxSessionHandle> createSessionFromFile(
     const std::string& utf8Path,
     int threads,
-    std::string& errOut);
+    std::string& errOut,
+    OnnxDevicePreference devicePref = OnnxDevicePreference::Auto);
 
 std::unique_ptr<OnnxSessionHandle> createSessionFromMemory(
     std::span<const uint8_t> modelBytes,
     const std::string& displayName,
     int threads,
-    std::string& errOut);
+    std::string& errOut,
+    OnnxDevicePreference devicePref = OnnxDevicePreference::Auto);
 
 } // namespace plugit::nodes::onnx

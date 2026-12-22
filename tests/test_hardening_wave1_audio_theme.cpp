@@ -56,9 +56,14 @@ TEST_CASE("Wave 1: Lock-free preview audio FIFO, master gain & 1..8ch buses pres
         discrete8.outputBuses.add(juce::AudioChannelSet::discreteChannels(8));
         REQUIRE(proc.isBusesLayoutSupported(discrete8));
 
+        juce::AudioProcessor::BusesLayout discrete16;
+        discrete16.inputBuses.add(juce::AudioChannelSet::discreteChannels(16));
+        discrete16.outputBuses.add(juce::AudioChannelSet::discreteChannels(16));
+        REQUIRE(proc.isBusesLayoutSupported(discrete16));
+
         juce::AudioProcessor::BusesLayout tooMany;
         tooMany.inputBuses.add(juce::AudioChannelSet::stereo());
-        tooMany.outputBuses.add(juce::AudioChannelSet::discreteChannels(9));
+        tooMany.outputBuses.add(juce::AudioChannelSet::discreteChannels(17));
         REQUIRE_FALSE(proc.isBusesLayoutSupported(tooMany));
     }
 

@@ -67,6 +67,8 @@ PlugitExportedProcessor::PlugitExportedProcessor(ExportedPluginSpec spec)
           .realtimeOversampling = spec.realtimeOversampling,
           .offlineOversampling = spec.offlineOversampling,
           .exposeHqOversamplingHeader = spec.exposeHqOversamplingHeader,
+          .enableNetworking = spec.enableNetworking,
+          .licensingUi = spec.licensingUi,
       })
     , spec_(std::move(spec))
 {

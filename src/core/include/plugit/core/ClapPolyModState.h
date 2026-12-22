@@ -11,7 +11,7 @@ namespace plugit::core {
 
 class NodeProcessor;
 
-inline constexpr size_t kMaxClapModSlots = 64;
+inline constexpr size_t kMaxClapModSlots = 128;
 
 struct VoiceNoteExpressions {
     float tuningSemis = 0.0f;

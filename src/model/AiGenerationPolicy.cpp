@@ -116,7 +116,7 @@ namespace {
         "XYDot", "XyDot", "RadioGroup", "TabBar", "ModWheel", "PitchWheel",
         "ShaderViewport", "Viewport3D", "ScriptCanvas", "RadialStepSequencer",
         "Stepper", "LedReadout", "AnalogVuDual", "TapeReelMeter", "FilmStrip",
-        "AraTimelineEditor"
+        "AraTimelineEditor", "DynamicEq", "CustomNativeView"
     };
     for (auto v : kValid) {
         if (k == v)

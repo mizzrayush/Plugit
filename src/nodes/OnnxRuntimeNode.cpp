@@ -105,6 +105,7 @@ struct OnnxJob {
     uint32_t frameSize = 1024u;
     uint32_t channels = 1u;
     int threads = 1;
+    onnx::OnnxDevicePreference devicePref = onnx::OnnxDevicePreference::Auto;
 };
 
 inline uint32_t frameSizeFromChoice(float val) noexcept
@@ -160,6 +161,7 @@ public:
             {"outputGainDb", "Output Gain", -24.0f, 24.0f,  0.0f, 1.0f, "dB", "",                       0.0f},
             {"mix",          "Mix",          0.0f,   1.0f,  1.0f, 1.0f, "",   "",                       0.0f},
             {"threads",      "Threads",      1.0f,   4.0f,  1.0f, 1.0f, "",   "",                       1.0f},
+            {"device",       "Device",       0.0f,   2.0f,  0.0f, 1.0f, "",   "Auto|CPU|DirectML",      1.0f},
         };
         return kParams;
     }
@@ -232,6 +234,12 @@ public:
         case 5: {
             const int nextThr = std::clamp(static_cast<int>(std::lround(value)), 1, 4);
             if (nextThr != threads_.exchange(nextThr, std::memory_order_relaxed))
+                rebuildRequested_.store(true, std::memory_order_release);
+            break;
+        }
+        case 6: {
+            const int nextDev = std::clamp(static_cast<int>(std::lround(value)), 0, 2);
+            if (nextDev != devicePref_.exchange(nextDev, std::memory_order_relaxed))
                 rebuildRequested_.store(true, std::memory_order_release);
             break;
         }
@@ -399,6 +407,7 @@ private:
             queuedJob_.frameSize = frameSize_.load(std::memory_order_relaxed);
             queuedJob_.channels = channels_.load(std::memory_order_relaxed);
             queuedJob_.threads = threads_.load(std::memory_order_relaxed);
+            queuedJob_.devicePref = static_cast<onnx::OnnxDevicePreference>(devicePref_.load(std::memory_order_relaxed));
             hasJob_ = true;
             rebuildRequested_.store(false, std::memory_order_release);
             pendingLoad_.store(true, std::memory_order_release);
@@ -455,14 +464,14 @@ private:
         std::unique_ptr<onnx::OnnxSessionHandle> session;
         const auto embeddedSpan = EmbeddedAudioRegistry::findAsset(job.sourcePath);
         if (!embeddedSpan.empty()) {
-            session = onnx::createSessionFromMemory(embeddedSpan, job.sourcePath, job.threads, loadErr);
+            session = onnx::createSessionFromMemory(embeddedSpan, job.sourcePath, job.threads, loadErr, job.devicePref);
         } else {
             std::string resolved, sbErr;
             if (!PathSandbox::validatePath(job.sourcePath, resolved, sbErr, roots)) {
                 setLoadError(sbErr);
                 return;
             }
-            session = onnx::createSessionFromFile(resolved, job.threads, loadErr);
+            session = onnx::createSessionFromFile(resolved, job.threads, loadErr, job.devicePref);
         }
 
         if (!session) {
@@ -488,7 +497,7 @@ private:
             std::lock_guard<std::mutex> sl(statusMutex_);
             modelName_ = snap->session->modelName;
             ioSummary_ = snap->layout.summary;
-            statusMessage_ = "Ready";
+            statusMessage_ = "Ready [" + snap->session->activeProvider + "]";
         }
         const auto epochDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(50);
         while ((audioEpoch_.load(std::memory_order_seq_cst) & 1u) != 0u
@@ -547,7 +556,8 @@ private:
                         curPath,
                         frameSize_.load(std::memory_order_relaxed),
                         channels_.load(std::memory_order_relaxed),
-                        threads_.load(std::memory_order_relaxed)
+                        threads_.load(std::memory_order_relaxed),
+                        static_cast<onnx::OnnxDevicePreference>(devicePref_.load(std::memory_order_relaxed))
                     });
                     continue;
                 }
@@ -624,6 +634,7 @@ private:
     std::atomic<float> outputGainDb_{0.0f};
     std::atomic<float> mix_{1.0f};
     std::atomic<int> threads_{1};
+    std::atomic<int> devicePref_{0};
     std::atomic<double> hostSampleRate_{48000.0};
 
     std::atomic<bool> processingEnabled_{true};

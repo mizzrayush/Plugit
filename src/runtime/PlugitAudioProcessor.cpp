@@ -101,6 +101,7 @@ PlugitAudioProcessor::PlugitAudioProcessor(RuntimeConfig config)
     , config_(std::move(config))
 {
     registerJuceAudioCodecs();
+    polyModTable_ = std::make_unique<core::ClapPolyModTable>();
     subBlockMidiScratch_.reserve(core::kMaxEventsPerSubBlock);
     osMidiScratch_.reserve(core::kMaxEventsPerSubBlock);
     auxOversampleScratch_ = std::make_unique<OversampleAuxScratch>();
@@ -287,12 +288,12 @@ bool PlugitAudioProcessor::isBusesLayoutSupported(const BusesLayout& layouts) co
         return true;
 
     const int outCh = outSet.size();
-    if (outCh < 1 || outCh > 8)
+    if (outCh < 1 || outCh > static_cast<int>(core::kMaxMainAudioChannels))
         return false;
 
     if (!inSet.isDisabled()) {
         const int inCh = inSet.size();
-        if (inCh < 1 || inCh > 8)
+        if (inCh < 1 || inCh > static_cast<int>(core::kMaxMainAudioChannels))
             return false;
         if (inSet != outSet && inSet != juce::AudioChannelSet::mono() && inSet != juce::AudioChannelSet::stereo())
             return false;
@@ -586,8 +587,8 @@ void PlugitAudioProcessor::syncDawParameters(const core::CompiledExecutionTape& 
             continue;
 
         const float norm = slotParam->convertTo0to1(slotParam->get());
-        polyModTable_.setSlotBaseNormalized(b.dawSlot, norm);
-        const float monoMod = polyModTable_.monoModOffset(b.dawSlot);
+        polyModTable_->setSlotBaseNormalized(b.dawSlot, norm);
+        const float monoMod = polyModTable_->monoModOffset(b.dawSlot);
         const float effNorm = std::clamp(norm + monoMod, 0.0f, 1.0f);
         if (forceResync || effNorm != lastAppliedSlotValues_[b.dawSlot]) {
             lastAppliedSlotValues_[b.dawSlot] = effNorm;
@@ -681,18 +682,18 @@ void PlugitAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
 
     const auto mainIn = getBusBuffer(buffer, true, 0);
     auto mainOut = getBusBuffer(buffer, false, 0);
-    const int mainInChCount = std::min(8, mainIn.getNumChannels());
-    const int mainOutChCount = std::min(8, mainOut.getNumChannels());
+    const int mainInChCount = std::min(static_cast<int>(core::kMaxMainAudioChannels), mainIn.getNumChannels());
+    const int mainOutChCount = std::min(static_cast<int>(core::kMaxMainAudioChannels), mainOut.getNumChannels());
     const float* hostInL = (mainInChCount >= 1) ? mainIn.getReadPointer(0) : nullptr;
     const float* hostInR = (mainInChCount >= 2) ? mainIn.getReadPointer(1) : hostInL;
     float* hostOutL = (mainOutChCount >= 1) ? mainOut.getWritePointer(0) : nullptr;
     float* hostOutR = (mainOutChCount >= 2) ? mainOut.getWritePointer(1) : nullptr;
-    const float* hostInPtrs[8] = {};
+    const float* hostInPtrs[core::kMaxMainAudioChannels] = {};
     for (int ch = 0; ch < mainInChCount; ++ch)
         hostInPtrs[ch] = mainIn.getReadPointer(ch);
     if (mainInChCount == 1)
         hostInPtrs[1] = hostInPtrs[0];
-    float* hostOutPtrs[8] = {};
+    float* hostOutPtrs[core::kMaxMainAudioChannels] = {};
     for (int ch = 0; ch < mainOutChCount; ++ch)
         hostOutPtrs[ch] = mainOut.getWritePointer(ch);
 
@@ -773,7 +774,7 @@ void PlugitAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
             midiLearn_.processMidiCcAudio(ev.status, ev.data1, ev.data2, [&](int32_t slot, float mappedNorm) noexcept {
                 if (slot < 0 || static_cast<size_t>(slot) >= registeredParams_.size())
                     return;
-                polyModTable_.setSlotBaseNormalized(static_cast<uint32_t>(slot), mappedNorm);
+                polyModTable_->setSlotBaseNormalized(static_cast<uint32_t>(slot), mappedNorm);
                 for (const auto& pb : tape->paramBindings) {
                     if (static_cast<int32_t>(pb.dawSlot) != slot)
                         continue;
@@ -835,7 +836,7 @@ void PlugitAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
         ctx.globalBusBank = globalBusBank_.get();
         ctx.hostAudioInLeft = hostInL ? (hostInL + offset) : nullptr;
         ctx.hostAudioInRight = hostInR ? (hostInR + offset) : nullptr;
-        for (int ch = 0; ch < 8; ++ch)
+        for (size_t ch = 0; ch < core::kMaxMainAudioChannels; ++ch)
             ctx.hostAudioIn[ch] = hostInPtrs[ch] ? (hostInPtrs[ch] + offset) : nullptr;
         ctx.hostNumAudioInChannels = static_cast<uint32_t>(mainInChCount);
         ctx.hostNumAudioOutChannels = static_cast<uint32_t>(mainOutChCount);
@@ -847,7 +848,7 @@ void PlugitAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
         ctx.hostAudioOutRight = subBlockAudioOutR_.data();
         ctx.hostAudioOut[0] = subBlockAudioOutL_.data();
         ctx.hostAudioOut[1] = subBlockAudioOutR_.data();
-        for (size_t ch = 2; ch < 8; ++ch)
+        for (size_t ch = 2; ch < core::kMaxMainAudioChannels; ++ch)
             ctx.hostAudioOut[ch] = subBlockAudioOutExtra_[ch - 2].data();
         ctx.hostAuxOutBusCount = static_cast<uint32_t>(auxCount);
         ctx.hostAuxOutEnabledMask = auxEnabledMask;
@@ -865,7 +866,7 @@ void PlugitAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
         ctx.hostUmpOutCapacity = static_cast<uint32_t>(subBlockUmpScratch_.size());
         ctx.hostCpuPercent = audioCpuPercent_.load(std::memory_order_relaxed);
         ctx.graphLatencySamples = tape->totalLatencySamples;
-        ctx.polyModTable = &polyModTable_;
+        ctx.polyModTable = polyModTable_.get();
 
         for (const auto& ev : subBlockMidiScratch_) {
             const uint8_t kind = ev.status & 0xF0u;
@@ -899,7 +900,7 @@ void PlugitAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
                 if (ctx.hostSidechainInRight[b])
                     std::copy_n(ctx.hostSidechainInRight[b], sliceLen, osSidechainInR_[static_cast<size_t>(b)].data());
             }
-            for (size_t ch = 2; ch < 8; ++ch) {
+            for (size_t ch = 2; ch < core::kMaxMainAudioChannels; ++ch) {
                 auto& dst = osExtraIn_[ch - 2];
                 dst.fill(0.0f);
                 if (ctx.hostAudioIn[ch])
@@ -944,7 +945,7 @@ void PlugitAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
                         oCtx.hostAudioInRight = bR + osOff;
                         oCtx.hostAudioIn[0] = bL + osOff;
                         oCtx.hostAudioIn[1] = bR + osOff;
-                        for (size_t ch = 2; ch < 8; ++ch)
+                        for (size_t ch = 2; ch < core::kMaxMainAudioChannels; ++ch)
                             oCtx.hostAudioIn[ch] = ctx.hostAudioIn[ch] ? osExtraIn_[ch - 2].data() : nullptr;
                         for (int b = 0; b < 4; ++b) {
                             oCtx.hostSidechainInLeft[b] = ctx.hostSidechainInLeft[b]
@@ -1634,7 +1635,7 @@ void PlugitAudioProcessor::handleDirectEvent(const clap_event_header_t* event, i
         const uint8_t key = static_cast<uint8_t>(std::clamp<int>(ne->key, 0, 127));
         const uint8_t vel7 = static_cast<uint8_t>(
             std::clamp(static_cast<int>(std::lround(ne->velocity * 127.0)), 1, 127));
-        polyModTable_.queueIncomingNoteId(ch, key, ne->note_id);
+        polyModTable_->queueIncomingNoteId(ch, key, ne->note_id);
         if (clapDirectMidiCount_ < clapDirectMidiScratch_.size()) {
             clapDirectMidiScratch_[clapDirectMidiCount_++] = core::MidiEvent{
                 static_cast<uint8_t>(0x90u | ch),
@@ -1651,7 +1652,7 @@ void PlugitAudioProcessor::handleDirectEvent(const clap_event_header_t* event, i
         const uint8_t key = static_cast<uint8_t>(std::clamp<int>(ne->key, 0, 127));
         const uint8_t vel7 = static_cast<uint8_t>(
             std::clamp(static_cast<int>(std::lround(ne->velocity * 127.0)), 0, 127));
-        polyModTable_.queueIncomingNoteOffId(ch, key, ne->note_id);
+        polyModTable_->queueIncomingNoteOffId(ch, key, ne->note_id);
         if (clapDirectMidiCount_ < clapDirectMidiScratch_.size()) {
             clapDirectMidiScratch_[clapDirectMidiCount_++] = core::MidiEvent{
                 static_cast<uint8_t>(0x80u | ch),
@@ -1664,7 +1665,7 @@ void PlugitAudioProcessor::handleDirectEvent(const clap_event_header_t* event, i
     }
     case CLAP_EVENT_NOTE_EXPRESSION: {
         const auto* ee = reinterpret_cast<const clap_event_note_expression_t*>(event);
-        polyModTable_.applyNoteExpression(
+        polyModTable_->applyNoteExpression(
             ee->note_id,
             ee->channel,
             ee->key,
@@ -1685,7 +1686,7 @@ void PlugitAudioProcessor::addOutboundEventsToQueue(const clap_output_events* ou
         return;
 
     std::array<core::NoteEndEvent, 64> noteEnds{};
-    const size_t endedCount = polyModTable_.drainNoteEnds(noteEnds.data(), noteEnds.size());
+    const size_t endedCount = polyModTable_->drainNoteEnds(noteEnds.data(), noteEnds.size());
     for (size_t i = 0; i < endedCount; ++i) {
         const auto& ev = noteEnds[i];
         clap_event_note_t noteEnd{};

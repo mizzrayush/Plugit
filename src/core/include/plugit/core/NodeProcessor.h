@@ -22,6 +22,7 @@ struct PolyVoiceSummary;
 struct UmpPacket;
 
 inline constexpr size_t kMaxAuxOutputBuses = 15;
+inline constexpr size_t kMaxMainAudioChannels = 16;
 
 struct SubgraphIoBridge {
     std::span<const PortView> inputs{};
@@ -40,12 +41,12 @@ struct ProcessContext {
     // Optional host sub-block I/O views provided by PlugitAudioProcessor or PolyContainer (zero-copy)
     const float* hostAudioInLeft = nullptr;
     const float* hostAudioInRight = nullptr;
-    const float* hostAudioIn[8] = {nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr};
+    const float* hostAudioIn[kMaxMainAudioChannels] = {};
     const float* hostSidechainInLeft[4] = {nullptr, nullptr, nullptr, nullptr};
     const float* hostSidechainInRight[4] = {nullptr, nullptr, nullptr, nullptr};
     float* hostAudioOutLeft = nullptr;
     float* hostAudioOutRight = nullptr;
-    float* hostAudioOut[8] = {nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr};
+    float* hostAudioOut[kMaxMainAudioChannels] = {};
     float* hostAuxOutLeft[kMaxAuxOutputBuses] = {};
     float* hostAuxOutRight[kMaxAuxOutputBuses] = {};
     uint32_t hostAuxOutBusCount = 0;

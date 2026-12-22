@@ -11,6 +11,8 @@ namespace plugit::nodes {
 // IoNodes (5)
 void register_core_audio_in(NodeRegistry&);
 void register_core_audio_out(NodeRegistry&);
+void register_core_surround_in(NodeRegistry&);
+void register_core_surround_out(NodeRegistry&);
 void register_core_midi_in(NodeRegistry&);
 void register_core_midi_out(NodeRegistry&);
 void register_core_transport(NodeRegistry&);
@@ -398,6 +400,7 @@ void register_host_vst3(NodeRegistry&);
 // Phase 6B: Containers, Wireless Buses & 241 Commercial DSP/MIDI/Logic/UI Nodes (567+ total)
 void register_mod_module(NodeRegistry&);
 void register_mod_subgraph(NodeRegistry&);
+void register_mod_zdf_subgraph(NodeRegistry&);
 void register_mod_poly_module(NodeRegistry&);
 void register_mod_parallel_module(NodeRegistry&);
 void register_poly_voices(NodeRegistry&);
@@ -697,6 +700,7 @@ void register_core_audio_out_bus(NodeRegistry&);
 
 // Phase 7 Wave 3 (Sections K, L, M): Linear-Phase EQ, Stretch & Pitch, Neural Amp
 void register_flt_linear_phase_eq(NodeRegistry&);
+void register_flt_dynamic_eq_24(NodeRegistry&);
 void register_fx_stretch_pitch(NodeRegistry&);
 void register_fx_neural_amp(NodeRegistry&);
 void register_ml_onnx_runtime(NodeRegistry&);

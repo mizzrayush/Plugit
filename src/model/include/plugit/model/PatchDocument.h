@@ -78,6 +78,22 @@ struct CodeSigningConfig {
     }
 };
 
+// Opt-in commercial licensing/trial UI overlay metadata (strictly OFF by default, ADR-013).
+struct LicensingUiConfig {
+    bool enabled = false;
+    std::string vendorName;
+    std::string purchaseUrl;
+    std::string activationEndpointUrl;
+    int trialDays = 14;
+    bool allowOfflineKeyFile = true;
+
+    [[nodiscard]] bool isDefault() const noexcept
+    {
+        return !enabled && vendorName.empty() && purchaseUrl.empty()
+            && activationEndpointUrl.empty() && trialDays == 14 && allowOfflineKeyFile;
+    }
+};
+
 struct ExportConfig {
     std::string pluginName{"PlugitPatch"};
     std::string companyName{"Plugit"};
@@ -97,6 +113,7 @@ struct ExportConfig {
     int offlineOversampling = 1;             // 1 | 2 | 4 | 8
     bool exposeHqOversamplingHeader = false; // Show compact HQ selector in exported plugin header
     bool enableAra2 = false;                 // Enable ARA2 timeline clip analysis & random-access VST3 export
+    bool enableNetworking = false;           // Opt-in JUCE_USE_CURL=1 for exported binaries (strictly OFF by default)
     std::string araFactoryId;
     std::string araDocumentArchiveId;
     // windows | linux | macos-source
@@ -106,6 +123,7 @@ struct ExportConfig {
     std::vector<std::string> exportFormats{"Standalone", "VST3", "CLAP"};
     WindowsInstallerConfig installerConfig{};
     CodeSigningConfig signingConfig{};
+    LicensingUiConfig licensingUi{};
 };
 
 // Phase 7 Section P (7.209): User-authored C++ node attached to a patch for static linking into exports.

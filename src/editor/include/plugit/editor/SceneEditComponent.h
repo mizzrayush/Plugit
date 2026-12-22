@@ -161,6 +161,11 @@ private:
     juce::TextEditor tabLabelsEdit_;
     juce::ToggleButton modRingToggle_{"Knob Mod Ring"};
     juce::ToggleButton relDepthToggle_{"Relative Mod Depth"};
+    juce::ToggleButton responsiveLayoutToggle_{"Responsive Resize"};
+    juce::ToggleButton anchorLeftToggle_{"L"};
+    juce::ToggleButton anchorRightToggle_{"R"};
+    juce::ToggleButton anchorTopToggle_{"T"};
+    juce::ToggleButton anchorBottomToggle_{"B"};
     juce::TextEditor stereoGroupEdit_;
     juce::TextEditor prefixEdit_;
     juce::TextEditor suffixEdit_;

@@ -101,6 +101,8 @@ private:
     juce::Label offlineOversampleLbl_{"", "Offline OS"};
     juce::ComboBox offlineOversampleBox_;
     juce::ToggleButton exposeHqHeaderToggle_{"HQ Header"};
+    juce::ToggleButton enableNetworkingToggle_{"HTTPS (CURL)"};
+    juce::ToggleButton licensingUiToggle_{"License UI"};
 
     // Phase 7 (7.30): factory preset bank row.
     juce::Label factoryPresetsLbl_{"", "Factory Presets"};
@@ -135,6 +137,14 @@ private:
     juce::TextEditor pkgPubUrlEdit_;
     juce::Label pkgSamplePackLbl_{"", "SamplePack"};
     juce::TextEditor pkgSamplePackEdit_;
+    juce::Label licVendorLbl_{"", "Lic Vendor"};
+    juce::TextEditor licVendorEdit_;
+    juce::Label licTrialDaysLbl_{"", "Trial Days"};
+    juce::TextEditor licTrialDaysEdit_;
+    juce::Label licPurchaseUrlLbl_{"", "Buy HTTPS"};
+    juce::TextEditor licPurchaseUrlEdit_;
+    juce::Label licActivateUrlLbl_{"", "API HTTPS"};
+    juce::TextEditor licActivateUrlEdit_;
     bool packagingPanelExpanded_ = false;
 
     juce::TextEditor diagnosticsBox_;

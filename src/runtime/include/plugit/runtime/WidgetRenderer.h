@@ -4,6 +4,7 @@
 #include "plugit/core/dsp/LinearPhaseEqKernel.h"
 #include "plugit/model/SceneModel.h"
 #include "plugit/runtime/AraTimelinePainter.h"
+#include "plugit/runtime/DynamicEqWidget.h"
 #include "plugit/runtime/HardwareSkinRenderer.h"
 #include "plugit/runtime/BoutiqueWidgetStyles.h"
 #include "plugit/runtime/MNodesWidgetPainters.h"
@@ -33,6 +34,7 @@ struct ScenePaintContext {
     juce::Image* overlayImage = nullptr;
     juce::AffineTransform sceneToOverlayPx{};
     bool gpuBackdropActive = false;
+    const DynamicEqInteractionState* eqState = nullptr;
 };
 
 [[nodiscard]] inline float resolveBindingNormalized(
@@ -782,6 +784,24 @@ inline void paintSceneWidget(juce::Graphics& g, const model::SceneWidgetModel& w
     }
     case model::SceneWidgetKind::AraTimelineEditor: {
         AraTimelinePainter::paintTimeline(g, r, w, ctx.doc.scene(), ctx.processor, ctx.animPhaseSec);
+        break;
+    }
+    case model::SceneWidgetKind::DynamicEq: {
+        DynamicEqInteractionState stEq{};
+        DynamicEqWidget::paint(g, r, w, ctx.doc, ctx.eqState ? *ctx.eqState : stEq);
+        break;
+    }
+    case model::SceneWidgetKind::CustomNativeView: {
+        if (ctx.editMode) {
+            g.setColour(bg.withAlpha(0.75f));
+            g.fillRoundedRectangle(r, st.cornerRadius);
+            g.setColour(accent.withAlpha(0.5f));
+            g.drawRoundedRectangle(r.reduced(0.5f), st.cornerRadius, 1.2f);
+            g.setColour(txt.withAlpha(0.8f));
+            g.setFont(11.0f);
+            g.drawText(w.label.empty() ? "Custom C++ UI Slot" : w.label,
+                       r.toNearestInt(), juce::Justification::centred);
+        }
         break;
     }
     default: {

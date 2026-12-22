@@ -1,0 +1,73 @@
+{
+  "exportConfig": {
+    "bundleId": "com.plugit.patch",
+    "companyName": "Plugit",
+    "isMidiEffect": false,
+    "isSynth": false,
+    "manufacturerCode": "Plgt",
+    "needsMidiInput": false,
+    "needsMidiOutput": false,
+    "pluginCode": "PlgP",
+    "pluginName": "DynamicEq24Help",
+    "version": "1.0.0"
+  },
+  "graph": {
+    "cableTies": [],
+    "cables": [
+      { "dstNodeId": 2, "dstPort": 0, "id": 10, "joints": [], "signalType": "Audio", "srcNodeId": 3, "srcPort": 0 },
+      { "dstNodeId": 2, "dstPort": 1, "id": 11, "joints": [], "signalType": "Audio", "srcNodeId": 3, "srcPort": 1 },
+      { "dstNodeId": 1, "dstPort": 0, "id": 12, "joints": [], "signalType": "Audio", "srcNodeId": 2, "srcPort": 0 },
+      { "dstNodeId": 1, "dstPort": 1, "id": 13, "joints": [], "signalType": "Audio", "srcNodeId": 2, "srcPort": 1 }
+    ],
+    "groupFrames": [
+      {
+        "accentColor": 4281908728,
+        "bounds": { "h": 340.0, "w": 820.0, "x": 40.0, "y": 60.0 },
+        "comment": "Zero-allocation 24-band parametric + dynamic M/S EQ pool with interactive Pro-Q style spectrum widget.",
+        "id": 5,
+        "title": "Help: Dynamic EQ 24 (flt.dynamic_eq_24)"
+      }
+    ],
+    "masterAudioOutNodeId": 1,
+    "nodes": [
+      {
+        "bypassed": false, "customAccentColor": 0, "customHeight": 0.0, "explicitVisiblePins": [], "hiddenUnconnected": false,
+        "id": 1, "label": "Audio Out", "lockedParams": [], "params": { "gain": 0.85 }, "pos": { "x": 740.0, "y": 170.0 },
+        "state": {}, "typeId": "core.audio_out", "viewMode": 0
+      },
+      {
+        "bypassed": false, "customAccentColor": 0, "customHeight": 0.0, "explicitVisiblePins": [], "hiddenUnconnected": false,
+        "id": 2, "label": "Dynamic EQ 24", "lockedParams": [],
+        "params": {
+          "b0_en": 1.0, "b0_freq": 120.0, "b0_gain": 2.5, "b0_q": 0.8, "b0_type": 1.0,
+          "b1_en": 1.0, "b1_freq": 3200.0, "b1_gain": 0.0, "b1_q": 2.2, "b1_dyn": -6.0, "b1_thresh": -20.0
+        },
+        "pos": { "x": 400.0, "y": 170.0 }, "state": {}, "typeId": "flt.dynamic_eq_24", "viewMode": 0
+      },
+      {
+        "bypassed": false, "customAccentColor": 0, "customHeight": 0.0, "explicitVisiblePins": [], "hiddenUnconnected": false,
+        "id": 3, "label": "Audio In", "lockedParams": [], "params": {}, "pos": { "x": 120.0, "y": 170.0 },
+        "state": {}, "typeId": "core.audio_in", "viewMode": 0
+      }
+    ]
+  },
+  "meta": { "author": "User", "category": "Filters", "name": "Help: Dynamic EQ 24", "patchId": "", "pluginRole": "fx" },
+  "scene": {
+    "accentColor": 4281908728, "activeStateIndex": 0, "backgroundColor": 4279375132,
+    "backgroundImageMode": 0, "backgroundImagePath": "", "cableAlpha": 0.72,
+    "customFragmentShader": "", "gpuShaderEnabled": true, "gridInFront": false, "gridSize": 16,
+    "height": 520.0, "layerGroups": [], "legacyBindings": [], "panelLocked": false,
+    "panelTitle": "Dynamic EQ 24", "panelWires": [], "responsiveLayout": true,
+    "shaderPresetId": "obsidian_grid", "skin": "ObsidianCyan", "snapToGrid": true, "states": [],
+    "tooltipBgColor": 3892973591, "tooltipTextColor": 4294967295,
+    "widgets": [
+      {
+        "accentColor": 4281908728, "anchorBottom": true, "anchorLeft": true, "anchorRight": true, "anchorTop": true,
+        "bgColor": 4278915097, "cornerRadius": 10.0, "h": 420.0, "id": 100, "kind": "DynamicEq",
+        "label": "DYNAMIC EQ 24", "scopeNodeId": 2, "textColor": 4294047484, "visible": true, "w": 872.0, "x": 24.0, "y": 64.0
+      }
+    ],
+    "width": 920.0
+  },
+  "schemaVersion": 1
+}

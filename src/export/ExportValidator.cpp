@@ -159,7 +159,7 @@ ExportValidationReport ExportValidator::validate(
 
     auto scanIoNodes = [&](auto& self, const model::PatchDocument& d) -> void {
         for (const auto& n : d.nodes()) {
-            if (n.typeId == "core.audio_out") hasAudioOut = true;
+            if (n.typeId == "core.audio_out" || n.typeId == "core.surround_out") hasAudioOut = true;
             else if (n.typeId == "core.audio_out_bus") {
                 int bIdx = 2;
                 if (const auto it = n.params.find("busIndex"); it != n.params.end())
@@ -168,7 +168,7 @@ ExportValidationReport ExportValidator::validate(
                     hasAudioOut = true;
                 maxAuxBusNeeded = std::max(maxAuxBusNeeded, bIdx - 1);
             }
-            else if (n.typeId == "core.audio_in" || n.typeId == "core.sidechain_in") hasAudioIn = true;
+            else if (n.typeId == "core.audio_in" || n.typeId == "core.surround_in" || n.typeId == "core.sidechain_in") hasAudioIn = true;
             else if (n.typeId == "core.midi_in" || n.typeId == "core.midi_cc_in") hasMidiIn = true;
             else if (n.typeId == "core.midi_out") hasMidiOut = true;
             else if (n.typeId == "midi.mpe_out") { hasMidiOut = true; hasMpeOut = true; }

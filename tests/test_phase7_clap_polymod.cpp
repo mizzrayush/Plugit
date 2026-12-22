@@ -131,8 +131,8 @@ TEST_CASE("Phase 7 Section O: PlugitAudioProcessor CLAP VoiceInfo, Direct Events
     REQUIRE(proc.supportsVoiceInfo());
     clap_voice_info info{};
     REQUIRE(proc.voiceInfoGet(&info));
-    REQUIRE(info.voice_count == 32);
-    REQUIRE(info.voice_capacity == 32);
+    REQUIRE(info.voice_count == 128);
+    REQUIRE(info.voice_capacity == 128);
     REQUIRE((info.flags & CLAP_VOICE_INFO_SUPPORTS_OVERLAPPING_NOTES) != 0);
 
     REQUIRE(proc.supportsDirectEvent(CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_NOTE_ON));

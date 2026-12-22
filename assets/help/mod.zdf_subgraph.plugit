@@ -1,0 +1,84 @@
+{
+  "exportConfig": {
+    "bundleId": "com.plugit.patch",
+    "companyName": "Plugit",
+    "isMidiEffect": false,
+    "isSynth": false,
+    "manufacturerCode": "Plgt",
+    "needsMidiInput": false,
+    "needsMidiOutput": false,
+    "pluginCode": "PlgP",
+    "pluginName": "ZdfSubgraphHelp",
+    "version": "1.0.0"
+  },
+  "graph": {
+    "cableTies": [],
+    "cables": [
+      { "dstNodeId": 2, "dstPort": 1, "id": 10, "joints": [], "signalType": "Audio", "srcNodeId": 3, "srcPort": 0 },
+      { "dstNodeId": 2, "dstPort": 2, "id": 11, "joints": [], "signalType": "Audio", "srcNodeId": 3, "srcPort": 1 },
+      { "dstNodeId": 1, "dstPort": 0, "id": 12, "joints": [], "signalType": "Audio", "srcNodeId": 2, "srcPort": 0 },
+      { "dstNodeId": 1, "dstPort": 1, "id": 13, "joints": [], "signalType": "Audio", "srcNodeId": 2, "srcPort": 1 }
+    ],
+    "groupFrames": [
+      {
+        "accentColor": 4281908728,
+        "bounds": { "h": 340.0, "w": 820.0, "x": 40.0, "y": 60.0 },
+        "comment": "Ticks inner subgraph at kSubBlockSize = 1 for exact 1-sample (z^-1) inter-node feedback loops.",
+        "id": 5,
+        "title": "Help: ZDF 1-Sample Subgraph (mod.zdf_subgraph)"
+      }
+    ],
+    "masterAudioOutNodeId": 1,
+    "nodes": [
+      {
+        "bypassed": false, "customAccentColor": 0, "customHeight": 0.0, "explicitVisiblePins": [], "hiddenUnconnected": false,
+        "id": 1, "label": "Audio Out", "lockedParams": [], "params": { "gain": 0.85 }, "pos": { "x": 740.0, "y": 170.0 },
+        "state": {}, "typeId": "core.audio_out", "viewMode": 0
+      },
+      {
+        "bypassed": false, "customAccentColor": 0, "customHeight": 0.0, "explicitVisiblePins": [], "hiddenUnconnected": false,
+        "id": 2, "label": "ZDF 1-Sample Subgraph", "lockedParams": [],
+        "params": { "dcBlock": 1.0, "dryWet": 1.0, "enable": 1.0, "gain": 1.0, "oversample": 0.0 },
+        "pos": { "x": 400.0, "y": 170.0 }, "state": {},
+        "subgraph": {
+          "graph": {
+            "cableTies": [],
+            "cables": [
+              { "dstNodeId": 20, "dstPort": 0, "id": 30, "joints": [], "signalType": "Audio", "srcNodeId": 10, "srcPort": 0 },
+              { "dstNodeId": 21, "dstPort": 0, "id": 31, "joints": [], "signalType": "Audio", "srcNodeId": 20, "srcPort": 0 },
+              { "dstNodeId": 20, "dstPort": 1, "id": 32, "joints": [], "signalType": "Audio", "srcNodeId": 21, "srcPort": 0 },
+              { "dstNodeId": 30, "dstPort": 0, "id": 33, "joints": [], "signalType": "Audio", "srcNodeId": 20, "srcPort": 0 },
+              { "dstNodeId": 30, "dstPort": 1, "id": 34, "joints": [], "signalType": "Audio", "srcNodeId": 20, "srcPort": 0 }
+            ],
+            "groupFrames": [],
+            "masterAudioOutNodeId": 30,
+            "nodes": [
+              { "bypassed": false, "id": 10, "label": "Audio In", "params": {}, "pos": { "x": 80.0, "y": 120.0 }, "state": {}, "typeId": "core.audio_in", "viewMode": 0 },
+              { "bypassed": false, "id": 20, "label": "Sum", "params": {}, "pos": { "x": 280.0, "y": 120.0 }, "state": {}, "typeId": "math.add", "viewMode": 0 },
+              { "bypassed": false, "id": 21, "label": "Feedback 0.5", "params": { "gain": 0.5 }, "pos": { "x": 280.0, "y": 260.0 }, "state": {}, "typeId": "util.gain", "viewMode": 0 },
+              { "bypassed": false, "id": 30, "label": "Audio Out", "params": { "gain": 1.0 }, "pos": { "x": 520.0, "y": 120.0 }, "state": {}, "typeId": "core.audio_out", "viewMode": 0 }
+            ]
+          },
+          "schemaVersion": 1
+        },
+        "typeId": "mod.zdf_subgraph", "viewMode": 0
+      },
+      {
+        "bypassed": false, "customAccentColor": 0, "customHeight": 0.0, "explicitVisiblePins": [], "hiddenUnconnected": false,
+        "id": 3, "label": "Audio In", "lockedParams": [], "params": {}, "pos": { "x": 120.0, "y": 170.0 },
+        "state": {}, "typeId": "core.audio_in", "viewMode": 0
+      }
+    ]
+  },
+  "meta": { "author": "User", "category": "Containers", "name": "Help: ZDF 1-Sample Subgraph", "patchId": "", "pluginRole": "fx" },
+  "scene": {
+    "accentColor": 4281908728, "activeStateIndex": 0, "backgroundColor": 4279375132,
+    "backgroundImageMode": 0, "backgroundImagePath": "", "cableAlpha": 0.72,
+    "customFragmentShader": "", "gpuShaderEnabled": true, "gridInFront": false, "gridSize": 16,
+    "height": 520.0, "layerGroups": [], "legacyBindings": [], "panelLocked": false,
+    "panelTitle": "ZDF 1-Sample Subgraph", "panelWires": [], "responsiveLayout": false,
+    "shaderPresetId": "obsidian_grid", "skin": "ObsidianCyan", "snapToGrid": true, "states": [],
+    "tooltipBgColor": 3892973591, "tooltipTextColor": 4294967295, "widgets": [], "width": 920.0
+  },
+  "schemaVersion": 1
+}

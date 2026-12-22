@@ -243,4 +243,54 @@ private:
     std::atomic<uint8_t> telemReadIdx_{0};
 };
 
+// 5. mod.zdf_subgraph — Zero-allocation 1-sample (z^-1) feedback subgraph container.
+//    Ticks its inner CompiledExecutionTape with ctx.numSamples = 1 per sample so
+//    inter-node feedback cables have exact 1-sample delay instead of 64-sample delay.
+class ZdfSubgraphNode final : public core::NodeProcessor {
+public:
+    ZdfSubgraphNode() { localBusBank_ = std::make_unique<core::BusBank>(); }
+
+    const char* getTypeId() const noexcept override { return "mod.zdf_subgraph"; }
+    std::span<const core::PortDescriptor> getPorts() const noexcept override;
+    std::span<const core::ParameterDescriptor> getParameters() const noexcept override;
+
+    void setDynamicPorts(std::vector<core::PortDescriptor> ports, std::vector<std::string> names);
+    void clearDynamicPorts();
+    [[nodiscard]] bool hasDynamicPorts() const noexcept { return !dynamicPorts_.empty(); }
+
+    void prepare(double sampleRate, size_t maxSubBlockSize) override;
+    void reset() noexcept override;
+    void setParameter(uint32_t idx, float value) noexcept override;
+    uint32_t getLatencySamples() const noexcept override { return cachedLatencySamples_.load(std::memory_order_relaxed); }
+    void processSubBlock(const core::ProcessContext& ctx,
+                         std::span<const core::PortView> inputs,
+                         std::span<core::PortView> outputs) noexcept override;
+    std::unique_ptr<core::RetiredResource> swapSnapshot(std::unique_ptr<MacroSnapshot6B> next);
+
+private:
+    void updateLatencyCache() noexcept;
+    std::atomic<float> gainParam_{1.0f};
+    std::atomic<float> dryWetParam_{1.0f};
+    std::atomic<float> enableParam_{1.0f};
+    std::atomic<int> oversampleParam_{0};
+    std::atomic<bool> dcBlockParam_{false};
+    std::atomic<uint32_t> cachedLatencySamples_{0};
+    double sampleRate_ = 48000.0;
+    float smoothEnable_ = 1.0f;
+    float dcPrevInL_ = 0.0f, dcPrevOutL_ = 0.0f;
+    float dcPrevInR_ = 0.0f, dcPrevOutR_ = 0.0f;
+
+    std::atomic<MacroSnapshot6B*> activeSnapshot_{nullptr};
+    std::unique_ptr<MacroSnapshot6B> ownedSnapshot_;
+    std::unique_ptr<core::BusBank> localBusBank_;
+    core::dsp::StereoOversampler oversampler_;
+    std::array<float, 2> sampleCvScratch_{};
+    std::array<core::MidiEvent, 8> sampleMidiScratch_{};
+    std::vector<core::PortDescriptor> dynamicPorts_;
+    std::vector<std::string> dynamicPortNames_;
+    std::vector<float> dynSampleBuf_;
+    std::vector<core::PortView> dynInViews_;
+    std::vector<core::PortView> dynOutViews_;
+};
+
 } // namespace plugit::nodes

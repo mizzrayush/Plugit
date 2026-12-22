@@ -22,7 +22,7 @@ using namespace plugit::nodes;
 
 TEST_CASE("Phase 6B: VoiceAllocator 32-voice capacity, Mono Priority & Release-First stealing", "[phase6b][poly]")
 {
-    REQUIRE(kMaxPolyVoices == 32);
+    REQUIRE(kMaxPolyVoices == 128);
     VoiceAllocator alloc;
     alloc.setNumVoices(32);
 

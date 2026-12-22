@@ -207,6 +207,10 @@ nlohmann::json PatchDocument::toJson() const
                 {"stepperFormat", w.stepperFormat},
                 {"pickParamNodeId", w.pickParamNodeId},
                 {"pickParamName", w.pickParamName},
+                {"anchorLeft", w.anchorLeft},
+                {"anchorRight", w.anchorRight},
+                {"anchorTop", w.anchorTop},
+                {"anchorBottom", w.anchorBottom},
             }},
             {"scopeNodeId", w.scopeNodeId},
             {"appearanceNodeId", w.appearanceNodeId},
@@ -297,6 +301,7 @@ nlohmann::json PatchDocument::toJson() const
         {"offlineOversampling", exportConfig_.offlineOversampling},
         {"exposeHqOversamplingHeader", exportConfig_.exposeHqOversamplingHeader},
         {"enableAra2", exportConfig_.enableAra2},
+        {"enableNetworking", exportConfig_.enableNetworking},
         {"araFactoryId", exportConfig_.araFactoryId},
         {"araDocumentArchiveId", exportConfig_.araDocumentArchiveId},
         {"targetPlatform", exportConfig_.targetPlatform},
@@ -323,6 +328,17 @@ nlohmann::json PatchDocument::toJson() const
             {"certThumbprint", sc.certThumbprint},
             {"pfxPath", sc.pfxPath},
             {"timestampUrl", sc.timestampUrl},
+        };
+    }
+    if (!exportConfig_.licensingUi.isDefault()) {
+        const auto& lc = exportConfig_.licensingUi;
+        jExportCfg["licensingUi"] = {
+            {"enabled", lc.enabled},
+            {"vendorName", lc.vendorName},
+            {"purchaseUrl", lc.purchaseUrl},
+            {"activationEndpointUrl", lc.activationEndpointUrl},
+            {"trialDays", lc.trialDays},
+            {"allowOfflineKeyFile", lc.allowOfflineKeyFile},
         };
     }
 
@@ -405,6 +421,7 @@ nlohmann::json PatchDocument::toJson() const
             {"uppercaseLabels", scene_.uppercaseLabels},
             {"cornerScrews", scene_.cornerScrews},
             {"bevelChrome", scene_.bevelChrome},
+            {"responsiveLayout", scene_.responsiveLayout},
             {"useWebViewUi", scene_.useWebViewUi},
             {"webUiHtml", scene_.webUiHtml},
             {"webUiCss", scene_.webUiCss},
@@ -538,6 +555,7 @@ bool PatchDocument::fromJson(const nlohmann::json& j, const nodes::NodeRegistry&
         exportConfig_.offlineOversampling = clampOs(e.value("offlineOversampling", 1));
         exportConfig_.exposeHqOversamplingHeader = e.value("exposeHqOversamplingHeader", false);
         exportConfig_.enableAra2 = e.value("enableAra2", false);
+        exportConfig_.enableNetworking = e.value("enableNetworking", false);
         exportConfig_.araFactoryId = e.value("araFactoryId", std::string{});
         exportConfig_.araDocumentArchiveId = e.value("araDocumentArchiveId", std::string{});
         exportConfig_.targetPlatform = e.value("targetPlatform", std::string("windows"));
@@ -579,6 +597,17 @@ bool PatchDocument::fromJson(const nlohmann::json& j, const nodes::NodeRegistry&
             exportConfig_.signingConfig.certThumbprint = sc.value("certThumbprint", std::string{});
             exportConfig_.signingConfig.pfxPath = sc.value("pfxPath", std::string{});
             exportConfig_.signingConfig.timestampUrl = sc.value("timestampUrl", std::string("http://timestamp.digicert.com"));
+        }
+
+        exportConfig_.licensingUi = LicensingUiConfig{};
+        if (e.contains("licensingUi") && e["licensingUi"].is_object()) {
+            const auto& lc = e["licensingUi"];
+            exportConfig_.licensingUi.enabled = lc.value("enabled", false);
+            exportConfig_.licensingUi.vendorName = lc.value("vendorName", std::string{});
+            exportConfig_.licensingUi.purchaseUrl = lc.value("purchaseUrl", std::string{});
+            exportConfig_.licensingUi.activationEndpointUrl = lc.value("activationEndpointUrl", std::string{});
+            exportConfig_.licensingUi.trialDays = std::clamp(lc.value("trialDays", 14), 0, 365);
+            exportConfig_.licensingUi.allowOfflineKeyFile = lc.value("allowOfflineKeyFile", true);
         }
     }
 
@@ -836,6 +865,7 @@ bool PatchDocument::fromJson(const nlohmann::json& j, const nodes::NodeRegistry&
         scene_.uppercaseLabels = js.value("uppercaseLabels", false);
         scene_.cornerScrews = js.value("cornerScrews", false);
         scene_.bevelChrome = js.value("bevelChrome", false);
+        scene_.responsiveLayout = js.value("responsiveLayout", false);
         scene_.useWebViewUi = js.value("useWebViewUi", false);
         scene_.webUiHtml = js.value("webUiHtml", "");
         scene_.webUiCss = js.value("webUiCss", "");
@@ -914,6 +944,10 @@ bool PatchDocument::fromJson(const nlohmann::json& j, const nodes::NodeRegistry&
                         w.stepperFormat = jw["style"].value("stepperFormat", "< {val} >");
                         w.pickParamNodeId = jw["style"].value("pickParamNodeId", uint64_t{0});
                         w.pickParamName = jw["style"].value("pickParamName", "");
+                        w.anchorLeft = jw["style"].value("anchorLeft", true);
+                        w.anchorRight = jw["style"].value("anchorRight", false);
+                        w.anchorTop = jw["style"].value("anchorTop", true);
+                        w.anchorBottom = jw["style"].value("anchorBottom", false);
                     }
                     if (jw.contains("binding") && jw["binding"].is_object())
                         w.binding = bindingFromJson(jw["binding"], w.id, w.label);

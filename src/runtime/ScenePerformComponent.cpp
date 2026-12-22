@@ -1,5 +1,6 @@
 #include "plugit/runtime/ScenePerformComponent.h"
 #include "plugit/runtime/AraTimelinePainter.h"
+#include <plugit_sdk/PlugitNodeUiSdk.h>
 #include "plugit/nodes/SceneNodes.h"
 #include "plugit/runtime/LiveSceneRuntime.h"
 #include "plugit/runtime/MNodesWidgetPainters.h"
@@ -31,6 +32,11 @@ ScenePerformComponent::~ScenePerformComponent()
         removeChildComponent(webViewHost_.get());
         webViewHost_.reset();
     }
+    for (auto& kv : customNativeViews_) {
+        if (kv.second.comp)
+            removeChildComponent(kv.second.comp.get());
+    }
+    customNativeViews_.clear();
     rackBrowserOverlay_.reset();
     devicePresetOverlay_.reset();
     gpuRenderer_.detach();
@@ -50,6 +56,7 @@ void ScenePerformComponent::resized()
     gpuRenderer_.updateViewportSize(getWidth(), getHeight(), scale);
     if (webViewHost_)
         webViewHost_->setBounds(getLocalBounds());
+    syncCustomNativeViews();
     if (devicePresetOverlay_ && devicePresetOverlay_->isVisible()) {
         devicePresetOverlay_->setBounds(getLocalBounds());
         devicePresetOverlay_->toFront(false);
@@ -223,6 +230,7 @@ void ScenePerformComponent::timerCallback()
             case model::SceneWidgetKind::RadialStepSequencer:
             case model::SceneWidgetKind::EnvelopeView:
             case model::SceneWidgetKind::AraTimelineEditor:
+            case model::SceneWidgetKind::DynamicEq:
                 hasLiveAnimatedWidget = true;
                 break;
             default:
@@ -301,6 +309,7 @@ void ScenePerformComponent::timerCallback()
     }
 
     syncWebViewHost(wantWeb, webHtml, webCss, webJs, webBg);
+    syncCustomNativeViews();
 
     if (wantGpu && isShowing() && getPeer() != nullptr) {
         std::vector<GpuInsetDescriptor> insets;
@@ -379,35 +388,49 @@ void ScenePerformComponent::timerCallback()
     }
 }
 
+namespace {
+
+[[nodiscard]] model::SceneWidgetModel resolveWidgetForViewport(
+    const model::SceneModel& scene,
+    const model::SceneWidgetModel& w,
+    float compW,
+    float compH) noexcept
+{
+    if (!scene.usesResponsiveLayout())
+        return w;
+    float sc = 1.0f, offX = 0.0f, offY = 0.0f, logW = scene.width, logH = scene.height;
+    scene.computeViewportTransform(compW, compH, sc, offX, offY, logW, logH);
+    const auto r = scene.resolveWidgetRect(w, logW, logH);
+    model::SceneWidgetModel rw = w;
+    rw.x = r.x; rw.y = r.y; rw.w = r.w; rw.h = r.h;
+    return rw;
+}
+
+} // namespace
+
 juce::Point<float> ScenePerformComponent::toSceneCoords(juce::Point<float> p) const noexcept
 {
-    float sw = 920.0f, sh = 520.0f;
+    float scale = 1.0f, offX = 0.0f, offY = 0.0f, logW = 920.0f, logH = 520.0f;
     {
         std::lock_guard<std::mutex> lock(processor_.modelMutex());
-        sw = std::max(100.0f, processor_.patchDocument().scene().width);
-        sh = std::max(100.0f, processor_.patchDocument().scene().height);
+        processor_.patchDocument().scene().computeViewportTransform(
+            static_cast<float>(std::max(1, getWidth())),
+            static_cast<float>(std::max(1, getHeight())),
+            scale, offX, offY, logW, logH);
     }
-    const float sx = static_cast<float>(std::max(1, getWidth())) / sw;
-    const float sy = static_cast<float>(std::max(1, getHeight())) / sh;
-    const float scale = std::min(sx, sy);
-    const float offX = (static_cast<float>(getWidth()) - sw * scale) * 0.5f;
-    const float offY = (static_cast<float>(getHeight()) - sh * scale) * 0.5f;
     return {(p.x - offX) / scale, (p.y - offY) / scale};
 }
 
 juce::Point<float> ScenePerformComponent::sceneToComponentCoords(juce::Point<float> sp) const noexcept
 {
-    float sw = 920.0f, sh = 520.0f;
+    float scale = 1.0f, offX = 0.0f, offY = 0.0f, logW = 920.0f, logH = 520.0f;
     {
         std::lock_guard<std::mutex> lock(processor_.modelMutex());
-        sw = std::max(100.0f, processor_.patchDocument().scene().width);
-        sh = std::max(100.0f, processor_.patchDocument().scene().height);
+        processor_.patchDocument().scene().computeViewportTransform(
+            static_cast<float>(std::max(1, getWidth())),
+            static_cast<float>(std::max(1, getHeight())),
+            scale, offX, offY, logW, logH);
     }
-    const float sx = static_cast<float>(std::max(1, getWidth())) / sw;
-    const float sy = static_cast<float>(std::max(1, getHeight())) / sh;
-    const float scale = std::min(sx, sy);
-    const float offX = (static_cast<float>(getWidth()) - sw * scale) * 0.5f;
-    const float offY = (static_cast<float>(getHeight()) - sh * scale) * 0.5f;
     return {sp.x * scale + offX, sp.y * scale + offY};
 }
 
@@ -475,36 +498,49 @@ void ScenePerformComponent::paintOverlayLocked(
         }
     }
 
-    const float sx = static_cast<float>(std::max(1, getWidth())) / std::max(100.0f, scene.width);
-    const float sy = static_cast<float>(std::max(1, getHeight())) / std::max(100.0f, scene.height);
-    const float scale = std::min(sx, sy);
-    const float offX = (static_cast<float>(getWidth()) - scene.width * scale) * 0.5f;
-    const float offY = (static_cast<float>(getHeight()) - scene.height * scale) * 0.5f;
+    float scale = 1.0f, offX = 0.0f, offY = 0.0f, logW = scene.width, logH = scene.height;
+    scene.computeViewportTransform(
+        static_cast<float>(std::max(1, getWidth())),
+        static_cast<float>(std::max(1, getHeight())),
+        scale, offX, offY, logW, logH);
+
+    const bool useResp = scene.usesResponsiveLayout();
+    model::SceneModel respSceneCopy;
+    if (useResp) {
+        respSceneCopy = scene;
+        respSceneCopy.width = logW;
+        respSceneCopy.height = logH;
+        for (auto& rw : respSceneCopy.widgets) {
+            const auto rr = scene.resolveWidgetRect(rw, logW, logH);
+            rw.x = rr.x; rw.y = rr.y; rw.w = rr.w; rw.h = rr.h;
+        }
+    }
+    const model::SceneModel& effScene = useResp ? respSceneCopy : scene;
 
     g.saveState();
     g.addTransform(juce::AffineTransform::scale(scale).translated(offX, offY));
 
     if (cachedBgImage_.isValid()) {
-        const juce::Rectangle<float> sheet(0.0f, 0.0f, scene.width, scene.height);
+        const juce::Rectangle<float> sheet(0.0f, 0.0f, effScene.width, effScene.height);
         g.saveState();
         g.reduceClipRegion(sheet.toNearestInt());
-        if (scene.backgroundImageMode == 3) {
+        if (effScene.backgroundImageMode == 3) {
             const int iw = std::max(1, cachedBgImage_.getWidth());
             const int ih = std::max(1, cachedBgImage_.getHeight());
-            for (int ty = 0; ty < static_cast<int>(scene.height); ty += ih)
-                for (int tx = 0; tx < static_cast<int>(scene.width); tx += iw)
+            for (int ty = 0; ty < static_cast<int>(effScene.height); ty += ih)
+                for (int tx = 0; tx < static_cast<int>(effScene.width); tx += iw)
                     g.drawImageAt(cachedBgImage_, tx, ty);
         } else {
             juce::RectanglePlacement rp = juce::RectanglePlacement::fillDestination;
-            if (scene.backgroundImageMode == 1) rp = juce::RectanglePlacement::centred;
-            else if (scene.backgroundImageMode == 2) rp = juce::RectanglePlacement::stretchToFit;
+            if (effScene.backgroundImageMode == 1) rp = juce::RectanglePlacement::centred;
+            else if (effScene.backgroundImageMode == 2) rp = juce::RectanglePlacement::stretchToFit;
             g.drawImage(cachedBgImage_, sheet, rp);
         }
         g.restoreState();
     }
 
-    const auto title = scene.panelTitle.empty() ? juce::String(doc.name()) : juce::String(scene.panelTitle);
-    HardwareSkinRenderer::paintPanelHeaderAndChrome(g, scene, title);
+    const auto title = effScene.panelTitle.empty() ? juce::String(doc.name()) : juce::String(effScene.panelTitle);
+    HardwareSkinRenderer::paintPanelHeaderAndChrome(g, effScene, title);
 
     const float ovScale = resolveEffectiveScaleFactor();
     ScenePaintContext ctx{
@@ -513,10 +549,11 @@ void ScenePerformComponent::paintOverlayLocked(
         nullptr, focusedTabWidgetId_, focusedTabAxis_, &heldMidiNotes_,
         gpuBackdropActive ? &uiOverlayImage_ : nullptr,
         juce::AffineTransform::scale(scale).translated(offX, offY).followedBy(juce::AffineTransform::scale(ovScale)),
-        gpuBackdropActive
+        gpuBackdropActive,
+        &eqState_
     };
-    for (const auto& w : scene.widgets) {
-        if (!scene.isWidgetEffectivelyVisible(w))
+    for (const auto& w : effScene.widgets) {
+        if (!effScene.isWidgetEffectivelyVisible(w))
             continue;
         ctx.rackOverlay = (w.kind == model::SceneWidgetKind::RackCanvas
                            && (activeWidgetId_ == 0 || activeWidgetId_ == w.id))
@@ -562,7 +599,7 @@ void ScenePerformComponent::paintOverlayLocked(
         }
     }
 
-    paintPanelJackWires(g, scene, jackDragSrcId_, jackDragCursorScene_, hoveredWidgetId_, jackDragHoverDstId_);
+    paintPanelJackWires(g, effScene, jackDragSrcId_, jackDragCursorScene_, hoveredWidgetId_, jackDragHoverDstId_);
 
     g.restoreState();
 
@@ -657,11 +694,8 @@ std::vector<GpuInsetDescriptor> ScenePerformComponent::collectGpuInsets(
     std::vector<GpuInsetDescriptor> out;
     const int compW = std::max(1, getWidth());
     const int compH = std::max(1, getHeight());
-    const float sx = static_cast<float>(compW) / std::max(100.0f, scene.width);
-    const float sy = static_cast<float>(compH) / std::max(100.0f, scene.height);
-    const float sc = std::min(sx, sy);
-    const float offX = (static_cast<float>(compW) - scene.width * sc) * 0.5f;
-    const float offY = (static_cast<float>(compH) - scene.height * sc) * 0.5f;
+    float sc = 1.0f, offX = 0.0f, offY = 0.0f, logW = scene.width, logH = scene.height;
+    scene.computeViewportTransform(static_cast<float>(compW), static_cast<float>(compH), sc, offX, offY, logW, logH);
 
     auto pushRect = [&](GpuInsetDescriptor& d, juce::Rectangle<float> sr, float radiusScene) {
         d.normX = (sr.getX() * sc + offX) / static_cast<float>(compW);
@@ -683,9 +717,12 @@ std::vector<GpuInsetDescriptor> ScenePerformComponent::collectGpuInsets(
     };
 
     const bool hasLive3D = processor_.liveSceneRuntime().has3DContent();
-    for (const auto& w : scene.widgets) {
-        if (!scene.isWidgetEffectivelyVisible(w))
+    for (const auto& rawW : scene.widgets) {
+        if (!scene.isWidgetEffectivelyVisible(rawW))
             continue;
+        const auto rr = scene.resolveWidgetRect(rawW, logW, logH);
+        model::SceneWidgetModel w = rawW;
+        w.x = rr.x; w.y = rr.y; w.w = rr.w; w.h = rr.h;
         if (w.kind == model::SceneWidgetKind::ShaderViewport) {
             GpuInsetDescriptor d;
             d.widgetId = w.id;
@@ -759,10 +796,11 @@ void ScenePerformComponent::syncInsetHover(uint64_t hoveredShaderWid, juce::Poin
     for (auto& kv : insetMouseStates_)
         kv.second.hover = (kv.first == hoveredShaderWid);
     if (hoveredShaderWid != 0) {
-        if (const auto* w = scene.findWidget(hoveredShaderWid)) {
+        if (const auto* rawW = scene.findWidget(hoveredShaderWid)) {
+            const auto rw = resolveWidgetForViewport(scene, *rawW, static_cast<float>(std::max(1, getWidth())), static_cast<float>(std::max(1, getHeight())));
             auto& st = insetMouseStates_[hoveredShaderWid];
-            st.normX = std::clamp((scenePt.x - w->x) / std::max(1.0f, w->w), 0.0f, 1.0f);
-            st.normY = std::clamp((scenePt.y - w->y) / std::max(1.0f, w->h), 0.0f, 1.0f);
+            st.normX = std::clamp((scenePt.x - rw.x) / std::max(1.0f, rw.w), 0.0f, 1.0f);
+            st.normY = std::clamp((scenePt.y - rw.y) / std::max(1.0f, rw.h), 0.0f, 1.0f);
             st.hover = true;
         }
     }
@@ -779,6 +817,7 @@ void ScenePerformComponent::notifyPatchReloaded()
     jackDragHoverDstId_ = 0;
     draggingStateDotIdx_ = -1;
     activeMidiNote_ = -1;
+    syncCustomNativeViews();
     releaseAllQwertyMidiNotes();
     heldMidiNotes_.fill(false);
     hoveredTooltip_.clear();
@@ -876,11 +915,12 @@ void ScenePerformComponent::mouseMove(const juce::MouseEvent& e)
                 continue;
             if (it->kind == model::SceneWidgetKind::Label && it->tooltip.empty())
                 continue;
-            if (juce::Rectangle<float>(it->x, it->y, it->w, it->h).contains(sp)) {
+            const auto rw = resolveWidgetForViewport(scene, *it, static_cast<float>(std::max(1, getWidth())), static_cast<float>(std::max(1, getHeight())));
+            if (juce::Rectangle<float>(rw.x, rw.y, rw.w, rw.h).contains(sp)) {
                 tip = juce::String(it->tooltip);
                 if (it->kind == model::SceneWidgetKind::RackCanvas) {
                     const auto rh = RackCanvasRuntime::hitTest(
-                        juce::Rectangle<float>(it->x, it->y, it->w, it->h),
+                        juce::Rectangle<float>(rw.x, rw.y, rw.w, rw.h),
                         it->rackState, sp, it->rackState.showToolbar);
                     if (rh.kind == RackHitResult::Kind::ToolbarAddMod)
                         tip = "+ Module: Add a new Eurorack oscillator, filter, LFO, or effect module";
@@ -1024,8 +1064,9 @@ void ScenePerformComponent::mouseDown(const juce::MouseEvent& e)
                 || it->kind == model::SceneWidgetKind::PolygonShadow
                 || it->kind == model::SceneWidgetKind::Label)
                 continue;
-            if (juce::Rectangle<float>(it->x, it->y, it->w, it->h).contains(sp)) {
-                hitWidget = *it;
+            const auto rw = resolveWidgetForViewport(scene, *it, static_cast<float>(std::max(1, getWidth())), static_cast<float>(std::max(1, getHeight())));
+            if (juce::Rectangle<float>(rw.x, rw.y, rw.w, rw.h).contains(sp)) {
+                hitWidget = rw;
                 startNormX_ = resolveBindingNormalized(processor_, doc, it->binding);
                 startNormY_ = resolveBindingNormalized(processor_, doc, it->bindingY);
                 found = true;
@@ -1361,6 +1402,16 @@ void ScenePerformComponent::mouseDown(const juce::MouseEvent& e)
         {
             refreshUiNow();
         }
+    } else if (hitWidget.kind == model::SceneWidgetKind::DynamicEq) {
+        if (DynamicEqWidget::handleMouseDown(
+                processor_, *this,
+                juce::Rectangle<float>(hitWidget.x, hitWidget.y, hitWidget.w, hitWidget.h),
+                sp, e.mods.isPopupMenu(), hitWidget, eqState_))
+        {
+            activeWidgetId_ = hitWidget.id;
+            activeKind_ = hitWidget.kind;
+            refreshUiNow();
+        }
     } else if (hitWidget.kind == model::SceneWidgetKind::ChordStrip) {
         juce::StringArray chords;
         chords.addTokens(juce::String(hitWidget.itemsList.empty() ? "Cmaj9|Am9|Fmaj9|Dm7|G6/9|Em7|C6|Fmaj9" : hitWidget.itemsList), "|", "");
@@ -1677,7 +1728,8 @@ void ScenePerformComponent::mouseDrag(const juce::MouseEvent& e)
                     || it->kind == model::SceneWidgetKind::HorizontalSlider
                     || it->kind == model::SceneWidgetKind::XYPad
                     || it->kind == model::SceneWidgetKind::RangeSlider);
-                if (droppable && juce::Rectangle<float>(it->x, it->y, it->w, it->h).contains(sp)) {
+                const auto rw = resolveWidgetForViewport(scene, *it, static_cast<float>(std::max(1, getWidth())), static_cast<float>(std::max(1, getHeight())));
+                if (droppable && juce::Rectangle<float>(rw.x, rw.y, rw.w, rw.h).contains(sp)) {
                     jackDragHoverDstId_ = it->id;
                     break;
                 }
@@ -1690,8 +1742,9 @@ void ScenePerformComponent::mouseDrag(const juce::MouseEvent& e)
     model::SceneWidgetModel w{};
     {
         std::lock_guard<std::mutex> lock(processor_.modelMutex());
-        if (const auto* found = processor_.patchDocument().scene().findWidget(activeWidgetId_))
-            w = *found;
+        const auto& scRef = processor_.patchDocument().scene();
+        if (const auto* found = scRef.findWidget(activeWidgetId_))
+            w = resolveWidgetForViewport(scRef, *found, static_cast<float>(std::max(1, getWidth())), static_cast<float>(std::max(1, getHeight())));
         else
             return;
     }
@@ -1759,6 +1812,12 @@ void ScenePerformComponent::mouseDrag(const juce::MouseEvent& e)
     } else if (w.kind == model::SceneWidgetKind::AraTimelineEditor) {
         if (AraTimelinePainter::handleMouseDrag(
                 processor_, w, juce::Rectangle<float>(w.x, w.y, w.w, w.h), e, sp, dragStartScene_, startNormX_))
+        {
+            refreshUiNow();
+        }
+    } else if (w.kind == model::SceneWidgetKind::DynamicEq) {
+        if (DynamicEqWidget::handleMouseDrag(
+                processor_, juce::Rectangle<float>(w.x, w.y, w.w, w.h), sp, w, eqState_))
         {
             refreshUiNow();
         }
@@ -1868,7 +1927,8 @@ void ScenePerformComponent::mouseUp(const juce::MouseEvent& e)
                                             || it->kind == model::SceneWidgetKind::HorizontalSlider
                                             || it->kind == model::SceneWidgetKind::XYPad
                                             || it->kind == model::SceneWidgetKind::RangeSlider);
-                if (droppableTarget && juce::Rectangle<float>(it->x, it->y, it->w, it->h).contains(sp)) {
+                const auto rw = resolveWidgetForViewport(doc.scene(), *it, static_cast<float>(std::max(1, getWidth())), static_cast<float>(std::max(1, getHeight())));
+                if (droppableTarget && juce::Rectangle<float>(rw.x, rw.y, rw.w, rw.h).contains(sp)) {
                     droppedDstId = it->id;
                     break;
                 }
@@ -1936,6 +1996,10 @@ void ScenePerformComponent::mouseUp(const juce::MouseEvent& e)
         if (auto it = insetMouseStates_.find(activeWidgetId_); it != insetMouseStates_.end())
             it->second.down = false;
     }
+    if (activeKind_ == model::SceneWidgetKind::DynamicEq) {
+        eqState_.draggingBand = -1;
+        eqState_.activeBarControl = -1;
+    }
     if (activeKind_ == model::SceneWidgetKind::AraTimelineEditor) {
         model::SceneWidgetModel aw{};
         {
@@ -1963,14 +2027,16 @@ void ScenePerformComponent::mouseDoubleClick(const juce::MouseEvent& e)
     bool found = false;
     {
         std::lock_guard<std::mutex> lock(processor_.modelMutex());
-        for (auto it = processor_.patchDocument().scene().widgets.rbegin();
-             it != processor_.patchDocument().scene().widgets.rend(); ++it) {
-            const auto& w = *it;
-            if (!processor_.patchDocument().scene().isWidgetEffectivelyVisible(w))
+        const auto& scRef = processor_.patchDocument().scene();
+        for (auto it = scRef.widgets.rbegin();
+             it != scRef.widgets.rend(); ++it) {
+            const auto w = resolveWidgetForViewport(scRef, *it, static_cast<float>(std::max(1, getWidth())), static_cast<float>(std::max(1, getHeight())));
+            if (!scRef.isWidgetEffectivelyVisible(w))
                 continue;
             if (juce::Rectangle<float>(w.x, w.y, w.w, w.h).contains(sp)
                 && (w.kind == model::SceneWidgetKind::RotaryKnob
                     || w.kind == model::SceneWidgetKind::AraTimelineEditor
+                    || w.kind == model::SceneWidgetKind::DynamicEq
                     || w.kind == model::SceneWidgetKind::VerticalSlider
                     || w.kind == model::SceneWidgetKind::HorizontalSlider
                     || w.kind == model::SceneWidgetKind::SliderThumbV
@@ -1990,6 +2056,14 @@ void ScenePerformComponent::mouseDoubleClick(const juce::MouseEvent& e)
         if (hitW.kind == model::SceneWidgetKind::AraTimelineEditor) {
             if (AraTimelinePainter::handleDoubleClick(processor_, juce::Rectangle<float>(hitW.x, hitW.y, hitW.w, hitW.h), sp))
                 refreshUiNow();
+            return;
+        }
+        if (hitW.kind == model::SceneWidgetKind::DynamicEq) {
+            if (DynamicEqWidget::handleDoubleClick(
+                    processor_, juce::Rectangle<float>(hitW.x, hitW.y, hitW.w, hitW.h), sp, hitW, eqState_))
+            {
+                refreshUiNow();
+            }
             return;
         }
         if ((hitW.kind == model::SceneWidgetKind::XYPad || hitW.kind == model::SceneWidgetKind::ShaderOrb)) {
@@ -2187,18 +2261,31 @@ void ScenePerformComponent::mouseWheelMove(const juce::MouseEvent& e, const juce
         for (auto it = scene.widgets.rbegin(); it != scene.widgets.rend(); ++it) {
             if (!scene.isWidgetEffectivelyVisible(*it))
                 continue;
+            const auto rw = resolveWidgetForViewport(scene, *it, static_cast<float>(std::max(1, getWidth())), static_cast<float>(std::max(1, getHeight())));
             if (it->kind == model::SceneWidgetKind::AraTimelineEditor
-                && juce::Rectangle<float>(it->x, it->y, it->w, it->h).contains(sp))
+                && juce::Rectangle<float>(rw.x, rw.y, rw.w, rw.h).contains(sp))
             {
                 if (AraTimelinePainter::handleWheel(processor_, e, wheel))
                     refreshUiNow();
+                return;
+            }
+            if (it->kind == model::SceneWidgetKind::DynamicEq
+                && juce::Rectangle<float>(rw.x, rw.y, rw.w, rw.h).contains(sp))
+            {
+                if (DynamicEqWidget::handleMouseWheel(
+                        processor_, juce::Rectangle<float>(rw.x, rw.y, rw.w, rw.h),
+                        sp, wheel.deltaY, e.mods.isShiftDown(), rw, eqState_))
+                {
+                    refreshUiNow();
+                }
                 return;
             }
         }
         for (auto it = scene.widgets.rbegin(); it != scene.widgets.rend(); ++it) {
             if (!scene.isWidgetEffectivelyVisible(*it))
                 continue;
-            if (!juce::Rectangle<float>(it->x, it->y, it->w, it->h).contains(sp))
+            const auto rw = resolveWidgetForViewport(scene, *it, static_cast<float>(std::max(1, getWidth())), static_cast<float>(std::max(1, getHeight())));
+            if (!juce::Rectangle<float>(rw.x, rw.y, rw.w, rw.h).contains(sp))
                 continue;
             if (it->kind == model::SceneWidgetKind::RackCanvas) {
                 const float dz = wheel.deltaY * 0.14f;
@@ -2208,7 +2295,7 @@ void ScenePerformComponent::mouseWheelMove(const juce::MouseEvent& e, const juce
             }
             if (it->kind == model::SceneWidgetKind::Viewport3D || it->kind == model::SceneWidgetKind::ScriptCanvas) {
                 if (processor_.liveSceneRuntime().handleMouseWheel(
-                        processor_, sp, juce::Rectangle<float>(it->x, it->y, it->w, it->h),
+                        processor_, sp, juce::Rectangle<float>(rw.x, rw.y, rw.w, rw.h),
                         wheel.deltaY, e.mods.isShiftDown()))
                 {
                     refreshUiNow();
@@ -2797,6 +2884,123 @@ bool ScenePerformComponent::keyStateChanged(bool)
         processor_.liveSceneRuntime().handleKeyEvent(processor_, mappedCodes[i], down);
     }
     return true;
+}
+
+void ScenePerformComponent::syncCustomNativeViews()
+{
+    struct PendingNativeSlot {
+        uint64_t widgetId = 0;
+        uint64_t nodeId = 0;
+        std::string typeId;
+        juce::Rectangle<int> bounds;
+    };
+
+    std::vector<PendingNativeSlot> desired;
+    const float compW = static_cast<float>(std::max(1, getWidth()));
+    const float compH = static_cast<float>(std::max(1, getHeight()));
+
+    {
+        std::lock_guard<std::mutex> lock(processor_.modelMutex());
+        const auto& doc = processor_.patchDocument();
+        const auto& sc = doc.scene();
+        float scale = 1.0f, offX = 0.0f, offY = 0.0f, logW = 920.0f, logH = 520.0f;
+        sc.computeViewportTransform(compW, compH, scale, offX, offY, logW, logH);
+        for (const auto& w : sc.widgets) {
+            if (w.kind != model::SceneWidgetKind::CustomNativeView)
+                continue;
+            if (!sc.isWidgetEffectivelyVisible(w))
+                continue;
+            std::string typeId;
+            if (w.scopeNodeId != 0) {
+                if (const auto* nm = doc.findNodeRecursive(w.scopeNodeId))
+                    typeId = nm->typeId;
+            }
+            if (typeId.empty())
+                typeId = w.itemsList;
+            if (typeId.empty())
+                continue;
+
+            const auto rw = sc.resolveWidgetRect(w, logW, logH);
+            const float tlx = rw.x * scale + offX;
+            const float tly = rw.y * scale + offY;
+            const float brx = (rw.x + rw.w) * scale + offX;
+            const float bry = (rw.y + rw.h) * scale + offY;
+            const int rx = static_cast<int>(std::lround(tlx));
+            const int ry = static_cast<int>(std::lround(tly));
+            const int rwPx = std::max(1, static_cast<int>(std::lround(brx - tlx)));
+            const int rhPx = std::max(1, static_cast<int>(std::lround(bry - tly)));
+            desired.push_back(PendingNativeSlot{w.id, w.scopeNodeId, std::move(typeId), {rx, ry, rwPx, rhPx}});
+        }
+    }
+
+    auto& uiReg = plugit::sdk::CustomNodeUiRegistry::instance();
+
+    // Remove stale, unregistered, or rebound views
+    for (auto it = customNativeViews_.begin(); it != customNativeViews_.end();) {
+        const auto match = std::find_if(desired.begin(), desired.end(), [&](const PendingNativeSlot& d) {
+            return d.widgetId == it->first && d.nodeId == it->second.nodeId && d.typeId == it->second.typeId;
+        });
+        if (match == desired.end() || !uiReg.hasFactory(it->second.typeId)) {
+            if (it->second.comp)
+                removeChildComponent(it->second.comp.get());
+            it = customNativeViews_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+
+    // Create missing views & update bounds
+    for (const auto& d : desired) {
+        if (!uiReg.hasFactory(d.typeId))
+            continue;
+        auto it = customNativeViews_.find(d.widgetId);
+        if (it == customNativeViews_.end()) {
+            plugit::sdk::CustomUiContext ctx;
+            ctx.nodeId = d.nodeId;
+            ctx.typeId = d.typeId;
+            ctx.getParam = [this, nid = d.nodeId](uint32_t paramIndex) -> float {
+                std::lock_guard<std::mutex> lock(processor_.modelMutex());
+                const auto* nm = processor_.patchDocument().findNodeRecursive(nid);
+                if (!nm || !nm->processor)
+                    return 0.0f;
+                const auto ps = nm->processor->getParameters();
+                if (paramIndex >= ps.size())
+                    return 0.0f;
+                const auto pit = nm->params.find(ps[paramIndex].id);
+                return (pit != nm->params.end()) ? pit->second : ps[paramIndex].defaultValue;
+            };
+            ctx.setParam = [this, nid = d.nodeId](uint32_t paramIndex, float plainVal) {
+                std::lock_guard<std::mutex> lock(processor_.modelMutex());
+                auto* nm = processor_.patchDocument().findNodeRecursive(nid);
+                if (!nm || !nm->processor)
+                    return;
+                const auto ps = nm->processor->getParameters();
+                if (paramIndex >= ps.size())
+                    return;
+                const float clamped = std::clamp(plainVal, ps[paramIndex].minValue, ps[paramIndex].maxValue);
+                nm->params[ps[paramIndex].id] = clamped;
+                nm->processor->setParameter(paramIndex, clamped);
+            };
+            ctx.beginGesture = [](uint32_t) {};
+            ctx.endGesture = [](uint32_t) {};
+            ctx.readTelemetry = [this, nid = d.nodeId](core::NodeVisualTelemetry& out) -> bool {
+                std::lock_guard<std::mutex> lock(processor_.modelMutex());
+                const auto* nm = processor_.patchDocument().findNodeRecursive(nid);
+                return (nm && nm->processor) ? nm->processor->readVisualTelemetry(out) : false;
+            };
+
+            auto comp = uiReg.create(d.typeId, ctx);
+            if (!comp)
+                continue;
+            addAndMakeVisible(*comp);
+            comp->setBounds(d.bounds);
+            customNativeViews_.emplace(d.widgetId, MountedCustomNativeView{d.typeId, d.nodeId, std::move(comp)});
+        } else if (it->second.comp) {
+            it->second.comp->setBounds(d.bounds);
+            if (!it->second.comp->isVisible())
+                it->second.comp->setVisible(true);
+        }
+    }
 }
 
 } // namespace plugit::runtime

@@ -128,7 +128,7 @@ TEST_CASE("ml.onnx_runtime registry metadata, unloaded passthrough, and zero RT 
     const auto* meta = reg.find("ml.onnx_runtime");
     REQUIRE(meta != nullptr);
     REQUIRE(meta->ports.size() == 10);
-    REQUIRE(meta->parameters.size() == 6);
+    REQUIRE(meta->parameters.size() == 7);
     REQUIRE(meta->ports[0].name == std::string("In L"));
     REQUIRE(meta->ports[1].name == std::string("In R"));
     REQUIRE(meta->ports[2].name == std::string("pathData"));
@@ -182,7 +182,8 @@ TEST_CASE("ml.onnx_runtime executes gain_half.onnx, frame_mean.onnx, and rejects
         REQUIRE(node->getLatencySamples() == 256u);
         REQUIRE(node->setProgramSource(pathToUtf8(fixDir / "gain_half.onnx")));
         REQUIRE(node->waitForPendingWork(5000));
-        REQUIRE(node->readTextOutput(2) == "Ready");
+        const std::string readyStatus = node->readTextOutput(2);
+        REQUIRE(readyStatus.rfind("Ready", 0) == 0);
 
         BlockBuffers bb;
         ProcessContext ctx;
@@ -273,7 +274,7 @@ TEST_CASE("ml.onnx_runtime executes gain_half.onnx, frame_mean.onnx, and rejects
         REQUIRE(node->waitForPendingWork(5000));
         const std::string status = node->readTextOutput(2);
         REQUIRE_FALSE(status.empty());
-        REQUIRE(status != "Ready");
+        REQUIRE(status.rfind("Ready", 0) != 0);
         NodeVisualTelemetry tele{};
         REQUIRE(node->readVisualTelemetry(tele));
         REQUIRE(tele.stage == 3); // Error

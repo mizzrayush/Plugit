@@ -1,0 +1,112 @@
+{
+  "exportConfig": {
+    "bundleId": "com.plugit.patch",
+    "companyName": "Plugit",
+    "isMidiEffect": false,
+    "isSynth": false,
+    "manufacturerCode": "Plgt",
+    "needsMidiInput": false,
+    "needsMidiOutput": false,
+    "pluginCode": "PlgP",
+    "pluginName": "AtmosSurroundOutHelp",
+    "version": "1.0.0"
+  },
+  "graph": {
+    "cableTies": [],
+    "cables": [
+      { "dstNodeId": 1, "dstPort": 0,  "id": 10, "joints": [], "signalType": "Audio", "srcNodeId": 2, "srcPort": 0 },
+      { "dstNodeId": 1, "dstPort": 1,  "id": 11, "joints": [], "signalType": "Audio", "srcNodeId": 2, "srcPort": 1 },
+      { "dstNodeId": 1, "dstPort": 2,  "id": 12, "joints": [], "signalType": "Audio", "srcNodeId": 2, "srcPort": 2 },
+      { "dstNodeId": 1, "dstPort": 3,  "id": 13, "joints": [], "signalType": "Audio", "srcNodeId": 2, "srcPort": 3 },
+      { "dstNodeId": 1, "dstPort": 4,  "id": 14, "joints": [], "signalType": "Audio", "srcNodeId": 2, "srcPort": 4 },
+      { "dstNodeId": 1, "dstPort": 5,  "id": 15, "joints": [], "signalType": "Audio", "srcNodeId": 2, "srcPort": 5 },
+      { "dstNodeId": 1, "dstPort": 6,  "id": 16, "joints": [], "signalType": "Audio", "srcNodeId": 2, "srcPort": 6 },
+      { "dstNodeId": 1, "dstPort": 7,  "id": 17, "joints": [], "signalType": "Audio", "srcNodeId": 2, "srcPort": 7 },
+      { "dstNodeId": 1, "dstPort": 8,  "id": 18, "joints": [], "signalType": "Audio", "srcNodeId": 2, "srcPort": 8 },
+      { "dstNodeId": 1, "dstPort": 9,  "id": 19, "joints": [], "signalType": "Audio", "srcNodeId": 2, "srcPort": 9 },
+      { "dstNodeId": 1, "dstPort": 10, "id": 20, "joints": [], "signalType": "Audio", "srcNodeId": 2, "srcPort": 10 },
+      { "dstNodeId": 1, "dstPort": 11, "id": 21, "joints": [], "signalType": "Audio", "srcNodeId": 2, "srcPort": 11 },
+      { "dstNodeId": 1, "dstPort": 12, "id": 22, "joints": [], "signalType": "Audio", "srcNodeId": 2, "srcPort": 12 },
+      { "dstNodeId": 1, "dstPort": 13, "id": 23, "joints": [], "signalType": "Audio", "srcNodeId": 2, "srcPort": 13 },
+      { "dstNodeId": 1, "dstPort": 14, "id": 24, "joints": [], "signalType": "Audio", "srcNodeId": 2, "srcPort": 14 },
+      { "dstNodeId": 1, "dstPort": 15, "id": 25, "joints": [], "signalType": "Audio", "srcNodeId": 2, "srcPort": 15 }
+    ],
+    "groupFrames": [
+      {
+        "accentColor": 4280472558,
+        "bounds": { "h": 420.0, "w": 820.0, "x": 40.0, "y": 60.0 },
+        "comment": "Writes up to 16 discrete main-bus channels (Dolby Atmos 7.1.4 / 9.1.6 / 3rd-Order Ambisonics) with master gain.",
+        "id": 5,
+        "title": "Help: Surround Out 16ch (core.surround_out)"
+      }
+    ],
+    "masterAudioOutNodeId": 1,
+    "nodes": [
+      {
+        "bypassed": false,
+        "customAccentColor": 0,
+        "customHeight": 0.0,
+        "explicitVisiblePins": [],
+        "hiddenUnconnected": false,
+        "id": 1,
+        "label": "Surround Out (16ch)",
+        "lockedParams": [],
+        "params": { "gain": 0.85 },
+        "pos": { "x": 620.0, "y": 120.0 },
+        "state": {},
+        "typeId": "core.surround_out",
+        "viewMode": 0
+      },
+      {
+        "bypassed": false,
+        "customAccentColor": 0,
+        "customHeight": 0.0,
+        "explicitVisiblePins": [],
+        "hiddenUnconnected": false,
+        "id": 2,
+        "label": "Surround In (16ch)",
+        "lockedParams": [],
+        "params": {},
+        "pos": { "x": 200.0, "y": 120.0 },
+        "state": {},
+        "typeId": "core.surround_in",
+        "viewMode": 0
+      }
+    ]
+  },
+  "meta": {
+    "author": "User",
+    "category": "Surround",
+    "name": "Help: Surround Out 16ch",
+    "patchId": "",
+    "pluginRole": "fx"
+  },
+  "scene": {
+    "accentColor": 4281908728,
+    "activeStateIndex": 0,
+    "backgroundColor": 4279375132,
+    "backgroundImageMode": 0,
+    "backgroundImagePath": "",
+    "cableAlpha": 0.7200000286102295,
+    "customFragmentShader": "",
+    "gpuShaderEnabled": true,
+    "gridInFront": false,
+    "gridSize": 16,
+    "height": 520.0,
+    "layerGroups": [],
+    "legacyBindings": [],
+    "panelLocked": false,
+    "panelTitle": "3rd-Order Ambisonics / 16ch Out",
+    "panelWires": [],
+    "responsiveLayout": false,
+    "shaderPresetId": "obsidian_grid",
+    "skin": "ObsidianCyan",
+    "snapToGrid": true,
+    "states": [],
+    "tooltipBgColor": 3892973591,
+    "tooltipTextColor": 4294967295,
+    "widgets": [],
+    "width": 920.0
+  },
+  "schemaVersion": 1
+}

@@ -1,6 +1,7 @@
 #pragma once
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "plugit/runtime/ScenePerformComponent.h"
+#include "plugit/runtime/LicenseOverlayComponent.h"
 #include <filesystem>
 
 namespace plugit::runtime {
@@ -28,6 +29,8 @@ public:
     [[nodiscard]] int selectedHqOversampling() const noexcept { return hqBox_.getSelectedId(); }
     void selectHqOversamplingForTest(int factor);
     [[nodiscard]] ScenePerformComponent& performView() noexcept { return performView_; }
+    [[nodiscard]] LicenseOverlayComponent* licenseOverlay() noexcept { return licenseOverlay_.get(); }
+    void showLicenseOverlay(bool visible);
 
     void setUiStateFilePath(std::filesystem::path p);
     void saveUiState() const;
@@ -52,6 +55,8 @@ private:
     juce::TextButton redoBtn_{"Redo"};
     juce::ComboBox hqBox_;
     juce::ComboBox scaleBox_;
+    juce::TextButton licenseBadgeBtn_{"Unlock"};
+    std::unique_ptr<LicenseOverlayComponent> licenseOverlay_;
 
     int uiScalePct_ = 100;
     bool uiStateLoaded_ = false;

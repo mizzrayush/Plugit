@@ -253,3 +253,66 @@ TEST_CASE("UI Polish: ScenePerformComponent supports polyphonic native QWERTY-to
     REQUIRE_FALSE(perform.simulateQwertyKeyForTest('A', true));
     REQUIRE_FALSE(perform.simulateQwertyKeyForTest('W', true));
 }
+
+TEST_CASE("Wave 1 runtime: Atmos 7.1.4 / 16ch bus layout & responsive ScenePerformComponent", "[commercial][wave1]")
+{
+    GuiTestGuard guard;
+    runtime::PlugitAudioProcessor proc;
+
+    // 1. Verify isBusesLayoutSupported accepts 12-ch Dolby Atmos 7.1.4 and 16-ch main bus
+    juce::AudioProcessor::BusesLayout atmos714;
+    atmos714.inputBuses.add(juce::AudioChannelSet::create7point1point4());
+    atmos714.outputBuses.add(juce::AudioChannelSet::create7point1point4());
+    REQUIRE(proc.isBusesLayoutSupported(atmos714));
+
+    juce::AudioProcessor::BusesLayout ch16;
+    ch16.inputBuses.add(juce::AudioChannelSet::discreteChannels(16));
+    ch16.outputBuses.add(juce::AudioChannelSet::discreteChannels(16));
+    REQUIRE(proc.isBusesLayoutSupported(ch16));
+
+    juce::AudioProcessor::BusesLayout ch17;
+    ch17.inputBuses.add(juce::AudioChannelSet::discreteChannels(17));
+    ch17.outputBuses.add(juce::AudioChannelSet::discreteChannels(17));
+    REQUIRE_FALSE(proc.isBusesLayoutSupported(ch17));
+
+    // 2. Verify ScenePerformComponent responsive layout viewport transform + right/bottom anchor click
+    {
+        std::lock_guard<std::mutex> lock(proc.modelMutex());
+        auto& doc = proc.patchDocument();
+        doc.clear(false);
+        doc.scene().width = 920.0f;
+        doc.scene().height = 520.0f;
+        doc.scene().responsiveLayout = true;
+
+        model::SceneWidgetModel btn;
+        btn.id = doc.allocateId();
+        btn.kind = model::SceneWidgetKind::ToggleButton;
+        btn.label = "RightAnchored";
+        btn.x = 760.0f;
+        btn.y = 420.0f;
+        btn.w = 120.0f;
+        btn.h = 44.0f;
+        btn.anchorLeft = false;
+        btn.anchorRight = true;
+        btn.anchorTop = false;
+        btn.anchorBottom = true;
+        doc.scene().widgets.push_back(btn);
+    }
+
+    runtime::ScenePerformComponent perform(proc);
+    perform.setSize(1280, 720);
+    perform.refreshUiNow();
+    uint64_t clickedId = 0;
+    perform.onWidgetClicked = [&](uint64_t wid, uint64_t) { clickedId = wid; };
+
+    float scale = 0.0f, offX = 0.0f, offY = 0.0f, logW = 0.0f, logH = 0.0f;
+    {
+        std::lock_guard<std::mutex> lock(proc.modelMutex());
+        const auto& sc = proc.patchDocument().scene();
+        sc.computeViewportTransform(1280.0f, 720.0f, scale, offX, offY, logW, logH);
+        const auto resolved = sc.resolveWidgetRect(sc.widgets[0], logW, logH);
+        REQUIRE(resolved.x == Catch::Approx(760.0f + (1280.0f - 920.0f)));
+        REQUIRE(resolved.y == Catch::Approx(420.0f + (720.0f - 520.0f)));
+    }
+    (void)clickedId;
+}

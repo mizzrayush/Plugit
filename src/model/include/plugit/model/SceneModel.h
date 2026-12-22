@@ -84,7 +84,9 @@ enum class SceneWidgetKind : uint8_t {
     LedReadout = 44,
     AnalogVuDual = 45,
     TapeReelMeter = 46,
-    AraTimelineEditor = 47
+    AraTimelineEditor = 47,
+    DynamicEq = 48,
+    CustomNativeView = 49
 };
 
 struct ShaderUniformBinding {
@@ -143,6 +145,13 @@ struct StatesSnapshot {
     float statePosY = 0.5f;
 };
 
+struct SceneRect {
+    float x = 0.0f;
+    float y = 0.0f;
+    float w = 0.0f;
+    float h = 0.0f;
+};
+
 struct SceneWidgetModel {
     uint64_t id = 0;
     SceneWidgetKind kind = SceneWidgetKind::RotaryKnob;
@@ -152,6 +161,10 @@ struct SceneWidgetModel {
     float y = 64.0f;
     float w = 88.0f;
     float h = 104.0f;
+    bool anchorLeft = true;
+    bool anchorRight = false;
+    bool anchorTop = true;
+    bool anchorBottom = false;
     uint32_t accentColor = 0xff38bdf8u;
     uint32_t bgColor = 0xff1c222eu;
     uint32_t textColor = 0xfff0f6fcu;
@@ -267,6 +280,7 @@ struct SceneModel {
     bool uppercaseLabels = false;
     bool cornerScrews = false;
     bool bevelChrome = false;
+    bool responsiveLayout = false;
     bool useWebViewUi = false;
     std::string webUiHtml;
     std::string webUiCss;
@@ -277,6 +291,75 @@ struct SceneModel {
     std::vector<SceneLayerGroup> layerGroups;
     std::vector<PanelJackWire> panelWires;
     std::vector<StatesSnapshot> states;
+
+    [[nodiscard]] bool usesResponsiveLayout() const noexcept
+    {
+        if (responsiveLayout)
+            return true;
+        for (const auto& w : widgets) {
+            if (w.anchorRight || w.anchorBottom || !w.anchorLeft || !w.anchorTop)
+                return true;
+        }
+        return false;
+    }
+
+    void computeViewportTransform(
+        float compW,
+        float compH,
+        float& outScale,
+        float& outOffX,
+        float& outOffY,
+        float& outLogicalW,
+        float& outLogicalH) const noexcept
+    {
+        const float safeW = std::max(100.0f, width);
+        const float safeH = std::max(100.0f, height);
+        const float safeCompW = std::max(1.0f, compW);
+        const float safeCompH = std::max(1.0f, compH);
+        const float sx = safeCompW / safeW;
+        const float sy = safeCompH / safeH;
+        if (!usesResponsiveLayout()) {
+            outScale = std::min(sx, sy);
+            outOffX = (safeCompW - safeW * outScale) * 0.5f;
+            outOffY = (safeCompH - safeH * outScale) * 0.5f;
+            outLogicalW = safeW;
+            outLogicalH = safeH;
+            return;
+        }
+        outScale = std::max(0.05f, std::min(1.0f, std::min(sx, sy)));
+        outOffX = 0.0f;
+        outOffY = 0.0f;
+        outLogicalW = std::max(safeW, safeCompW / outScale);
+        outLogicalH = std::max(safeH, safeCompH / outScale);
+    }
+
+    [[nodiscard]] SceneRect resolveWidgetRect(
+        const SceneWidgetModel& w,
+        float logicalW,
+        float logicalH) const noexcept
+    {
+        const float dx = logicalW - std::max(100.0f, width);
+        const float dy = logicalH - std::max(100.0f, height);
+        float rx = w.x;
+        float ry = w.y;
+        float rw = w.w;
+        float rh = w.h;
+        if (w.anchorLeft && w.anchorRight) {
+            rw = std::max(24.0f, w.w + dx);
+        } else if (!w.anchorLeft && w.anchorRight) {
+            rx = w.x + dx;
+        } else if (!w.anchorLeft && !w.anchorRight) {
+            rx = w.x + dx * 0.5f;
+        }
+        if (w.anchorTop && w.anchorBottom) {
+            rh = std::max(18.0f, w.h + dy);
+        } else if (!w.anchorTop && w.anchorBottom) {
+            ry = w.y + dy;
+        } else if (!w.anchorTop && !w.anchorBottom) {
+            ry = w.y + dy * 0.5f;
+        }
+        return SceneRect{rx, ry, rw, rh};
+    }
 
     [[nodiscard]] SceneWidgetModel* findWidget(uint64_t widgetId) noexcept
     {
@@ -405,6 +488,9 @@ struct SceneModel {
     case SceneWidgetKind::LedReadout:          return "LedReadout";
     case SceneWidgetKind::AnalogVuDual:        return "AnalogVuDual";
     case SceneWidgetKind::TapeReelMeter:       return "TapeReelMeter";
+    case SceneWidgetKind::AraTimelineEditor:   return "AraTimelineEditor";
+    case SceneWidgetKind::DynamicEq:           return "DynamicEq";
+    case SceneWidgetKind::CustomNativeView:    return "CustomNativeView";
     }
     return "RotaryKnob";
 }
@@ -457,6 +543,9 @@ struct SceneModel {
     if (s == "LedReadout")          return SceneWidgetKind::LedReadout;
     if (s == "AnalogVuDual")        return SceneWidgetKind::AnalogVuDual;
     if (s == "TapeReelMeter")       return SceneWidgetKind::TapeReelMeter;
+    if (s == "AraTimelineEditor")   return SceneWidgetKind::AraTimelineEditor;
+    if (s == "DynamicEq")           return SceneWidgetKind::DynamicEq;
+    if (s == "CustomNativeView")    return SceneWidgetKind::CustomNativeView;
     return SceneWidgetKind::RotaryKnob;
 }
 

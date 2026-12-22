@@ -122,6 +122,23 @@ PlugitPerformEditor::PlugitPerformEditor(PlugitAudioProcessor& processor)
     addAndMakeVisible(scaleBox_);
 
     addAndMakeVisible(performView_);
+    if (processor_.runtimeConfig().licensingUi.enabled) {
+        licenseOverlay_ = std::make_unique<LicenseOverlayComponent>(processor_);
+        licenseOverlay_->onDismiss = [this]() { showLicenseOverlay(false); };
+        licenseOverlay_->onStateChanged = [this]() {
+            if (licenseOverlay_)
+                licenseBadgeBtn_.setButtonText(licenseOverlay_->badgeText());
+        };
+        licenseBadgeBtn_.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff334155u));
+        licenseBadgeBtn_.setColour(juce::TextButton::textColourOffId, juce::Colour(0xfffde68au));
+        licenseBadgeBtn_.setButtonText(licenseOverlay_->badgeText());
+        licenseBadgeBtn_.onClick = [this]() { showLicenseOverlay(true); };
+        setA11y(licenseBadgeBtn_, "License Status", "Open license activation or trial dialog");
+        addAndMakeVisible(licenseBadgeBtn_);
+        addChildComponent(*licenseOverlay_);
+        if (!licenseOverlay_->isAuthorized() && !licenseOverlay_->isTrialActive())
+            licenseOverlay_->setVisible(true);
+    }
     setResizable(true, true);
     setResizeLimits(640, 380, 3840, 2160);
     setSize(940, 548);
@@ -214,6 +231,18 @@ bool PlugitPerformEditor::loadUiState()
     }
 }
 
+void PlugitPerformEditor::showLicenseOverlay(bool visible)
+{
+    if (!licenseOverlay_)
+        return;
+    licenseOverlay_->refreshState();
+    licenseOverlay_->setVisible(visible);
+    if (visible) {
+        licenseOverlay_->setBounds(getLocalBounds());
+        licenseOverlay_->toFront(true);
+    }
+}
+
 void PlugitPerformEditor::timerCallback()
 {
     syncToolbarLabels();
@@ -277,7 +306,13 @@ void PlugitPerformEditor::resized()
         bar.removeFromRight(6);
         hqBox_.setBounds(bar.removeFromRight(76));
     }
+    if (licenseBadgeBtn_.isVisible()) {
+        bar.removeFromRight(6);
+        licenseBadgeBtn_.setBounds(bar.removeFromRight(82));
+    }
     performView_.setBounds(area);
+    if (licenseOverlay_)
+        licenseOverlay_->setBounds(getLocalBounds());
 
     if (uiStateLoaded_)
         saveUiState();
