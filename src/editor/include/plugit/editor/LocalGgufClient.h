@@ -89,7 +89,8 @@ public:
 
     [[nodiscard]] static std::string buildLocalSystemInstructions(
         const model::AssistExecutionOptions& options,
-        std::string_view prompt);
+        std::string_view prompt,
+        bool existingSceneUsesWebView = false);
 
     [[nodiscard]] static bool hasCompleteTopLevelJsonObject(std::string_view text);
 

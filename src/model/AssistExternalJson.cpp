@@ -1,3 +1,4 @@
+#include "plugit/model/AiGenerationPolicy.h"
 #include "plugit/model/AssistEngine.h"
 #include "plugit/model/SceneModel.h"
 #include <algorithm>
@@ -191,11 +192,118 @@ void applyBackendWidgetBindings(
     }
 }
 
+[[nodiscard]] std::string toLowerAsciiLocal(std::string_view sv)
+{
+    std::string out(sv);
+    for (char& ch : out)
+        ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    return out;
+}
+
+[[nodiscard]] bool parseHexRgb6(std::string_view sv, size_t pos, uint32_t& outArgb)
+{
+    if (pos + 6 > sv.size())
+        return false;
+    uint32_t rgb = 0;
+    for (size_t i = 0; i < 6; ++i) {
+        const unsigned char c = static_cast<unsigned char>(sv[pos + i]);
+        uint32_t d = 0;
+        if (c >= '0' && c <= '9') d = static_cast<uint32_t>(c - '0');
+        else if (c >= 'a' && c <= 'f') d = 10u + static_cast<uint32_t>(c - 'a');
+        else if (c >= 'A' && c <= 'F') d = 10u + static_cast<uint32_t>(c - 'A');
+        else return false;
+        rgb = (rgb << 4) | d;
+    }
+    outArgb = 0xFF000000u | rgb;
+    return true;
+}
+
+[[nodiscard]] float argbLuminance(uint32_t argb) noexcept
+{
+    const float r = static_cast<float>((argb >> 16) & 0xFFu) / 255.0f;
+    const float g = static_cast<float>((argb >> 8) & 0xFFu) / 255.0f;
+    const float b = static_cast<float>(argb & 0xFFu) / 255.0f;
+    return 0.2126f * r + 0.7152f * g + 0.0722f * b;
+}
+
+[[nodiscard]] float argbSaturation(uint32_t argb) noexcept
+{
+    const float r = static_cast<float>((argb >> 16) & 0xFFu) / 255.0f;
+    const float g = static_cast<float>((argb >> 8) & 0xFFu) / 255.0f;
+    const float b = static_cast<float>(argb & 0xFFu) / 255.0f;
+    const float mx = std::max({r, g, b});
+    const float mn = std::min({r, g, b});
+    return (mx > 1.0e-5f) ? ((mx - mn) / mx) : 0.0f;
+}
+
+[[nodiscard]] uint32_t deriveDarkBgFromAccent(uint32_t accentArgb) noexcept
+{
+    const uint32_t r = static_cast<uint32_t>(std::lround(((accentArgb >> 16) & 0xFFu) * 0.12f));
+    const uint32_t g = static_cast<uint32_t>(std::lround(((accentArgb >> 8) & 0xFFu) * 0.12f));
+    const uint32_t b = static_cast<uint32_t>(std::lround((accentArgb & 0xFFu) * 0.12f));
+    return 0xFF000000u | (std::min<uint32_t>(r, 40u) << 16) | (std::min<uint32_t>(g, 40u) << 8) | std::min<uint32_t>(b, 40u);
+}
+
+void applyWidgetUpdateEntry(nlohmann::json& widgetsArr, nlohmann::json wu)
+{
+    if (!wu.is_object() || !widgetsArr.is_array())
+        return;
+    normalizeColorFields(wu);
+    if (wu.contains("style") && wu["style"].is_object())
+        normalizeColorFields(wu["style"]);
+    const uint64_t wid = wu.value<uint64_t>("id", 0);
+    const std::string wLbl = wu.value("label", "");
+    const std::string wLblLow = toLowerAsciiLocal(wLbl);
+    const std::string wKind = wu.value("kind", "");
+
+    auto mergeInto = [&](nlohmann::json& bw) {
+        for (auto wit = wu.begin(); wit != wu.end(); ++wit) {
+            if (wit.key() == "id") continue;
+            if (wit.key() == "widgetStyle" && wit.value().is_string()) {
+                if (!bw.contains("style") || !bw["style"].is_object())
+                    bw["style"] = nlohmann::json::object();
+                bw["style"]["widgetStyle"] = wit.value();
+            } else {
+                bw[wit.key()] = wit.value();
+            }
+        }
+    };
+
+    for (auto& bw : widgetsArr) {
+        if (!bw.is_object()) continue;
+        const uint64_t bwid = bw.value<uint64_t>("id", 0);
+        if (wid != 0 && bwid == wid) {
+            mergeInto(bw);
+            return;
+        }
+    }
+    if (!wLblLow.empty()) {
+        for (auto& bw : widgetsArr) {
+            if (!bw.is_object()) continue;
+            if (toLowerAsciiLocal(bw.value("label", "")) == wLblLow) {
+                mergeInto(bw);
+                return;
+            }
+        }
+    }
+    if (wKind == "LevelMeter" || wKind == "AnalogVuDual") {
+        for (auto& bw : widgetsArr) {
+            if (!bw.is_object()) continue;
+            const std::string bk = bw.value("kind", "");
+            if (bk == "AnalogVuDual" || bk == "LevelMeter") {
+                mergeInto(bw);
+                return;
+            }
+        }
+    }
+}
+
 nlohmann::json mergeCandidateDeltaIntoPatchJson(
     const PatchDocument& targetDoc,
     const nlohmann::json& delta,
     AssistEditScope scope,
-    std::unordered_map<int64_t, uint64_t>* outTempIdMap = nullptr)
+    std::unordered_map<int64_t, uint64_t>* outTempIdMap = nullptr,
+    std::string_view promptLabel = {})
 {
     nlohmann::json base = targetDoc.toJson();
     if (delta.contains("meta") && delta["meta"].is_object()) {
@@ -213,35 +321,45 @@ nlohmann::json mergeCandidateDeltaIntoPatchJson(
         baseGraph = delta["graph"];
     }
 
-    // 1. Optional node removal (and dependent cables)
-    if (delta.contains("removeNodeIds") && delta["removeNodeIds"].is_array() && !delta["removeNodeIds"].empty()) {
+    // 1. Optional node removal (and dependent cables) — forbidden in UiAndShaderOnly;
+    // mass deletion (>50% of >=4 nodes) blocked in ModifyCurrent unless explicitly requested.
+    if (scope != AssistEditScope::UiAndShaderOnly
+        && delta.contains("removeNodeIds") && delta["removeNodeIds"].is_array() && !delta["removeNodeIds"].empty()) {
         std::unordered_set<uint64_t> dropIds;
         for (const auto& idv : delta["removeNodeIds"]) {
             if (idv.is_number_unsigned() || idv.is_number_integer())
                 dropIds.insert(idv.get<uint64_t>());
         }
-        if (baseGraph.contains("nodes") && baseGraph["nodes"].is_array()) {
-            nlohmann::json kept = nlohmann::json::array();
-            for (auto& n : baseGraph["nodes"]) {
-                if (!dropIds.contains(n.value<uint64_t>("id", 0)))
-                    kept.push_back(std::move(n));
+        const size_t curCount = (baseGraph.contains("nodes") && baseGraph["nodes"].is_array())
+            ? baseGraph["nodes"].size() : 0u;
+        const bool blockMassDelete = (scope == AssistEditScope::ModifyCurrent)
+            && curCount >= 4u
+            && (dropIds.size() * 2u > curCount)
+            && !AiGenerationPolicy::promptRequestsDestructiveClear(promptLabel);
+        if (!blockMassDelete) {
+            if (baseGraph.contains("nodes") && baseGraph["nodes"].is_array()) {
+                nlohmann::json kept = nlohmann::json::array();
+                for (auto& n : baseGraph["nodes"]) {
+                    if (!dropIds.contains(n.value<uint64_t>("id", 0)))
+                        kept.push_back(std::move(n));
+                }
+                baseGraph["nodes"] = std::move(kept);
             }
-            baseGraph["nodes"] = std::move(kept);
-        }
-        if (baseGraph.contains("cables") && baseGraph["cables"].is_array()) {
-            nlohmann::json keptC = nlohmann::json::array();
-            for (auto& c : baseGraph["cables"]) {
-                const uint64_t sId = c.value<uint64_t>("srcNodeId", 0);
-                const uint64_t dId = c.value<uint64_t>("dstNodeId", 0);
-                if (!dropIds.contains(sId) && !dropIds.contains(dId))
-                    keptC.push_back(std::move(c));
+            if (baseGraph.contains("cables") && baseGraph["cables"].is_array()) {
+                nlohmann::json keptC = nlohmann::json::array();
+                for (auto& c : baseGraph["cables"]) {
+                    const uint64_t sId = c.value<uint64_t>("srcNodeId", 0);
+                    const uint64_t dId = c.value<uint64_t>("dstNodeId", 0);
+                    if (!dropIds.contains(sId) && !dropIds.contains(dId))
+                        keptC.push_back(std::move(c));
+                }
+                baseGraph["cables"] = std::move(keptC);
             }
-            baseGraph["cables"] = std::move(keptC);
         }
     }
 
-    // 2. Targeted parameter updates
-    if (delta.contains("paramUpdates")) {
+    // 2. Targeted parameter updates — forbidden in UiAndShaderOnly
+    if (scope != AssistEditScope::UiAndShaderOnly && delta.contains("paramUpdates")) {
         const auto& pu = delta["paramUpdates"];
         if (pu.is_array()) {
             for (const auto& item : pu) {
@@ -300,43 +418,79 @@ nlohmann::json mergeCandidateDeltaIntoPatchJson(
         return base;
     }
 
+    const bool baseUsesWeb = baseScene.value("useWebViewUi", false);
+    const bool allowWebView = baseUsesWeb || AiGenerationPolicy::promptExplicitlyRequestsWebView(promptLabel);
+    const uint32_t origBg = baseScene.value<uint32_t>("backgroundColor", 0xff0d1117u);
+    const uint32_t origAccent = baseScene.value<uint32_t>("accentColor", 0xff38bdf8u);
+    bool strippedSpuriousWebView = false;
+    bool suppliedNewCustomShader = false;
+
     if (delta.contains("scene") && delta["scene"].is_object()) {
         nlohmann::json s = delta["scene"];
         normalizeColorFields(s);
+        if (!allowWebView) {
+            for (const char* wk : {"webUiHtml", "webUiCss", "webUiJs"}) {
+                if (s.contains(wk) && s[wk].is_string() && !s[wk].get<std::string>().empty())
+                    strippedSpuriousWebView = true;
+                s.erase(wk);
+            }
+            if (s.contains("useWebViewUi") && s["useWebViewUi"].is_boolean() && s["useWebViewUi"].get<bool>())
+                strippedSpuriousWebView = true;
+            s.erase("useWebViewUi");
+            baseScene["useWebViewUi"] = false;
+        }
+        if (s.contains("customFragmentShader") && s["customFragmentShader"].is_string()
+            && !s["customFragmentShader"].get<std::string>().empty()) {
+            suppliedNewCustomShader = true;
+        }
         for (auto it = s.begin(); it != s.end(); ++it) {
-            if (it.key() == "widgetUpdates")
+            if (it.key() == "widgetUpdates" || it.key() == "removeWidgetIds")
                 continue;
             if (it.key() == "widgets" && it.value().is_array() && it.value().empty())
                 continue; // Do not wipe existing widgets when partial scene omits/empties them accidentally
             if (it.key() == "widgets" && it.value().is_array()) {
-                nlohmann::json normW = it.value();
-                for (auto& w : normW) {
-                    normalizeColorFields(w);
-                    if (w.contains("style") && w["style"].is_object())
-                        normalizeColorFields(w["style"]);
+                const size_t baseCount = (baseScene.contains("widgets") && baseScene["widgets"].is_array())
+                    ? baseScene["widgets"].size() : 0u;
+                const bool shrinkGuard = (scope == AssistEditScope::UiAndShaderOnly)
+                    && baseCount >= 2u
+                    && it.value().size() * 2u < baseCount
+                    && !AiGenerationPolicy::promptRequestsDestructiveClear(promptLabel);
+                if (shrinkGuard) {
+                    for (const auto& wu : it.value())
+                        applyWidgetUpdateEntry(baseScene["widgets"], wu);
+                } else {
+                    nlohmann::json normW = it.value();
+                    for (auto& w : normW) {
+                        normalizeColorFields(w);
+                        if (w.contains("style") && w["style"].is_object())
+                            normalizeColorFields(w["style"]);
+                    }
+                    baseScene["widgets"] = std::move(normW);
                 }
-                baseScene["widgets"] = std::move(normW);
             } else {
                 baseScene[it.key()] = it.value();
             }
         }
-        if (s.contains("widgetUpdates") && s["widgetUpdates"].is_array() && baseScene.contains("widgets") && baseScene["widgets"].is_array()) {
-            for (auto wu : s["widgetUpdates"]) {
-                if (!wu.is_object()) continue;
-                normalizeColorFields(wu);
-                const uint64_t wid = wu.value<uint64_t>("id", 0);
-                const std::string wLbl = wu.value("label", "");
-                for (auto& bw : baseScene["widgets"]) {
-                    const bool match = (wid != 0 && bw.value<uint64_t>("id", 0) == wid)
-                        || (!wLbl.empty() && bw.value("label", "") == wLbl);
-                    if (!match) continue;
-                    for (auto wit = wu.begin(); wit != wu.end(); ++wit) {
-                        if (wit.key() == "id") continue;
-                        bw[wit.key()] = wit.value();
-                    }
-                    break;
-                }
+        if (s.contains("removeWidgetIds") && s["removeWidgetIds"].is_array()
+            && baseScene.contains("widgets") && baseScene["widgets"].is_array()) {
+            std::unordered_set<uint64_t> dropWids;
+            for (const auto& idv : s["removeWidgetIds"]) {
+                if (idv.is_number_unsigned() || idv.is_number_integer())
+                    dropWids.insert(idv.get<uint64_t>());
             }
+            if (!dropWids.empty()) {
+                nlohmann::json keptW = nlohmann::json::array();
+                for (auto& bw : baseScene["widgets"]) {
+                    if (!dropWids.contains(bw.value<uint64_t>("id", 0)))
+                        keptW.push_back(std::move(bw));
+                }
+                baseScene["widgets"] = std::move(keptW);
+            }
+        }
+        if (s.contains("widgetUpdates") && s["widgetUpdates"].is_array()
+            && baseScene.contains("widgets") && baseScene["widgets"].is_array()) {
+            for (const auto& wu : s["widgetUpdates"])
+                applyWidgetUpdateEntry(baseScene["widgets"], wu);
         }
     }
 
@@ -344,24 +498,38 @@ nlohmann::json mergeCandidateDeltaIntoPatchJson(
     if (delta.contains("customFragmentShader") && delta["customFragmentShader"].is_string()) {
         baseScene["customFragmentShader"] = delta["customFragmentShader"];
         baseScene["gpuShaderEnabled"] = true;
+        if (!delta["customFragmentShader"].get<std::string>().empty())
+            suppliedNewCustomShader = true;
     } else if (delta.contains("shader") && delta["shader"].is_string()) {
         baseScene["customFragmentShader"] = delta["shader"];
         baseScene["gpuShaderEnabled"] = true;
+        if (!delta["shader"].get<std::string>().empty())
+            suppliedNewCustomShader = true;
     }
     if (delta.contains("shaderPresetId") && delta["shaderPresetId"].is_string()) {
         baseScene["shaderPresetId"] = delta["shaderPresetId"];
         baseScene["gpuShaderEnabled"] = true;
     }
-    if (delta.contains("webUiHtml") && delta["webUiHtml"].is_string()) {
-        baseScene["webUiHtml"] = delta["webUiHtml"];
-        baseScene["useWebViewUi"] = true;
+    if (allowWebView) {
+        if (delta.contains("webUiHtml") && delta["webUiHtml"].is_string()) {
+            baseScene["webUiHtml"] = delta["webUiHtml"];
+            baseScene["useWebViewUi"] = true;
+        }
+        if (delta.contains("webUiCss") && delta["webUiCss"].is_string())
+            baseScene["webUiCss"] = delta["webUiCss"];
+        if (delta.contains("webUiJs") && delta["webUiJs"].is_string())
+            baseScene["webUiJs"] = delta["webUiJs"];
+        if (delta.contains("useWebViewUi") && delta["useWebViewUi"].is_boolean())
+            baseScene["useWebViewUi"] = delta["useWebViewUi"];
+    } else {
+        for (const char* wk : {"webUiHtml", "webUiCss", "webUiJs"}) {
+            if (delta.contains(wk) && delta[wk].is_string() && !delta[wk].get<std::string>().empty())
+                strippedSpuriousWebView = true;
+        }
+        if (delta.contains("useWebViewUi") && delta["useWebViewUi"].is_boolean() && delta["useWebViewUi"].get<bool>())
+            strippedSpuriousWebView = true;
+        baseScene["useWebViewUi"] = false;
     }
-    if (delta.contains("webUiCss") && delta["webUiCss"].is_string())
-        baseScene["webUiCss"] = delta["webUiCss"];
-    if (delta.contains("webUiJs") && delta["webUiJs"].is_string())
-        baseScene["webUiJs"] = delta["webUiJs"];
-    if (delta.contains("useWebViewUi") && delta["useWebViewUi"].is_boolean())
-        baseScene["useWebViewUi"] = delta["useWebViewUi"];
 
     // Top-level color convenience keys
     nlohmann::json topColors = delta;
@@ -369,6 +537,120 @@ nlohmann::json mergeCandidateDeltaIntoPatchJson(
     for (const char* ck : {"backgroundColor", "accentColor", "plateColor", "textColor", "knobsColor", "dockColor"}) {
         if (topColors.contains(ck) && topColors[ck].is_number_unsigned())
             baseScene[ck] = topColors[ck];
+    }
+
+    // Explicit prompt visual rescue for native UiAndShaderOnly edits (prevents stripped WebView stubs
+    // or missed meter/theme directives from leaving the user staring at a blank/unchanged panel).
+    if (scope == AssistEditScope::UiAndShaderOnly && !promptLabel.empty()) {
+        const std::string pLow = toLowerAsciiLocal(promptLabel);
+        // 1. Single-meter directive: AnalogVuDual -> LevelMeter
+        const bool wantsSingleMeter =
+            ((pLow.find("single") != std::string::npos || pLow.find("one ") != std::string::npos)
+                && (pLow.find("meter") != std::string::npos || pLow.find("metre") != std::string::npos
+                    || pLow.find("vu") != std::string::npos || pLow.find("levelmeter") != std::string::npos))
+            || (pLow.find("replace") != std::string::npos
+                && (pLow.find("analogvudual") != std::string::npos || pLow.find("levelmeter") != std::string::npos));
+        if (wantsSingleMeter && baseScene.contains("widgets") && baseScene["widgets"].is_array()) {
+            const std::string targetStyle =
+                (pLow.find("seg_led") != std::string::npos || pLow.find("led") != std::string::npos)
+                    ? std::string("seg_led")
+                    : ((pLow.find("needle") != std::string::npos || pLow.find("vu") != std::string::npos
+                        || pLow.find("analog") != std::string::npos)
+                        ? std::string("needle_vu")
+                        : std::string{});
+            bool convertedAny = false;
+            for (auto& bw : baseScene["widgets"]) {
+                if (!bw.is_object()) continue;
+                const std::string bwKind = bw.value("kind", "");
+                const std::string existingStyle = (bw.contains("style") && bw["style"].is_object())
+                    ? bw["style"].value("widgetStyle", "")
+                    : std::string{};
+                if (bwKind == "AnalogVuDual"
+                    || (bwKind == "LevelMeter" && !targetStyle.empty() && existingStyle.empty()))
+                {
+                    bw["kind"] = "LevelMeter";
+                    if (!targetStyle.empty()) {
+                        if (!bw.contains("style") || !bw["style"].is_object())
+                            bw["style"] = nlohmann::json::object();
+                        bw["style"]["widgetStyle"] = targetStyle;
+                    }
+                    convertedAny = true;
+                }
+            }
+            if (convertedAny && !targetStyle.empty())
+                baseScene["meterStyle"] = targetStyle;
+        }
+
+        // 2. Explicit theme color directive if model missed accentColor (e.g. buried it in stripped CSS)
+        const uint32_t curAccent = baseScene.value<uint32_t>("accentColor", origAccent);
+        const uint32_t curBg = baseScene.value<uint32_t>("backgroundColor", origBg);
+        if (curAccent == origAccent) {
+            std::vector<uint32_t> hexColors;
+            for (size_t i = 0; i < promptLabel.size(); ++i) {
+                if (promptLabel[i] == '#') {
+                    uint32_t argb = 0;
+                    if (parseHexRgb6(promptLabel, i + 1, argb)) {
+                        hexColors.push_back(argb);
+                        i += 6;
+                    }
+                }
+            }
+            if (!hexColors.empty()) {
+                uint32_t bestAcc = hexColors.front();
+                float bestAccScore = argbLuminance(bestAcc) + argbSaturation(bestAcc) * 0.6f;
+                uint32_t bestBg = hexColors.front();
+                float minLum = argbLuminance(bestBg);
+                for (uint32_t c : hexColors) {
+                    const float sc = argbLuminance(c) + argbSaturation(c) * 0.6f;
+                    if (sc > bestAccScore) {
+                        bestAccScore = sc;
+                        bestAcc = c;
+                    }
+                    const float lm = argbLuminance(c);
+                    if (lm < minLum) {
+                        minLum = lm;
+                        bestBg = c;
+                    }
+                }
+                baseScene["accentColor"] = bestAcc;
+                if (curBg == origBg) {
+                    baseScene["backgroundColor"] = (hexColors.size() >= 2 && bestBg != bestAcc)
+                        ? bestBg
+                        : deriveDarkBgFromAccent(bestAcc);
+                }
+            } else if (strippedSpuriousWebView) {
+                uint32_t wordAcc = 0, wordBg = 0;
+                if (pLow.find("emerald") != std::string::npos || pLow.find("green") != std::string::npos) {
+                    wordAcc = 0xff10b981u; wordBg = 0xff07130eu;
+                } else if (pLow.find("purple") != std::string::npos || pLow.find("violet") != std::string::npos) {
+                    wordAcc = 0xffa855f7u; wordBg = 0xff0c0818u;
+                } else if (pLow.find("amber") != std::string::npos || pLow.find("gold") != std::string::npos) {
+                    wordAcc = 0xfff59e0bu; wordBg = 0xff141008u;
+                } else if (pLow.find("red") != std::string::npos || pLow.find("crimson") != std::string::npos) {
+                    wordAcc = 0xffef4444u; wordBg = 0xff14080au;
+                } else if (pLow.find("blue") != std::string::npos || pLow.find("cyan") != std::string::npos) {
+                    wordAcc = 0xff38bdf8u; wordBg = 0xff081018u;
+                }
+                if (wordAcc != 0) {
+                    baseScene["accentColor"] = wordAcc;
+                    if (curBg == origBg)
+                        baseScene["backgroundColor"] = wordBg;
+                }
+            }
+        }
+
+        // 3. Stale hardcoded shader tint guard: if accentColor changed without a new shader,
+        // clear any hardcoded non-u_accent custom shader so the new theme color actually shows.
+        const uint32_t finalAccent = baseScene.value<uint32_t>("accentColor", origAccent);
+        if (finalAccent != origAccent && !suppliedNewCustomShader
+            && baseScene.contains("customFragmentShader") && baseScene["customFragmentShader"].is_string()) {
+            const std::string& oldShader = baseScene["customFragmentShader"].get_ref<const std::string&>();
+            if (!oldShader.empty() && oldShader.find("u_accent") == std::string::npos) {
+                baseScene["customFragmentShader"] = "";
+                baseScene["gpuShaderEnabled"] = true;
+                baseScene["shaderPresetId"] = "obsidian_grid";
+            }
+        }
     }
 
     return base;
@@ -1156,7 +1438,7 @@ AssistTurnRecord AssistEngine::applyExternalPatchJson(
 
     std::unordered_map<int64_t, uint64_t> tempIdMap;
     nlohmann::json resolvedJson = isPartialDelta
-        ? mergeCandidateDeltaIntoPatchJson(targetDoc, candidatePatchJson, options.scope, &tempIdMap)
+        ? mergeCandidateDeltaIntoPatchJson(targetDoc, candidatePatchJson, options.scope, &tempIdMap, promptLabel)
         : [&]() {
               nlohmann::json cp = candidatePatchJson;
               if (cp.contains("scene") && cp["scene"].is_object())
@@ -1168,6 +1450,10 @@ AssistTurnRecord AssistEngine::applyExternalPatchJson(
     if (options.scope == AssistEditScope::BackendDspOnly && beforeJson.contains("scene")) {
         resolvedJson["scene"] = beforeJson["scene"];
         applyBackendWidgetBindings(resolvedJson["scene"], candidatePatchJson, tempIdMap);
+    }
+    // Double-lock Graph preservation in UiAndShaderOnly mode (even if candidate contained graph mutations)
+    if (options.scope == AssistEditScope::UiAndShaderOnly && beforeJson.contains("graph")) {
+        resolvedJson["graph"] = beforeJson["graph"];
     }
 
     auto canonicalizeAndDeduplicateGraph = [&](auto& self, nlohmann::json& graphObj) -> void {
@@ -1299,6 +1585,38 @@ AssistTurnRecord AssistEngine::applyExternalPatchJson(
 
     sanitizeCandidateSceneAndGraphFields(resolvedJson);
 
+    std::vector<PatchDiagnosticItem> policyDiagnostics;
+    if (resolvedJson.contains("graph") && resolvedJson["graph"].is_object())
+        AiGenerationPolicy::enforceGraphAndAudioSafetyLimits(resolvedJson["graph"], registry);
+
+    if (resolvedJson.contains("scene") && resolvedJson["scene"].is_object()) {
+        auto& scJson = resolvedJson["scene"];
+        if (scJson.contains("customFragmentShader") && scJson["customFragmentShader"].is_string()) {
+            const std::string& glsl = scJson["customFragmentShader"].get_ref<const std::string&>();
+            if (!glsl.empty()) {
+                std::string shaderReason;
+                if (!AiGenerationPolicy::validateGlslFragmentShaderSafety(glsl, &shaderReason)) {
+                    scJson["customFragmentShader"] = "";
+                    scJson["gpuShaderEnabled"] = true;
+                    scJson["shaderPresetId"] = "obsidian_grid";
+                    policyDiagnostics.push_back({ValidationSeverity::Info, "AI_SHADER_GUARD", 0, 0, 0, {},
+                                                 "Replaced unsafe GLSL shader with obsidian_grid: " + shaderReason, true});
+                }
+            }
+        }
+        if (scJson.value("useWebViewUi", false)) {
+            std::vector<std::string> webWarnings;
+            const bool webOk = AiGenerationPolicy::sanitizeOfflineWebUiPayload(scJson, &webWarnings);
+            for (auto& ww : webWarnings) {
+                policyDiagnostics.push_back({ValidationSeverity::Info, webOk ? "AI_WEBVIEW_SANITIZED" : "AI_WEBVIEW_STUB_DISABLED",
+                                             0, 0, 0, {}, std::move(ww), true});
+            }
+        }
+        AiGenerationPolicy::enforceColorAndContrastRules(scJson);
+        AiGenerationPolicy::enforceSceneAndWidgetLimits(
+            scJson, registry, resolvedJson.contains("graph") ? &resolvedJson["graph"] : nullptr);
+    }
+
     bool loaded = false;
     try {
         loaded = candidate.fromJson(resolvedJson, registry, &parseErr);
@@ -1314,10 +1632,18 @@ AssistTurnRecord AssistEngine::applyExternalPatchJson(
     }
 
     // Repair clipped scene bounds, overlapping controls, and mid-panel floating keyboards cleanly
-    if (!isPartialDelta && !candidate.scene().widgets.empty())
+    const bool widgetsReplacedOrGrew = isPartialDelta
+        && (candidate.scene().widgets.size() > beforeClone.scene().widgets.size()
+            || (candidatePatchJson.contains("scene") && candidatePatchJson["scene"].is_object()
+                && candidatePatchJson["scene"].contains("widgets")
+                && candidatePatchJson["scene"]["widgets"].is_array()
+                && candidatePatchJson["scene"]["widgets"].size() >= beforeClone.scene().widgets.size()));
+    if ((!isPartialDelta || widgetsReplacedOrGrew) && !candidate.scene().widgets.empty())
         reflowMisplacedSceneWidgetsAndBounds(candidate.scene());
 
     rec.validation = PatchValidator::validateAndRepair(candidate, registry, true, 3);
+    for (auto& pd : policyDiagnostics)
+        rec.validation.diagnostics.push_back(std::move(pd));
     rec.diff = computeDiffSummary(beforeClone, candidate, registry);
 
     if (!rec.validation.sanity.compiledOk) {

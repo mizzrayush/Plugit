@@ -64,6 +64,7 @@ add_library(plugit_model STATIC
     AssistDatitDspBuilder.cpp
     AssistSurgicalEditor.cpp
     AssistExternalJson.cpp
+    AiGenerationPolicy.cpp
     McpDocsIndex.cpp
     McpDocsCatalog.cpp
     DatitLibrary73Programs.cpp

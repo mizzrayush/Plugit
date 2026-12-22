@@ -283,4 +283,24 @@ void PlugitPerformEditor::resized()
         saveUiState();
 }
 
+void PlugitPerformEditor::visibilityChanged()
+{
+    if (isShowing() && getPeer() != nullptr)
+        performView_.grabKeyboardFocus();
+}
+
+bool PlugitPerformEditor::keyPressed(const juce::KeyPress& key)
+{
+    if (dynamic_cast<juce::TextEditor*>(juce::Component::getCurrentlyFocusedComponent()) != nullptr)
+        return false;
+    return performView_.keyPressed(key);
+}
+
+bool PlugitPerformEditor::keyStateChanged(bool isKeyDown)
+{
+    if (dynamic_cast<juce::TextEditor*>(juce::Component::getCurrentlyFocusedComponent()) != nullptr)
+        return false;
+    return performView_.keyStateChanged(isKeyDown);
+}
+
 } // namespace plugit::runtime

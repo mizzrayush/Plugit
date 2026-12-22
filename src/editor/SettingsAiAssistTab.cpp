@@ -132,7 +132,7 @@ SettingsAiAssistTab::SettingsAiAssistTab(StudioPreferences& prefs, runtime::Plug
                                   juce::dontSendNotification);
         } else {
             tokenWarnLbl_.setColour(juce::Label::textColourId, theme::live(ThemeToken::SecondaryText));
-            tokenWarnLbl_.setText("Default uses trained budgets (1,536-3,584 tok) for reliable JSON; edit in multi-steps for huge racks.",
+            tokenWarnLbl_.setText("Default uses trained budgets (1.5K-3.5K tok) with repeat-loop, scope-lock & GLSL/WebView guards.",
                                   juce::dontSendNotification);
         }
     };

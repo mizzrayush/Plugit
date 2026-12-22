@@ -1,4 +1,5 @@
 #include "plugit/editor/LocalGgufLoraOrchestrator.h"
+#include "plugit/model/AiGenerationPolicy.h"
 #include "plugit/nodes/CoreNodes.h"
 #include <algorithm>
 #include <cctype>
@@ -412,9 +413,7 @@ std::string LocalGgufLoraOrchestrator::buildStage2UiPrompt(
     std::string_view userPrompt,
     const nlohmann::json& stage2UiCtx)
 {
-    const std::string pLow = toLowerAscii(userPrompt);
-    if (containsWordCI(pLow, "webview") || containsWordCI(pLow, "html")
-        || containsWordCI(pLow, "css") || containsWordCI(pLow, "web ui")) {
+    if (model::AiGenerationPolicy::promptExplicitlyRequestsWebView(userPrompt)) {
         return "build an offline HTML/CSS/JS WebView2 commercial plugin UI for: " + std::string(userPrompt);
     }
 
@@ -476,6 +475,12 @@ bool LocalGgufLoraOrchestrator::mergeTwoStageCreateResults(
             for (const auto& kv : srcScene->items())
                 sceneObj[kv.key()] = kv.value();
         }
+    }
+    if (!model::AiGenerationPolicy::promptExplicitlyRequestsWebView(prompt)) {
+        sceneObj.erase("webUiHtml");
+        sceneObj.erase("webUiCss");
+        sceneObj.erase("webUiJs");
+        sceneObj["useWebViewUi"] = false;
     }
 
     // Preserve explicit widgetBindings returned by Pass 1 if Pass 2 left any control unbound

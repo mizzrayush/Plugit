@@ -16,6 +16,7 @@ ScenePerformComponent::ScenePerformComponent(PlugitAudioProcessor& processor)
     : processor_(processor)
     , gpuRenderer_(processor)
 {
+    qwertyHeldNoteBySlot_.fill(-1);
     setWantsKeyboardFocus(true);
     setOpaque(false);
     startTimerHz(30);
@@ -24,6 +25,7 @@ ScenePerformComponent::ScenePerformComponent(PlugitAudioProcessor& processor)
 ScenePerformComponent::~ScenePerformComponent()
 {
     stopTimer();
+    releaseAllQwertyMidiNotes();
     endActiveGestures();
     if (webViewHost_) {
         removeChildComponent(webViewHost_.get());
@@ -84,6 +86,7 @@ void ScenePerformComponent::syncWebViewHost(
 void ScenePerformComponent::parentHierarchyChanged()
 {
     if (!isShowing() || getPeer() == nullptr) {
+        releaseAllQwertyMidiNotes();
         endActiveGestures();
         gpuRenderer_.detach();
         return;
@@ -94,6 +97,7 @@ void ScenePerformComponent::parentHierarchyChanged()
 void ScenePerformComponent::visibilityChanged()
 {
     if (!isShowing() || getPeer() == nullptr || hasOverlayModal()) {
+        releaseAllQwertyMidiNotes();
         endActiveGestures();
         if (webViewHost_) {
             removeChildComponent(webViewHost_.get());
@@ -131,6 +135,21 @@ void ScenePerformComponent::visibilityChanged()
 
 void ScenePerformComponent::timerCallback()
 {
+    if (getPeer() != nullptr) {
+        bool anyHeld = false;
+        for (int n : qwertyHeldNoteBySlot_) {
+            if (n >= 0) {
+                anyHeld = true;
+                break;
+            }
+        }
+        if (anyHeld) {
+            if (!isShowing() || !hasKeyboardFocus(true))
+                releaseAllQwertyMidiNotes();
+            else
+                (void)syncQwertyMidiKeyReleases();
+        }
+    }
     if (!reducedMotion_)
         animPhaseSec_ += timerDtSec_;
     processor_.readVisualTelemetry(latestTelemetry_);
@@ -760,6 +779,7 @@ void ScenePerformComponent::notifyPatchReloaded()
     jackDragHoverDstId_ = 0;
     draggingStateDotIdx_ = -1;
     activeMidiNote_ = -1;
+    releaseAllQwertyMidiNotes();
     heldMidiNotes_.fill(false);
     hoveredTooltip_.clear();
     cachedBgImagePath_.clear();
@@ -2518,6 +2538,183 @@ void ScenePerformComponent::openRackBrowserModal(uint64_t widgetId)
     repaint();
 }
 
+namespace {
+
+constexpr std::array<int, 18> kQwertyMidiKeys = {
+    'A', 'W', 'S', 'E', 'D', 'F', 'T', 'G', 'Y', 'H', 'U', 'J', 'K', 'O', 'L', 'P', ';', '\''
+};
+
+[[nodiscard]] int normalizeQwertyKey(int keyCode, juce::juce_wchar textChar) noexcept
+{
+    if (keyCode >= 'a' && keyCode <= 'z')
+        return keyCode - 'a' + 'A';
+    if (keyCode >= 'A' && keyCode <= 'Z')
+        return keyCode;
+    if (keyCode == ';' || textChar == ';' || keyCode == 0xBA)
+        return ';';
+    if (keyCode == '\'' || textChar == '\'' || keyCode == 0xDE)
+        return '\'';
+    return keyCode;
+}
+
+[[nodiscard]] bool isQwertySlotKeyDown(int slotKey) noexcept
+{
+    if (juce::KeyPress::isKeyCurrentlyDown(slotKey))
+        return true;
+    if (slotKey == ';')
+        return juce::KeyPress::isKeyCurrentlyDown(0xBA);
+    if (slotKey == '\'')
+        return juce::KeyPress::isKeyCurrentlyDown(0xDE);
+    return false;
+}
+
+} // namespace
+
+bool ScenePerformComponent::isQwertyMidiEnabledForCurrentPatch() const
+{
+    if (hasOverlayModal())
+        return false;
+    if (numericEntryEditor_ && numericEntryEditor_->isVisible())
+        return false;
+    if (webViewHost_ && webViewHost_->isVisible())
+        return false;
+    if (processor_.liveSceneRuntime().hasLiveSceneContent())
+        return false;
+
+    std::lock_guard<std::mutex> lock(processor_.modelMutex());
+    const auto& doc = processor_.patchDocument();
+    if (doc.meta().pluginRole == "instrument")
+        return true;
+    for (const auto& w : doc.scene().widgets) {
+        if (w.kind == model::SceneWidgetKind::Keyboard
+            || w.kind == model::SceneWidgetKind::ChordStrip)
+            return true;
+    }
+    for (const auto& n : doc.nodes()) {
+        if (n.typeId == "core.midi_in"
+            || n.typeId == "mod.poly_module"
+            || n.typeId == "core.poly_container")
+            return true;
+    }
+    return false;
+}
+
+int ScenePerformComponent::qwertySlotIndexForKey(int keyCode, juce::juce_wchar textChar) const noexcept
+{
+    const int norm = normalizeQwertyKey(keyCode, textChar);
+    for (size_t i = 0; i < kQwertyMidiKeys.size(); ++i) {
+        if (kQwertyMidiKeys[i] == norm)
+            return static_cast<int>(i);
+    }
+    return -1;
+}
+
+void ScenePerformComponent::releaseAllQwertyMidiNotes()
+{
+    bool releasedAny = false;
+    for (size_t i = 0; i < qwertyHeldNoteBySlot_.size(); ++i) {
+        const int note = qwertyHeldNoteBySlot_[i];
+        if (note >= 0 && note < 128) {
+            qwertyHeldNoteBySlot_[i] = -1;
+            if (activeMidiNote_ != note)
+                heldMidiNotes_[static_cast<size_t>(note)] = false;
+            processor_.pushEditorMidi(0x80u, static_cast<uint8_t>(note), 0);
+            releasedAny = true;
+        }
+    }
+    if (releasedAny) {
+        overlayRepaintNeeded_ = true;
+        refreshUiNow();
+    }
+}
+
+bool ScenePerformComponent::handleQwertyMidiKeyDown(int keyCode, juce::juce_wchar textChar)
+{
+    const int norm = normalizeQwertyKey(keyCode, textChar);
+    if (norm == 'Z') {
+        releaseAllQwertyMidiNotes();
+        qwertyOctave_ = std::clamp(qwertyOctave_ - 1, 1, 7);
+        refreshUiNow();
+        return true;
+    }
+    if (norm == 'X') {
+        releaseAllQwertyMidiNotes();
+        qwertyOctave_ = std::clamp(qwertyOctave_ + 1, 1, 7);
+        refreshUiNow();
+        return true;
+    }
+    if (norm == 'C') {
+        qwertyVelocity_ = std::clamp(qwertyVelocity_ - 16, 24, 127);
+        refreshUiNow();
+        return true;
+    }
+    if (norm == 'V') {
+        qwertyVelocity_ = std::clamp(qwertyVelocity_ + 16, 24, 127);
+        refreshUiNow();
+        return true;
+    }
+
+    const int slot = qwertySlotIndexForKey(norm, textChar);
+    if (slot < 0)
+        return false;
+    if (qwertyHeldNoteBySlot_[static_cast<size_t>(slot)] >= 0)
+        return true; // Suppress OS key-repeat double NoteOn
+
+    const int note = std::clamp((qwertyOctave_ + 1) * 12 + slot, 0, 127);
+    qwertyHeldNoteBySlot_[static_cast<size_t>(slot)] = note;
+    heldMidiNotes_[static_cast<size_t>(note)] = true;
+    processor_.pushEditorMidi(0x90u, static_cast<uint8_t>(note), static_cast<uint8_t>(qwertyVelocity_));
+    refreshUiNow();
+    return true;
+}
+
+bool ScenePerformComponent::syncQwertyMidiKeyReleases()
+{
+    bool releasedAny = false;
+    for (size_t i = 0; i < qwertyHeldNoteBySlot_.size(); ++i) {
+        const int note = qwertyHeldNoteBySlot_[i];
+        if (note >= 0 && note < 128 && !isQwertySlotKeyDown(kQwertyMidiKeys[i])) {
+            qwertyHeldNoteBySlot_[i] = -1;
+            if (activeMidiNote_ != note)
+                heldMidiNotes_[static_cast<size_t>(note)] = false;
+            processor_.pushEditorMidi(0x80u, static_cast<uint8_t>(note), 0);
+            releasedAny = true;
+        }
+    }
+    if (releasedAny) {
+        overlayRepaintNeeded_ = true;
+        refreshUiNow();
+    }
+    return releasedAny;
+}
+
+bool ScenePerformComponent::simulateQwertyKeyForTest(int keyCode, bool isDown)
+{
+    if (!isQwertyMidiEnabledForCurrentPatch())
+        return false;
+    if (isDown)
+        return handleQwertyMidiKeyDown(keyCode, static_cast<juce::juce_wchar>(keyCode));
+    const int slot = qwertySlotIndexForKey(keyCode, static_cast<juce::juce_wchar>(keyCode));
+    if (slot < 0)
+        return false;
+    const int note = qwertyHeldNoteBySlot_[static_cast<size_t>(slot)];
+    if (note >= 0 && note < 128) {
+        qwertyHeldNoteBySlot_[static_cast<size_t>(slot)] = -1;
+        if (activeMidiNote_ != note)
+            heldMidiNotes_[static_cast<size_t>(note)] = false;
+        processor_.pushEditorMidi(0x80u, static_cast<uint8_t>(note), 0);
+        overlayRepaintNeeded_ = true;
+        refreshUiNow();
+        return true;
+    }
+    return false;
+}
+
+void ScenePerformComponent::focusLost(FocusChangeType)
+{
+    releaseAllQwertyMidiNotes();
+}
+
 bool ScenePerformComponent::keyPressed(const juce::KeyPress& key)
 {
     overlayRepaintNeeded_ = true;
@@ -2556,6 +2753,7 @@ bool ScenePerformComponent::keyPressed(const juce::KeyPress& key)
     if (handlePerformAccessibilityKeyPress(key))
         return true;
     if (key == juce::KeyPress::escapeKey) {
+        releaseAllQwertyMidiNotes();
         processor_.liveSceneRuntime().handleMouseUp(processor_, true);
         processor_.liveSceneRuntime().handleKeyEvent(processor_, 27, true);
         return true;
@@ -2570,6 +2768,12 @@ bool ScenePerformComponent::keyPressed(const juce::KeyPress& key)
         if (code >= 0 && code < 256 && processor_.liveSceneRuntime().handleKeyEvent(processor_, code, true))
             return true;
     }
+    if (!key.getModifiers().isCommandDown() && !key.getModifiers().isCtrlDown() && !key.getModifiers().isAltDown()
+        && isQwertyMidiEnabledForCurrentPatch())
+    {
+        if (handleQwertyMidiKeyDown(key.getKeyCode(), key.getTextCharacter()))
+            return true;
+    }
     if (key == juce::KeyPress::spaceKey) {
         processor_.setStandalonePlaying(!processor_.standalonePlaying());
         refreshUiNow();
@@ -2581,8 +2785,9 @@ bool ScenePerformComponent::keyPressed(const juce::KeyPress& key)
 bool ScenePerformComponent::keyStateChanged(bool)
 {
     overlayRepaintNeeded_ = true;
+    const bool releasedQwerty = syncQwertyMidiKeyReleases();
     if (!processor_.liveSceneRuntime().hasLiveSceneContent())
-        return false;
+        return releasedQwerty;
     const int watchedKeys[] = { 'W', 'A', 'S', 'D', 'Q', 'E', 'R', ' ',
                                 juce::KeyPress::leftKey, juce::KeyPress::upKey,
                                 juce::KeyPress::rightKey, juce::KeyPress::downKey };

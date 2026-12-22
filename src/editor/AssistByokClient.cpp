@@ -1,4 +1,5 @@
 #include "plugit/editor/AssistByokClient.h"
+#include "plugit/model/AiGenerationPolicy.h"
 #include "plugit/model/McpDocsIndex.h"
 #include "plugit/model/PatchValidator.h"
 #include "plugit/nodes/CoreNodes.h"
@@ -153,16 +154,28 @@ nlohmann::json parseWithBareTokenRepair(std::string_view raw)
     }
 }
 
-std::string buildSystemInstructions(const model::AssistExecutionOptions& options, std::string_view prompt)
+std::string buildSystemInstructions(
+    const model::AssistExecutionOptions& options,
+    std::string_view prompt,
+    bool existingSceneUsesWebView = false)
 {
     std::ostringstream sys;
     if (options.scope == model::AssistEditScope::UiAndShaderOnly) {
-        sys << "You are Plugit Studio UI & Shader Designer. Modify ONLY the visuals/UI of the open patch.\n"
-            << "Output ONLY strictly valid JSON matching: "
-            << "{\"partial\":true,\"scene\":{\"panelTitle\":\"...\",\"backgroundColor\":4279046684,"
-            << "\"accentColor\":4280472558,\"lookMode\":\"...\",\"knobStyle\":\"...\",\"customFragmentShader\":\"...\","
-            << "\"useWebViewUi\":false,\"webUiHtml\":\"...\",\"webUiCss\":\"...\",\"webUiJs\":\"...\"}}\n"
-            << "CRITICAL: Preserve existing graph nodes, cables, and widget bindings.\n";
+        if (existingSceneUsesWebView || model::AiGenerationPolicy::promptExplicitlyRequestsWebView(prompt)) {
+            sys << "You are Plugit Studio UI & Shader Designer. Modify ONLY the visuals/UI of the open patch.\n"
+                << "Output ONLY strictly valid JSON matching: "
+                << "{\"partial\":true,\"scene\":{\"panelTitle\":\"...\",\"backgroundColor\":4279046684,"
+                << "\"accentColor\":4280472558,\"lookMode\":\"...\",\"knobStyle\":\"...\",\"customFragmentShader\":\"...\","
+                << "\"useWebViewUi\":false,\"webUiHtml\":\"...\",\"webUiCss\":\"...\",\"webUiJs\":\"...\"}}\n"
+                << "CRITICAL: Preserve existing graph nodes, cables, and widget bindings.\n";
+        } else {
+            sys << "You are Plugit Studio UI & Shader Designer. Modify ONLY the visuals of the native open patch.\n"
+                << "Output ONLY strictly valid JSON matching: "
+                << "{\"partial\":true,\"scene\":{\"panelTitle\":\"...\",\"backgroundColor\":4278653710,"
+                << "\"accentColor\":4279286145,\"lookMode\":\"...\",\"knobStyle\":\"...\",\"meterStyle\":\"needle_vu\","
+                << "\"customFragmentShader\":\"...\",\"widgetUpdates\":[{\"id\":1,\"kind\":\"LevelMeter\",\"widgetStyle\":\"needle_vu\"}]}}\n"
+                << "Do NOT output webUiHtml, webUiCss, webUiJs, or set useWebViewUi true. Preserve existing graph nodes, cables, and widget bindings.\n";
+        }
     } else if (options.scope == model::AssistEditScope::BackendDspOnly) {
         sys << "You are Plugit Studio DSP & Backend Architect. Build or wire ONLY the DSP graph (nodes, cables, params, Datit scripts) for the existing UI in uiControls.\n"
             << "Output strictly valid JSON delta: {\"partial\":true,\"addNodes\":[...],\"addCables\":[...],"
@@ -299,7 +312,8 @@ nlohmann::json extractHistoryArray(const std::vector<model::AssistHistoryItem>& 
 std::string readSseOrJsonStream(
     juce::InputStream& stream,
     const std::string& provider,
-    const std::function<void(std::string)>& onProgress)
+    const std::function<void(std::string)>& onProgress,
+    const std::shared_ptr<std::atomic<bool>>& cancelFlag = nullptr)
 {
     std::string rawAll;
     std::string sseTextAccum;
@@ -307,6 +321,8 @@ std::string readSseOrJsonStream(
     size_t nextProgressAt = 240;
 
     while (!stream.isExhausted()) {
+        if (cancelFlag && cancelFlag->load(std::memory_order_acquire))
+            break;
         const juce::String lineJ = stream.readNextLine();
         const std::string line = lineJ.toStdString();
         rawAll += line + "\n";
@@ -354,7 +370,8 @@ ByokResponse executeByokHttp(
     const StudioPreferences& prefs,
     const nlohmann::json& structuredPayload,
     int timeoutMs,
-    const std::function<void(std::string)>& onProgress = nullptr)
+    const std::function<void(std::string)>& onProgress = nullptr,
+    const std::shared_ptr<std::atomic<bool>>& cancelFlag = nullptr)
 {
     ByokResponse resp;
     resp.usedRemote = true;
@@ -377,6 +394,13 @@ ByokResponse executeByokHttp(
         textPayload.erase("history");
     }
     const int maxTokens = resolveMaxTokensForEffort(structuredPayload.value("effort", "Standard"));
+    const std::string scopeStr = structuredPayload.value("scope", "CreateNew");
+    const model::AssistEditScope scopeEnum =
+        (scopeStr == "UiAndShaderOnly") ? model::AssistEditScope::UiAndShaderOnly
+        : ((scopeStr == "BackendDspOnly") ? model::AssistEditScope::BackendDspOnly
+           : ((scopeStr == "ModifyCurrent") ? model::AssistEditScope::ModifyCurrent
+              : model::AssistEditScope::CreateNew));
+    const auto sampProfile = model::AiGenerationPolicy::samplingProfileFor(scopeEnum);
     const std::string userText = textPayload.dump();
 
     nlohmann::json httpBody;
@@ -400,7 +424,12 @@ ByokResponse executeByokHttp(
             {"model", prefs.assistByokModel.empty() ? "llama3.2" : prefs.assistByokModel},
             {"stream", onProgress != nullptr},
             {"format", "json"},
-            {"options", {{"num_predict", maxTokens}}},
+            {"options", {
+                {"num_predict", maxTokens},
+                {"temperature", sampProfile.temperature},
+                {"top_p", sampProfile.topP},
+                {"repeat_penalty", sampProfile.repeatPenalty}
+            }},
             {"messages", std::move(msgs)}
         };
     } else if (prefs.assistByokProvider == "Anthropic") {
@@ -428,6 +457,7 @@ ByokResponse executeByokHttp(
         httpBody = {
             {"model", prefs.assistByokModel.empty() ? "claude-sonnet-4-20250514" : prefs.assistByokModel},
             {"max_tokens", maxTokens},
+            {"temperature", sampProfile.temperature},
             {"stream", onProgress != nullptr},
             {"system", structuredPayload["system"]},
             {"messages", std::move(msgs)}
@@ -447,7 +477,11 @@ ByokResponse executeByokHttp(
         httpBody = {
             {"systemInstruction", {{"parts", {{{"text", structuredPayload["system"]}}}}}},
             {"contents", std::move(contents)},
-            {"generationConfig", {{"responseMimeType", "application/json"}, {"maxOutputTokens", maxTokens}}}
+            {"generationConfig", {
+                {"responseMimeType", "application/json"},
+                {"maxOutputTokens", maxTokens},
+                {"temperature", sampProfile.temperature}
+            }}
         };
     } else {
         // OpenAI / Custom OpenAI-compatible
@@ -475,6 +509,7 @@ ByokResponse executeByokHttp(
         httpBody = {
             {"model", prefs.assistByokModel.empty() ? "gpt-4o-mini" : prefs.assistByokModel},
             {"max_tokens", maxTokens},
+            {"temperature", sampProfile.temperature},
             {"stream", onProgress != nullptr},
             {"response_format", {{"type", "json_object"}}},
             {"messages", std::move(msgs)}
@@ -494,7 +529,11 @@ ByokResponse executeByokHttp(
         return resp;
     }
 
-    const std::string raw = readSseOrJsonStream(*stream, prefs.assistByokProvider, onProgress);
+    const std::string raw = readSseOrJsonStream(*stream, prefs.assistByokProvider, onProgress, cancelFlag);
+    if (cancelFlag && cancelFlag->load(std::memory_order_acquire)) {
+        resp.diagnostic = "Request cancelled.";
+        return resp;
+    }
     std::string parseErr;
     if (!AssistByokClient::extractCandidatePatchJson(raw, resp.candidatePatchJson, parseErr)) {
         resp.diagnostic = parseErr + " (HTTP " + std::to_string(statusCode) + "); fell back to offline Assist.";
@@ -544,11 +583,15 @@ nlohmann::json AssistByokClient::buildStructuredRequestPayload(
 {
     const std::string effortStr = options.effort == model::AssistEffortTier::Quick ? "Quick"
         : (options.effort == model::AssistEffortTier::Crafted ? "Crafted" : "Standard");
+    const std::string scopeStr = options.scope == model::AssistEditScope::UiAndShaderOnly ? "UiAndShaderOnly"
+        : (options.scope == model::AssistEditScope::BackendDspOnly ? "BackendDspOnly"
+           : (options.scope == model::AssistEditScope::ModifyCurrent ? "ModifyCurrent" : "CreateNew"));
     nlohmann::json payload{
         {"provider", prefs.assistByokProvider},
         {"model", prefs.assistByokModel.empty() ? "default" : prefs.assistByokModel},
         {"maxTokens", resolveMaxTokensForEffort(effortStr)},
-        {"system", buildSystemInstructions(options, prompt)},
+        {"scope", scopeStr},
+        {"system", buildSystemInstructions(options, prompt, doc.scene().useWebViewUi)},
         {"userPrompt", std::string(prompt)},
         {"effort", effortStr},
         {"history", extractHistoryArray(doc.assistHistory())},
@@ -666,11 +709,18 @@ void AssistByokClient::requestPatchJsonAsync(
         }
     }
 
+    const std::string scopeStr = options.scope == model::AssistEditScope::UiAndShaderOnly ? "UiAndShaderOnly"
+        : (options.scope == model::AssistEditScope::BackendDspOnly ? "BackendDspOnly"
+           : (options.scope == model::AssistEditScope::ModifyCurrent ? "ModifyCurrent" : "CreateNew"));
+    const bool existingUsesWeb = docSnapshotJson.is_object()
+        && docSnapshotJson.contains("scene") && docSnapshotJson["scene"].is_object()
+        && docSnapshotJson["scene"].value("useWebViewUi", false);
     nlohmann::json structured = {
         {"provider", prefs.assistByokProvider},
         {"model", prefs.assistByokModel.empty() ? "default" : prefs.assistByokModel},
         {"maxTokens", resolveMaxTokensForEffort(effortStr)},
-        {"system", buildSystemInstructions(options, prompt)},
+        {"scope", scopeStr},
+        {"system", buildSystemInstructions(options, prompt, existingUsesWeb)},
         {"userPrompt", prompt},
         {"effort", effortStr},
         {"history", std::move(histArr)},
@@ -681,6 +731,8 @@ void AssistByokClient::requestPatchJsonAsync(
         structured["referenceImages"] = std::move(imgs);
 
     sharedByokPool().addJob([prefs = std::move(prefs), structured = std::move(structured),
+                             prompt = std::move(prompt), docSnapshotJson = std::move(docSnapshotJson),
+                             options,
                              cancelFlag = std::move(cancelFlag), onComplete = std::move(onComplete),
                              onProgress = std::move(onProgress)]() mutable {
         if (cancelFlag && cancelFlag->load(std::memory_order_acquire))
@@ -696,26 +748,31 @@ void AssistByokClient::requestPatchJsonAsync(
         };
 
         ByokResponse r = isConfigured(prefs)
-            ? executeByokHttp(prefs, structured, 30000, onProgress ? postProgress : std::function<void(std::string)>{})
+            ? executeByokHttp(prefs, structured, 30000, onProgress ? postProgress : std::function<void(std::string)>{}, cancelFlag)
             : ByokResponse{};
 
-        // Validator-Retry loop: validate candidatePatchJson and run up to 1 auto-correction turn if errors exist
+        // Validator-Retry loop: apply candidate against cloned snapshot (handles partial deltas properly)
         if (r.success && !(cancelFlag && cancelFlag->load(std::memory_order_acquire))) {
             nodes::NodeRegistry tmpReg;
             nodes::registerAllBuiltinNodes(tmpReg);
             model::PatchDocument candDoc;
-            candDoc.fromJson(r.candidatePatchJson, tmpReg);
-            const auto rep = model::PatchValidator::validateAndRepair(candDoc, tmpReg, true, 2);
-            if (rep.errorCount > 0 || !rep.sanity.compiledOk) {
-                postProgress("Validator-Retry (" + std::to_string(rep.errorCount) + " errs)...");
+            if (options.scope != model::AssistEditScope::CreateNew && docSnapshotJson.is_object())
+                candDoc.fromJson(docSnapshotJson, tmpReg);
+            auto dryOpts = options;
+            dryOpts.dryRunDiffOnly = true;
+            dryOpts.recordUndo = false;
+            const auto turn = model::AssistEngine::applyExternalPatchJson(
+                candDoc, r.candidatePatchJson, prompt, dryOpts, tmpReg);
+            if (turn.validation.errorCount > 0 || !turn.validation.sanity.compiledOk) {
+                postProgress("Validator-Retry (" + std::to_string(turn.validation.errorCount) + " errs)...");
                 nlohmann::json retryPayload = structured;
                 nlohmann::json retryHist = retryPayload.contains("history") ? retryPayload["history"] : nlohmann::json::array();
                 retryHist.push_back({{"prompt", structured["userPrompt"]}, {"summary", r.candidatePatchJson.dump()}});
                 retryPayload["history"] = std::move(retryHist);
                 retryPayload["userPrompt"] = "Fix every PatchValidator error/warning below and return corrected valid JSON ONLY:\n"
-                    + model::PatchValidator::formatCopyableReport(rep);
+                    + model::PatchValidator::formatCopyableReport(turn.validation);
                 const ByokResponse r2 = executeByokHttp(prefs, retryPayload, 30000,
-                                                        onProgress ? postProgress : std::function<void(std::string)>{});
+                                                        onProgress ? postProgress : std::function<void(std::string)>{}, cancelFlag);
                 if (r2.success) {
                     r = r2;
                     r.diagnostic += " (validator-repaired)";
@@ -741,11 +798,16 @@ void AssistByokClient::testEndpointAsync(
     std::function<void(bool ok, std::string message)> onComplete)
 {
     if (!isConfigured(prefs)) {
-        if (onComplete)
-            onComplete(prefs.assistByokProvider == "Offline",
-                       prefs.assistByokProvider == "Offline"
-                           ? "Offline Deterministic Engine READY (599 nodes, 0 API keys required)."
-                           : "Incomplete BYOK settings (missing API key or endpoint URL).");
+        if (onComplete) {
+            if (prefs.assistByokProvider == "Offline") {
+                nodes::NodeRegistry tmpReg;
+                nodes::registerAllBuiltinNodes(tmpReg);
+                onComplete(true, "Offline Deterministic Engine READY (" + std::to_string(tmpReg.count())
+                                     + " nodes, 0 API keys required).");
+            } else {
+                onComplete(false, "Incomplete BYOK settings (missing API key or endpoint URL).");
+            }
+        }
         return;
     }
 

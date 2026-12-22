@@ -45,6 +45,10 @@ public:
     void refreshUiNow();
     void notifyPatchReloaded();
     [[nodiscard]] const SceneGpuRenderer& gpuRendererForTest() const noexcept { return gpuRenderer_; }
+    [[nodiscard]] int qwertyMidiOctave() const noexcept { return qwertyOctave_; }
+    [[nodiscard]] int qwertyMidiVelocity() const noexcept { return qwertyVelocity_; }
+    bool simulateQwertyKeyForTest(int keyCode, bool isDown);
+    void releaseAllQwertyMidiNotes();
 
     std::unique_ptr<juce::AccessibilityHandler> createAccessibilityHandler() override;
 
@@ -61,6 +65,7 @@ public:
     void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override;
     bool keyPressed(const juce::KeyPress& key) override;
     bool keyStateChanged(bool isKeyDown) override;
+    void focusLost(FocusChangeType cause) override;
 
     bool isInterestedInFileDrag(const juce::StringArray& files) override;
     void filesDropped(const juce::StringArray& files, int x, int y) override;
@@ -110,6 +115,10 @@ private:
     bool handleRackMouseUp(const model::SceneWidgetModel& w, juce::Point<float> sp);
     [[nodiscard]] juce::Point<float> toSceneCoords(juce::Point<float> p) const noexcept;
     [[nodiscard]] juce::Point<float> sceneToComponentCoords(juce::Point<float> sp) const noexcept;
+    [[nodiscard]] bool isQwertyMidiEnabledForCurrentPatch() const;
+    [[nodiscard]] int qwertySlotIndexForKey(int keyCode, juce::juce_wchar textChar) const noexcept;
+    bool handleQwertyMidiKeyDown(int keyCode, juce::juce_wchar textChar);
+    bool syncQwertyMidiKeyReleases();
     void triggerKeyboardAt(const model::SceneWidgetModel& w, juce::Point<float> scenePt);
     void randomizeSceneParameters();
 
@@ -127,6 +136,10 @@ private:
     float startNormX_ = 0.0f;
     float startNormY_ = 0.0f;
     int activeMidiNote_ = -1;
+    static constexpr size_t kQwertyMidiSlotCount = 18;
+    int qwertyOctave_ = 4;
+    int qwertyVelocity_ = 104;
+    std::array<int, kQwertyMidiSlotCount> qwertyHeldNoteBySlot_{};
     std::array<bool, 128> heldMidiNotes_{};
     std::vector<int> heldChordNotes_;
     int mseHandleIndex_ = -1;

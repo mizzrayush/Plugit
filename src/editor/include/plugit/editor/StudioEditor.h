@@ -50,6 +50,7 @@ public:
     void lookAndFeelChanged() override;
     void parentHierarchyChanged() override;
     bool keyPressed(const juce::KeyPress& key) override;
+    bool keyStateChanged(bool isKeyDown) override;
 
     void refreshFromDocument();
     [[nodiscard]] bool hasBlockingModalOverlay() const noexcept

@@ -17,6 +17,9 @@ public:
 
     void paint(juce::Graphics& g) override;
     void resized() override;
+    void visibilityChanged() override;
+    bool keyPressed(const juce::KeyPress& key) override;
+    bool keyStateChanged(bool isKeyDown) override;
 
     // Section I (7.154): UI scale (75%..200%) & persisted window geometry per plugin
     bool setUiScalePercent(int pct);

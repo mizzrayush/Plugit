@@ -161,3 +161,95 @@ TEST_CASE("UI Polish: NodeInspectorComponent uses LinearHorizontal sliders (no L
     REQUIRE_FALSE(studio.hasBlockingModalOverlay());
     REQUIRE(studio.isScenePerformVisible());
 }
+
+TEST_CASE("UI Polish: ScenePerformComponent supports polyphonic native QWERTY-to-MIDI playback and game guard",
+          "[ui][runtime][qwerty_midi]")
+{
+    GuiTestGuard gui;
+    runtime::PlugitAudioProcessor proc;
+    nodes::registerAllBuiltinNodes(proc.registry());
+
+    {
+        std::lock_guard<std::mutex> lock(proc.modelMutex());
+        auto& doc = proc.patchDocument();
+        doc.clear(false);
+        doc.meta().pluginRole = "instrument";
+        doc.addNode(proc.registry(), "core.midi_in", 40.0f, 80.0f, false);
+        doc.addNode(proc.registry(), "core.audio_out", 400.0f, 80.0f, false);
+        model::SceneWidgetModel kb;
+        kb.id = 1;
+        kb.kind = model::SceneWidgetKind::Keyboard;
+        kb.label = "Keys";
+        kb.x = 20.0f; kb.y = 400.0f; kb.w = 880.0f; kb.h = 100.0f;
+        doc.scene().widgets.push_back(kb);
+    }
+
+    runtime::ScenePerformComponent perform(proc);
+    perform.setSize(920, 520);
+
+    std::vector<core::MidiEvent> evs;
+    REQUIRE(perform.qwertyMidiOctave() == 4);
+    const int initVel = perform.qwertyMidiVelocity();
+
+    // Press A (C4=60), E (D#4=63), G (G4=67) polyphonically
+    REQUIRE(perform.simulateQwertyKeyForTest('A', true));
+    REQUIRE(perform.simulateQwertyKeyForTest('E', true));
+    REQUIRE(perform.simulateQwertyKeyForTest('G', true));
+    // Auto-repeat A while held must NOT retrigger NoteOn
+    REQUIRE(perform.simulateQwertyKeyForTest('A', true));
+    proc.drainEditorMidiForTest(evs);
+    REQUIRE(evs.size() == 3u);
+    REQUIRE((evs[0].status & 0xF0u) == 0x90u);
+    REQUIRE(evs[0].data1 == 60);
+    REQUIRE(evs[0].data2 == static_cast<uint8_t>(initVel));
+    REQUIRE((evs[1].status & 0xF0u) == 0x90u);
+    REQUIRE(evs[1].data1 == 63);
+    REQUIRE((evs[2].status & 0xF0u) == 0x90u);
+    REQUIRE(evs[2].data1 == 67);
+
+    // Release A -> NoteOff 60 only (63 and 67 remain held)
+    evs.clear();
+    REQUIRE(perform.simulateQwertyKeyForTest('A', false));
+    proc.drainEditorMidiForTest(evs);
+    REQUIRE(evs.size() == 1u);
+    REQUIRE((evs[0].status & 0xF0u) == 0x80u);
+    REQUIRE(evs[0].data1 == 60);
+
+    // Z shifts octave down to 3 and releases remaining held notes (zero stuck notes)
+    evs.clear();
+    REQUIRE(perform.simulateQwertyKeyForTest('Z', true));
+    REQUIRE(perform.qwertyMidiOctave() == 3);
+    proc.drainEditorMidiForTest(evs);
+    REQUIRE(evs.size() == 2u);
+    REQUIRE((evs[0].status & 0xF0u) == 0x80u);
+    REQUIRE((evs[1].status & 0xF0u) == 0x80u);
+
+    // X shifts octave back up; C / V adjust velocity within [24, 127]
+    REQUIRE(perform.simulateQwertyKeyForTest('X', true));
+    REQUIRE(perform.qwertyMidiOctave() == 4);
+    REQUIRE(perform.simulateQwertyKeyForTest('C', true));
+    REQUIRE(perform.qwertyMidiVelocity() == initVel - 16);
+    REQUIRE(perform.simulateQwertyKeyForTest('V', true));
+    REQUIRE(perform.qwertyMidiVelocity() == initVel);
+    for (int i = 0; i < 12; ++i)
+        REQUIRE(perform.simulateQwertyKeyForTest('C', true));
+    REQUIRE(perform.qwertyMidiVelocity() == 24);
+    for (int i = 0; i < 12; ++i)
+        REQUIRE(perform.simulateQwertyKeyForTest('V', true));
+    REQUIRE(perform.qwertyMidiVelocity() == 127);
+
+    // Game mode guard: when liveSceneRuntime has live scene content, WASD is NOT intercepted
+    {
+        std::lock_guard<std::mutex> lock(proc.modelMutex());
+        auto& doc = proc.patchDocument();
+        doc.addNode(proc.registry(), "scene3d.world", 100.0f, 160.0f, false);
+        doc.addNode(proc.registry(), "scene3d.physics", 100.0f, 200.0f, false);
+        doc.addNode(proc.registry(), "util.keyboard", 100.0f, 280.0f, false);
+    }
+    proc.recompileGraph();
+    core::VisualTelemetryFrame tele{};
+    proc.liveSceneRuntime().tickAndRender(proc, tele, 320, 200, 1.0f / 60.0f, true);
+    REQUIRE(proc.liveSceneRuntime().hasLiveSceneContent());
+    REQUIRE_FALSE(perform.simulateQwertyKeyForTest('A', true));
+    REQUIRE_FALSE(perform.simulateQwertyKeyForTest('W', true));
+}

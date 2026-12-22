@@ -1180,6 +1180,8 @@ void StudioEditor::setWorkspaceMode(WorkspaceMode mode)
     datitTabBtn_.repaint();
     leftRail_.repaint();
     resized();
+    if (mode == WorkspaceMode::Perform && scenePerform_.isShowing())
+        scenePerform_.grabKeyboardFocus();
 }
 
 void StudioEditor::retireOverlay(std::unique_ptr<juce::Component> dead)
@@ -2250,6 +2252,13 @@ bool StudioEditor::keyPressed(const juce::KeyPress& key)
         transportBtn_.triggerClick();
         return true;
     }
+    if (mode_ == WorkspaceMode::Perform && !drawerOrInspectorFocused
+        && dynamic_cast<juce::TextEditor*>(juce::Component::getCurrentlyFocusedComponent()) == nullptr
+        && !mods.isCommandDown() && !mods.isCtrlDown() && !mods.isAltDown())
+    {
+        if (scenePerform_.keyPressed(key))
+            return true;
+    }
     if (mods.isCommandDown() && upperKey == 'D' && mods.isShiftDown()) {
         openGraphDoctor();
         return true;
@@ -2273,6 +2282,13 @@ bool StudioEditor::keyPressed(const juce::KeyPress& key)
                            ? LeftRailComponent::ToolTab::None : LeftRailComponent::ToolTab::Assist);
         return true;
     }
+    return false;
+}
+
+bool StudioEditor::keyStateChanged(bool isKeyDown)
+{
+    if (mode_ == WorkspaceMode::Perform)
+        return scenePerform_.keyStateChanged(isKeyDown);
     return false;
 }
 

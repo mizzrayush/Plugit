@@ -602,3 +602,108 @@ TEST_CASE("LocalGgufClient idle RAM auto-unload policy adapts to system memory p
     LocalGgufClient::unloadCachedModelAsync();
     REQUIRE_FALSE(LocalGgufClient::isModelLoadedInMemory());
 }
+
+TEST_CASE("UI edit scope prevents spurious WebView2 hijack and rescues single-meter/color edits",
+          "[assist][local_llm][ui_guard]")
+{
+    plugit::model::AssistExecutionOptions uiOpts;
+    uiOpts.scope = plugit::model::AssistEditScope::UiAndShaderOnly;
+    uiOpts.effort = plugit::model::AssistEffortTier::Standard;
+
+    const std::string nativeSys = LocalGgufClient::buildLocalSystemInstructions(
+        uiOpts, "Replace Output VU with a single needle_vu LevelMeter and emerald green theme", false);
+    REQUIRE(nativeSys.find("webUiHtml") != std::string::npos); // Forbidden notice is ok, verify exact prohibition
+    REQUIRE(nativeSys.find("Do NOT output webUiHtml") != std::string::npos);
+    REQUIRE(nativeSys.find("widgetUpdates") != std::string::npos);
+
+    const std::string webSys = LocalGgufClient::buildLocalSystemInstructions(
+        uiOpts, "Build a webview2 HTML skin with emerald accent", false);
+    REQUIRE(webSys.find("Do NOT output webUiHtml") == std::string::npos);
+    REQUIRE(webSys.find("\"webUiHtml\":\"...\"") != std::string::npos);
+
+    plugit::nodes::NodeRegistry reg;
+    plugit::nodes::registerAllBuiltinNodes(reg);
+
+    plugit::model::PatchDocument doc;
+    doc.meta().pluginRole = "instrument";
+    const uint64_t midiId = doc.addNode(reg, "core.midi_in", 40.0f, 80.0f, false);
+    const uint64_t polyId = doc.addNode(reg, "core.poly_container", 200.0f, 80.0f, false);
+    const uint64_t outId = doc.addNode(reg, "core.audio_out", 400.0f, 80.0f, false);
+    doc.addCable(plugit::core::SignalType::Midi, midiId, 0, polyId, 0, false);
+    doc.addCable(plugit::core::SignalType::Audio, polyId, 0, outId, 0, false);
+
+    auto& sc = doc.scene();
+    sc.useWebViewUi = false;
+    sc.gpuShaderEnabled = true;
+    sc.backgroundColor = 0xff18100au;
+    sc.accentColor = 0xff38bdf8u;
+    sc.customFragmentShader = "#version 330 core\nout vec4 fragColor;\nvoid main(){ fragColor = vec4(0.6,0.3,0.1,1.0); }\n";
+    sc.widgets.clear();
+
+    plugit::model::SceneWidgetModel k1;
+    k1.id = 1; k1.kind = plugit::model::SceneWidgetKind::RotaryKnob; k1.label = "Cutoff Hz";
+    k1.x = 420; k1.y = 60; k1.w = 100; k1.h = 100;
+    sc.widgets.push_back(k1);
+    plugit::model::SceneWidgetModel k2 = k1;
+    k2.id = 2; k2.label = "Resonance"; k2.x = 540;
+    sc.widgets.push_back(k2);
+    plugit::model::SceneWidgetModel vu;
+    vu.id = 3; vu.kind = plugit::model::SceneWidgetKind::AnalogVuDual; vu.label = "Output VU";
+    vu.x = 420; vu.y = 280; vu.w = 460; vu.h = 100;
+    sc.widgets.push_back(vu);
+    plugit::model::SceneWidgetModel kb;
+    kb.id = 4; kb.kind = plugit::model::SceneWidgetKind::Keyboard; kb.label = "Keys";
+    kb.x = 20; kb.y = 400; kb.w = 880; kb.h = 100;
+    sc.widgets.push_back(kb);
+
+    // Simulate lora_ui returning a broken empty WebView2 HTML stub
+    const nlohmann::json badWebStub = {
+        {"partial", true},
+        {"scene", {
+            {"useWebViewUi", true},
+            {"webUiHtml", "<div class='vu'>NEEDLE VU</div>"},
+            {"webUiCss", "body{background:#07130E;color:#10B981;}"},
+            {"widgets", nlohmann::json::array({{{"id", 3}, {"kind", "LevelMeter"}}})}
+        }}
+    };
+
+    const auto rec = plugit::model::AssistEngine::applyExternalPatchJson(
+        doc, badWebStub,
+        "Replace the Output VU AnalogVuDual widget with a single LevelMeter using needle_vu meterStyle, and change the plugin theme to emerald green (#10B981) on dark forest green (#07130E).",
+        uiOpts, reg);
+    REQUIRE(rec.appliedToDocument);
+    REQUIRE_FALSE(doc.scene().useWebViewUi);
+    REQUIRE(doc.scene().webUiHtml.empty());
+    REQUIRE(doc.scene().widgets.size() == 4u);
+    REQUIRE(doc.scene().widgets[2].kind == plugit::model::SceneWidgetKind::LevelMeter);
+    REQUIRE(doc.scene().widgets[2].widgetStyle == "needle_vu");
+    REQUIRE(doc.scene().meterStyle == "needle_vu");
+    REQUIRE(doc.scene().accentColor == 0xff10b981u);
+    REQUIRE(doc.scene().backgroundColor == 0xff07130eu);
+    REQUIRE(doc.scene().customFragmentShader.empty());
+    REQUIRE(doc.scene().shaderPresetId == "obsidian_grid");
+
+    // Explicit webview2 html request preserves WebView2 fields
+    const nlohmann::json goodWeb = {
+        {"partial", true},
+        {"scene", {
+            {"useWebViewUi", true},
+            {"webUiHtml", "<div id='app'>Custom Skin</div>"}
+        }}
+    };
+    const auto recWeb = plugit::model::AssistEngine::applyExternalPatchJson(
+        doc, goodWeb, "Build a webview2 html skin for this synth", uiOpts, reg);
+    REQUIRE(recWeb.appliedToDocument);
+    REQUIRE(doc.scene().useWebViewUi);
+    REQUIRE(doc.scene().webUiHtml == "<div id='app'>Custom Skin</div>");
+
+    // AssistByokClient also respects native-vs-WebView system prompt and passes scope
+    StudioPreferences prefs;
+    prefs.suppressDiskSave = true;
+    doc.scene().useWebViewUi = false;
+    doc.scene().webUiHtml.clear();
+    const auto byokPayload = AssistByokClient::buildStructuredRequestPayload(
+        prefs, "Replace Output VU with a single needle_vu meter and green theme", doc, uiOpts);
+    REQUIRE(byokPayload.value("scope", "") == "UiAndShaderOnly");
+    REQUIRE(byokPayload["system"].get<std::string>().find("Do NOT output webUiHtml") != std::string::npos);
+}

@@ -78,6 +78,7 @@ add_executable(plugit_tests
     test_ara2_core_and_dsp.cpp
     test_ara2_harmony_midi_history.cpp
     test_onnx_runtime_node.cpp
+    test_ai_generation_policy.cpp
     "${DATIT_EQUIV_DSP_HDR}"
     "${DATIT_EQUIV_SPEC_HDR}"
 )

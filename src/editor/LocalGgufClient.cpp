@@ -1,5 +1,6 @@
 #include "plugit/editor/LocalGgufClient.h"
 #include "plugit/editor/LocalGgufLoraOrchestrator.h"
+#include "plugit/model/AiGenerationPolicy.h"
 #include "plugit/model/McpDocsIndex.h"
 #include "plugit/nodes/CoreNodes.h"
 #include <juce_events/juce_events.h>
@@ -497,15 +498,24 @@ int LocalGgufClient::resolveMaxGenerationTokens(
 
 std::string LocalGgufClient::buildLocalSystemInstructions(
     const model::AssistExecutionOptions& options,
-    std::string_view prompt)
+    std::string_view prompt,
+    bool existingSceneUsesWebView)
 {
     std::ostringstream sys;
     if (options.scope == model::AssistEditScope::UiAndShaderOnly) {
-        sys << "You are Plugit UI & Shader Designer. Modify ONLY visuals of the provided scene slice.\n"
-            << "Output strictly valid JSON matching {\"partial\":true,\"scene\":{\"panelTitle\":\"...\",\"backgroundColor\":4279046684,"
-            << "\"accentColor\":4280472558,\"lookMode\":\"...\",\"knobStyle\":\"...\",\"customFragmentShader\":\"...\","
-            << "\"webUiHtml\":\"...\",\"webUiCss\":\"...\",\"webUiJs\":\"...\"}}\n"
-            << "Preserve existing node wiring and widget param bindings.\n";
+        if (existingSceneUsesWebView || model::AiGenerationPolicy::promptExplicitlyRequestsWebView(prompt)) {
+            sys << "You are Plugit UI & Shader Designer. Modify ONLY visuals of the provided scene slice.\n"
+                << "Output strictly valid JSON matching {\"partial\":true,\"scene\":{\"panelTitle\":\"...\",\"backgroundColor\":4279046684,"
+                << "\"accentColor\":4280472558,\"lookMode\":\"...\",\"knobStyle\":\"...\",\"customFragmentShader\":\"...\","
+                << "\"webUiHtml\":\"...\",\"webUiCss\":\"...\",\"webUiJs\":\"...\"}}\n"
+                << "Preserve existing node wiring and widget param bindings.\n";
+        } else {
+            sys << "You are Plugit UI & Shader Designer. Modify ONLY visuals of the provided native scene slice.\n"
+                << "Output strictly valid JSON matching {\"partial\":true,\"scene\":{\"panelTitle\":\"...\",\"backgroundColor\":4278653710,"
+                << "\"accentColor\":4279286145,\"lookMode\":\"...\",\"knobStyle\":\"...\",\"meterStyle\":\"needle_vu\","
+                << "\"customFragmentShader\":\"...\",\"widgetUpdates\":[{\"id\":1,\"kind\":\"LevelMeter\",\"widgetStyle\":\"needle_vu\"}]}}\n"
+                << "Do NOT output webUiHtml, webUiCss, webUiJs, or set useWebViewUi true. Preserve all existing widgets and bindings unless explicitly asked to change one.\n";
+        }
     } else if (options.scope == model::AssistEditScope::BackendDspOnly) {
         sys << "You are Plugit DSP & Backend Architect. Build or modify ONLY DSP nodes, cables, and params for existing uiControls.\n"
             << "Output valid JSON: {\"partial\":true,\"addNodes\":[],\"addCables\":[],\"paramUpdates\":[],\"widgetBindings\":[{\"id\":1,\"targetNodeId\":2,\"targetParamName\":\"mix\"}]}\n"
@@ -660,11 +670,14 @@ struct SinglePassOutcome {
     std::string error;
 };
 
+std::atomic<uint32_t> g_localSampleSeedSeq{0};
+
 SinglePassOutcome runSingleInferenceLocked(
     CachedLlamaSession& sess,
     const StudioPreferences& prefs,
     const LocalLlmHardwareStatus& hw,
     LocalLoraRole requestedLora,
+    model::AssistEditScope scope,
     const std::string& sysInstr,
     const std::string& userMsgText,
     int maxGen,
@@ -724,12 +737,19 @@ SinglePassOutcome runSingleInferenceLocked(
         llama_set_adapters_lora(ctx, nullptr, 0, nullptr);
     }
 
+    const int32_t nVocab = llama_vocab_n_tokens(vocab);
+    const auto profile = model::AiGenerationPolicy::samplingProfileFor(scope, prefs.assistLocalMaxTokensOverride);
+    const uint32_t sampleSeed = 42u + g_localSampleSeedSeq.fetch_add(1u, std::memory_order_relaxed);
+
     auto sparams = llama_sampler_chain_default_params();
     llama_sampler* smpl = llama_sampler_chain_init(sparams);
-    llama_sampler_chain_add(smpl, llama_sampler_init_top_k(20));
-    llama_sampler_chain_add(smpl, llama_sampler_init_top_p(0.80f, 1));
-    llama_sampler_chain_add(smpl, llama_sampler_init_temp(0.20f));
-    llama_sampler_chain_add(smpl, llama_sampler_init_dist(42u));
+    llama_sampler_chain_add(smpl, llama_sampler_init_top_k(profile.topK));
+    llama_sampler_chain_add(smpl, llama_sampler_init_top_p(profile.topP, 1));
+    llama_sampler_chain_add(smpl, llama_sampler_init_min_p(profile.minP, 1));
+    llama_sampler_chain_add(smpl, llama_sampler_init_penalties(
+        nVocab, profile.penaltyLastN, profile.repeatPenalty, profile.freqPenalty, 0.0f));
+    llama_sampler_chain_add(smpl, llama_sampler_init_temp(profile.temperature));
+    llama_sampler_chain_add(smpl, llama_sampler_init_dist(sampleSeed));
 
     llama_sampler* grmr = nullptr;
     if (prefs.assistLocalUseGrammar && !grammarText.empty()) {
@@ -775,7 +795,6 @@ SinglePassOutcome runSingleInferenceLocked(
     const int genBudget = std::min(maxGen, ctxSize - nPrompt - 4);
     out.genBudget = genBudget;
     std::vector<llama_token_data> curData;
-    const int32_t nVocab = llama_vocab_n_tokens(vocab);
 
     while (out.generatedTokens < genBudget) {
         if (cancelFlag && cancelFlag->load(std::memory_order_acquire)) {
@@ -826,6 +845,24 @@ SinglePassOutcome runSingleInferenceLocked(
         if (jsonTracker.complete) {
             out.hitEog = true;
             break;
+        }
+
+        if ((out.generatedTokens % 8) == 0) {
+            std::string repReason;
+            if (model::AiGenerationPolicy::detectDegenerateRepetition(out.rawGenerated, &repReason)) {
+                cleanup();
+                out.completed = false;
+                out.error = "Aborted repetitive generation loop at " + std::to_string(out.generatedTokens)
+                    + " tok (" + repReason + ").";
+                return out;
+            }
+            const double elapsedSec = std::chrono::duration<double>(std::chrono::steady_clock::now() - genStart).count();
+            if (elapsedSec > static_cast<double>(profile.maxPassSeconds)) {
+                cleanup();
+                out.completed = false;
+                out.error = "Local generation exceeded time limit (" + std::to_string(profile.maxPassSeconds) + "s).";
+                return out;
+            }
         }
 
         if ((out.generatedTokens % 16) == 0) {
@@ -1050,11 +1087,12 @@ void LocalGgufClient::requestPatchJsonAsync(
             auto dspOpts = options;
             dspOpts.scope = model::AssistEditScope::BackendDspOnly;
             const std::string dspSys = buildLocalSystemInstructions(dspOpts, prompt);
-            const nlohmann::json dspCtx = LocalGgufLoraOrchestrator::buildStage1DspContextSlice(prompt, contextSliceJson);
-            const int dspBudget = std::min(maxGen, 2048);
+            const nlohmann::json dspCtx = model::AiGenerationPolicy::compactContextSliceForBudget(
+                LocalGgufLoraOrchestrator::buildStage1DspContextSlice(prompt, contextSliceJson));
+            const int dspBudget = std::min(maxGen, prefs.assistLocalMaxTokensOverride > 0 ? 2560 : 2048);
 
             const auto pass1 = runSingleInferenceLocked(
-                sess, prefs, hw, LocalLoraRole::Dsp, dspSys,
+                sess, prefs, hw, LocalLoraRole::Dsp, dspOpts.scope, dspSys,
                 prompt + "\nContext:\n" + dspCtx.dump(), dspBudget, grammarText,
                 "Stage 1/2 (DSP LoRA):", cancelFlag, progress);
             if (pass1.cancelled)
@@ -1075,13 +1113,18 @@ void LocalGgufClient::requestPatchJsonAsync(
             // Stage 2: UI LoRA generates aligned front panel, shaders & widget bindings for Pass 1 nodes
             auto uiOpts = options;
             uiOpts.scope = model::AssistEditScope::UiAndShaderOnly;
-            const std::string uiSys = buildLocalSystemInstructions(uiOpts, prompt);
-            const nlohmann::json uiCtx = LocalGgufLoraOrchestrator::buildStage2UiContextSlice(prompt, dspJson, options);
+            const nlohmann::json uiCtx = model::AiGenerationPolicy::compactContextSliceForBudget(
+                LocalGgufLoraOrchestrator::buildStage2UiContextSlice(prompt, dspJson, options));
+            const bool uiUsesWeb = uiCtx.contains("scene") && uiCtx["scene"].is_object()
+                && uiCtx["scene"].value("useWebViewUi", false);
+            const std::string uiSys = buildLocalSystemInstructions(uiOpts, prompt, uiUsesWeb);
             const std::string uiPrompt = LocalGgufLoraOrchestrator::buildStage2UiPrompt(prompt, uiCtx);
-            const int uiBudget = std::min(maxGen, 2048);
+            const bool allowLargerUi = (prefs.assistLocalMaxTokensOverride > 0)
+                || model::AiGenerationPolicy::promptExplicitlyRequestsWebView(prompt);
+            const int uiBudget = std::min(maxGen, allowLargerUi ? std::min(maxGen, 4096) : 2048);
 
             const auto pass2 = runSingleInferenceLocked(
-                sess, prefs, hw, LocalLoraRole::Ui, uiSys,
+                sess, prefs, hw, LocalLoraRole::Ui, uiOpts.scope, uiSys,
                 uiPrompt + "\nContext:\n" + uiCtx.dump(), uiBudget, grammarText,
                 "Stage 2/2 (UI LoRA):", cancelFlag, progress);
             if (pass2.cancelled)
@@ -1105,14 +1148,17 @@ void LocalGgufClient::requestPatchJsonAsync(
         }
 
         // Single-pass execution (base model.gguf, or specialist edit/ui/dsp/game LoRA)
-        const std::string sysInstr = buildLocalSystemInstructions(options, prompt);
-        const std::string userMsgText = prompt + "\nContext:\n" + contextSliceJson.dump();
+        const nlohmann::json compactCtx = model::AiGenerationPolicy::compactContextSliceForBudget(contextSliceJson);
+        const bool existingUsesWeb = compactCtx.contains("scene") && compactCtx["scene"].is_object()
+            && compactCtx["scene"].value("useWebViewUi", false);
+        const std::string sysInstr = buildLocalSystemInstructions(options, prompt, existingUsesWeb);
+        const std::string userMsgText = prompt + "\nContext:\n" + compactCtx.dump();
         const std::string prefix = (selectedRole != LocalLoraRole::None)
             ? (std::string("LoRA:") + LocalGgufLoraOrchestrator::roleKey(selectedRole))
             : std::string("Local");
 
         const auto pass = runSingleInferenceLocked(
-            sess, prefs, hw, selectedRole, sysInstr, userMsgText, maxGen, grammarText,
+            sess, prefs, hw, selectedRole, options.scope, sysInstr, userMsgText, maxGen, grammarText,
             prefix, cancelFlag, progress);
         if (pass.cancelled)
             return;

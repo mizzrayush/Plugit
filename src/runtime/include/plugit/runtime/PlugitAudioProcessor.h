@@ -244,6 +244,10 @@ public:
     void recompileGraph();
     void syncRuntimeFileLinks();
     void pushEditorMidi(uint8_t status, uint8_t data1, uint8_t data2) noexcept;
+    size_t drainEditorMidiForTest(std::vector<core::MidiEvent>& dest, size_t maxEvents = core::kMaxEventsPerSubBlock) noexcept
+    {
+        return editorMidiFifo_.drain(dest, maxEvents);
+    }
     int pushPreviewAudio(const float* left, const float* right, int numSamples) noexcept;
     [[nodiscard]] int previewAudioFreeSpace() const noexcept { return previewAudioFifo_.availableWrite(); }
     void clearPreviewAudio() noexcept { previewAudioFifo_.requestFlush(); }
