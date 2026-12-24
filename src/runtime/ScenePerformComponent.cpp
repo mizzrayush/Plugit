@@ -410,28 +410,30 @@ namespace {
 
 juce::Point<float> ScenePerformComponent::toSceneCoords(juce::Point<float> p) const noexcept
 {
+    const float barY = static_cast<float>(utilityBarHeight());
     float scale = 1.0f, offX = 0.0f, offY = 0.0f, logW = 920.0f, logH = 520.0f;
     {
         std::lock_guard<std::mutex> lock(processor_.modelMutex());
         processor_.patchDocument().scene().computeViewportTransform(
             static_cast<float>(std::max(1, getWidth())),
-            static_cast<float>(std::max(1, getHeight())),
+            static_cast<float>(std::max(1, getHeight() - static_cast<int>(barY))),
             scale, offX, offY, logW, logH);
     }
-    return {(p.x - offX) / scale, (p.y - offY) / scale};
+    return {(p.x - offX) / scale, (p.y - barY - offY) / scale};
 }
 
 juce::Point<float> ScenePerformComponent::sceneToComponentCoords(juce::Point<float> sp) const noexcept
 {
+    const float barY = static_cast<float>(utilityBarHeight());
     float scale = 1.0f, offX = 0.0f, offY = 0.0f, logW = 920.0f, logH = 520.0f;
     {
         std::lock_guard<std::mutex> lock(processor_.modelMutex());
         processor_.patchDocument().scene().computeViewportTransform(
             static_cast<float>(std::max(1, getWidth())),
-            static_cast<float>(std::max(1, getHeight())),
+            static_cast<float>(std::max(1, getHeight() - static_cast<int>(barY))),
             scale, offX, offY, logW, logH);
     }
-    return {sp.x * scale + offX, sp.y * scale + offY};
+    return {sp.x * scale + offX, sp.y * scale + offY + barY};
 }
 
 void ScenePerformComponent::loadCachedBgImage(const std::string& path, const std::string& base64Data)
@@ -498,11 +500,13 @@ void ScenePerformComponent::paintOverlayLocked(
         }
     }
 
+    const float barY = static_cast<float>(utilityBarHeight());
     float scale = 1.0f, offX = 0.0f, offY = 0.0f, logW = scene.width, logH = scene.height;
     scene.computeViewportTransform(
         static_cast<float>(std::max(1, getWidth())),
-        static_cast<float>(std::max(1, getHeight())),
+        static_cast<float>(std::max(1, getHeight() - static_cast<int>(barY))),
         scale, offX, offY, logW, logH);
+    offY += barY;
 
     const bool useResp = scene.usesResponsiveLayout();
     model::SceneModel respSceneCopy;
@@ -661,6 +665,7 @@ void ScenePerformComponent::paintOverlayLocked(
         g.setFont(juce::FontOptions(11.0f, juce::Font::bold));
         g.drawText("Edit Panel (Ctrl+P)", hdrPill, juce::Justification::centred);
     }
+    paintUtilityBar(g);
 }
 
 void ScenePerformComponent::paintOverlayAndUpload()
@@ -899,6 +904,9 @@ void ScenePerformComponent::mouseMove(const juce::MouseEvent& e)
     const bool nextHdr = (onRequestExitPerform != nullptr && e.position.y <= 36.0f);
     const auto sp = toSceneCoords(e.position);
     juce::String tip;
+    if (handleUtilityBarMouseDown(e.position))
+        return;
+
     if (patchHasTransportCached_ && getWidth() >= 300
         && juce::Rectangle<float>(static_cast<float>(getWidth()) - 122.0f, 8.0f, 110.0f, 26.0f).contains(e.position))
     {
@@ -1029,6 +1037,9 @@ void ScenePerformComponent::mouseDown(const juce::MouseEvent& e)
     overlayRepaintNeeded_ = true;
     endActiveGestures();
 
+    if (handleUtilityBarMouseDown(e.position))
+        return;
+
     if (patchHasTransportCached_ && getWidth() >= 300
         && juce::Rectangle<float>(static_cast<float>(getWidth()) - 122.0f, 8.0f, 110.0f, 26.0f).contains(e.position))
     {
@@ -1091,6 +1102,11 @@ void ScenePerformComponent::mouseDown(const juce::MouseEvent& e)
     activeKind_ = hitWidget.kind;
     midiDragStarted_ = false;
     grabKeyboardFocus();
+
+    if (performModDragMode_ && !activePerformModSource_.empty()) {
+        if (applyPerformModDrop(activePerformModSource_, hitWidget.id))
+            return;
+    }
 
     if (onWidgetClicked) {
         const uint64_t linkedNid = hitWidget.binding.targetNodeId != 0

@@ -23,6 +23,18 @@ public:
     void setEffortTier(model::AssistEffortTier tier);
     void setEngineMode(const std::string& mode);
     void setEditScope(model::AssistEditScope scope);
+    void setRestrictToSelection(bool enabled);
+    [[nodiscard]] bool restrictToSelection() const noexcept { return restrictToSelection_; }
+    void setActiveSelection(std::vector<uint64_t> nodeIds, std::vector<uint64_t> widgetIds);
+    void generateThreeCandidates();
+    bool selectCandidate(int index);
+    bool applySelectedCandidate();
+    void dismissCandidates();
+    [[nodiscard]] size_t candidateCount() const noexcept { return candidates_.size(); }
+    bool revertTurnAt(size_t index);
+    bool branchTurnAt(size_t index);
+    void attachAudioReferenceWav(const std::filesystem::path& wavPath);
+    [[nodiscard]] const std::string& attachedAudioDescriptor() const noexcept { return attachedAudioDescriptor_; }
     void cancelActiveRequest();
     void setStyleEnabled(bool enabled);
     void reloadActiveStyleProfile();
@@ -105,6 +117,24 @@ private:
     juce::TextButton scopeEditBtn_{"Edit"};
     juce::TextButton scopeDspBtn_{"DSP"};
     juce::TextButton scopeUiBtn_{"UI"};
+    juce::TextButton scopeSelBtn_{"Sel"};
+    juce::TextButton candABtn_{"A"};
+    juce::TextButton candBBtn_{"B"};
+    juce::TextButton candCBtn_{"C"};
+    juce::TextButton candApplyBtn_{"Apply"};
+    juce::TextButton candCloseBtn_{"x"};
+    bool restrictToSelection_ = false;
+    std::vector<uint64_t> selectedNodeIds_;
+    std::vector<uint64_t> selectedWidgetIds_;
+    std::string attachedAudioDescriptor_;
+    struct AssistCandidateSlot {
+        std::string label;
+        nlohmann::json patchJson;
+        model::AssistTurnRecord turn;
+    };
+    std::vector<AssistCandidateSlot> candidates_;
+    int activeCandidateIdx_ = -1;
+    nlohmann::json preCandidateSnapshot_;
     juce::TextButton effQuickBtn_{"Quick"};
     juce::TextButton effStdBtn_{"Standard"};
     juce::TextButton effCraftBtn_{"Crafted"};

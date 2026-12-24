@@ -124,7 +124,8 @@ private:
     juce::TextButton packagingExpandBtn_{"> Windows Installer & Signing (OFF)"};
     juce::ToggleButton generateIssToggle_{"Generate .iss"};
     juce::ToggleButton buildSetupExeToggle_{"Build Setup.exe"};
-    juce::ToggleButton signBinariesToggle_{"Sign Binaries (Maker Cert)"};
+    juce::ToggleButton signBinariesToggle_{"Sign Binaries"};
+    juce::TextButton batchSuiteBtn_{"Batch Suite..."};
     juce::Label signCertLbl_{"", "Thumb/.pfx"};
     juce::TextEditor signCertEdit_;
     juce::Label signTimestampLbl_{"", "Timestamp"};
@@ -151,10 +152,13 @@ private:
     juce::Label statusLabel_;
 
     juce::TextButton validateBtn_{"Re-Validate"};
+    juce::TextButton verifyBtn_{"Verify"};
     juce::TextButton generateBtn_{"Generate Project"};
     juce::TextButton buildBtn_{"Build Binaries"};
     juce::TextButton cancelBtn_{"Cancel Build"};
     juce::TextButton openFolderBtn_{"Open Folder"};
+    void runBatchSuiteExportDialog();
+    void runPostExportSmokeVerify();
 
     std::unique_ptr<juce::FileChooser> folderChooser_;
 public:

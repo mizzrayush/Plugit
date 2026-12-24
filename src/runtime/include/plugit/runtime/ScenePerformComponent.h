@@ -22,6 +22,9 @@ public:
 
     void setReducedMotion(bool rm) noexcept { reducedMotion_ = rm; }
     [[nodiscard]] bool isReducedMotion() const noexcept { return reducedMotion_; }
+    void setUtilityBarEnabled(bool enabled);
+    [[nodiscard]] int utilityBarHeight() const noexcept;
+    bool applyPerformModDrop(const std::string& sourceName, uint64_t targetWidgetId);
     [[nodiscard]] uint64_t focusedWidgetId() const noexcept { return focusedTabWidgetId_; }
     [[nodiscard]] int focusedAxis() const noexcept { return focusedTabAxis_; }
     void setStateMorpherPreferences(std::filesystem::path libraryRoot)
@@ -81,6 +84,7 @@ public:
     void itemDropped(const SourceDetails& dragSourceDetails) override;
 
     std::function<void()> onRequestExitPerform;
+    std::function<void()> onRequestPopoutAnalyzer;
     std::function<void(uint64_t widgetId, uint64_t boundNodeId)> onWidgetClicked;
 
 private:
@@ -124,6 +128,8 @@ private:
     bool syncQwertyMidiKeyReleases();
     void triggerKeyboardAt(const model::SceneWidgetModel& w, juce::Point<float> scenePt);
     void randomizeSceneParameters();
+    void paintUtilityBar(juce::Graphics& g) const;
+    bool handleUtilityBarMouseDown(juce::Point<float> pos);
 
     PlugitAudioProcessor& processor_;
     SceneGpuRenderer gpuRenderer_;
@@ -158,6 +164,9 @@ private:
     int focusedTabAxis_ = 0; // 0 = Primary / X, 1 = Secondary / Y (2D controls)
     int draggingStateDotIdx_ = -1;
     bool reducedMotion_ = false;
+    bool studioUtilityBarEnabled_ = false;
+    bool performModDragMode_ = false;
+    std::string activePerformModSource_;
     bool rackDragHoverActive_ = false;
     juce::Point<float> rackDragHoverPt_;
     std::filesystem::path libraryRoot_;

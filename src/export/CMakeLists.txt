@@ -8,6 +8,7 @@ add_library(plugit_export STATIC
     OfflineRenderer.cpp
     ExportBuilder.cpp
     InstallerCodegen.cpp
+    BatchSuiteExporter.cpp
 )
 
 target_include_directories(plugit_export

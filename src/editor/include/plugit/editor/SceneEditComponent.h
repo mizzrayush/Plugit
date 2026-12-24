@@ -46,6 +46,10 @@ public:
     void resetPanelViewToFit();
     void alignSelected(model::PatchDocument::AlignMode mode);
     void deleteSelectedWidgets();
+    bool saveSelectionAsUiPrefab(const std::filesystem::path& filePath) const;
+    size_t insertUiPrefab(const std::filesystem::path& filePath, float offsetX = 24.0f, float offsetY = 24.0f);
+    size_t applyBatchWidgetStyle(uint32_t accentArgb, uint32_t bgArgb, uint32_t gradEndArgb, const std::string& audioTarget);
+    [[nodiscard]] size_t selectedWidgetCount() const noexcept { return selectedWidgetIds_.size(); }
     [[nodiscard]] float panelZoom() const noexcept { return panelZoom_; }
 
     std::function<void()> onSceneChanged;
@@ -184,6 +188,8 @@ private:
     float editPhaseSec_ = 0.0f;
     juce::TextButton accentButtons_[5];
     juce::TextButton bgButtons_[5];
+    juce::ComboBox bgGradientEndCombo_;
+    juce::ComboBox audioReactiveCombo_;
     RackCanvasInspectorSection rackInspector_;
     uint32_t paletteColors_[5] = {0xff38bdf8u, 0xffa78bfau, 0xff34d399u, 0xfff59e0bu, 0xfff472b6u};
     uint32_t bgPaletteColors_[5] = {0xff0b1016u, 0xff1c222eu, 0xff11161fu, 0xff0d1526u, 0xff171310u};

@@ -582,7 +582,9 @@ StudioEditor::StudioEditor(runtime::PlugitAudioProcessor& processor)
         if (showUndoDrawer_) undoDrawer_.refreshHistory();
     };
     canvas_.onSelectionChanged = [this]() {
-        inspector_.inspectNodes(canvas_.selectedNodeIdsVector());
+        const auto selIds = canvas_.selectedNodeIdsVector();
+        inspector_.inspectNodes(selIds);
+        if (assistDrawer_) assistDrawer_->setActiveSelection(selIds, {});
         if (modulesDrawer_) modulesDrawer_->syncMorphSelectionWithCanvasNode(canvas_.primarySelectedNodeId());
     };
     canvas_.onSubgraphChanged = [this]() {

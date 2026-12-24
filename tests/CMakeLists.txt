@@ -180,6 +180,8 @@ add_executable(plugit_runtime_tests
     test_lab_endless_ui.cpp
     test_tabs_wave1_patch_nodes_inspector.cpp
     test_tabs_wave2_datit_modules_files.cpp
+    test_tabs_wave3_scene_perform_assist_export.cpp
+    test_ui_zero_overlap_audit.cpp
     ${CMAKE_SOURCE_DIR}/sdk/examples/CustomSaturatorNode.cpp
     ${CMAKE_SOURCE_DIR}/sdk/examples/CustomSaturatorUi.cpp
     ${CMAKE_SOURCE_DIR}/sdk/examples/CustomFilterNode.cpp

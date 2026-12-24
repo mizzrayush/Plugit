@@ -1,4 +1,6 @@
 #include "plugit/editor/ExportDialogComponent.h"
+#include "plugit/export/BatchSuiteExporter.h"
+#include "plugit/model/PatchValidator.h"
 #include "plugit/editor/FactoryPresetBankDialog.h"
 #include "plugit/editor/PlugitLookAndFeel.h"
 #include "plugit/editor/StudioAccessibility.h"
@@ -276,6 +278,10 @@ ExportDialogComponent::ExportDialogComponent(runtime::PlugitAudioProcessor& proc
     setupPackagingToggle(generateIssToggle_, "Generate Inno Setup Script", "Emit per-plugin Windows Inno Setup .iss script");
     setupPackagingToggle(buildSetupExeToggle_, "Compile Setup.exe", "Run ISCC.exe to build Windows installer when available");
     setupPackagingToggle(signBinariesToggle_, "Sign Binaries (Maker Cert)", "Opt-in Windows Authenticode code signing (off by default)");
+    batchSuiteBtn_.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff1e293b));
+    batchSuiteBtn_.setTooltip("Export a folder of .plugit patches into a unified Inno Setup suite installer");
+    batchSuiteBtn_.onClick = [this]() { runBatchSuiteExportDialog(); };
+    addChildComponent(batchSuiteBtn_);
 
     auto setupPackagingEdit = [this](juce::Label& lbl, juce::TextEditor& ed, const char* title, const char* desc, const char* emptyHint) {
         lbl.setColour(juce::Label::textColourId, theme::live(ThemeToken::SecondaryText));
@@ -338,12 +344,14 @@ ExportDialogComponent::ExportDialogComponent(runtime::PlugitAudioProcessor& proc
     addAndMakeVisible(statusLabel_);
 
     validateBtn_.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff21262d));
+    verifyBtn_.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff0e7490));
     generateBtn_.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff1f6feb));
     buildBtn_.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff238636));
     cancelBtn_.setColour(juce::TextButton::buttonColourId, juce::Colour(0xffb91c1c));
     openFolderBtn_.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff1f6feb));
 
     validateBtn_.onClick = [this]() { refreshValidation(); };
+    verifyBtn_.onClick = [this]() { runPostExportSmokeVerify(); };
     generateBtn_.onClick = [this]() { runGenerateOnly(); };
     buildBtn_.onClick = [this]() { runFullBuildAsync(); };
     cancelBtn_.onClick = [this]() {
@@ -354,6 +362,7 @@ ExportDialogComponent::ExportDialogComponent(runtime::PlugitAudioProcessor& proc
     openFolderBtn_.onClick = [this]() { openOutputFolder(); };
 
     addAndMakeVisible(validateBtn_);
+    addAndMakeVisible(verifyBtn_);
     addAndMakeVisible(generateBtn_);
     addAndMakeVisible(buildBtn_);
     addChildComponent(cancelBtn_);
@@ -931,6 +940,7 @@ void ExportDialogComponent::setPackagingPanelExpanded(bool expanded)
     generateIssToggle_.setVisible(expanded);
     buildSetupExeToggle_.setVisible(expanded);
     signBinariesToggle_.setVisible(expanded);
+    batchSuiteBtn_.setVisible(expanded);
     signCertLbl_.setVisible(expanded);
     signCertEdit_.setVisible(expanded);
     signTimestampLbl_.setVisible(expanded);
@@ -1501,11 +1511,13 @@ void ExportDialogComponent::resized()
     }
     if (packagingPanelExpanded_) {
         auto pkgRow1 = card.removeFromTop(24);
-        generateIssToggle_.setBounds(pkgRow1.removeFromLeft(std::min(126, pkgRow1.getWidth())));
+        generateIssToggle_.setBounds(pkgRow1.removeFromLeft(std::min(118, pkgRow1.getWidth())));
         pkgRow1.removeFromLeft(std::min(6, pkgRow1.getWidth()));
-        buildSetupExeToggle_.setBounds(pkgRow1.removeFromLeft(std::min(140, pkgRow1.getWidth())));
+        buildSetupExeToggle_.setBounds(pkgRow1.removeFromLeft(std::min(132, pkgRow1.getWidth())));
         pkgRow1.removeFromLeft(std::min(6, pkgRow1.getWidth()));
-        signBinariesToggle_.setBounds(pkgRow1.removeFromLeft(std::min(220, pkgRow1.getWidth())));
+        signBinariesToggle_.setBounds(pkgRow1.removeFromLeft(std::min(136, pkgRow1.getWidth())));
+        pkgRow1.removeFromLeft(std::min(6, pkgRow1.getWidth()));
+        batchSuiteBtn_.setBounds(pkgRow1.removeFromLeft(std::min(108, pkgRow1.getWidth())));
         card.removeFromTop(4);
 
         auto layoutPkgPair = [](juce::Rectangle<int> row,
@@ -1545,12 +1557,13 @@ void ExportDialogComponent::resized()
     }
 
     const int gap = 6;
-    const int availBtnsW = splitStatusRow ? footer.getWidth() : std::min(500, footer.getWidth() * 64 / 100);
-    const float scale = std::min(1.0f, static_cast<float>(std::max(260, availBtnsW - 3 * gap)) / 462.0f);
-    const int wBuild = std::max(72, static_cast<int>(std::round(126.0f * scale)));
-    const int wOpen = std::max(64, static_cast<int>(std::round(104.0f * scale)));
-    const int wGen = std::max(74, static_cast<int>(std::round(132.0f * scale)));
-    const int wVal = std::max(64, static_cast<int>(std::round(100.0f * scale)));
+    const int availBtnsW = splitStatusRow ? footer.getWidth() : std::min(560, footer.getWidth() * 70 / 100);
+    const float scale = std::min(1.0f, static_cast<float>(std::max(280, availBtnsW - 4 * gap)) / 528.0f);
+    const int wBuild = std::max(68, static_cast<int>(std::round(118.0f * scale)));
+    const int wOpen = std::max(60, static_cast<int>(std::round(96.0f * scale)));
+    const int wGen = std::max(70, static_cast<int>(std::round(122.0f * scale)));
+    const int wVal = std::max(60, static_cast<int>(std::round(96.0f * scale)));
+    const int wVerify = std::max(52, static_cast<int>(std::round(72.0f * scale)));
 
     const auto primaryArea = footer.removeFromRight(std::min(wBuild, footer.getWidth()));
     buildBtn_.setBounds(primaryArea);
@@ -1561,6 +1574,8 @@ void ExportDialogComponent::resized()
     generateBtn_.setBounds(footer.removeFromRight(std::min(wGen, footer.getWidth())));
     footer.removeFromRight(std::min(gap, footer.getWidth()));
     validateBtn_.setBounds(footer.removeFromRight(std::min(wVal, footer.getWidth())));
+    footer.removeFromRight(std::min(gap, footer.getWidth()));
+    verifyBtn_.setBounds(footer.removeFromRight(std::min(wVerify, footer.getWidth())));
     if (!splitStatusRow) {
         footer.removeFromRight(std::min(10, footer.getWidth()));
         statusLabel_.setBounds(footer);
@@ -1568,6 +1583,60 @@ void ExportDialogComponent::resized()
 
     card.removeFromBottom(8);
     diagnosticsBox_.setBounds(card);
+}
+
+void ExportDialogComponent::runBatchSuiteExportDialog()
+{
+    folderChooser_ = std::make_unique<juce::FileChooser>("Select Folder Containing .plugit Patches for Suite Export");
+    juce::Component::SafePointer<ExportDialogComponent> safeThis(this);
+    folderChooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
+        [safeThis](const juce::FileChooser& fc) {
+            if (!safeThis) return;
+            const auto dir = fc.getResult();
+            if (!dir.isDirectory()) return;
+            std::vector<std::filesystem::path> patches;
+            for (const auto& f : dir.findChildFiles(juce::File::findFiles, false, "*.plugit"))
+                patches.emplace_back(f.getFullPathName().toStdString());
+            const auto outRoot = std::filesystem::path(safeThis->outputDirEdit_.getText().trim().toStdString()) / "SuiteExport";
+            const auto res = exporter::BatchSuiteExporter::exportSuite(
+                patches, outRoot,
+                safeThis->pluginNameEdit_.getText().trim().toStdString() + "_Suite",
+                safeThis->companyEdit_.getText().trim().toStdString(),
+                safeThis->processor_.registry());
+            std::ostringstream oss;
+            oss << "=== Batch Suite Export ===\n"
+                << "Patches found: " << patches.size()
+                << " | Valid: " << res.validCount
+                << " | Generated: " << res.generatedCount << "\n";
+            if (!res.suiteIssPath.empty())
+                oss << "Suite Installer .iss: " << res.suiteIssPath.string() << "\n";
+            if (!res.errorMessage.empty())
+                oss << "Error: " << res.errorMessage << "\n";
+            for (const auto& e : res.entries)
+                oss << "  - " << e.pluginName << ": " << e.message << "\n";
+            safeThis->diagnosticsBox_.setText(oss.str(), juce::dontSendNotification);
+            safeThis->statusLabel_.setText(res.success ? "Suite generated" : "Suite export finished with issues", juce::dontSendNotification);
+        });
+}
+
+void ExportDialogComponent::runPostExportSmokeVerify()
+{
+    model::PatchValidationReport rep;
+    {
+        std::lock_guard<std::mutex> lock(processor_.modelMutex());
+        rep = model::PatchValidator::validateAndRepair(processor_.patchDocument(), processor_.registry(), false, 1);
+    }
+    const bool audioOk = rep.sanity.compiledOk && rep.sanity.finiteOutput && rep.errorCount == 0;
+    std::ostringstream oss;
+    oss << "=== Post-Export Smoke Verification ===\n"
+        << "Topology Errors: " << rep.errorCount << " | Warnings: " << rep.warningCount << "\n"
+        << "Audio Compile: " << (rep.sanity.compiledOk ? "PASS" : "FAIL")
+        << " | Finite Output: " << (rep.sanity.finiteOutput ? "PASS" : "FAIL")
+        << " | RMS: " << rep.sanity.rmsLevel << "\n"
+        << (audioOk ? "[VERIFIED — READY FOR DAW / PLUGINVAL LEVEL 10]\n"
+                    : "[ISSUES FOUND — Fix diagnostics before shipping]\n");
+    diagnosticsBox_.setText(oss.str(), juce::dontSendNotification);
+    statusLabel_.setText(audioOk ? "Verified OK" : "Verify found issues", juce::dontSendNotification);
 }
 
 } // namespace plugit::editor

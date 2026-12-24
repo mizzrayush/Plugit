@@ -47,6 +47,7 @@ add_library(plugit_model STATIC
     HeadlessPngDecoder.cpp
     HeadlessJpegDecoder.cpp
     ReferenceImageAnalyzer.cpp
+    ReferenceAudioAnalyzer.cpp
     PatchValidator.cpp
     PatchValidatorSanity.cpp
     PatchValidatorRepair.cpp

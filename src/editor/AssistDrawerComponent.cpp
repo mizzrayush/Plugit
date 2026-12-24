@@ -157,6 +157,24 @@ AssistDrawerComponent::AssistDrawerComponent(runtime::PlugitAudioProcessor& proc
     addAndMakeVisible(scopeDspBtn_);
     addAndMakeVisible(scopeUiBtn_);
 
+    scopeSelBtn_.setClickingTogglesState(true);
+    scopeSelBtn_.setTooltip("Restrict AI edits strictly to currently selected nodes/widgets");
+    scopeSelBtn_.onClick = [this]() { setRestrictToSelection(scopeSelBtn_.getToggleState()); };
+    addAndMakeVisible(scopeSelBtn_);
+
+    candABtn_.onClick = [this]() { (void)selectCandidate(0); };
+    candBBtn_.onClick = [this]() { (void)selectCandidate(1); };
+    candCBtn_.onClick = [this]() { (void)selectCandidate(2); };
+    candApplyBtn_.setColour(juce::TextButton::buttonColourId, theme::live(ThemeToken::MainAccent));
+    candApplyBtn_.setColour(juce::TextButton::textColourOffId, theme::live(ThemeToken::TextOnAccent));
+    candApplyBtn_.onClick = [this]() { (void)applySelectedCandidate(); };
+    candCloseBtn_.onClick = [this]() { dismissCandidates(); };
+    addChildComponent(candABtn_);
+    addChildComponent(candBBtn_);
+    addChildComponent(candCBtn_);
+    addChildComponent(candApplyBtn_);
+    addChildComponent(candCloseBtn_);
+
     effQuickBtn_.onClick = [this]() { setEffortTier(model::AssistEffortTier::Quick); };
     effStdBtn_.onClick = [this]() { setEffortTier(model::AssistEffortTier::Standard); };
     effCraftBtn_.onClick = [this]() { setEffortTier(model::AssistEffortTier::Crafted); };
@@ -170,12 +188,57 @@ AssistDrawerComponent::AssistDrawerComponent(runtime::PlugitAudioProcessor& proc
     };
     promptsBtn_.onClick = [this]() {
         juce::PopupMenu m;
+        m.addItem(9001, "Generate 3 Candidates (A / B / C)");
+        m.addItem(9002, "Save Current Prompt to Library...");
+        m.addItem(9003, "Attach Reference Audio (.wav)...");
+        if (!prefs_.assistSavedPrompts.empty()) {
+            m.addSeparator();
+            m.addSectionHeader("Saved User Prompts");
+            for (size_t i = 0; i < prefs_.assistSavedPrompts.size(); ++i)
+                m.addItem(5000 + static_cast<int>(i), prefs_.assistSavedPrompts[i].first);
+        }
+        m.addSeparator();
+        m.addSectionHeader("Built-in Examples");
         const auto& ex = model::AssistEngine::examplePrompts();
         for (size_t i = 0; i < ex.size(); ++i)
             m.addItem(static_cast<int>(i) + 1, ex[i].first + "  (" + ex[i].second.substr(0, 36) + "...)");
         juce::Component::SafePointer<AssistDrawerComponent> safeThis(this);
         m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&promptsBtn_), [safeThis](int r) {
             if (!safeThis || r <= 0) return;
+            if (r == 9001) { safeThis->generateThreeCandidates(); return; }
+            if (r == 9002) {
+                const auto cur = safeThis->promptEdit_.getText().trim().toStdString();
+                if (cur.empty()) return;
+                auto* aw = new juce::AlertWindow("Save Prompt", "Preset label:", juce::AlertWindow::NoIcon);
+                aw->addTextEditor("title", cur.substr(0, std::min<size_t>(24, cur.size())), "Label:");
+                aw->addButton("Save", 1, juce::KeyPress(juce::KeyPress::returnKey));
+                aw->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
+                aw->enterModalState(true, juce::ModalCallbackFunction::create([safeThis, aw, cur](int btn) {
+                    std::unique_ptr<juce::AlertWindow> holder(aw);
+                    if (!safeThis || btn != 1) return;
+                    const auto title = aw->getTextEditorContents("title").trim().toStdString();
+                    if (!title.empty()) {
+                        safeThis->prefs_.assistSavedPrompts.emplace_back(title, cur);
+                        safeThis->prefs_.save();
+                    }
+                }), false);
+                return;
+            }
+            if (r == 9003) {
+                safeThis->fileChooser_ = std::make_unique<juce::FileChooser>("Attach Reference Audio (.wav)", juce::File(), "*.wav");
+                safeThis->fileChooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                    [safeThis](const juce::FileChooser& fc) {
+                        if (!safeThis) return;
+                        const auto f = fc.getResult();
+                        if (f.existsAsFile())
+                            safeThis->attachAudioReferenceWav(std::filesystem::path(f.getFullPathName().toStdString()));
+                    });
+                return;
+            }
+            if (r >= 5000 && static_cast<size_t>(r - 5000) < safeThis->prefs_.assistSavedPrompts.size()) {
+                safeThis->setPromptText(safeThis->prefs_.assistSavedPrompts[static_cast<size_t>(r - 5000)].second);
+                return;
+            }
             const auto& prompts = model::AssistEngine::examplePrompts();
             if (static_cast<size_t>(r - 1) < prompts.size())
                 safeThis->setPromptText(prompts[static_cast<size_t>(r - 1)].second);
@@ -512,6 +575,13 @@ void AssistDrawerComponent::submitPrompt(bool dryRunDiffOnly)
     opts.activeStyle = loadedStyle_;
     opts.dryRunDiffOnly = dryRunDiffOnly;
     opts.recordUndo = !dryRunDiffOnly;
+    opts.restrictToSelection = restrictToSelection_;
+    opts.selectedNodeIds = selectedNodeIds_;
+    opts.selectedWidgetIds = selectedWidgetIds_;
+    opts.attachedAudioDescriptor = attachedAudioDescriptor_;
+    const size_t histStart = history_.size() > 3 ? (history_.size() - 3) : 0;
+    for (size_t i = histStart; i < history_.size(); ++i)
+        opts.conversationHistory.emplace_back(history_[i].userPrompt, history_[i].summaryMarkdown);
 
     auto finishTurn = [this, dryRunDiffOnly](model::AssistTurnRecord turn) {
         if (!dryRunDiffOnly && turn.appliedToDocument) {
@@ -582,10 +652,16 @@ void AssistDrawerComponent::submitPrompt(bool dryRunDiffOnly)
     }
 
     model::AssistTurnRecord turn;
+    nlohmann::json beforeSnap;
     {
         std::lock_guard<std::mutex> lock(processor_.modelMutex());
-        turn = model::AssistEngine::executeOffline(processor_.patchDocument(), q, opts, processor_.registry());
+        beforeSnap = processor_.patchDocument().toJson();
+        std::string effQ = q;
+        if (!attachedAudioDescriptor_.empty())
+            effQ += " [Audio ref: " + attachedAudioDescriptor_ + "]";
+        turn = model::AssistEngine::executeOffline(processor_.patchDocument(), effQ, opts, processor_.registry());
     }
+    turn.beforePatchSnapshot = std::move(beforeSnap);
     finishTurn(std::move(turn));
 }
 
@@ -644,6 +720,27 @@ void AssistDrawerComponent::resized()
     rulesMeterLbl_.setBounds(metaRow);
     b.removeFromTop(18); // Dedicated clean row for swatchChips_ + lastSwatchNote_ at y=77!
 
+    const bool showCands = !candidates_.empty();
+    candABtn_.setVisible(showCands);
+    candBBtn_.setVisible(showCands);
+    candCBtn_.setVisible(showCands);
+    candApplyBtn_.setVisible(showCands);
+    candCloseBtn_.setVisible(showCands);
+    if (showCands) {
+        auto cRow = b.removeFromTop(24);
+        candCloseBtn_.setBounds(cRow.removeFromRight(24));
+        cRow.removeFromRight(3);
+        candApplyBtn_.setBounds(cRow.removeFromRight(52));
+        cRow.removeFromRight(3);
+        const int cw = std::max(28, (cRow.getWidth() - 6) / 3);
+        candABtn_.setBounds(cRow.removeFromLeft(cw));
+        cRow.removeFromLeft(3);
+        candBBtn_.setBounds(cRow.removeFromLeft(cw));
+        cRow.removeFromLeft(3);
+        candCBtn_.setBounds(cRow);
+        b.removeFromTop(4);
+    }
+
     auto footer = b.removeFromBottom(172);
 
     auto engRow = footer.removeFromTop(22);
@@ -656,14 +753,16 @@ void AssistDrawerComponent::resized()
     footer.removeFromTop(4);
 
     auto scopeRow = footer.removeFromTop(22);
-    const int sw4 = std::max(36, (scopeRow.getWidth() - 9) / 4);
-    scopeNewBtn_.setBounds(scopeRow.removeFromLeft(sw4));
+    const int sw5 = std::max(30, (scopeRow.getWidth() - 12) / 5);
+    scopeNewBtn_.setBounds(scopeRow.removeFromLeft(sw5));
     scopeRow.removeFromLeft(3);
-    scopeEditBtn_.setBounds(scopeRow.removeFromLeft(sw4));
+    scopeEditBtn_.setBounds(scopeRow.removeFromLeft(sw5));
     scopeRow.removeFromLeft(3);
-    scopeDspBtn_.setBounds(scopeRow.removeFromLeft(sw4));
+    scopeDspBtn_.setBounds(scopeRow.removeFromLeft(sw5));
     scopeRow.removeFromLeft(3);
-    scopeUiBtn_.setBounds(scopeRow);
+    scopeUiBtn_.setBounds(scopeRow.removeFromLeft(sw5));
+    scopeRow.removeFromLeft(3);
+    scopeSelBtn_.setBounds(scopeRow);
     footer.removeFromTop(4);
 
     auto effRow = footer.removeFromTop(22);

@@ -774,16 +774,32 @@ SceneEditComponent::SceneEditComponent(runtime::PlugitAudioProcessor& processor)
     for (int i = 0; i < 5; ++i) {
         accentButtons_[i].setColour(juce::TextButton::buttonColourId, juce::Colour(paletteColors_[i]));
         accentButtons_[i].onClick = [this, i]() {
-            if (selectedWidgetId_ == 0) return;
+            if (selectedWidgetId_ == 0 && selectedWidgetIds_.empty()) return;
             {
                 std::lock_guard<std::mutex> lock(processor_.modelMutex());
-                if (auto* w = processor_.patchDocument().scene().findWidget(selectedWidgetId_))
+                auto& sc = processor_.patchDocument().scene();
+                if (selectedWidgetIds_.size() > 1) {
+                    processor_.patchDocument().commitHistoryCheckpoint("Batch Accent Color");
+                    for (uint64_t wid : selectedWidgetIds_)
+                        if (auto* w = sc.findWidget(wid)) w->accentColor = paletteColors_[i];
+                } else if (auto* w = sc.findWidget(selectedWidgetId_)) {
                     w->accentColor = paletteColors_[i];
+                }
             }
             canvasArea_.repaint();
         };
         inspectorContent_.addAndMakeVisible(accentButtons_[i]);
     }
+
+    bgGradientEndCombo_.addItemList({"BG Grad: Flat", "Grad: Deep Cyan", "Grad: Violet", "Grad: Emerald", "Grad: Amber", "Grad: Midnight"}, 1);
+    bgGradientEndCombo_.setSelectedId(1, juce::dontSendNotification);
+    bgGradientEndCombo_.onChange = [this]() { applyInspectorChanges(); };
+    inspectorContent_.addAndMakeVisible(bgGradientEndCombo_);
+
+    audioReactiveCombo_.addItemList({"FX React: Off", "React: Glow", "React: Accent", "React: Scale"}, 1);
+    audioReactiveCombo_.setSelectedId(1, juce::dontSendNotification);
+    audioReactiveCombo_.onChange = [this]() { applyInspectorChanges(); };
+    inspectorContent_.addAndMakeVisible(audioReactiveCombo_);
 
     rackInspector_.setOnChange([this]() { applyInspectorChanges(); });
     inspectorContent_.addChildComponent(rackInspector_);
@@ -1032,6 +1048,17 @@ void SceneEditComponent::refreshInspector(bool syncLookStudio)
     stepCountEdit_.setText(juce::String(w->stepCount), juce::dontSendNotification);
     ringCountEdit_.setText(juce::String(w->ringCount), juce::dontSendNotification);
     stepperFormatEdit_.setText(w->stepperFormat, juce::dontSendNotification);
+    {
+        static constexpr uint32_t kGradColors[6] = {0u, 0xff0d3b4cu, 0xff2b1e54u, 0xff0e3b2eu, 0xff4a2d0au, 0xff0a0e1au};
+        int gSel = 1;
+        for (int gi = 0; gi < 6; ++gi) { if (w->bgGradientEndColor == kGradColors[gi]) { gSel = gi + 1; break; } }
+        bgGradientEndCombo_.setSelectedId(gSel, juce::dontSendNotification);
+        int rSel = 1;
+        if (w->audioReactiveTarget == "glow") rSel = 2;
+        else if (w->audioReactiveTarget == "accent") rSel = 3;
+        else if (w->audioReactiveTarget == "scale") rSel = 4;
+        audioReactiveCombo_.setSelectedId(rSel, juce::dontSendNotification);
+    }
     int pickId = 1;
     for (size_t i = 0; i < paramChoices_.size(); ++i) {
         if (paramChoices_[i].nodeId == w->pickParamNodeId && paramChoices_[i].paramName == w->pickParamName) {
@@ -1115,6 +1142,10 @@ void SceneEditComponent::applyInspectorChanges()
         if (ringCountEdit_.getText().isNotEmpty())
             w->ringCount = std::clamp(ringCountEdit_.getText().getIntValue(), 1, 10);
         w->stepperFormat = stepperFormatEdit_.getText().toStdString();
+        static constexpr uint32_t kGradColors[6] = {0u, 0xff0d3b4cu, 0xff2b1e54u, 0xff0e3b2eu, 0xff4a2d0au, 0xff0a0e1au};
+        w->bgGradientEndColor = kGradColors[std::clamp(bgGradientEndCombo_.getSelectedId() - 1, 0, 5)];
+        static constexpr const char* kReactTargets[4] = {"", "glow", "accent", "scale"};
+        w->audioReactiveTarget = kReactTargets[std::clamp(audioReactiveCombo_.getSelectedId() - 1, 0, 3)];
         {
             const int pIdx = pickParamCombo_.getSelectedId() - 2;
             if (pIdx >= 0 && pIdx < static_cast<int>(paramChoices_.size())) {
@@ -1912,6 +1943,8 @@ void SceneEditComponent::resized()
             bgButtons_[i].setBounds(i * (swW + 6), y, swW, 18);
         y += 24;
     }
+    placeRow(bgGradientEndCombo_, 22);
+    placeRow(audioReactiveCombo_, 22);
     if (rackInspector_.isVisible()) {
         rackInspector_.setBounds(0, y, contentW, rackInspector_.preferredHeight());
         y += rackInspector_.preferredHeight() + 8;

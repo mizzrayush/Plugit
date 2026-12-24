@@ -18,6 +18,7 @@ add_library(plugit_runtime STATIC
     ScenePerformMorphAndPresets.cpp
     DevicePresetBrowserOverlay.cpp
     ScenePerformComponent.cpp
+    ScenePerformUtilityBar.cpp
     ShaderPresets.cpp
     ShaderPresetsPart2.cpp
     ShaderPresetsPart3.cpp

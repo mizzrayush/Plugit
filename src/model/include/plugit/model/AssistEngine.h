@@ -84,6 +84,7 @@ struct AssistTurnRecord {
     std::string summaryMarkdown;
     double elapsedMs = 0.0;
     bool appliedToDocument = false;
+    nlohmann::json beforePatchSnapshot;
 };
 
 struct AssistExecutionOptions {
@@ -94,6 +95,12 @@ struct AssistExecutionOptions {
     bool dryRunDiffOnly = false; // Computes result on clone first without mutating live doc
     bool recordUndo = true;
     uint32_t seed = 0;
+    bool restrictToSelection = false;
+    std::vector<uint64_t> selectedNodeIds;
+    std::vector<uint64_t> selectedWidgetIds;
+    std::vector<std::pair<std::string, std::string>> conversationHistory;
+    std::string attachedAudioDescriptor;
+    std::string attachedImageBase64;
 };
 
 class AssistEngine {

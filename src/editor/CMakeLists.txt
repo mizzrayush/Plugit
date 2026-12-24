@@ -35,6 +35,7 @@ add_library(plugit_editor STATIC
     NodePaletteComponent.cpp
     SceneEditComponent.cpp
     SceneEditActions.cpp
+    SceneEditBatchAndPrefabs.cpp
     SceneLookStudioPanel.cpp
     SceneLookStudioActions.cpp
     SceneWebUiEditorPanel.cpp
@@ -99,6 +100,7 @@ add_library(plugit_editor STATIC
     LabDrawerActions.cpp
     LabDrawerPresetsAndHistory.cpp
     AssistDrawerComponent.cpp
+    AssistCandidatesAndMemory.cpp
     AssistStyleBar.cpp
     AssistDiffDialogComponent.cpp
     StyleEditorModalComponent.cpp
