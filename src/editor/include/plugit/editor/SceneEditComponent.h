@@ -55,6 +55,7 @@ public:
     std::function<void()> onSceneChanged;
     std::function<void()> onRequestDetachPanel;
     std::function<void(uint64_t nodeId)> onShowNodeInGraph;
+    std::function<void(std::vector<uint64_t> widgetIds)> onSelectionChanged;
 
 private:
     struct ParamChoice {
@@ -70,6 +71,7 @@ private:
 
     void timerCallback() override;
     void spawnWidget(model::SceneWidgetKind kind);
+    void notifySelectionChanged() const;
     void populateParamChoices();
     void applyInspectorChanges();
     void showWidgetContextMenu(uint64_t widgetId);

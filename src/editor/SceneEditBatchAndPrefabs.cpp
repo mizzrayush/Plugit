@@ -107,6 +107,7 @@ size_t SceneEditComponent::insertUiPrefab(const std::filesystem::path& filePath,
         }
     }
     if (inserted > 0) {
+        notifySelectionChanged();
         refreshInspector();
         canvasArea_.repaint();
         if (onSceneChanged) onSceneChanged();

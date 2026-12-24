@@ -1456,6 +1456,93 @@ AssistTurnRecord AssistEngine::applyExternalPatchJson(
         resolvedJson["graph"] = beforeJson["graph"];
     }
 
+    // Hard Sel-mode isolation lock: unselected widgets/nodes cannot be modified or deleted.
+    if (options.restrictToSelection && (!options.selectedNodeIds.empty() || !options.selectedWidgetIds.empty())) {
+        if (!options.selectedWidgetIds.empty() && beforeJson.contains("scene") && beforeJson["scene"].is_object()) {
+            const std::unordered_set<uint64_t> selW(options.selectedWidgetIds.begin(), options.selectedWidgetIds.end());
+            const auto& beforeSc = beforeJson["scene"];
+            if (!resolvedJson.contains("scene") || !resolvedJson["scene"].is_object())
+                resolvedJson["scene"] = beforeSc;
+            auto& outSc = resolvedJson["scene"];
+            for (const char* k : {"useWebViewUi", "width", "height"}) {
+                if (beforeSc.contains(k))
+                    outSc[k] = beforeSc[k];
+            }
+            std::unordered_map<uint64_t, nlohmann::json> updatedById;
+            if (outSc.contains("widgets") && outSc["widgets"].is_array()) {
+                for (const auto& wj : outSc["widgets"]) {
+                    if (wj.is_object() && wj.contains("id") && wj["id"].is_number_integer() && wj["id"].get<int64_t>() > 0)
+                        updatedById[wj["id"].get<uint64_t>()] = wj;
+                }
+            }
+            nlohmann::json lockedWidgets = nlohmann::json::array();
+            if (beforeSc.contains("widgets") && beforeSc["widgets"].is_array()) {
+                for (const auto& bw : beforeSc["widgets"]) {
+                    const uint64_t wid = (bw.is_object() && bw.contains("id") && bw["id"].is_number_integer() && bw["id"].get<int64_t>() > 0)
+                        ? bw["id"].get<uint64_t>() : 0;
+                    if (wid != 0 && selW.contains(wid)) {
+                        if (const auto it = updatedById.find(wid); it != updatedById.end())
+                            lockedWidgets.push_back(it->second);
+                        else
+                            lockedWidgets.push_back(bw);
+                    } else {
+                        lockedWidgets.push_back(bw);
+                    }
+                }
+            }
+            outSc["widgets"] = std::move(lockedWidgets);
+            if (options.selectedNodeIds.empty() && beforeJson.contains("graph"))
+                resolvedJson["graph"] = beforeJson["graph"];
+        }
+        if (!options.selectedNodeIds.empty() && beforeJson.contains("graph") && beforeJson["graph"].is_object()) {
+            const std::unordered_set<uint64_t> selN(options.selectedNodeIds.begin(), options.selectedNodeIds.end());
+            const auto& beforeGr = beforeJson["graph"];
+            if (!resolvedJson.contains("graph") || !resolvedJson["graph"].is_object())
+                resolvedJson["graph"] = beforeGr;
+            auto& outGr = resolvedJson["graph"];
+            std::unordered_map<uint64_t, nlohmann::json> updatedNodes;
+            std::unordered_set<uint64_t> beforeNodeIds;
+            if (beforeGr.contains("nodes") && beforeGr["nodes"].is_array()) {
+                for (const auto& bn : beforeGr["nodes"]) {
+                    if (bn.is_object() && bn.contains("id") && bn["id"].is_number_integer() && bn["id"].get<int64_t>() > 0)
+                        beforeNodeIds.insert(bn["id"].get<uint64_t>());
+                }
+            }
+            std::vector<nlohmann::json> newNodes;
+            if (outGr.contains("nodes") && outGr["nodes"].is_array()) {
+                for (const auto& nj : outGr["nodes"]) {
+                    if (!nj.is_object()) continue;
+                    const uint64_t nid = (nj.contains("id") && nj["id"].is_number_integer() && nj["id"].get<int64_t>() > 0)
+                        ? nj["id"].get<uint64_t>() : 0;
+                    if (nid != 0 && beforeNodeIds.contains(nid))
+                        updatedNodes[nid] = nj;
+                    else
+                        newNodes.push_back(nj);
+                }
+            }
+            nlohmann::json lockedNodes = nlohmann::json::array();
+            if (beforeGr.contains("nodes") && beforeGr["nodes"].is_array()) {
+                for (const auto& bn : beforeGr["nodes"]) {
+                    const uint64_t nid = (bn.is_object() && bn.contains("id") && bn["id"].is_number_integer() && bn["id"].get<int64_t>() > 0)
+                        ? bn["id"].get<uint64_t>() : 0;
+                    if (nid != 0 && selN.contains(nid)) {
+                        if (const auto it = updatedNodes.find(nid); it != updatedNodes.end())
+                            lockedNodes.push_back(it->second);
+                        else
+                            lockedNodes.push_back(bn);
+                    } else {
+                        lockedNodes.push_back(bn);
+                    }
+                }
+            }
+            for (auto& nn : newNodes)
+                lockedNodes.push_back(std::move(nn));
+            outGr["nodes"] = std::move(lockedNodes);
+            if (options.selectedWidgetIds.empty() && beforeJson.contains("scene"))
+                resolvedJson["scene"] = beforeJson["scene"];
+        }
+    }
+
     auto canonicalizeAndDeduplicateGraph = [&](auto& self, nlohmann::json& graphObj) -> void {
         if (!graphObj.is_object() || !graphObj.contains("nodes") || !graphObj["nodes"].is_array())
             return;

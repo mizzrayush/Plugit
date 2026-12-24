@@ -433,11 +433,22 @@ SceneEditComponent::SceneEditComponent(runtime::PlugitAudioProcessor& processor)
     };
     addAndMakeVisible(stateCaptureBtn_);
 
-    lookMenuBtn_.setTooltip("Save or Load .pluglook Front Panel Bundle");
+    lookMenuBtn_.setTooltip("Save or Load .pluglook Bundle, .plugui Prefabs & Perform Bar");
     lookMenuBtn_.onClick = [this]() {
+        bool utilBarOn = false;
+        {
+            std::lock_guard<std::mutex> lock(processor_.modelMutex());
+            utilBarOn = processor_.patchDocument().scene().showPerformUtilityBar;
+        }
+        const bool hasSel = !selectedWidgetIds_.empty() || selectedWidgetId_ != 0;
         juce::PopupMenu m;
         m.addItem(1, "Save Front Panel (.pluglook)...");
         m.addItem(2, "Load Front Panel (.pluglook)...");
+        m.addSeparator();
+        m.addItem(3, "Save Selected Widgets as Prefab (.plugui)...", hasSel);
+        m.addItem(4, "Insert UI Prefab (.plugui)...");
+        m.addSeparator();
+        m.addItem(5, "Show Perform Utility Bar (A/B, Undo, Mod, Scope)", true, utilBarOn);
         juce::Component::SafePointer<SceneEditComponent> safeThis(this);
         m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&lookMenuBtn_), [safeThis](int r) {
             if (!safeThis) return;
@@ -467,6 +478,30 @@ SceneEditComponent::SceneEditComponent(runtime::PlugitAudioProcessor& processor)
                     safeThis->refreshInspector();
                     safeThis->canvasArea_.repaint();
                 });
+            } else if (r == 3) {
+                safeThis->lookChooser_ = std::make_unique<juce::FileChooser>("Save UI Prefab (.plugui)", juce::File(), "*.plugui");
+                safeThis->lookChooser_->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles, [safeThis](const juce::FileChooser& fc) {
+                    auto f = fc.getResult();
+                    if (f == juce::File{}) return;
+                    if (!f.hasFileExtension(".plugui"))
+                        f = f.withFileExtension(".plugui");
+                    (void)safeThis->saveSelectionAsUiPrefab(std::filesystem::path(f.getFullPathName().toStdString()));
+                });
+            } else if (r == 4) {
+                safeThis->lookChooser_ = std::make_unique<juce::FileChooser>("Insert UI Prefab (.plugui)", juce::File(), "*.plugui");
+                safeThis->lookChooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [safeThis](const juce::FileChooser& fc) {
+                    const auto f = fc.getResult();
+                    if (!f.existsAsFile()) return;
+                    (void)safeThis->insertUiPrefab(std::filesystem::path(f.getFullPathName().toStdString()));
+                });
+            } else if (r == 5) {
+                {
+                    std::lock_guard<std::mutex> lock(safeThis->processor_.modelMutex());
+                    auto& sc = safeThis->processor_.patchDocument().scene();
+                    sc.showPerformUtilityBar = !sc.showPerformUtilityBar;
+                }
+                safeThis->canvasArea_.repaint();
+                if (safeThis->onSceneChanged) safeThis->onSceneChanged();
             }
         });
     };
@@ -572,6 +607,7 @@ SceneEditComponent::SceneEditComponent(runtime::PlugitAudioProcessor& processor)
         selectedWidgetId_ = wid;
         selectedWidgetIds_.clear();
         if (wid != 0) selectedWidgetIds_.insert(wid);
+        notifySelectionChanged();
         refreshInspector();
         canvasArea_.repaint();
     };
@@ -579,6 +615,7 @@ SceneEditComponent::SceneEditComponent(runtime::PlugitAudioProcessor& processor)
         selectedWidgetIds_.clear();
         for (uint64_t id : ids) selectedWidgetIds_.insert(id);
         selectedWidgetId_ = ids.empty() ? 0 : ids.back();
+        notifySelectionChanged();
         refreshInspector();
         canvasArea_.repaint();
     };
@@ -1143,9 +1180,20 @@ void SceneEditComponent::applyInspectorChanges()
             w->ringCount = std::clamp(ringCountEdit_.getText().getIntValue(), 1, 10);
         w->stepperFormat = stepperFormatEdit_.getText().toStdString();
         static constexpr uint32_t kGradColors[6] = {0u, 0xff0d3b4cu, 0xff2b1e54u, 0xff0e3b2eu, 0xff4a2d0au, 0xff0a0e1au};
-        w->bgGradientEndColor = kGradColors[std::clamp(bgGradientEndCombo_.getSelectedId() - 1, 0, 5)];
+        const uint32_t gradEnd = kGradColors[std::clamp(bgGradientEndCombo_.getSelectedId() - 1, 0, 5)];
         static constexpr const char* kReactTargets[4] = {"", "glow", "accent", "scale"};
-        w->audioReactiveTarget = kReactTargets[std::clamp(audioReactiveCombo_.getSelectedId() - 1, 0, 3)];
+        const std::string reactTarget = kReactTargets[std::clamp(audioReactiveCombo_.getSelectedId() - 1, 0, 3)];
+        w->bgGradientEndColor = gradEnd;
+        w->audioReactiveTarget = reactTarget;
+        if (selectedWidgetIds_.size() > 1) {
+            for (uint64_t wid : selectedWidgetIds_) {
+                if (wid == selectedWidgetId_) continue;
+                if (auto* mw = doc.scene().findWidget(wid)) {
+                    mw->bgGradientEndColor = gradEnd;
+                    mw->audioReactiveTarget = reactTarget;
+                }
+            }
+        }
         {
             const int pIdx = pickParamCombo_.getSelectedId() - 2;
             if (pIdx >= 0 && pIdx < static_cast<int>(paramChoices_.size())) {
@@ -1201,6 +1249,17 @@ void SceneEditComponent::applyInspectorChanges()
 
     processor_.recompileGraph();
     canvasArea_.repaint();
+}
+
+void SceneEditComponent::notifySelectionChanged() const
+{
+    if (!onSelectionChanged)
+        return;
+    std::vector<uint64_t> ids(selectedWidgetIds_.begin(), selectedWidgetIds_.end());
+    if (ids.empty() && selectedWidgetId_ != 0)
+        ids.push_back(selectedWidgetId_);
+    std::sort(ids.begin(), ids.end());
+    onSelectionChanged(std::move(ids));
 }
 
 void SceneEditComponent::spawnWidget(model::SceneWidgetKind kind)
@@ -1266,6 +1325,7 @@ void SceneEditComponent::spawnWidget(model::SceneWidgetKind kind)
     selectedWidgetId_ = newId;
     selectedWidgetIds_.clear();
     selectedWidgetIds_.insert(newId);
+    notifySelectionChanged();
     if (layersPalette_) layersPalette_->setSelectedWidgetId(newId);
     refreshInspector();
     canvasArea_.repaint();
@@ -1445,8 +1505,8 @@ void SceneEditComponent::mouseDown(const juce::MouseEvent& e)
     {
         std::lock_guard<std::mutex> lock(processor_.modelMutex());
         auto& scene = processor_.patchDocument().scene();
-        if (e.mods.isCtrlDown() && !e.mods.isShiftDown() && e.mods.isLeftButtonDown()) {
-            // Ctrl+Click toggles Panel Lock cleanly
+        if (e.mods.isCtrlDown() && e.mods.isShiftDown() && e.mods.isLeftButtonDown()) {
+            // Ctrl+Shift+Click toggles Panel Lock cleanly (Ctrl+Click is multi-select)
             scene.panelLocked = !scene.panelLocked;
             const bool locked = scene.panelLocked;
             panelLockBtn_.setToggleState(locked, juce::dontSendNotification);
@@ -1516,7 +1576,7 @@ void SceneEditComponent::mouseDown(const juce::MouseEvent& e)
     }
 
     selectedWidgetId_ = hitId;
-    if (e.mods.isShiftDown() && hitId != 0) {
+    if ((e.mods.isShiftDown() || e.mods.isCtrlDown()) && hitId != 0) {
         if (selectedWidgetIds_.contains(hitId)) selectedWidgetIds_.erase(hitId);
         else selectedWidgetIds_.insert(hitId);
     } else if (hitId != 0 && selectedWidgetIds_.contains(hitId)) {
@@ -1530,6 +1590,7 @@ void SceneEditComponent::mouseDown(const juce::MouseEvent& e)
             panelMarqueeScene_ = {sp.x, sp.y, 0.0f, 0.0f};
         }
     }
+    notifySelectionChanged();
     multiDragStarts_.clear();
     if (movingWidget_ && !selectedWidgetIds_.empty()) {
         std::lock_guard<std::mutex> lock(processor_.modelMutex());
@@ -1662,6 +1723,7 @@ void SceneEditComponent::mouseDrag(const juce::MouseEvent& e)
 void SceneEditComponent::mouseUp(const juce::MouseEvent&)
 {
     const bool refreshAfter = movingWidget_ || resizingWidget_ || marqueePanel_;
+    const bool marqueeEnded = marqueePanel_;
     movingWidget_ = false;
     resizingWidget_ = false;
     panningPanel_ = false;
@@ -1671,6 +1733,7 @@ void SceneEditComponent::mouseUp(const juce::MouseEvent&)
     panelMarqueeScene_ = {};
     pinkGuidesX_.clear();
     pinkGuidesY_.clear();
+    if (marqueeEnded) notifySelectionChanged();
     if (refreshAfter) refreshInspector();
     canvasArea_.repaint();
 }
@@ -1717,6 +1780,7 @@ void SceneEditComponent::deleteSelectedWidgets()
         }
     }
     if (!mutated) return;
+    notifySelectionChanged();
     if (layersPalette_) layersPalette_->refreshList();
     processor_.recompileGraph();
     refreshInspector();

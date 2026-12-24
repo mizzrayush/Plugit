@@ -123,6 +123,17 @@ void ScenePerformComponent::paintUtilityBar(juce::Graphics& g) const
     if (performModDragMode_) {
         for (size_t i = 0; i < 4; ++i)
             drawPill(rects.modPills[i], kModSources[i], activePerformModSource_ == kModSources[i], 0xff34d399u);
+        if (!activePerformModSource_.empty() && getWidth() > 540) {
+            const float hintX = rects.modPills[3].getRight() + 10.0f;
+            const float hintW = rects.scopeBtn.getX() - hintX - 8.0f;
+            if (hintW > 80.0f) {
+                g.setColour(juce::Colours::white.withAlpha(0.62f));
+                g.setFont(juce::FontOptions(10.0f));
+                g.drawText("Click knob/slider -> " + juce::String(activePerformModSource_),
+                           juce::Rectangle<float>(hintX, 3.0f, hintW, 20.0f),
+                           juce::Justification::centredLeft, true);
+            }
+        }
     }
     drawPill(rects.scopeBtn, "Scope", false, 0xff22d3eeu);
 }

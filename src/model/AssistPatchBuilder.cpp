@@ -6,6 +6,8 @@
 #include <cctype>
 #include <chrono>
 #include <sstream>
+#include <unordered_map>
+#include <unordered_set>
 
 namespace plugit::model {
 
@@ -415,6 +417,61 @@ AssistTurnRecord AssistEngine::executeOffline(
                 w.binding.targetParamName = bestParam;
             }
         }
+    }
+
+    // Hard Sel-mode isolation lock for Deterministic offline edits
+    if (options.restrictToSelection && (!options.selectedNodeIds.empty() || !options.selectedWidgetIds.empty())) {
+        nlohmann::json beforeSnap = beforeClone.toJson();
+        nlohmann::json workSnap = workDoc.toJson();
+        if (!options.selectedWidgetIds.empty() && beforeSnap.contains("scene") && beforeSnap["scene"].is_object()) {
+            const std::unordered_set<uint64_t> selW(options.selectedWidgetIds.begin(), options.selectedWidgetIds.end());
+            std::unordered_map<uint64_t, nlohmann::json> updatedW;
+            if (workSnap.contains("scene") && workSnap["scene"].contains("widgets") && workSnap["scene"]["widgets"].is_array()) {
+                for (const auto& wj : workSnap["scene"]["widgets"]) {
+                    if (wj.is_object() && wj.contains("id") && wj["id"].is_number_integer() && wj["id"].get<int64_t>() > 0)
+                        updatedW[wj["id"].get<uint64_t>()] = wj;
+                }
+            }
+            nlohmann::json mergedW = nlohmann::json::array();
+            for (const auto& bw : beforeSnap["scene"]["widgets"]) {
+                const uint64_t wid = (bw.is_object() && bw.contains("id") && bw["id"].is_number_integer() && bw["id"].get<int64_t>() > 0)
+                    ? bw["id"].get<uint64_t>() : 0;
+                if (wid != 0 && selW.contains(wid)) {
+                    if (const auto it = updatedW.find(wid); it != updatedW.end()) mergedW.push_back(it->second);
+                    else mergedW.push_back(bw);
+                } else {
+                    mergedW.push_back(bw);
+                }
+            }
+            workSnap["scene"]["widgets"] = std::move(mergedW);
+            if (options.selectedNodeIds.empty())
+                workSnap["graph"] = beforeSnap["graph"];
+        }
+        if (!options.selectedNodeIds.empty() && beforeSnap.contains("graph") && beforeSnap["graph"].is_object()) {
+            const std::unordered_set<uint64_t> selN(options.selectedNodeIds.begin(), options.selectedNodeIds.end());
+            std::unordered_map<uint64_t, nlohmann::json> updatedN;
+            if (workSnap.contains("graph") && workSnap["graph"].contains("nodes") && workSnap["graph"]["nodes"].is_array()) {
+                for (const auto& nj : workSnap["graph"]["nodes"]) {
+                    if (nj.is_object() && nj.contains("id") && nj["id"].is_number_integer() && nj["id"].get<int64_t>() > 0)
+                        updatedN[nj["id"].get<uint64_t>()] = nj;
+                }
+            }
+            nlohmann::json mergedN = nlohmann::json::array();
+            for (const auto& bn : beforeSnap["graph"]["nodes"]) {
+                const uint64_t nid = (bn.is_object() && bn.contains("id") && bn["id"].is_number_integer() && bn["id"].get<int64_t>() > 0)
+                    ? bn["id"].get<uint64_t>() : 0;
+                if (nid != 0 && selN.contains(nid)) {
+                    if (const auto it = updatedN.find(nid); it != updatedN.end()) mergedN.push_back(it->second);
+                    else mergedN.push_back(bn);
+                } else {
+                    mergedN.push_back(bn);
+                }
+            }
+            workSnap["graph"]["nodes"] = std::move(mergedN);
+            if (options.selectedWidgetIds.empty())
+                workSnap["scene"] = beforeSnap["scene"];
+        }
+        workDoc.fromJson(workSnap, registry);
     }
 
     // Iterative PatchValidator + Auto-Repair Loop (Spec 6.80)

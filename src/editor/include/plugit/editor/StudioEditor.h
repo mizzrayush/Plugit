@@ -170,6 +170,7 @@ private:
     std::unique_ptr<CanvasFloatingFindBar> findOverlay_;
     std::unique_ptr<DetachedPanelWindow> detachedPanelWin_;
     std::unique_ptr<PinnedScenePreviewWindow> pinnedPreviewWin_;
+    std::unique_ptr<juce::DocumentWindow> popoutScopeWindow_;
     std::unique_ptr<NodeHelpWindow> nodeHelpWin_;
     std::unordered_map<uint64_t, std::unique_ptr<Vst3HostWindow>> vst3Windows_;
     std::unique_ptr<juce::FileChooser> fileChooser_;

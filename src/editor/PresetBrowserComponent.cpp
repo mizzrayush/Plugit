@@ -832,6 +832,8 @@ void PresetBrowserComponent::listBoxItemClicked(int row, const juce::MouseEvent&
     if (e.mods.isRightButtonDown()) {
         juce::PopupMenu m;
         m.addItem(1, rowCopy.isSample ? "Audition Sample" : "Load Patch");
+        if (!rowCopy.isSample && !rowCopy.isMissing)
+            m.addItem(10, "Audition Patch Audio (1.2s)");
         m.addItem(2, (prefs_ && prefs_->isFavorite(rowCopy.idOrPath)) ? "Remove Favorite" : "Add to Favorites");
         m.addItem(3, "Save Current to User Bank");
         m.addItem(9, "Collect All & Export (.plugitbundle)...");
@@ -853,6 +855,21 @@ void PresetBrowserComponent::listBoxItemClicked(int row, const juce::MouseEvent&
         m.showMenuAsync(juce::PopupMenu::Options(), [safeThis, rowCopy](int res) {
             if (safeThis == nullptr) return;
             if (res == 1) safeThis->confirmAndLoadRow(rowCopy);
+            else if (res == 10 && !rowCopy.isSample && !rowCopy.isMissing) {
+                model::PatchDocument tmpDoc;
+                const bool loaded = rowCopy.isFactory
+                    ? tmpDoc.loadFactoryPreset(rowCopy.idOrPath, safeThis->processor_.registry())
+                    : tmpDoc.loadFromFile(rowCopy.idOrPath, safeThis->processor_.registry());
+                if (loaded) {
+                    const juce::File wav = juce::File::getSpecialLocation(juce::File::tempDirectory)
+                        .getNonexistentChildFile("plugit_preset_audition", ".wav");
+                    if (PresetBrowserComponent::renderPresetPreviewWav(
+                            safeThis->processor_.registry(), tmpDoc, wav, safeThis->processor_.currentSampleRateHz())) {
+                        safeThis->previewSampleFile(wav);
+                        (void)wav.deleteFile();
+                    }
+                }
+            }
             else if (res == 2 && safeThis->prefs_) { safeThis->prefs_->toggleFavorite(rowCopy.idOrPath); safeThis->refilter(); }
             else if (res == 3) safeThis->saveToUserBank();
             else if (res == 4) juce::File(rowCopy.idOrPath).revealToUser();

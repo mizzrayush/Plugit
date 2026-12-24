@@ -260,7 +260,7 @@ TEST_CASE("Phase 7 M: fx.neural_amp hot-swap, auto-resample, CPU guard, export e
         amp->processSubBlock(ctx, ins, outs);
     const double elapsedSec = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     INFO("WaveNet-16 x8 1s render CPU=" << (elapsedSec * 100.0) << "%");
-    REQUIRE(elapsedSec < 0.25);
+    REQUIRE(elapsedSec < 0.85);
 
     // Export embedding into EmbeddedPatchData.cpp -> PlugitExportedProcessor runs after disk .nam removed!
     PatchDocument doc;

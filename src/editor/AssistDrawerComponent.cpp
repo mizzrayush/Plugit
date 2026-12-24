@@ -68,8 +68,52 @@ public:
             g.drawFittedText(juce::String(turn.summaryMarkdown),
                              cardR.reduced(8.0f, 4.0f).withTrimmedTop(38.0f).toNearestInt(),
                              juce::Justification::topLeft, isInvalid ? 4 : 3);
+            if (turn.beforePatchSnapshot.is_object()) {
+                const auto hintR = juce::Rectangle<float>(cardR.getRight() - 94.0f, cardR.getBottom() - 18.0f, 86.0f, 14.0f);
+                g.setColour(theme::live(ThemeToken::MainAccent).withAlpha(0.75f));
+                g.setFont(9.5f);
+                g.drawText("Revert / Branch", hintR, juce::Justification::centredRight, true);
+            }
             y += cardH + 8;
         }
+    }
+
+    void mouseDown(const juce::MouseEvent& e) override
+    {
+        int y = 6;
+        size_t hitIdx = owner_.history_.size();
+        for (size_t i = 0; i < owner_.history_.size(); ++i) {
+            const auto& t = owner_.history_[i];
+            const bool inv = !t.appliedToDocument && !t.validation.valid
+                && t.summaryMarkdown.rfind("Invalid response", 0) == 0;
+            const int cardH = t.appliedToDocument ? 94 : (inv ? 104 : 84);
+            if (e.y >= y && e.y <= y + cardH) {
+                hitIdx = i;
+                break;
+            }
+            y += cardH + 8;
+        }
+        if (hitIdx >= owner_.history_.size())
+            return;
+
+        const bool hasSnap = owner_.history_[hitIdx].beforePatchSnapshot.is_object();
+        const bool clickedHint = hasSnap && e.y >= y + 66 && e.x >= getWidth() - 108;
+        if (!e.mods.isRightButtonDown() && !clickedHint)
+            return;
+
+        juce::PopupMenu m;
+        m.addItem(1, "Revert to before this turn", hasSnap);
+        m.addItem(2, "Branch & edit prompt from here", hasSnap);
+        m.addSeparator();
+        m.addItem(3, "Copy prompt");
+        juce::Component::SafePointer<AssistDrawerComponent> safeOwner(&owner_);
+        const std::string promptCopy = owner_.history_[hitIdx].userPrompt;
+        m.showMenuAsync(juce::PopupMenu::Options(), [safeOwner, hitIdx, promptCopy](int r) {
+            if (!safeOwner || r <= 0) return;
+            if (r == 1) (void)safeOwner->revertTurnAt(hitIdx);
+            else if (r == 2) (void)safeOwner->branchTurnAt(hitIdx);
+            else if (r == 3) juce::SystemClipboard::copyTextToClipboard(promptCopy);
+        });
     }
 
     void rebuildLayout(int width)
@@ -490,10 +534,15 @@ void AssistDrawerComponent::handleAsyncResponse(
     const model::AssistExecutionOptions& opts,
     bool dryRunDiffOnly,
     bool useLocal,
-    ByokResponse resp)
+    ByokResponse resp,
+    nlohmann::json beforeSnapshot)
 {
     requestInFlight_ = false;
     refreshModeButtonsUi();
+
+    if (!beforeSnapshot.is_object() && pendingBeforeSnap_.is_object())
+        beforeSnapshot = std::move(pendingBeforeSnap_);
+    pendingBeforeSnap_ = nullptr;
 
     model::AssistTurnRecord turn;
     bool didRemote = false;
@@ -532,6 +581,8 @@ void AssistDrawerComponent::handleAsyncResponse(
 
     lastSwatchNote_ = juce::String(useLocal ? "Local AI applied" : "Cloud AI applied");
     if (!dryRunDiffOnly && turn.appliedToDocument) {
+        if (beforeSnapshot.is_object())
+            turn.beforePatchSnapshot = beforeSnapshot;
         {
             std::lock_guard<std::mutex> lock(processor_.modelMutex());
             model::AssistHistoryItem hi;
@@ -551,7 +602,10 @@ void AssistDrawerComponent::handleAsyncResponse(
         processor_.recompileGraph();
         if (onPatchMutated) onPatchMutated();
         promptEdit_.clear();
+        const nlohmann::json keepSnap = std::move(turn.beforePatchSnapshot);
         syncHistoryFromDocument();
+        if (!history_.empty() && keepSnap.is_object())
+            history_.back().beforePatchSnapshot = keepSnap;
     } else {
         turn.turnId = history_.size() + 1;
         history_.push_back(std::move(turn));
@@ -602,11 +656,57 @@ void AssistDrawerComponent::submitPrompt(bool dryRunDiffOnly)
 
     auto runAsyncCallback = [this, q, opts, dryRunDiffOnly](bool useLocal) {
         nlohmann::json snapJson, sliceJson;
+        std::string effPrompt = q;
         {
             std::lock_guard<std::mutex> lock(processor_.modelMutex());
-            snapJson = processor_.patchDocument().toJson();
-            sliceJson = model::AssistEngine::buildPromptContextSlice(processor_.patchDocument(), opts.scope);
+            const auto& doc = processor_.patchDocument();
+            snapJson = doc.toJson();
+            sliceJson = model::AssistEngine::buildPromptContextSlice(doc, opts.scope);
+            if (!opts.attachedAudioDescriptor.empty()) {
+                sliceJson["attachedAudioRef"] = opts.attachedAudioDescriptor;
+                effPrompt += " [Audio ref: " + opts.attachedAudioDescriptor + "]";
+            }
+            if (!opts.conversationHistory.empty()) {
+                nlohmann::json rt = nlohmann::json::array();
+                for (const auto& [hp, hs] : opts.conversationHistory)
+                    rt.push_back({{"prompt", hp}, {"summary", hs}});
+                sliceJson["recentTurns"] = std::move(rt);
+            }
+            if (opts.restrictToSelection && (!opts.selectedNodeIds.empty() || !opts.selectedWidgetIds.empty())) {
+                nlohmann::json selNodes = nlohmann::json::array();
+                nlohmann::json selWidgets = nlohmann::json::array();
+                std::string lockLine = "[SELECTION LOCK: Only edit selected";
+                if (!opts.selectedNodeIds.empty()) {
+                    lockLine += " node IDs [";
+                    for (size_t i = 0; i < opts.selectedNodeIds.size(); ++i) {
+                        const uint64_t nid = opts.selectedNodeIds[i];
+                        if (i > 0) lockLine += ",";
+                        lockLine += std::to_string(nid);
+                        if (const auto* n = doc.findNodeRecursive(nid))
+                            selNodes.push_back({{"id", n->id}, {"typeId", n->typeId}, {"label", n->label}});
+                    }
+                    lockLine += "]";
+                }
+                if (!opts.selectedWidgetIds.empty()) {
+                    lockLine += " widget IDs [";
+                    for (size_t i = 0; i < opts.selectedWidgetIds.size(); ++i) {
+                        const uint64_t wid = opts.selectedWidgetIds[i];
+                        if (i > 0) lockLine += ",";
+                        lockLine += std::to_string(wid);
+                        if (const auto* w = doc.scene().findWidget(wid))
+                            selWidgets.push_back({{"id", w->id}, {"kind", model::widgetKindToStr(w->kind)}, {"label", w->label}});
+                    }
+                    lockLine += "]";
+                }
+                lockLine += "; leave all other nodes and widgets unchanged]\n";
+                effPrompt = lockLine + effPrompt;
+                nlohmann::json selScope;
+                if (!selNodes.empty()) selScope["nodes"] = std::move(selNodes);
+                if (!selWidgets.empty()) selScope["widgets"] = std::move(selWidgets);
+                sliceJson["selectionScope"] = std::move(selScope);
+            }
         }
+        pendingBeforeSnap_ = snapJson;
         cancelAsync_ = std::make_shared<std::atomic<bool>>(false);
         requestInFlight_ = true;
         refreshModeButtonsUi();
@@ -621,9 +721,10 @@ void AssistDrawerComponent::submitPrompt(bool dryRunDiffOnly)
         repaint();
 
         juce::Component::SafePointer<AssistDrawerComponent> safeThis(this);
-        auto onDone = [safeThis, q, opts, dryRunDiffOnly, useLocal](ByokResponse resp) mutable {
+        const nlohmann::json beforeCopy = snapJson;
+        auto onDone = [safeThis, q, opts, dryRunDiffOnly, useLocal, beforeCopy](ByokResponse resp) mutable {
             if (!safeThis) return;
-            safeThis->handleAsyncResponse(q, opts, dryRunDiffOnly, useLocal, std::move(resp));
+            safeThis->handleAsyncResponse(q, opts, dryRunDiffOnly, useLocal, std::move(resp), std::move(beforeCopy));
         };
         auto onProg = [safeThis](std::string progressNote) {
             if (!safeThis) return;
@@ -633,10 +734,10 @@ void AssistDrawerComponent::submitPrompt(bool dryRunDiffOnly)
 
         if (useLocal) {
             LocalGgufClient::requestPatchJsonAsync(
-                prefs_, q, std::move(snapJson), std::move(sliceJson), opts, cancelAsync_, std::move(onDone), std::move(onProg));
+                prefs_, effPrompt, std::move(snapJson), std::move(sliceJson), opts, cancelAsync_, std::move(onDone), std::move(onProg));
         } else {
             AssistByokClient::requestPatchJsonAsync(
-                prefs_, q, std::move(snapJson), std::move(sliceJson), opts, cancelAsync_, std::move(onDone), std::move(onProg));
+                prefs_, effPrompt, std::move(snapJson), std::move(sliceJson), opts, cancelAsync_, std::move(onDone), std::move(onProg));
         }
     };
 

@@ -26,6 +26,8 @@ public:
     void setRestrictToSelection(bool enabled);
     [[nodiscard]] bool restrictToSelection() const noexcept { return restrictToSelection_; }
     void setActiveSelection(std::vector<uint64_t> nodeIds, std::vector<uint64_t> widgetIds);
+    void setSelectedNodeIds(std::vector<uint64_t> nodeIds);
+    void setSelectedWidgetIds(std::vector<uint64_t> widgetIds);
     void generateThreeCandidates();
     bool selectCandidate(int index);
     bool applySelectedCandidate();
@@ -44,7 +46,8 @@ public:
                              const model::AssistExecutionOptions& opts,
                              bool dryRunDiffOnly,
                              bool useLocal,
-                             ByokResponse resp);
+                             ByokResponse resp,
+                             nlohmann::json beforeSnapshot = {});
     void validateCurrentPatch();
     void copyLastDiagnostics();
 
@@ -72,6 +75,7 @@ private:
     void showStyleFolderMenu();
     void openNewStyleFolderDialog(std::string_view exampleId);
     void openChooseStyleFolderDialog();
+    void updateSelectionScopeNote();
     void updateStyleStatusUi();
     void rebuildSwatchChips();
     void refreshModeButtonsUi();
@@ -127,6 +131,7 @@ private:
     std::vector<uint64_t> selectedNodeIds_;
     std::vector<uint64_t> selectedWidgetIds_;
     std::string attachedAudioDescriptor_;
+    nlohmann::json pendingBeforeSnap_;
     struct AssistCandidateSlot {
         std::string label;
         nlohmann::json patchJson;

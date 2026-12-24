@@ -597,6 +597,35 @@ nlohmann::json AssistByokClient::buildStructuredRequestPayload(
         {"history", extractHistoryArray(doc.assistHistory())},
         {"patchOutline", model::AssistEngine::buildStructuralOutline(doc)}
     };
+    if (!options.attachedAudioDescriptor.empty())
+        payload["attachedAudioRef"] = options.attachedAudioDescriptor;
+    if (!options.conversationHistory.empty()) {
+        nlohmann::json rt = nlohmann::json::array();
+        const size_t start = options.conversationHistory.size() > 3 ? (options.conversationHistory.size() - 3) : 0;
+        for (size_t i = start; i < options.conversationHistory.size(); ++i) {
+            rt.push_back({{"prompt", options.conversationHistory[i].first},
+                          {"summary", options.conversationHistory[i].second}});
+        }
+        payload["recentTurns"] = std::move(rt);
+    }
+    if (options.restrictToSelection && (!options.selectedNodeIds.empty() || !options.selectedWidgetIds.empty())) {
+        nlohmann::json selScope;
+        selScope["nodeIds"] = options.selectedNodeIds;
+        selScope["widgetIds"] = options.selectedWidgetIds;
+        nlohmann::json selNodes = nlohmann::json::array();
+        for (uint64_t nid : options.selectedNodeIds) {
+            if (const auto* n = doc.findNodeRecursive(nid))
+                selNodes.push_back({{"id", n->id}, {"typeId", n->typeId}, {"label", n->label}});
+        }
+        if (!selNodes.empty()) selScope["nodes"] = std::move(selNodes);
+        nlohmann::json selWidgets = nlohmann::json::array();
+        for (uint64_t wid : options.selectedWidgetIds) {
+            if (const auto* w = doc.scene().findWidget(wid))
+                selWidgets.push_back({{"id", w->id}, {"kind", model::widgetKindToStr(w->kind)}, {"label", w->label}});
+        }
+        if (!selWidgets.empty()) selScope["widgets"] = std::move(selWidgets);
+        payload["selectionScope"] = std::move(selScope);
+    }
     auto imgs = loadReferenceImagesJson(options);
     if (!imgs.empty())
         payload["referenceImages"] = std::move(imgs);

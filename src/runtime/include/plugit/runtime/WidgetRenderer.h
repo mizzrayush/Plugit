@@ -186,7 +186,22 @@ struct ResolvedWidgetStyle {
 inline void paintSceneWidget(juce::Graphics& g, const model::SceneWidgetModel& w, const ScenePaintContext& ctx)
 {
     const juce::Rectangle<float> r(w.x, w.y, w.w, w.h);
-    const auto st = resolveWidgetStyle(w, ctx);
+    auto st = resolveWidgetStyle(w, ctx);
+    const float audioEnergy = ctx.telemetry
+        ? std::clamp(std::max(ctx.telemetry->peakL, ctx.telemetry->peakR), 0.0f, 1.0f)
+        : 0.0f;
+    if (w.audioReactiveTarget == "glow")
+        st.shadowBlur += audioEnergy * 18.0f;
+    else if (w.audioReactiveTarget == "accent")
+        st.accent = st.accent.interpolatedWith(juce::Colours::white, audioEnergy * 0.45f);
+
+    const bool reactiveScale = (w.audioReactiveTarget == "scale" && audioEnergy > 0.005f);
+    juce::Graphics::ScopedSaveState reactiveState(g);
+    if (reactiveScale) {
+        const float sc = 1.0f + audioEnergy * 0.045f;
+        g.addTransform(juce::AffineTransform::scale(sc, sc, r.getCentreX(), r.getCentreY()));
+    }
+
     const juce::Colour& accent = st.accent;
     const juce::Colour& bg = st.bg;
     const juce::Colour& txt = st.text;
@@ -197,6 +212,12 @@ inline void paintSceneWidget(juce::Graphics& g, const model::SceneWidgetModel& w
             g.setColour(accent.withAlpha(0.08f));
             g.fillRoundedRectangle(r.expanded(spread), st.cornerRadius + spread * 0.5f);
         }
+    }
+
+    if (w.bgGradientEndColor != 0u) {
+        juce::ColourGradient grad(bg, r.getTopLeft(), juce::Colour(w.bgGradientEndColor), r.getBottomLeft(), false);
+        g.setGradientFill(grad);
+        g.fillRoundedRectangle(r, st.cornerRadius);
     }
 
     switch (w.kind) {

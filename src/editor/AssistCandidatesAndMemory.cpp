@@ -4,6 +4,26 @@
 
 namespace plugit::editor {
 
+void AssistDrawerComponent::updateSelectionScopeNote()
+{
+    if (!restrictToSelection_) {
+        if (lastSwatchNote_.startsWith("Scoped:") || lastSwatchNote_.startsWith("Sel ON"))
+            lastSwatchNote_.clear();
+        return;
+    }
+    const int nn = static_cast<int>(selectedNodeIds_.size());
+    const int nw = static_cast<int>(selectedWidgetIds_.size());
+    if (nn == 0 && nw == 0) {
+        lastSwatchNote_ = "Sel ON — select nodes or widgets";
+    } else if (nn > 0 && nw > 0) {
+        lastSwatchNote_ = "Scoped: " + juce::String(nn) + " node(s), " + juce::String(nw) + " widget(s)";
+    } else if (nn > 0) {
+        lastSwatchNote_ = "Scoped: " + juce::String(nn) + " node(s)";
+    } else {
+        lastSwatchNote_ = "Scoped: " + juce::String(nw) + " widget(s)";
+    }
+}
+
 void AssistDrawerComponent::setRestrictToSelection(bool enabled)
 {
     restrictToSelection_ = enabled;
@@ -12,6 +32,7 @@ void AssistDrawerComponent::setRestrictToSelection(bool enabled)
                            enabled ? theme::live(ThemeToken::MainAccent).withAlpha(0.28f) : theme::live(ThemeToken::NodeBody));
     scopeSelBtn_.setColour(juce::TextButton::textColourOffId,
                            enabled ? theme::live(ThemeToken::MainAccent) : theme::live(ThemeToken::SecondaryText));
+    updateSelectionScopeNote();
     repaint();
 }
 
@@ -20,7 +41,25 @@ void AssistDrawerComponent::setActiveSelection(std::vector<uint64_t> nodeIds, st
     selectedNodeIds_ = std::move(nodeIds);
     selectedWidgetIds_ = std::move(widgetIds);
     if (restrictToSelection_) {
-        lastSwatchNote_ = "Scoped: " + juce::String(static_cast<int>(selectedNodeIds_.size())) + " node(s)";
+        updateSelectionScopeNote();
+        repaint();
+    }
+}
+
+void AssistDrawerComponent::setSelectedNodeIds(std::vector<uint64_t> nodeIds)
+{
+    selectedNodeIds_ = std::move(nodeIds);
+    if (restrictToSelection_) {
+        updateSelectionScopeNote();
+        repaint();
+    }
+}
+
+void AssistDrawerComponent::setSelectedWidgetIds(std::vector<uint64_t> widgetIds)
+{
+    selectedWidgetIds_ = std::move(widgetIds);
+    if (restrictToSelection_) {
+        updateSelectionScopeNote();
         repaint();
     }
 }

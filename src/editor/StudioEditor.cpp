@@ -584,7 +584,7 @@ StudioEditor::StudioEditor(runtime::PlugitAudioProcessor& processor)
     canvas_.onSelectionChanged = [this]() {
         const auto selIds = canvas_.selectedNodeIdsVector();
         inspector_.inspectNodes(selIds);
-        if (assistDrawer_) assistDrawer_->setActiveSelection(selIds, {});
+        if (assistDrawer_) assistDrawer_->setSelectedNodeIds(selIds);
         if (modulesDrawer_) modulesDrawer_->syncMorphSelectionWithCanvasNode(canvas_.primarySelectedNodeId());
     };
     canvas_.onSubgraphChanged = [this]() {
@@ -786,6 +786,96 @@ StudioEditor::StudioEditor(runtime::PlugitAudioProcessor& processor)
     };
 
     scenePerform_.onRequestExitPerform = [this]() { setWorkspaceMode(WorkspaceMode::Patch); };
+    scenePerform_.onRequestPopoutAnalyzer = [this]() {
+        if (popoutScopeWindow_) {
+            popoutScopeWindow_->toFront(true);
+            return;
+        }
+        class LiveScopeView final : public juce::Component, private juce::Timer {
+        public:
+            explicit LiveScopeView(runtime::PlugitAudioProcessor& p) : proc_(p) { startTimerHz(30); }
+            ~LiveScopeView() override { stopTimer(); }
+            void timerCallback() override
+            {
+                proc_.readVisualTelemetry(frame_);
+                repaint();
+            }
+            void paint(juce::Graphics& g) override
+            {
+                g.fillAll(juce::Colour(0xff0b121cu));
+                auto b = getLocalBounds().reduced(12);
+                auto meters = b.removeFromRight(64);
+                b.removeFromRight(10);
+
+                // Waveform grid + trace
+                g.setColour(juce::Colour(0xff182230u));
+                g.fillRoundedRectangle(b.toFloat(), 6.0f);
+                g.setColour(juce::Colour(0xff263447u));
+                g.drawRoundedRectangle(b.toFloat(), 6.0f, 1.0f);
+                g.drawHorizontalLine(b.getCentreY(), static_cast<float>(b.getX()), static_cast<float>(b.getRight()));
+
+                juce::Path p;
+                const auto& wf = frame_.waveformSamples;
+                for (size_t i = 0; i < wf.size(); ++i) {
+                    const float tx = static_cast<float>(i) / static_cast<float>(wf.size() - 1);
+                    const float px = static_cast<float>(b.getX() + 4) + tx * static_cast<float>(b.getWidth() - 8);
+                    const float py = static_cast<float>(b.getCentreY()) - std::clamp(wf[i], -1.0f, 1.0f) * static_cast<float>(b.getHeight() * 0.42f);
+                    if (i == 0) p.startNewSubPath(px, py);
+                    else p.lineTo(px, py);
+                }
+                g.setColour(juce::Colour(0xff38bdf8u));
+                g.strokePath(p, juce::PathStrokeType(1.8f));
+
+                // L/R peak + RMS bars
+                auto drawBar = [&](juce::Rectangle<int> r, float pk, float rms, const char* lbl) {
+                    g.setColour(juce::Colour(0xff182230u));
+                    g.fillRoundedRectangle(r.toFloat(), 4.0f);
+                    const int ph = static_cast<int>(std::clamp(pk, 0.0f, 1.0f) * static_cast<float>(r.getHeight() - 18));
+                    const int rh = static_cast<int>(std::clamp(rms, 0.0f, 1.0f) * static_cast<float>(r.getHeight() - 18));
+                    g.setColour(juce::Colour(0xff22d3eeu).withAlpha(0.45f));
+                    g.fillRect(r.getX() + 3, r.getBottom() - 16 - ph, r.getWidth() - 6, ph);
+                    g.setColour(pk > 0.98f ? juce::Colour(0xfff87171u) : juce::Colour(0xff34d399u));
+                    g.fillRect(r.getX() + 3, r.getBottom() - 16 - rh, r.getWidth() - 6, rh);
+                    g.setColour(juce::Colours::white.withAlpha(0.7f));
+                    g.setFont(10.0f);
+                    g.drawText(lbl, r.getX(), r.getBottom() - 14, r.getWidth(), 13, juce::Justification::centred);
+                };
+                const int bw = (meters.getWidth() - 6) / 2;
+                drawBar(meters.removeFromLeft(bw), frame_.peakL, frame_.rmsL, "L");
+                meters.removeFromLeft(6);
+                drawBar(meters, frame_.peakR, frame_.rmsR, "R");
+            }
+        private:
+            runtime::PlugitAudioProcessor& proc_;
+            core::VisualTelemetryFrame frame_{};
+        };
+        class ScopeWin final : public juce::DocumentWindow {
+        public:
+            ScopeWin(runtime::PlugitAudioProcessor& p, std::function<void()> onClose)
+                : juce::DocumentWindow("Plugit Live Scope & Telemetry", juce::Colour(0xff0b121cu),
+                                       juce::DocumentWindow::closeButton | juce::DocumentWindow::minimiseButton)
+                , onClose_(std::move(onClose))
+            {
+                setUsingNativeTitleBar(true);
+                setResizable(true, false);
+                setContentOwned(new LiveScopeView(p), true);
+                centreWithSize(520, 260);
+                setVisible(true);
+            }
+            void closeButtonPressed() override { if (onClose_) onClose_(); }
+        private:
+            std::function<void()> onClose_;
+        };
+        juce::Component::SafePointer<StudioEditor> safeEd(this);
+        popoutScopeWindow_ = std::make_unique<ScopeWin>(processor_, [safeEd]() {
+            juce::MessageManager::callAsync([safeEd]() {
+                if (safeEd) safeEd->popoutScopeWindow_.reset();
+            });
+        });
+    };
+    sceneEdit_.onSelectionChanged = [this](std::vector<uint64_t> wids) {
+        if (assistDrawer_) assistDrawer_->setSelectedWidgetIds(std::move(wids));
+    };
     sceneEdit_.onShowNodeInGraph = [this](uint64_t nid) {
         setWorkspaceMode(WorkspaceMode::Patch);
         canvas_.selectNodes({nid}, true);
@@ -1075,6 +1165,7 @@ StudioEditor::~StudioEditor()
     hideFindBar();
     detachedPanelWin_.reset();
     pinnedPreviewWin_.reset();
+    popoutScopeWindow_.reset();
     nodeHelpWin_.reset();
     vst3Windows_.clear();
     {
@@ -1229,6 +1320,7 @@ void StudioEditor::setWorkspaceMode(WorkspaceMode mode)
     styleTab(datitTabBtn_, mode == WorkspaceMode::DatitIde);
 
     addNodeBtn_.setVisible(mode == WorkspaceMode::Patch);
+    scenePerform_.setUtilityBarEnabled(mode == WorkspaceMode::Perform);
     if (mode == WorkspaceMode::Patch) canvas_.syncInlineNodeComponents();
     if (mode == WorkspaceMode::SceneEdit) sceneEdit_.refreshInspector();
     if (mode == WorkspaceMode::DatitIde) datitIde_.refreshNodeList();
