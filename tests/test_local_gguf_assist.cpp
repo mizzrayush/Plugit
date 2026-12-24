@@ -221,21 +221,21 @@ TEST_CASE("LocalGgufClient system instructions match training Built-in Nodes for
 
     // PatchValidator removes out-of-range cable port indices loaded from JSON and heals audio chain cleanly
     PatchDocument doc;
-    const nlohmann::json badJson = {
-        {"schemaVersion", 1},
-        {"meta", {{"name", "PortRepair"}, {"pluginRole", "instrument"}}},
-        {"graph", {
-            {"masterAudioOutNodeId", 2},
-            {"nodes", {
-                {{"id", 1}, {"typeId", "osc.basic"}, {"label", "Osc"}, {"pos", {{"x", 100}, {"y", 100}}}},
-                {{"id", 2}, {"typeId", "core.audio_out"}, {"label", "Out"}, {"pos", {{"x", 300}, {"y", 100}}}}
-            }},
-            {"cables", {
-                {{"id", 10}, {"signalType", "Audio"}, {"srcNodeId", 1}, {"srcPort", 99}, {"dstNodeId", 2}, {"dstPort", 0}},
-                {{"id", 11}, {"signalType", "Audio"}, {"srcNodeId", 1}, {"srcPort", 0}, {"dstNodeId", 2}, {"dstPort", 99}}
-            }}
-        }}
-    };
+    const nlohmann::json badJson = nlohmann::json::parse(R"json({
+        "schemaVersion": 1,
+        "meta": {"name": "PortRepair", "pluginRole": "instrument"},
+        "graph": {
+            "masterAudioOutNodeId": 2,
+            "nodes": [
+                {"id": 1, "typeId": "osc.basic", "label": "Osc", "pos": {"x": 100, "y": 100}},
+                {"id": 2, "typeId": "core.audio_out", "label": "Out", "pos": {"x": 300, "y": 100}}
+            ],
+            "cables": [
+                {"id": 10, "signalType": "Audio", "srcNodeId": 1, "srcPort": 99, "dstNodeId": 2, "dstPort": 0},
+                {"id": 11, "signalType": "Audio", "srcNodeId": 1, "srcPort": 0, "dstNodeId": 2, "dstPort": 99}
+            ]
+        }
+    })json");
     std::string jsonErr;
     REQUIRE(doc.fromJson(badJson, reg, &jsonErr));
     const auto rep = PatchValidator::validateAndRepair(doc, reg, true, 3);
@@ -306,24 +306,24 @@ TEST_CASE("LocalGgufClient resolveMaxGenerationTokens & SettingsAiAssistTab toke
 
     // PatchValidatorRepair moves CV envelope cables miswired onto util.gain port 0 (in) to port 1 (modCv)
     PatchDocument vcaDoc;
-    const nlohmann::json badVcaJson = {
-        {"schemaVersion", 1},
-        {"meta", {{"name", "VcaRepair"}, {"pluginRole", "instrument"}}},
-        {"graph", {
-            {"masterAudioOutNodeId", 4},
-            {"nodes", {
-                {{"id", 1}, {"typeId", "osc.basic"}, {"label", "Osc"}, {"pos", {{"x", 80}, {"y", 100}}}},
-                {{"id", 2}, {"typeId", "mod.adsr"}, {"label", "Env"}, {"pos", {{"x", 80}, {"y", 220}}}},
-                {{"id", 3}, {"typeId", "util.gain"}, {"label", "VCA"}, {"pos", {{"x", 240}, {"y", 100}}}, {"params", {{"gain", 0.0}}}},
-                {{"id", 4}, {"typeId", "core.audio_out"}, {"label", "Out"}, {"pos", {{"x", 420}, {"y", 100}}}}
-            }},
-            {"cables", {
-                {{"id", 10}, {"signalType", "Audio"}, {"srcNodeId", 1}, {"srcPort", 0}, {"dstNodeId", 3}, {"dstPort", 0}},
-                {{"id", 11}, {"signalType", "CV"}, {"srcNodeId", 2}, {"srcPort", 0}, {"dstNodeId", 3}, {"dstPort", 0}},
-                {{"id", 12}, {"signalType", "Audio"}, {"srcNodeId", 3}, {"srcPort", 0}, {"dstNodeId", 4}, {"dstPort", 0}}
-            }}
-        }}
-    };
+    const nlohmann::json badVcaJson = nlohmann::json::parse(R"json({
+        "schemaVersion": 1,
+        "meta": {"name": "VcaRepair", "pluginRole": "instrument"},
+        "graph": {
+            "masterAudioOutNodeId": 4,
+            "nodes": [
+                {"id": 1, "typeId": "osc.basic", "label": "Osc", "pos": {"x": 80, "y": 100}},
+                {"id": 2, "typeId": "mod.adsr", "label": "Env", "pos": {"x": 80, "y": 220}},
+                {"id": 3, "typeId": "util.gain", "label": "VCA", "pos": {"x": 240, "y": 100}, "params": {"gain": 0.0}},
+                {"id": 4, "typeId": "core.audio_out", "label": "Out", "pos": {"x": 420, "y": 100}}
+            ],
+            "cables": [
+                {"id": 10, "signalType": "Audio", "srcNodeId": 1, "srcPort": 0, "dstNodeId": 3, "dstPort": 0},
+                {"id": 11, "signalType": "CV", "srcNodeId": 2, "srcPort": 0, "dstNodeId": 3, "dstPort": 0},
+                {"id": 12, "signalType": "Audio", "srcNodeId": 3, "srcPort": 0, "dstNodeId": 4, "dstPort": 0}
+            ]
+        }
+    })json");
     std::string verr;
     REQUIRE(vcaDoc.fromJson(badVcaJson, proc.registry(), &verr));
     const auto vrep = PatchValidator::validateAndRepair(vcaDoc, proc.registry(), true, 3);
@@ -460,44 +460,44 @@ TEST_CASE("Multi-LoRA discovery, dummy fallback, GBNF loading & 2-Stage Orchestr
             == LocalLoraRole::Dsp);
 
     // 3. Verify 2-Stage Orchestrator extracts deep subgraph params and merges Stage 1 DSP + Stage 2 UI validly
-    const nlohmann::json stage1Dsp = {
-        {"graph", {
-            {"masterAudioOutNodeId", 3},
-            {"nodes", {
-                {{"id", 1}, {"typeId", "core.midi_in"}, {"label", "MIDI In"}, {"pos", {{"x", 60}, {"y", 140}}}},
-                {{"id", 2}, {"typeId", "mod.poly_module"}, {"label", "Poly"}, {"pos", {{"x", 260}, {"y", 140}}},
-                 {"params", {{"voices", 8.0}, {"gain", 0.72}}},
-                 {"subgraph", {
-                     {"nodes", {
-                         {{"id", 11}, {"typeId", "poly.voice_info"}, {"label", "Voice"}, {"pos", {{"x", 40}, {"y", 80}}}},
-                         {{"id", 12}, {"typeId", "osc.wavetable"}, {"label", "Wave"}, {"pos", {{"x", 220}, {"y", 60}}}, {"params", {{"morph", 0.4}, {"level", 0.85}}}},
-                         {{"id", 13}, {"typeId", "flt.moog_ladder_nl"}, {"label", "Ladder"}, {"pos", {{"x", 420}, {"y", 60}}}, {"params", {{"cutoffHz", 2400.0}, {"resonance", 0.32}}}},
-                         {{"id", 14}, {"typeId", "mod.adsr"}, {"label", "Env"}, {"pos", {{"x", 220}, {"y", 220}}}, {"params", {{"attack", 0.04}, {"release", 0.65}}}},
-                         {{"id", 15}, {"typeId", "util.gain"}, {"label", "VCA"}, {"pos", {{"x", 580}, {"y", 100}}}, {"params", {{"gain", 0.0}}}},
-                         {{"id", 16}, {"typeId", "poly.audio_out"}, {"label", "Voice Out"}, {"pos", {{"x", 740}, {"y", 100}}}}
-                     }},
-                     {"cables", {
-                         {{"id", 101}, {"signalType", "CV"}, {"srcNodeId", 11}, {"srcPort", 0}, {"dstNodeId", 12}, {"dstPort", 0}},
-                         {{"id", 102}, {"signalType", "Audio"}, {"srcNodeId", 12}, {"srcPort", 0}, {"dstNodeId", 13}, {"dstPort", 0}},
-                         {{"id", 103}, {"signalType", "Audio"}, {"srcNodeId", 13}, {"srcPort", 0}, {"dstNodeId", 15}, {"dstPort", 0}},
-                         {{"id", 104}, {"signalType", "CV"}, {"srcNodeId", 11}, {"srcPort", 2}, {"dstNodeId", 14}, {"dstPort", 0}},
-                         {{"id", 105}, {"signalType", "CV"}, {"srcNodeId", 14}, {"srcPort", 0}, {"dstNodeId", 15}, {"dstPort", 1}},
-                         {{"id", 106}, {"signalType", "Audio"}, {"srcNodeId", 15}, {"srcPort", 0}, {"dstNodeId", 16}, {"dstPort", 0}},
-                         {{"id", 107}, {"signalType", "Audio"}, {"srcNodeId", 15}, {"srcPort", 0}, {"dstNodeId", 16}, {"dstPort", 1}}
-                     }}
-                 }}},
-                {{"id", 3}, {"typeId", "core.audio_out"}, {"label", "Audio Out"}, {"pos", {{"x", 560}, {"y", 140}}}}
-            }},
-            {"cables", {
-                {{"id", 201}, {"signalType", "Midi"}, {"srcNodeId", 1}, {"srcPort", 0}, {"dstNodeId", 2}, {"dstPort", 0}},
-                {{"id", 202}, {"signalType", "Audio"}, {"srcNodeId", 2}, {"srcPort", 0}, {"dstNodeId", 3}, {"dstPort", 0}},
-                {{"id", 203}, {"signalType", "Audio"}, {"srcNodeId", 2}, {"srcPort", 1}, {"dstNodeId", 3}, {"dstPort", 1}}
-            }}
-        }},
-        {"widgetBindings", {
-            {{"id", 501}, {"targetNodeId", 13}, {"targetParamName", "cutoffHz"}}
-        }}
-    };
+    const nlohmann::json stage1Dsp = nlohmann::json::parse(R"json({
+        "graph": {
+            "masterAudioOutNodeId": 3,
+            "nodes": [
+                {"id": 1, "typeId": "core.midi_in", "label": "MIDI In", "pos": {"x": 60, "y": 140}},
+                {"id": 2, "typeId": "mod.poly_module", "label": "Poly", "pos": {"x": 260, "y": 140},
+                 "params": {"voices": 8.0, "gain": 0.72},
+                 "subgraph": {
+                     "nodes": [
+                         {"id": 11, "typeId": "poly.voice_info", "label": "Voice", "pos": {"x": 40, "y": 80}},
+                         {"id": 12, "typeId": "osc.wavetable", "label": "Wave", "pos": {"x": 220, "y": 60}, "params": {"morph": 0.4, "level": 0.85}},
+                         {"id": 13, "typeId": "flt.moog_ladder_nl", "label": "Ladder", "pos": {"x": 420, "y": 60}, "params": {"cutoffHz": 2400.0, "resonance": 0.32}},
+                         {"id": 14, "typeId": "mod.adsr", "label": "Env", "pos": {"x": 220, "y": 220}, "params": {"attack": 0.04, "release": 0.65}},
+                         {"id": 15, "typeId": "util.gain", "label": "VCA", "pos": {"x": 580, "y": 100}, "params": {"gain": 0.0}},
+                         {"id": 16, "typeId": "poly.audio_out", "label": "Voice Out", "pos": {"x": 740, "y": 100}}
+                     ],
+                     "cables": [
+                         {"id": 101, "signalType": "CV", "srcNodeId": 11, "srcPort": 0, "dstNodeId": 12, "dstPort": 0},
+                         {"id": 102, "signalType": "Audio", "srcNodeId": 12, "srcPort": 0, "dstNodeId": 13, "dstPort": 0},
+                         {"id": 103, "signalType": "Audio", "srcNodeId": 13, "srcPort": 0, "dstNodeId": 15, "dstPort": 0},
+                         {"id": 104, "signalType": "CV", "srcNodeId": 11, "srcPort": 2, "dstNodeId": 14, "dstPort": 0},
+                         {"id": 105, "signalType": "CV", "srcNodeId": 14, "srcPort": 0, "dstNodeId": 15, "dstPort": 1},
+                         {"id": 106, "signalType": "Audio", "srcNodeId": 15, "srcPort": 0, "dstNodeId": 16, "dstPort": 0},
+                         {"id": 107, "signalType": "Audio", "srcNodeId": 15, "srcPort": 0, "dstNodeId": 16, "dstPort": 1}
+                     ]
+                 }},
+                {"id": 3, "typeId": "core.audio_out", "label": "Audio Out", "pos": {"x": 560, "y": 140}}
+            ],
+            "cables": [
+                {"id": 201, "signalType": "Midi", "srcNodeId": 1, "srcPort": 0, "dstNodeId": 2, "dstPort": 0},
+                {"id": 202, "signalType": "Audio", "srcNodeId": 2, "srcPort": 0, "dstNodeId": 3, "dstPort": 0},
+                {"id": 203, "signalType": "Audio", "srcNodeId": 2, "srcPort": 1, "dstNodeId": 3, "dstPort": 1}
+            ]
+        },
+        "widgetBindings": [
+            {"id": 501, "targetNodeId": 13, "targetParamName": "cutoffHz"}
+        ]
+    })json");
 
     opts.scope = AssistEditScope::CreateNew;
     const auto stage2Ctx = LocalGgufLoraOrchestrator::buildStage2UiContextSlice(
@@ -520,18 +520,18 @@ TEST_CASE("Multi-LoRA discovery, dummy fallback, GBNF loading & 2-Stage Orchestr
     const std::string webPrompt = LocalGgufLoraOrchestrator::buildStage2UiPrompt("make a webview2 neon synth", stage2Ctx);
     REQUIRE(webPrompt.find("WebView2") != std::string::npos);
 
-    const nlohmann::json stage2Ui = {
-        {"partial", true},
-        {"scene", {
-            {"width", 920}, {"height", 520}, {"panelTitle", "NOCTURNE 86"},
-            {"lookMode", "Glass"}, {"knobStyle", "ceramic_3d"},
-            {"backgroundColor", 4279046684u}, {"accentColor", 4280472558u},
-            {"widgets", {
-                {{"id", 501}, {"kind", "RotaryKnob"}, {"label", "Cutoff"}, {"bounds", {{"x", 40}, {"y", 80}, {"w", 84}, {"h", 104}}}},
-                {{"id", 502}, {"kind", "Keyboard"}, {"label", "Keys"}, {"bounds", {{"x", 20}, {"y", 406}, {"w", 880}, {"h", 96}}}}
-            }}
-        }}
-    };
+    const nlohmann::json stage2Ui = nlohmann::json::parse(R"json({
+        "partial": true,
+        "scene": {
+            "width": 920, "height": 520, "panelTitle": "NOCTURNE 86",
+            "lookMode": "Glass", "knobStyle": "ceramic_3d",
+            "backgroundColor": 4279046684, "accentColor": 4280472558,
+            "widgets": [
+                {"id": 501, "kind": "RotaryKnob", "label": "Cutoff", "bounds": {"x": 40, "y": 80, "w": 84, "h": 104}},
+                {"id": 502, "kind": "Keyboard", "label": "Keys", "bounds": {"x": 20, "y": 406, "w": 880, "h": 96}}
+            ]
+        }
+    })json");
 
     nlohmann::json mergedPatch;
     std::string mergeErr;
@@ -547,14 +547,14 @@ TEST_CASE("Multi-LoRA discovery, dummy fallback, GBNF loading & 2-Stage Orchestr
     REQUIRE(rep.sanity.compiledOk);
 
     // Restyle-only Stage 2 response (no widgets, not WebView2) triggers zero-overlap safety-net layout
-    const nlohmann::json restyleOnlyUi = {
-        {"partial", true},
-        {"scene", {
-            {"lookMode", "Day"},
-            {"cornerScrews", true},
-            {"customFragmentShader", "#version 330 core\nin vec2 v_uv;\nout vec4 fragColor;\nvoid main(){fragColor=vec4(v_uv,0.5,1.0);}"}
-        }}
-    };
+    const nlohmann::json restyleOnlyUi = nlohmann::json::parse(R"json({
+        "partial": true,
+        "scene": {
+            "lookMode": "Day",
+            "cornerScrews": true,
+            "customFragmentShader": "#version 330 core\nin vec2 v_uv;\nout vec4 fragColor;\nvoid main(){fragColor=vec4(v_uv,0.5,1.0);}"
+        }
+    })json");
     nlohmann::json fallbackMerged;
     REQUIRE(LocalGgufLoraOrchestrator::mergeTwoStageCreateResults(
         "warm dreamy 80s analog polysynth pad", stage1Dsp, restyleOnlyUi, opts, fallbackMerged, mergeErr));
@@ -574,14 +574,14 @@ TEST_CASE("Multi-LoRA discovery, dummy fallback, GBNF loading & 2-Stage Orchestr
     REQUIRE(hasBoundKnob);
 
     // WebView2 UI leaves native widgets array empty
-    const nlohmann::json webViewUi = {
-        {"partial", true},
-        {"scene", {
-            {"useWebViewUi", true},
-            {"webUiHtml", "<div class='app'>Hello Synth</div>"},
-            {"widgets", nlohmann::json::array()}
-        }}
-    };
+    const nlohmann::json webViewUi = nlohmann::json::parse(R"json({
+        "partial": true,
+        "scene": {
+            "useWebViewUi": true,
+            "webUiHtml": "<div class='app'>Hello Synth</div>",
+            "widgets": []
+        }
+    })json");
     nlohmann::json wvMerged;
     REQUIRE(LocalGgufLoraOrchestrator::mergeTwoStageCreateResults(
         "make a webview2 synth", stage1Dsp, webViewUi, opts, wvMerged, mergeErr));
@@ -657,15 +657,15 @@ TEST_CASE("UI edit scope prevents spurious WebView2 hijack and rescues single-me
     sc.widgets.push_back(kb);
 
     // Simulate lora_ui returning a broken empty WebView2 HTML stub
-    const nlohmann::json badWebStub = {
-        {"partial", true},
-        {"scene", {
-            {"useWebViewUi", true},
-            {"webUiHtml", "<div class='vu'>NEEDLE VU</div>"},
-            {"webUiCss", "body{background:#07130E;color:#10B981;}"},
-            {"widgets", nlohmann::json::array({{{"id", 3}, {"kind", "LevelMeter"}}})}
-        }}
-    };
+    const nlohmann::json badWebStub = nlohmann::json::parse(R"json({
+        "partial": true,
+        "scene": {
+            "useWebViewUi": true,
+            "webUiHtml": "<div class='vu'>NEEDLE VU</div>",
+            "webUiCss": "body{background:#07130E;color:#10B981;}",
+            "widgets": [{"id": 3, "kind": "LevelMeter"}]
+        }
+    })json");
 
     const auto rec = plugit::model::AssistEngine::applyExternalPatchJson(
         doc, badWebStub,
@@ -684,13 +684,13 @@ TEST_CASE("UI edit scope prevents spurious WebView2 hijack and rescues single-me
     REQUIRE(doc.scene().shaderPresetId == "obsidian_grid");
 
     // Explicit webview2 html request preserves WebView2 fields
-    const nlohmann::json goodWeb = {
-        {"partial", true},
-        {"scene", {
-            {"useWebViewUi", true},
-            {"webUiHtml", "<div id='app'>Custom Skin</div>"}
-        }}
-    };
+    const nlohmann::json goodWeb = nlohmann::json::parse(R"json({
+        "partial": true,
+        "scene": {
+            "useWebViewUi": true,
+            "webUiHtml": "<div id='app'>Custom Skin</div>"
+        }
+    })json");
     const auto recWeb = plugit::model::AssistEngine::applyExternalPatchJson(
         doc, goodWeb, "Build a webview2 html skin for this synth", uiOpts, reg);
     REQUIRE(recWeb.appliedToDocument);

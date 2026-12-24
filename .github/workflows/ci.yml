@@ -16,6 +16,8 @@ jobs:
 
       - name: Setup MSVC
         uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: amd64
 
       - name: Configure (Windows Release)
         run: >
@@ -25,7 +27,7 @@ jobs:
 
       - name: Build Studio, CLI, MCP & Tests
         run: >
-          cmake --build build --parallel
+          cmake --build build --parallel 2
           --target PlugitStudio PlugitHostWorker plugit-cli plugit-mcp plugit_tests plugit_runtime_tests
 
       - name: Run Catch2 Unit & Stress Gates
