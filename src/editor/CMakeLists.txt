@@ -93,6 +93,7 @@ add_library(plugit_editor STATIC
     LabDrawerComponent.cpp
     LabDrawerCards.cpp
     LabDrawerActions.cpp
+    LabDrawerPresetsAndHistory.cpp
     AssistDrawerComponent.cpp
     AssistStyleBar.cpp
     AssistDiffDialogComponent.cpp

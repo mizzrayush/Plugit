@@ -229,8 +229,10 @@ public:
             const float dR = std::clamp(timeMs * 0.001f * srF * (tapeMode_ ? 1.02f : 0.98f) - modSmp, 8.0f, 95000.0f);
             float tL = delL_.readInterpolated(dL);
             float tR = delR_.readInterpolated(dR);
-            tL = tapeL_.process(tL, sr_, tapeMode_ ? 1.45f : 1.1f, modDepth * 0.2f, tone);
-            tR = tapeR_.process(tR, sr_, tapeMode_ ? 1.45f : 1.1f, modDepth * 0.2f, tone);
+            const float tapeDrive = tapeMode_ ? 1.45f : 1.1f;
+            const float invTapeDrive = 1.0f / tapeDrive;
+            tL = tapeL_.process(tL, sr_, tapeDrive, modDepth * 0.2f, tone) * invTapeDrive;
+            tR = tapeR_.process(tR, sr_, tapeDrive, modDepth * 0.2f, tone) * invTapeDrive;
             delL_.push(sanitizeAudio(inputs[0].audioOrCv[i] + tL * fb));
             delR_.push(sanitizeAudio(inputs[1].audioOrCv[i] + tR * fb));
             outputs[0].audioOrCv[i] = sanitizeAudio(inputs[0].audioOrCv[i] * (1.0f - mix) + tL * mix);

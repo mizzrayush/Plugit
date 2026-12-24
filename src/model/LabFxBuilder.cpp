@@ -51,7 +51,7 @@ const std::vector<FxStageMeta>& fullFxCatalog()
         {"Transform", "flt.formant_vowel",    "Formant",     "vowel",     0.5f,  3.5f,   "mix",       0.60f},
         {"Space",     "fx.ping_pong_delay",   "Echo",        "timeMs",    180.0f,460.0f, "mix",       0.35f},
         {"Space",     "fx.delay",             "Delay",       "timeMs",    160.0f,420.0f, "mix",       0.34f},
-        {"Space",     "fx.tape_echo",         "Tape Echo",   "timeMs",    210.0f,480.0f, "mix",       0.38f},
+        {"Space",     "fx.tape_echo",         "Tape Echo",   "timeMs",    150.0f,290.0f, "mix",       0.34f},
         {"Space",     "fx.plate_reverb",      "Plate Verb",  "size",      0.45f, 0.85f,  "mix",       0.32f},
         {"Space",     "fx.fdn_reverb",        "Reverb",      "size",      0.50f, 0.90f,  "mix",       0.32f},
         {"Space",     "fx.shimmer_fdn",       "Shimmer",     "size",      0.58f, 0.94f,  "mix",       0.36f},
@@ -141,6 +141,7 @@ void buildLabFxChainGraph(
             }
         }
     }
+    const size_t explicitInsertedCount = chosen.size();
 
     // 2. Randomize within matched tag candidates instead of hitting break on first match!
     for (const auto& t : tags) {
@@ -178,6 +179,30 @@ void buildLabFxChainGraph(
         std::uniform_int_distribution<size_t> cd(0, cands.size() - 1);
         chosen.push_back(cands[cd(rng)]);
         usedIds.insert(chosen.back().typeId);
+    }
+
+    // Order auto-selected FX stages canonically (Tone -> Drive -> Dynamics -> Motion -> Transform/Weird -> Space -> Limiter)
+    // so upward dynamics (e.g. OTT) never pump decaying reverb/delay tails.
+    auto stageOrderRank = [](const FxStageMeta& st) noexcept -> int {
+        if (st.typeId == "sys.safety_limiter") return 6;
+        if (st.tag == "Tone")      return 0;
+        if (st.tag == "Drive")     return 1;
+        if (st.tag == "Dynamics")  return 2;
+        if (st.tag == "Motion")    return 3;
+        if (st.tag == "Transform" || st.tag == "Weird") return 4;
+        if (st.tag == "Space")     return 5;
+        return 5;
+    };
+    if (explicitInsertedCount <= 1) {
+        std::stable_sort(chosen.begin(), chosen.end(),
+                         [&](const FxStageMeta& a, const FxStageMeta& b) {
+                             return stageOrderRank(a) < stageOrderRank(b);
+                         });
+    } else if (explicitInsertedCount < chosen.size()) {
+        std::stable_sort(chosen.begin() + static_cast<std::ptrdiff_t>(explicitInsertedCount), chosen.end(),
+                         [&](const FxStageMeta& a, const FxStageMeta& b) {
+                             return stageOrderRank(a) < stageOrderRank(b);
+                         });
     }
 
     // Subgraph Wrapping (6.69)
@@ -243,6 +268,10 @@ void buildLabFxChainGraph(
         const float p1v = st.p1Min + uf(rng) * (st.p1Max - st.p1Min);
         safeSetFx(doc, stId, st.p1, p1v);
         safeSetFx(doc, stId, st.p2, st.p2Val);
+        if (st.typeId == "fx.tape_echo")
+            safeSetFx(doc, stId, "feedback", 0.28f);
+        else if (st.typeId == "fx.tape_damage")
+            safeSetFx(doc, stId, "hiss", 0.06f);
         connectAudioIntoFxStage(doc, registry, prevId, stId, st.typeId);
 
         const std::string secName = "FX: " + st.label;
@@ -276,8 +305,7 @@ void buildLabFxChainGraph(
 
         const auto* dryNode = doc.findNode(drySrc);
         const auto* wetNode = doc.findNode(prevId);
-        const auto* dstNode = doc.findNode(dst);
-        if (dryNode && wetNode && dstNode) {
+        if (dryNode && wetNode && doc.findNode(dst)) {
             const uint32_t dryAudCount = countPortsBySignal(registry, dryNode->typeId, core::SignalType::Audio, true);
             const uint32_t dryRightNth = (dryAudCount >= 2) ? 1u : 0u;
             connectNodes(doc, registry, drySrc, "", core::SignalType::Audio, xfadeL, "inA", 0, 0);
@@ -307,8 +335,8 @@ void buildLabFxChainGraph(
             plan.panelKnobs.push_back({xfadeL, "util.xfade", "mix", "Dry/Wet", "Master", defaultWet});
         }
 
-        if (dstNode) {
-            const uint32_t dstAudIn = countPortsBySignal(registry, dstNode->typeId, core::SignalType::Audio, false);
+        if (const auto* dstNodeNow = doc.findNode(dst)) {
+            const uint32_t dstAudIn = countPortsBySignal(registry, dstNodeNow->typeId, core::SignalType::Audio, false);
             connectNodes(doc, registry, xfadeL, "out", core::SignalType::Audio, dst, "", 0, 0);
             if (dstAudIn >= 2)
                 connectNodes(doc, registry, xfadeR, "out", core::SignalType::Audio, dst, "", 0, 1);

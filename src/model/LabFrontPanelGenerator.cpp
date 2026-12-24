@@ -119,17 +119,72 @@ void populateLabFrontPanel(
     bool appendMode)
 {
     const float cr = std::clamp(static_cast<float>(recipe.creativity) / 100.0f, 0.0f, 1.0f);
-    const bool isDay = (recipe.panelTheme == LabPanelTheme::Day);
+    bool isDay = (recipe.panelTheme == LabPanelTheme::Day);
 
     uint32_t bg = isDay ? 0xffeef2f6u : 0xff0d121au;
     uint32_t plate = isDay ? 0xffdde5efu : 0xff161f2du;
     uint32_t txt = isDay ? 0xff0f172au : 0xffe6edf3u;
     uint32_t acc = isDay ? 0xff0284c7u : 0xff22d3eeu;
 
-    if (!isDay && cr > 0.35f) {
-        static constexpr uint32_t kAccPool[] = {0xff22d3eeu, 0xff10b981u, 0xffa78bfau, 0xfff59e0bu, 0xfff43f5eu};
-        std::uniform_int_distribution<size_t> ad(0, 4);
-        acc = kAccPool[ad(rng)];
+    auto& sc = doc.scene();
+    sc.width = std::max(sc.width, 920.0f);
+    sc.hasWoodCheeks = false;
+    sc.bevelChrome = false;
+    sc.cornerScrews = false;
+    sc.knobStyle = "standard";
+    sc.meterStyle = "bar";
+    sc.showSectionPlates = true;
+    sc.borderRadiusPx = 8.0f;
+    sc.layoutStyle = "boxed_rack";
+    sc.useWebViewUi = false;
+
+    if (recipe.panelSkin != LabPanelSkinChoice::Auto) {
+        switch (recipe.panelSkin) {
+        case LabPanelSkinChoice::ObsidianCyan:
+            sc.skin = SceneSkinPreset::ObsidianCyan;
+            bg = 0xff0b1018u; plate = 0xff131c29u; txt = 0xffe6edf3u; acc = 0xff22d3eeu;
+            sc.gpuShaderEnabled = true; sc.shaderPresetId = "obsidian_grid"; isDay = false;
+            break;
+        case LabPanelSkinChoice::Rhythm808Analog:
+            sc.skin = SceneSkinPreset::Rhythm808Analog;
+            bg = 0xff181412u; plate = 0xff251f1cu; txt = 0xfff8efe6u; acc = 0xfff97316u;
+            sc.hasWoodCheeks = true; sc.knobStyle = "hardware_dial"; sc.meterStyle = "needle_vu";
+            sc.gpuShaderEnabled = false; isDay = false;
+            break;
+        case LabPanelSkinChoice::NacrePearl:
+            sc.skin = SceneSkinPreset::NacrePearl;
+            bg = 0xff161b26u; plate = 0xff202838u; txt = 0xfff1f5f9u; acc = 0xffa78bfau;
+            sc.knobStyle = "ceramic_3d"; sc.gpuShaderEnabled = true; sc.shaderPresetId = "obsidian_grid"; isDay = false;
+            break;
+        case LabPanelSkinChoice::GlassLight:
+            sc.skin = SceneSkinPreset::GlassLight;
+            bg = 0xffeef2f6u; plate = 0xffdde5efu; txt = 0xff0f172au; acc = 0xff0284c7u;
+            sc.gpuShaderEnabled = false; isDay = true;
+            break;
+        case LabPanelSkinChoice::RadioDeepNavy:
+            sc.skin = SceneSkinPreset::RadioDeepNavy;
+            bg = 0xff071220u; plate = 0xff0e2236u; txt = 0xffe0f2feu; acc = 0xff2dd4bfu;
+            sc.bevelChrome = true; sc.cornerScrews = true; sc.gpuShaderEnabled = true;
+            sc.shaderPresetId = "obsidian_grid"; isDay = false;
+            break;
+        case LabPanelSkinChoice::Auto:
+        default:
+            break;
+        }
+    } else {
+        if (!isDay && cr > 0.35f) {
+            static constexpr uint32_t kAccPool[] = {0xff22d3eeu, 0xff10b981u, 0xffa78bfau, 0xfff59e0bu, 0xfff43f5eu};
+            std::uniform_int_distribution<size_t> ad(0, 4);
+            acc = kAccPool[ad(rng)];
+        }
+        if (isDay) {
+            sc.skin = SceneSkinPreset::GlassLight;
+            sc.gpuShaderEnabled = false;
+        } else {
+            sc.skin = (cr >= 0.72f) ? SceneSkinPreset::NacrePearl : SceneSkinPreset::ObsidianCyan;
+            sc.gpuShaderEnabled = true;
+            sc.shaderPresetId = "obsidian_grid";
+        }
     }
 
     if (recipe.optionalStyle && recipe.optionalStyle->folderExists && recipe.optionalStyle->styleFileFound) {
@@ -139,21 +194,30 @@ void populateLabFrontPanel(
         acc = recipe.optionalStyle->lightColor;
     }
 
-    auto& sc = doc.scene();
-    sc.width = std::max(sc.width, 920.0f);
+    const bool isSplitCockpit = (recipe.panelLayout == LabPanelLayoutChoice::SplitCockpit);
+    const bool isFrameless = (recipe.panelLayout == LabPanelLayoutChoice::FramelessShader);
+    const bool isPixelFlat = (recipe.panelLayout == LabPanelLayoutChoice::PixelFlat);
+    if (isSplitCockpit) {
+        sc.layoutStyle = "split_cockpit";
+        sc.showSectionPlates = true;
+    } else if (isFrameless) {
+        sc.layoutStyle = "frameless_shader";
+        sc.showSectionPlates = false;
+        sc.gpuShaderEnabled = true;
+    } else if (isPixelFlat) {
+        sc.layoutStyle = "pixel_flat";
+        sc.borderRadiusPx = 0.0f;
+        sc.knobStyle = "minimal";
+        sc.gpuShaderEnabled = false;
+    }
+
     sc.backgroundColor = bg;
     sc.accentColor = acc;
+    sc.plateColor = plate;
+    sc.textColor = txt;
+    sc.knobsColor = acc;
     sc.panelTitle = plan.generatedTitle;
     sc.panelLocked = true;
-
-    if (isDay) {
-        sc.skin = SceneSkinPreset::GlassLight;
-        sc.gpuShaderEnabled = false; // Fix dark obsidian shader clash on Day theme!
-    } else {
-        sc.skin = (cr >= 0.72f) ? SceneSkinPreset::NacrePearl : SceneSkinPreset::ObsidianCyan;
-        sc.gpuShaderEnabled = true;
-        sc.shaderPresetId = "obsidian_grid";
-    }
 
     if (recipe.optionalStyle && (recipe.optionalStyle->styleFileFound || recipe.optionalStyle->referenceAnalysis.valid)) {
         sc.fontName = recipe.optionalStyle->fontName.empty() ? "Inter" : recipe.optionalStyle->fontName;
@@ -227,8 +291,10 @@ void populateLabFrontPanel(
         titleW.label = plan.generatedTitle;
         titleW.x = 24.0f;
         titleW.y = 14.0f;
-        titleW.w = 520.0f;
+        titleW.w = sc.width - 48.0f;
         titleW.h = 30.0f;
+        titleW.anchorLeft = true;
+        titleW.anchorRight = true;
         titleW.fontSize = 15.5f;
         titleW.accentColor = acc;
         titleW.bgColor = bg;
@@ -237,12 +303,105 @@ void populateLabFrontPanel(
         doc.addSceneWidget(std::move(titleW), false);
     }
 
-    static constexpr uint32_t kStagePalette[] = {
-        0xff22d3eeu, 0xff10b981u, 0xfff59e0bu, 0xffa78bfau, 0xff38bdf8u, 0xfff43f5eu
-    };
     const float marginX = 24.0f;
     const float gap = 14.0f;
     const float maxRight = sc.width - marginX;
+    bool embeddedDynEq = false;
+    bool embeddedTopScope = false;
+
+    // Split Cockpit top telemetry bay (or Dynamic EQ hero bay for Mastering!)
+    if (!appendMode && (isSplitCockpit || (plan.hasDynamicEq && plan.dynamicEqId != 0))) {
+        const float bayY = 54.0f;
+        const float bayH = 128.0f;
+        const float totalW = maxRight - marginX;
+        if (plan.hasDynamicEq && plan.dynamicEqId != 0) {
+            const float eqW = isSplitCockpit ? (totalW - 220.0f - gap) : totalW;
+            SceneWidgetModel eqWgt;
+            eqWgt.id = doc.allocateId();
+            eqWgt.kind = SceneWidgetKind::DynamicEq;
+            eqWgt.label = "Dynamic EQ 24";
+            eqWgt.x = marginX;
+            eqWgt.y = bayY;
+            eqWgt.w = std::max(320.0f, eqW);
+            eqWgt.h = bayH;
+            eqWgt.anchorLeft = true;
+            eqWgt.anchorRight = true;
+            eqWgt.scopeNodeId = plan.dynamicEqId;
+            eqWgt.accentColor = acc;
+            eqWgt.bgColor = bg;
+            eqWgt.textColor = txt;
+            eqWgt.cornerRadius = isPixelFlat ? 0.0f : 8.0f;
+            eqWgt.binding.dawSlotIndex = -1;
+            doc.addSceneWidget(std::move(eqWgt), false);
+            embeddedDynEq = true;
+
+            if (isSplitCockpit && scopeTapId != 0) {
+                SceneWidgetModel scopeW;
+                scopeW.id = doc.allocateId();
+                scopeW.kind = SceneWidgetKind::ScopeDisplay;
+                scopeW.label = "Master Scope";
+                scopeW.x = marginX + std::max(320.0f, eqW) + gap;
+                scopeW.y = bayY;
+                scopeW.w = std::max(140.0f, maxRight - scopeW.x);
+                scopeW.h = bayH;
+                scopeW.anchorLeft = false;
+                scopeW.anchorRight = true;
+                scopeW.scopeNodeId = scopeTapId;
+                scopeW.accentColor = acc;
+                scopeW.bgColor = bg;
+                scopeW.textColor = txt;
+                scopeW.cornerRadius = isPixelFlat ? 0.0f : 8.0f;
+                scopeW.binding.dawSlotIndex = -1;
+                doc.addSceneWidget(std::move(scopeW), false);
+                embeddedTopScope = true;
+            }
+            startY = bayY + bayH + gap;
+        } else if (isSplitCockpit && scopeTapId != 0) {
+            const float halfW = (totalW - gap) * 0.5f;
+            SceneWidgetModel scopeW;
+            scopeW.id = doc.allocateId();
+            scopeW.kind = SceneWidgetKind::ScopeDisplay;
+            scopeW.label = "Scope";
+            scopeW.x = marginX;
+            scopeW.y = bayY;
+            scopeW.w = halfW;
+            scopeW.h = bayH;
+            scopeW.anchorLeft = true;
+            scopeW.anchorRight = false;
+            scopeW.scopeNodeId = scopeTapId;
+            scopeW.accentColor = acc;
+            scopeW.bgColor = bg;
+            scopeW.textColor = txt;
+            scopeW.cornerRadius = 8.0f;
+            scopeW.binding.dawSlotIndex = -1;
+            doc.addSceneWidget(std::move(scopeW), false);
+
+            SceneWidgetModel specW;
+            specW.id = doc.allocateId();
+            specW.kind = SceneWidgetKind::SpectrumAnalyzer;
+            specW.label = "Spectrum";
+            specW.x = marginX + halfW + gap;
+            specW.y = bayY;
+            specW.w = halfW;
+            specW.h = bayH;
+            specW.anchorLeft = false;
+            specW.anchorRight = true;
+            specW.scopeNodeId = scopeTapId;
+            specW.accentColor = acc;
+            specW.bgColor = bg;
+            specW.textColor = txt;
+            specW.cornerRadius = 8.0f;
+            specW.binding.dawSlotIndex = -1;
+            doc.addSceneWidget(std::move(specW), false);
+            embeddedTopScope = true;
+            startY = bayY + bayH + gap;
+        }
+    }
+    (void)embeddedDynEq;
+
+    static constexpr uint32_t kStagePalette[] = {
+        0xff22d3eeu, 0xff10b981u, 0xfff59e0bu, 0xffa78bfau, 0xff38bdf8u, 0xfff43f5eu
+    };
     float curX = marginX;
     float curY = startY;
     float rowMaxH = 146.0f;
@@ -270,10 +429,10 @@ void populateLabFrontPanel(
         if (maxPerSec > 0 && static_cast<int>(sknobs.size()) > maxPerSec)
             sknobs.resize(static_cast<size_t>(maxPerSec));
         const bool isAmpSec = (secName == "Amp Env" && ampAdsrId != 0);
-        const bool isFilterSec = (secName == "Filter" && (filterNodeId != 0 || scopeTapId != 0));
+        const bool isFilterSec = (secName == "Filter" && !embeddedTopScope && (filterNodeId != 0 || scopeTapId != 0));
         const auto dynIt = dynNodeBySec.find(secName);
         const bool isDynSec = (dynIt != dynNodeBySec.end());
-        const bool isMasterSec = (secName == "Master" && scopeTapId != 0);
+        const bool isMasterSec = (secName == "Master" && !embeddedTopScope && scopeTapId != 0);
         const bool hasVu = (secName == "Master" && addVuMeter);
         const float extraW = (isAmpSec ? 148.0f : 0.0f)
                            + (isFilterSec ? 144.0f : 0.0f)
@@ -295,20 +454,22 @@ void populateLabFrontPanel(
         const uint32_t secAcc = (cr >= 0.78f && !isDay && !sc.singleAccentOnly) ? kStagePalette[stageIdx % 6] : acc;
         ++stageIdx;
 
-        SceneWidgetModel plateWgt;
-        plateWgt.id = doc.allocateId();
-        plateWgt.kind = SceneWidgetKind::Shape;
-        plateWgt.cornerRadius = 10.0f + cr * 6.0f;
-        plateWgt.label = secName;
-        plateWgt.x = curX;
-        plateWgt.y = curY;
-        plateWgt.w = plateW;
-        plateWgt.h = plateH;
-        plateWgt.bgColor = plate;
-        plateWgt.accentColor = secAcc;
-        plateWgt.textColor = txt;
-        plateWgt.binding.dawSlotIndex = -1;
-        doc.addSceneWidget(std::move(plateWgt), false);
+        if (!isFrameless) {
+            SceneWidgetModel plateWgt;
+            plateWgt.id = doc.allocateId();
+            plateWgt.kind = SceneWidgetKind::Shape;
+            plateWgt.cornerRadius = isPixelFlat ? 0.0f : (10.0f + cr * 6.0f);
+            plateWgt.label = secName;
+            plateWgt.x = curX;
+            plateWgt.y = curY;
+            plateWgt.w = plateW;
+            plateWgt.h = plateH;
+            plateWgt.bgColor = plate;
+            plateWgt.accentColor = secAcc;
+            plateWgt.textColor = txt;
+            plateWgt.binding.dawSlotIndex = -1;
+            doc.addSceneWidget(std::move(plateWgt), false);
+        }
 
         float itemX = curX + 12.0f;
         if (isAmpSec) {
@@ -426,7 +587,7 @@ void populateLabFrontPanel(
         bottomY += 108.0f;
     }
 
-    const bool hasMidi = (recipe.mode == LabMode::Instrument || hadKeyboardBefore);
+    const bool hasMidi = (recipe.mode != LabMode::FxChain && recipe.mode != LabMode::Mastering) || hadKeyboardBefore;
     if (hasMidi && !appendMode) {
         SceneWidgetModel kb;
         kb.id = doc.allocateId();
@@ -436,6 +597,8 @@ void populateLabFrontPanel(
         kb.y = bottomY;
         kb.w = sc.width - marginX * 2.0f;
         kb.h = 104.0f;
+        kb.anchorLeft = true;
+        kb.anchorRight = true;
         kb.accentColor = acc;
         kb.bgColor = isDay ? 0xffe2e8f0u : 0xff0d121au;
         kb.textColor = txt;
@@ -445,6 +608,9 @@ void populateLabFrontPanel(
     }
 
     sc.height = std::max(520.0f, bottomY + 14.0f);
+
+    if (recipe.useWebViewSkin)
+        populateLabWebViewSkin(doc, recipe, plan, rng);
 }
 
 } // namespace plugit::model::detail

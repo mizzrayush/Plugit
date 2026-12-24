@@ -24,6 +24,21 @@ struct UserNodePreset {
     bool isDefaultForNode = false;
 };
 
+struct LabSeedHistoryEntry {
+    uint32_t seed = 0;
+    std::string title;
+    int mode = 0;
+    std::string recipeJson;
+    bool isFavorite = false;
+};
+
+struct UserLabPreset {
+    std::string id;
+    std::string name;
+    std::string category;
+    std::string recipeJson;
+};
+
 // ADR-013 / Phase 7: shipped Phase 7 features default ON; unbuilt sections
 // remain gated OFF behind their opt-in flags until their owning task closes.
 struct Phase7FeatureFlags {
@@ -134,17 +149,32 @@ public:
 
     // Phase 6C The Lab & AI Assist / Style / MCP defaults
     int labMode = 0;
+    int labArchitecture = 0;
     int labVoicing = 0;
     int labVoices = 0;
     int labGlide = 0;
     int labSource = 0;
+    int labFilterFamily = 0;
+    int labModSource = 0;
+    int labLayerMode = 0;
+    bool labVelocityMod = true;
+    bool labKeyTrack = true;
+    bool labPerNoteDrift = true;
+    bool labAutoPlayClock = false;
+    bool labBlendFlavourTags = true;
     std::vector<std::string> labInstrumentFlavourTags;
     std::vector<std::string> labFxTags;
+    std::vector<std::string> labExplicitFxStageIds;
     int labInstrumentComplexity = 52;
     int labFxComplexity = 48;
     int labCreativity = 60;
     int labPanelTheme = 0;
+    int labPanelSkin = 0;
+    int labPanelLayout = 0;
+    bool labUseWebViewSkin = false;
     bool labWrapFxInSubgraph = false;
+    std::vector<LabSeedHistoryEntry> labSeedHistory;
+    std::vector<UserLabPreset> userLabPresets;
     bool assistStyleEnabled = false;
     std::string assistStyleFolder;
     int assistEffortTier = 1; // 0=Quick, 1=Standard, 2=Crafted

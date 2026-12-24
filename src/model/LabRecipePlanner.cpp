@@ -66,6 +66,16 @@ std::string LabRecipe::computeDisplayTitle(std::string_view chosenFlavour, LabSo
     };
     if (mode == LabMode::FxChain)
         return chosenFlavour.empty() ? "Lab FX Chain" : (std::string(chosenFlavour) + " · FX");
+    if (mode == LabMode::DrumKit)
+        return chosenFlavour.empty() ? "Lab · Drum Kit" : (std::string(chosenFlavour) + " · Drum Kit");
+    if (mode == LabMode::MidiFx)
+        return chosenFlavour.empty() ? "Lab · MIDI FX" : (std::string(chosenFlavour) + " · MIDI FX");
+    if (mode == LabMode::Granular)
+        return chosenFlavour.empty() ? "Lab · Granular" : (std::string(chosenFlavour) + " · Granular");
+    if (mode == LabMode::Mastering)
+        return chosenFlavour.empty() ? "Lab · Mastering" : (std::string(chosenFlavour) + " · Mastering");
+    if (mode == LabMode::ZdfPhysical)
+        return chosenFlavour.empty() ? "Lab · ZDF/Datit" : (std::string(chosenFlavour) + " · ZDF/Datit");
     std::string flav = chosenFlavour.empty() ? "Studio" : std::string(chosenFlavour);
     if (glide == LabGlideChoice::On)
         flav += " Glide";
@@ -92,7 +102,7 @@ std::string LabGenerator::describeTargetDestination(
             }
         }
     }
-    if (recipe.mode == LabMode::FxChain) {
+    if (recipe.mode == LabMode::FxChain || recipe.mode == LabMode::Mastering) {
         if (recipe.replaceSelectedSubgraph && inSubgraph)
             return "Target: Replace current subgraph '" + containerLabel + "'";
         if (recipe.wrapFxInSubgraph)
@@ -103,7 +113,15 @@ std::string LabGenerator::describeTargetDestination(
     if (recipe.createNewPatch) {
         if (inSubgraph)
             return "Target: Replace inner graph of '" + containerLabel + "' only";
-        return recipe.mode == LabMode::Instrument ? "Target: New Root Instrument Patch" : "Target: New Root FX Patch";
+        switch (recipe.mode) {
+        case LabMode::Instrument:  return "Target: New Root Instrument Patch";
+        case LabMode::FxChain:     return "Target: New Root FX Patch";
+        case LabMode::DrumKit:     return "Target: New Root Drum Kit Patch";
+        case LabMode::MidiFx:      return "Target: New Root MIDI FX Patch";
+        case LabMode::Granular:    return "Target: New Root Granular Patch";
+        case LabMode::Mastering:   return "Target: New Root Mastering Patch";
+        case LabMode::ZdfPhysical: return "Target: New Root ZDF / Datit Patch";
+        }
     }
     return inSubgraph ? ("Target: Append to '" + containerLabel + "'") : "Target: Append to Root Patch";
 }

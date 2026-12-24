@@ -250,15 +250,27 @@ void StudioPreferences::load()
         defaultDepsDir = j.value("defaultDepsDir", std::string{});
         vst3IsolationMode = std::clamp(j.value("vst3IsolationMode", 0), 0, 1);
         vst3AutoRecoverOnCrash = j.value("vst3AutoRecoverOnCrash", true);
-        labMode = std::clamp(j.value("labMode", 0), 0, 1);
+        labMode = std::clamp(j.value("labMode", 0), 0, 6);
+        labArchitecture = std::clamp(j.value("labArchitecture", 0), 0, 6);
         labVoicing = std::clamp(j.value("labVoicing", 0), 0, 2);
         labVoices = j.value("labVoices", 0);
         labGlide = std::clamp(j.value("labGlide", 0), 0, 2);
-        labSource = std::clamp(j.value("labSource", 0), 0, 6);
+        labSource = std::clamp(j.value("labSource", 0), 0, 8);
+        labFilterFamily = std::clamp(j.value("labFilterFamily", 0), 0, 8);
+        labModSource = std::clamp(j.value("labModSource", 0), 0, 7);
+        labLayerMode = std::clamp(j.value("labLayerMode", 0), 0, 4);
+        labVelocityMod = j.value("labVelocityMod", true);
+        labKeyTrack = j.value("labKeyTrack", true);
+        labPerNoteDrift = j.value("labPerNoteDrift", true);
+        labAutoPlayClock = j.value("labAutoPlayClock", false);
+        labBlendFlavourTags = j.value("labBlendFlavourTags", true);
         labInstrumentComplexity = std::clamp(j.value("labInstrumentComplexity", 52), 1, 100);
         labFxComplexity = std::clamp(j.value("labFxComplexity", 48), 1, 100);
         labCreativity = std::clamp(j.value("labCreativity", 60), 1, 100);
         labPanelTheme = std::clamp(j.value("labPanelTheme", 0), 0, 1);
+        labPanelSkin = std::clamp(j.value("labPanelSkin", 0), 0, 5);
+        labPanelLayout = std::clamp(j.value("labPanelLayout", 0), 0, 4);
+        labUseWebViewSkin = j.value("labUseWebViewSkin", false);
         labWrapFxInSubgraph = j.value("labWrapFxInSubgraph", false);
         labInstrumentFlavourTags.clear();
         if (j.contains("labInstrumentFlavourTags") && j["labInstrumentFlavourTags"].is_array()) {
@@ -267,6 +279,37 @@ void StudioPreferences::load()
         labFxTags.clear();
         if (j.contains("labFxTags") && j["labFxTags"].is_array()) {
             for (const auto& t : j["labFxTags"]) if (t.is_string()) labFxTags.push_back(t.get<std::string>());
+        }
+        labExplicitFxStageIds.clear();
+        if (j.contains("labExplicitFxStageIds") && j["labExplicitFxStageIds"].is_array()) {
+            for (const auto& t : j["labExplicitFxStageIds"]) if (t.is_string()) labExplicitFxStageIds.push_back(t.get<std::string>());
+        }
+        labSeedHistory.clear();
+        if (j.contains("labSeedHistory") && j["labSeedHistory"].is_array()) {
+            for (const auto& h : j["labSeedHistory"]) {
+                if (!h.is_object()) continue;
+                LabSeedHistoryEntry e;
+                e.seed = h.value("seed", 0u);
+                e.title = h.value("title", std::string{});
+                e.mode = std::clamp(h.value("mode", 0), 0, 6);
+                e.recipeJson = h.value("recipeJson", std::string{});
+                e.isFavorite = h.value("isFavorite", false);
+                if (!e.recipeJson.empty())
+                    labSeedHistory.push_back(std::move(e));
+            }
+        }
+        userLabPresets.clear();
+        if (j.contains("userLabPresets") && j["userLabPresets"].is_array()) {
+            for (const auto& p : j["userLabPresets"]) {
+                if (!p.is_object()) continue;
+                UserLabPreset u;
+                u.id = p.value("id", std::string{});
+                u.name = p.value("name", std::string{});
+                u.category = p.value("category", std::string{"Instrument"});
+                u.recipeJson = p.value("recipeJson", std::string{});
+                if (!u.id.empty() && !u.name.empty())
+                    userLabPresets.push_back(std::move(u));
+            }
         }
         assistStyleEnabled = j.value("assistStyleEnabled", false);
         assistStyleFolder = j.value("assistStyleFolder", std::string{});
@@ -416,6 +459,20 @@ void StudioPreferences::save() const
     nlohmann::json jSwatches = nlohmann::json::array();
     for (uint32_t c : customSwatches) jSwatches.push_back(c);
 
+    nlohmann::json jLabHistory = nlohmann::json::array();
+    for (const auto& h : labSeedHistory) {
+        jLabHistory.push_back({
+            {"seed", h.seed}, {"title", h.title}, {"mode", h.mode},
+            {"recipeJson", h.recipeJson}, {"isFavorite", h.isFavorite}
+        });
+    }
+    nlohmann::json jUserLabPresets = nlohmann::json::array();
+    for (const auto& p : userLabPresets) {
+        jUserLabPresets.push_back({
+            {"id", p.id}, {"name", p.name}, {"category", p.category}, {"recipeJson", p.recipeJson}
+        });
+    }
+
     nlohmann::json root = {
         {"skipWelcomeOnStartup", skipWelcomeOnStartup},
         {"openInPerformDefault", openInPerformDefault},
@@ -475,17 +532,32 @@ void StudioPreferences::save() const
         {"vst3IsolationMode", vst3IsolationMode},
         {"vst3AutoRecoverOnCrash", vst3AutoRecoverOnCrash},
         {"labMode", labMode},
+        {"labArchitecture", labArchitecture},
         {"labVoicing", labVoicing},
         {"labVoices", labVoices},
         {"labGlide", labGlide},
         {"labSource", labSource},
+        {"labFilterFamily", labFilterFamily},
+        {"labModSource", labModSource},
+        {"labLayerMode", labLayerMode},
+        {"labVelocityMod", labVelocityMod},
+        {"labKeyTrack", labKeyTrack},
+        {"labPerNoteDrift", labPerNoteDrift},
+        {"labAutoPlayClock", labAutoPlayClock},
+        {"labBlendFlavourTags", labBlendFlavourTags},
         {"labInstrumentFlavourTags", labInstrumentFlavourTags},
         {"labFxTags", labFxTags},
+        {"labExplicitFxStageIds", labExplicitFxStageIds},
         {"labInstrumentComplexity", labInstrumentComplexity},
         {"labFxComplexity", labFxComplexity},
         {"labCreativity", labCreativity},
         {"labPanelTheme", labPanelTheme},
+        {"labPanelSkin", labPanelSkin},
+        {"labPanelLayout", labPanelLayout},
+        {"labUseWebViewSkin", labUseWebViewSkin},
         {"labWrapFxInSubgraph", labWrapFxInSubgraph},
+        {"labSeedHistory", jLabHistory},
+        {"userLabPresets", jUserLabPresets},
         {"assistStyleEnabled", assistStyleEnabled},
         {"assistStyleFolder", assistStyleFolder},
         {"assistEffortTier", assistEffortTier},

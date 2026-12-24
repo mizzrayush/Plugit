@@ -53,10 +53,13 @@ add_library(plugit_model STATIC
     PatchValidatorDeepRules.cpp
     LabRecipePlanner.cpp
     LabRecipePresets.cpp
+    LabRecipeOps.cpp
     LabArchitecturesBuilder.cpp
     LabInstrumentBuilder.cpp
     LabFxBuilder.cpp
+    LabSpecialModesBuilder.cpp
     LabFrontPanelGenerator.cpp
+    LabWebViewSkinGenerator.cpp
     LabGenerator.cpp
     AssistOfflinePlanner.cpp
     AssistPatchBuilder.cpp

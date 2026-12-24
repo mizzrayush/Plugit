@@ -131,14 +131,79 @@ void replaceSubgraphPreservingPorts(
         detail::connectNodes(candidateSub, registry, stereoBridge, "outR", core::SignalType::Audio, outPorts[1], "in");
     }
 
-    if (recipe.mode == LabMode::Instrument) {
-        LabRecipe instR = recipe;
-        detail::buildLabInstrumentGraph(candidateSub, instR, plan, rng, registry, false, 180.0f, 80.0f);
-    } else {
+    if (recipe.mode == LabMode::FxChain || recipe.mode == LabMode::Mastering) {
         LabRecipe fxR = recipe;
         fxR.mode = LabMode::FxChain;
         detail::buildLabFxChainGraph(candidateSub, fxR, plan, rng, registry, entrySrc, stereoBridge, false, 280.0f, 100.0f);
+    } else {
+        LabSectionSeeds tmpSeeds{};
+        auto subRngs = detail::makeSectionRngs(plan.seedUsed != 0 ? plan.seedUsed : 1u, recipe, tmpSeeds);
+        if (recipe.mode == LabMode::DrumKit)
+            detail::buildLabDrumKitGraph(candidateSub, recipe, plan, subRngs, registry, true, 180.0f, 80.0f);
+        else if (recipe.mode == LabMode::Granular)
+            detail::buildLabGranularGraph(candidateSub, recipe, plan, subRngs, registry, true, 180.0f, 80.0f);
+        else if (recipe.mode == LabMode::ZdfPhysical)
+            detail::buildLabZdfPhysicalGraph(candidateSub, recipe, plan, subRngs, registry, true, 180.0f, 80.0f);
+        else
+            detail::buildLabInstrumentGraph(candidateSub, recipe, plan, subRngs, registry, false, 180.0f, 80.0f);
     }
+}
+
+struct SavedPanelStyleSnapshot {
+    bool valid = false;
+    SceneSkinPreset skin = SceneSkinPreset::ObsidianCyan;
+    std::string layoutStyle{"boxed_rack"};
+    uint32_t backgroundColor = 0xff0d121au;
+    uint32_t accentColor = 0xff22d3eeu;
+    uint32_t plateColor = 0xa8121926u;
+    uint32_t textColor = 0xffe6edf3u;
+    uint32_t knobsColor = 0xff38bdf8u;
+    bool hasWoodCheeks = false;
+    bool gpuShaderEnabled = true;
+    std::string shaderPresetId{"obsidian_grid"};
+    bool useWebViewUi = false;
+    std::string webUiHtml;
+    std::string webUiCss;
+    std::string webUiJs;
+    std::string knobStyle{"standard"};
+    std::string meterStyle{"bar"};
+};
+
+SavedPanelStyleSnapshot capturePanelStyle(const SceneModel& sc)
+{
+    return SavedPanelStyleSnapshot{
+        true, sc.skin, sc.layoutStyle, sc.backgroundColor, sc.accentColor,
+        sc.plateColor, sc.textColor, sc.knobsColor, sc.hasWoodCheeks,
+        sc.gpuShaderEnabled, sc.shaderPresetId, sc.useWebViewUi,
+        sc.webUiHtml, sc.webUiCss, sc.webUiJs, sc.knobStyle, sc.meterStyle
+    };
+}
+
+void restorePanelStyle(SceneModel& sc, const SavedPanelStyleSnapshot& snap)
+{
+    if (!snap.valid) return;
+    sc.skin = snap.skin;
+    sc.layoutStyle = snap.layoutStyle;
+    sc.backgroundColor = snap.backgroundColor;
+    sc.accentColor = snap.accentColor;
+    sc.plateColor = snap.plateColor;
+    sc.textColor = snap.textColor;
+    sc.knobsColor = snap.knobsColor;
+    sc.hasWoodCheeks = snap.hasWoodCheeks;
+    sc.gpuShaderEnabled = snap.gpuShaderEnabled;
+    sc.shaderPresetId = snap.shaderPresetId;
+    sc.useWebViewUi = snap.useWebViewUi;
+    sc.webUiHtml = snap.webUiHtml;
+    sc.webUiCss = snap.webUiCss;
+    sc.webUiJs = snap.webUiJs;
+    sc.knobStyle = snap.knobStyle;
+    sc.meterStyle = snap.meterStyle;
+}
+
+uint32_t advanceLabSeed(uint32_t s) noexcept
+{
+    const uint32_t base = (s == 0u) ? 48271u : s;
+    return ((base ^ 0x9E3779B1u) * 1664525u + 1013904223u) % 999998u + 1u;
 }
 
 } // namespace
@@ -156,6 +221,9 @@ LabGenerationSummary LabGenerator::generate(
         recipe.replaceSelectedSubgraph = false;
 
     const std::string targetDesc = describeTargetDestination(recipe, rootDoc, activeContainerDoc, activeContainerNodeId);
+
+    const SavedPanelStyleSnapshot lockedPanelSnap =
+        recipe.sectionLocks.lockPanel ? capturePanelStyle(rootDoc.scene()) : SavedPanelStyleSnapshot{};
 
     PatchDocument workingRoot;
     workingRoot.fromJson(rootDoc.toJson(), registry);
@@ -184,9 +252,9 @@ LabGenerationSummary LabGenerator::generate(
     collectLockedRecursive(*editTarget, 0, lockedParams, capOcc);
 
     auto runAttempt = [&](uint32_t seedCandidate, detail::LabPlannedVoiceAndFx& planOut, bool& usedFallback) -> AudioSanityResult {
-        std::mt19937 rng(seedCandidate);
         planOut = detail::LabPlannedVoiceAndFx{};
         planOut.seedUsed = seedCandidate;
+        detail::LabSectionRngs rngs = detail::makeSectionRngs(seedCandidate, recipe, planOut.sectionSeedsUsed);
         usedFallback = false;
 
         if (recipe.replaceSelectedSubgraph) {
@@ -199,19 +267,23 @@ LabGenerationSummary LabGenerator::generate(
                     candidateSub = activeNode;
             }
             if (candidateSub && candidateSub->subgraph && subgraphHasAtLeastTwoAudioIO(*candidateSub)) {
-                replaceSubgraphPreservingPorts(*candidateSub->subgraph, recipe, planOut, rng, registry);
+                replaceSubgraphPreservingPorts(*candidateSub->subgraph, recipe, planOut, rngs.fx, registry);
                 PatchDocument::syncMacroGroupPorts(*candidateSub);
                 planOut.fxSubgraphId = candidateSub->id;
                 planOut.generatedTitle = recipe.computeDisplayTitle(
                     recipe.fxTags.empty() ? "Subgraph" : recipe.fxTags.front(), LabSourceType::Auto);
-                detail::populateLabFrontPanel(workingRoot, recipe, planOut, rng, registry, false, false);
+                detail::populateLabFrontPanel(workingRoot, recipe, planOut, rngs.panel, registry, false, false);
+                if (recipe.sectionLocks.lockPanel)
+                    restorePanelStyle(workingRoot.scene(), lockedPanelSnap);
                 return PatchValidator::runAudioSanityCheck(workingRoot, registry);
             }
             if (recipe.wrapFxInSubgraph) {
                 usedFallback = true;
-                detail::buildLabFxChainGraph(*editTarget, recipe, planOut, rng, registry, 0, 0, true, 120.0f, 100.0f);
+                detail::buildLabFxChainGraph(*editTarget, recipe, planOut, rngs.fx, registry, 0, 0, true, 120.0f, 100.0f);
                 planOut.generatedTitle = recipe.computeDisplayTitle("Wrapped", LabSourceType::Auto);
-                detail::populateLabFrontPanel(workingRoot, recipe, planOut, rng, registry, false, false);
+                detail::populateLabFrontPanel(workingRoot, recipe, planOut, rngs.panel, registry, false, false);
+                if (recipe.sectionLocks.lockPanel)
+                    restorePanelStyle(workingRoot.scene(), lockedPanelSnap);
                 return PatchValidator::runAudioSanityCheck(workingRoot, registry);
             }
         }
@@ -222,10 +294,10 @@ LabGenerationSummary LabGenerator::generate(
 
         if (recipe.createNewPatch) {
             editTarget->clear(false);
-            if (!insideSubgraph)
-                editTarget->meta().pluginRole = (recipe.mode == LabMode::Instrument) ? "Instrument" : "Effect";
-        } else {
-            // Preserve existing panel & mixer output if appending!
+            if (!insideSubgraph) {
+                const bool isEffect = (recipe.mode == LabMode::FxChain || recipe.mode == LabMode::Mastering);
+                editTarget->meta().pluginRole = isEffect ? "Effect" : "Instrument";
+            }
         }
 
         float ox = 0.0f, oy = 0.0f;
@@ -239,23 +311,45 @@ LabGenerationSummary LabGenerator::generate(
             oy = editTarget->nodes().empty() ? 0.0f : (maxY + 240.0f);
         }
 
-        if (inPoly && recipe.mode == LabMode::FxChain) {
+        if (inPoly && (recipe.mode == LabMode::FxChain || recipe.mode == LabMode::Mastering)) {
             const uint64_t pIn = editTarget->addNode(registry, "poly.audio_in", 40.0f, oy + 100.0f, false);
             const uint64_t pOut = editTarget->addNode(registry, "poly.audio_out", 980.0f, oy + 100.0f, false);
-            detail::buildLabFxChainGraph(*editTarget, recipe, planOut, rng, registry, pIn, pOut, false, 240.0f, oy + 100.0f);
+            detail::buildLabFxChainGraph(*editTarget, recipe, planOut, rngs.fx, registry, pIn, pOut, false, 240.0f, oy + 100.0f);
             planOut.generatedTitle = recipe.computeDisplayTitle("Poly FX", LabSourceType::Auto);
         } else if (inPoly && recipe.mode == LabMode::Instrument) {
             const uint64_t vi = editTarget->addNode(registry, "poly.voice_info", 40.0f, oy + 60.0f, false);
             const uint64_t pOut = editTarget->addNode(registry, "poly.audio_out", 1040.0f, oy + 120.0f, false);
-            detail::buildVoiceArchitectureChain(workingRoot, *editTarget, vi, pOut, recipe, planOut, rng, registry, false, 0.0f, oy);
+            detail::buildVoiceArchitectureChain(workingRoot, *editTarget, vi, pOut, recipe, planOut, rngs, registry, false, 0.0f, oy);
             planOut.generatedTitle = recipe.computeDisplayTitle("Voice", recipe.source);
-        } else if (recipe.mode == LabMode::FxChain) {
-            const uint64_t subIn = insideSubgraph ? editTarget->addNode(registry, "core.audio_in", 40.0f, oy + 100.0f, false) : 0;
-            detail::buildLabFxChainGraph(*editTarget, recipe, planOut, rng, registry, subIn, 0, recipe.wrapFxInSubgraph, 200.0f, oy + 100.0f);
-            planOut.generatedTitle = recipe.computeDisplayTitle(
-                recipe.fxTags.empty() ? "Tone+Space" : recipe.fxTags.front(), LabSourceType::Auto);
         } else {
-            detail::buildLabInstrumentGraph(*editTarget, recipe, planOut, rng, registry, insideSubgraph, ox, oy);
+            switch (recipe.mode) {
+            case LabMode::FxChain: {
+                const uint64_t subIn = insideSubgraph ? editTarget->addNode(registry, "core.audio_in", 40.0f, oy + 100.0f, false) : 0;
+                detail::buildLabFxChainGraph(*editTarget, recipe, planOut, rngs.fx, registry, subIn, 0, recipe.wrapFxInSubgraph, 200.0f, oy + 100.0f);
+                planOut.generatedTitle = recipe.computeDisplayTitle(
+                    recipe.fxTags.empty() ? "Tone+Space" : recipe.fxTags.front(), LabSourceType::Auto);
+                break;
+            }
+            case LabMode::DrumKit:
+                detail::buildLabDrumKitGraph(*editTarget, recipe, planOut, rngs, registry, insideSubgraph, ox, oy);
+                break;
+            case LabMode::MidiFx:
+                detail::buildLabMidiFxGraph(*editTarget, recipe, planOut, rngs, registry, insideSubgraph, ox, oy);
+                break;
+            case LabMode::Granular:
+                detail::buildLabGranularGraph(*editTarget, recipe, planOut, rngs, registry, insideSubgraph, ox, oy);
+                break;
+            case LabMode::Mastering:
+                detail::buildLabMasteringGraph(*editTarget, recipe, planOut, rngs, registry, insideSubgraph, ox, oy);
+                break;
+            case LabMode::ZdfPhysical:
+                detail::buildLabZdfPhysicalGraph(*editTarget, recipe, planOut, rngs, registry, insideSubgraph, ox, oy);
+                break;
+            case LabMode::Instrument:
+            default:
+                detail::buildLabInstrumentGraph(*editTarget, recipe, planOut, rngs, registry, insideSubgraph, ox, oy);
+                break;
+            }
         }
 
         // If appending to existing patch with existing core.audio_out: sum both audio outputs into the single master core.audio_out!
@@ -298,7 +392,9 @@ LabGenerationSummary LabGenerator::generate(
         if (!insideSubgraph) {
             workingRoot.meta().name = planOut.generatedTitle;
             if (recipe.generateFrontPanel) {
-                detail::populateLabFrontPanel(workingRoot, recipe, planOut, rng, registry, false, !recipe.createNewPatch);
+                detail::populateLabFrontPanel(workingRoot, recipe, planOut, rngs.panel, registry, false, !recipe.createNewPatch);
+                if (recipe.sectionLocks.lockPanel)
+                    restorePanelStyle(workingRoot.scene(), lockedPanelSnap);
             }
         }
 
@@ -324,7 +420,7 @@ LabGenerationSummary LabGenerator::generate(
 
     (void)isInPlace;
     const std::string archLabel = (!plan.chosenFlavour.empty()) ? plan.chosenFlavour
-        : (recipe.mode == LabMode::Instrument ? "Synth" : "FX");
+        : (recipe.mode == LabMode::FxChain ? "FX" : "Synth");
     const std::string undoDesc = "Lab: Generate " + archLabel + " (Complexity "
         + std::to_string(recipe.mode == LabMode::Instrument ? recipe.instrumentComplexity : recipe.fxComplexity) + ")";
 
@@ -336,6 +432,7 @@ LabGenerationSummary LabGenerator::generate(
     summary.success = sanity.compiledOk && sanity.finiteOutput && sanity.withinBounds && sanity.nonSilent;
     summary.usedSanityRetry = retried;
     summary.seedUsed = plan.seedUsed;
+    summary.sectionSeedsUsed = plan.sectionSeedsUsed;
     summary.generatedName = plan.generatedTitle;
     summary.targetCaption = usedFallback ? "Target: Fallback Wrapped FX Subgraph" : targetDesc;
     summary.undoLabel = undoDesc;
@@ -354,6 +451,56 @@ LabGenerationSummary LabGenerator::generate(
     return summary;
 }
 
+LabGenerationSummary LabGenerator::rerollSection(
+    PatchDocument& rootDoc,
+    PatchDocument* activeContainerDoc,
+    uint64_t activeContainerNodeId,
+    LabRecipe& inOutRecipe,
+    LabSectionTarget target,
+    const nodes::NodeRegistry& registry,
+    bool recordUndo)
+{
+    const uint32_t baseSeed = (inOutRecipe.seed != 0u) ? inOutRecipe.seed : 48271u;
+    inOutRecipe.seed = baseSeed;
+    inOutRecipe.sectionSeeds = detail::resolveSectionSeeds(baseSeed, inOutRecipe);
+
+    const char* sectionName = "Section";
+    switch (target) {
+    case LabSectionTarget::Osc:
+        inOutRecipe.sectionSeeds.oscSeed = advanceLabSeed(inOutRecipe.sectionSeeds.oscSeed);
+        sectionName = "Osc";
+        break;
+    case LabSectionTarget::Filter:
+        inOutRecipe.sectionSeeds.filterSeed = advanceLabSeed(inOutRecipe.sectionSeeds.filterSeed);
+        sectionName = "Filter";
+        break;
+    case LabSectionTarget::Env:
+        inOutRecipe.sectionSeeds.envSeed = advanceLabSeed(inOutRecipe.sectionSeeds.envSeed);
+        sectionName = "Env";
+        break;
+    case LabSectionTarget::Mod:
+        inOutRecipe.sectionSeeds.modSeed = advanceLabSeed(inOutRecipe.sectionSeeds.modSeed);
+        sectionName = "Mod";
+        break;
+    case LabSectionTarget::Fx:
+        inOutRecipe.sectionSeeds.fxSeed = advanceLabSeed(inOutRecipe.sectionSeeds.fxSeed);
+        sectionName = "FX";
+        break;
+    case LabSectionTarget::Panel: {
+        inOutRecipe.sectionSeeds.panelSeed = advanceLabSeed(inOutRecipe.sectionSeeds.panelSeed);
+        auto sum = regenerateFrontPanelOnly(rootDoc, inOutRecipe, registry, recordUndo);
+        sum.seedUsed = baseSeed;
+        sum.sectionSeedsUsed = inOutRecipe.sectionSeeds;
+        sum.undoLabel = "Lab: Re-roll Panel";
+        return sum;
+    }
+    }
+
+    auto sum = generate(rootDoc, activeContainerDoc, activeContainerNodeId, inOutRecipe, registry, recordUndo);
+    sum.undoLabel = std::string("Lab: Re-roll ") + sectionName;
+    return sum;
+}
+
 LabGenerationSummary LabGenerator::regenerateFrontPanelOnly(
     PatchDocument& doc,
     const LabRecipe& recipe,
@@ -368,9 +515,13 @@ LabGenerationSummary LabGenerator::regenerateFrontPanelOnly(
     for (const auto& n : doc.nodes()) {
         if (n.typeId == "util.scope_tap") plan.scopeTapId = n.id;
         if (n.typeId == "core.audio_out") plan.masterOutId = n.id;
+        if (n.typeId == "flt.dynamic_eq_24") { plan.hasDynamicEq = true; plan.dynamicEqId = n.id; }
     }
 
-    std::mt19937 rng(recipe.seed != 0 ? recipe.seed : 424242u);
+    const uint32_t panelSeed = (recipe.sectionSeeds.panelSeed != 0u)
+        ? recipe.sectionSeeds.panelSeed
+        : (recipe.seed != 0u ? recipe.seed : 424242u);
+    std::mt19937 rng(panelSeed);
     detail::populateLabFrontPanel(doc, recipe, plan, rng, registry, true, false);
 
     LabGenerationSummary s;
@@ -378,6 +529,8 @@ LabGenerationSummary LabGenerator::regenerateFrontPanelOnly(
     s.success = doc.nodes().empty()
         ? s.sanity.compiledOk
         : (s.sanity.compiledOk && s.sanity.finiteOutput && s.sanity.withinBounds && s.sanity.nonSilent);
+    s.seedUsed = recipe.seed != 0u ? recipe.seed : panelSeed;
+    s.sectionSeedsUsed = detail::resolveSectionSeeds(s.seedUsed, recipe);
     s.generatedName = plan.generatedTitle;
     s.undoLabel = "Lab: Regenerate Front Panel";
     for (const auto& w : doc.scene().widgets)

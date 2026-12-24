@@ -81,26 +81,26 @@ void buildLabInstrumentGraph(
     PatchDocument& targetDoc,
     const LabRecipe& recipe,
     LabPlannedVoiceAndFx& plan,
-    std::mt19937& rng,
+    LabSectionRngs& rngs,
     const nodes::NodeRegistry& registry,
     bool isInsideSubgraphOrContainer,
     float originX,
     float originY)
 {
-    // 1. Choose 1 flavour + resolve Voice Architecture (6.67 & Doc 07 §3A)
+    // 1. Choose primary flavour (all selected flavours are blended inside buildVoiceArchitectureChain when blendFlavourTags == true)
     if (!recipe.instrumentFlavourTags.empty()) {
         std::uniform_int_distribution<size_t> fd(0, recipe.instrumentFlavourTags.size() - 1);
-        plan.chosenFlavour = recipe.instrumentFlavourTags[fd(rng)];
+        plan.chosenFlavour = recipe.instrumentFlavourTags[fd(rngs.osc)];
     } else {
         const auto& all = LabGenerator::availableInstrumentFlavours();
         std::uniform_int_distribution<size_t> fd(0, std::min<size_t>(5, all.size() - 1));
-        plan.chosenFlavour = all[fd(rng)];
+        plan.chosenFlavour = all[fd(rngs.osc)];
     }
 
     plan.architecture = resolveVoiceArchitecture(recipe, plan.chosenFlavour);
-    plan.source = chooseSourceForFlavour(recipe, plan.architecture, rng);
+    plan.source = chooseSourceForFlavour(recipe, plan.architecture, rngs.osc);
 
-    // Voicing, Voices, MonoPriority, Glide
+    // Voicing, Voices (up to 128!), MonoPriority, Glide
     if (recipe.voicing == LabVoicing::Mono || plan.architecture == LabVoiceArchitecture::Bass || plan.architecture == LabVoiceArchitecture::Lead) {
         plan.mono = (recipe.voicing != LabVoicing::Poly);
     } else {
@@ -110,7 +110,7 @@ void buildLabInstrumentGraph(
     if (plan.mono) {
         plan.voices = 1;
     } else if (recipe.voices != LabVoicesChoice::Auto) {
-        plan.voices = static_cast<uint32_t>(recipe.voices);
+        plan.voices = std::clamp<uint32_t>(static_cast<uint32_t>(recipe.voices), 1u, core::kMaxPolyVoices);
     } else {
         plan.voices = (plan.architecture == LabVoiceArchitecture::Pad) ? 16u : 8u;
     }
@@ -127,7 +127,6 @@ void buildLabInstrumentGraph(
     const uint64_t polyId = targetDoc.addNode(registry, "mod.poly_module", originX + 220.0f, originY + 80.0f, false);
     safeSet(targetDoc, polyId, "voices", static_cast<float>(plan.voices));
     if (plan.mono) {
-        // Lead uses Stack (3), Bass uses Last (0)
         const float prio = (plan.architecture == LabVoiceArchitecture::Lead) ? 3.0f : 0.0f;
         safeSet(targetDoc, polyId, "monoPriority", prio);
     }
@@ -141,7 +140,7 @@ void buildLabInstrumentGraph(
         auto& voiceDoc = *pn->subgraph;
         const uint64_t vi = voiceDoc.addNode(registry, "poly.voice_info", 40.0f, 60.0f, false);
         const uint64_t pOut = voiceDoc.addNode(registry, "poly.audio_out", 1080.0f, 130.0f, false);
-        buildVoiceArchitectureChain(targetDoc, voiceDoc, vi, pOut, recipe, plan, rng, registry,
+        buildVoiceArchitectureChain(targetDoc, voiceDoc, vi, pOut, recipe, plan, rngs, registry,
                                     isInsideSubgraphOrContainer, originX, originY);
     }
     connectNodes(targetDoc, registry, midiId, "midiOut", core::SignalType::Midi, polyId, "midiIn");
@@ -179,7 +178,7 @@ void buildLabInstrumentGraph(
     fxBridge.fxComplexity = std::max(28, recipe.instrumentComplexity);
     if (fxBridge.explicitFxStageIds.empty())
         fxBridge.explicitFxStageIds = resolveArchitectureFxStages(recipe, plan.architecture, cNorm);
-    buildLabFxChainGraph(targetDoc, fxBridge, plan, rng, registry, polyId, tapId, recipe.wrapFxInSubgraph,
+    buildLabFxChainGraph(targetDoc, fxBridge, plan, rngs.fx, registry, polyId, tapId, recipe.wrapFxInSubgraph,
                          originX + 430.0f, originY + 60.0f);
     connectAudioPair(targetDoc, registry, tapId, outId);
     plan.panelKnobs.push_back({outId, "core.audio_out", "gain", "Volume", "Master", 0.85f});

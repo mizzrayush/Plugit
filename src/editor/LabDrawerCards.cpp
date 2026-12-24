@@ -9,7 +9,7 @@ public:
     void drawToggleButton(juce::Graphics& g, juce::ToggleButton& b, bool isHovered, bool) override
     {
         const auto r = b.getLocalBounds().toFloat();
-        const float ringD = 14.0f;
+        const float ringD = 13.0f;
         const float rx = r.getX() + 2.0f;
         const float ry = r.getCentreY() - ringD * 0.5f;
         const auto acc = theme::live(ThemeToken::MainAccent);
@@ -17,20 +17,20 @@ public:
 
         if (on) {
             g.setColour(acc.withAlpha(0.22f));
-            g.fillEllipse(rx - 2.5f, ry - 2.5f, ringD + 5.0f, ringD + 5.0f);
+            g.fillEllipse(rx - 2.0f, ry - 2.0f, ringD + 4.0f, ringD + 4.0f);
             g.setColour(acc);
-            g.drawEllipse(rx, ry, ringD, ringD, 1.8f);
-            g.fillEllipse(rx + 4.0f, ry + 4.0f, ringD - 8.0f, ringD - 8.0f);
+            g.drawEllipse(rx, ry, ringD, ringD, 1.7f);
+            g.fillEllipse(rx + 3.5f, ry + 3.5f, ringD - 7.0f, ringD - 7.0f);
         } else {
             g.setColour(theme::live(ThemeToken::Borders).brighter(isHovered ? 0.35f : 0.08f));
-            g.drawEllipse(rx, ry, ringD, ringD, 1.4f);
+            g.drawEllipse(rx, ry, ringD, ringD, 1.3f);
         }
 
-        g.setFont(juce::FontOptions(11.5f));
+        g.setFont(juce::FontOptions(11.0f));
         g.setColour(on ? theme::live(ThemeToken::InterfaceText) : theme::live(ThemeToken::SecondaryText));
         g.drawFittedText(b.getButtonText(),
-                           juce::Rectangle<int>(static_cast<int>(rx + ringD + 8.0f), 0,
-                                                std::max(10, b.getWidth() - static_cast<int>(ringD + 12.0f)), b.getHeight()),
+                           juce::Rectangle<int>(static_cast<int>(rx + ringD + 6.0f), 0,
+                                                std::max(10, b.getWidth() - static_cast<int>(ringD + 8.0f)), b.getHeight()),
                            juce::Justification::centredLeft, 1);
     }
 
@@ -46,12 +46,10 @@ public:
 
         g.setColour(theme::live(ThemeToken::NodeBody).darker(0.15f));
         g.fillRoundedRectangle(left, cy - 2.5f, trackW, 5.0f, 2.5f);
-
         g.setColour(acc.withAlpha(0.28f));
         g.fillRoundedRectangle(left, cy - 3.5f, clampedPos - left, 7.0f, 3.5f);
         g.setColour(acc);
         g.fillRoundedRectangle(left, cy - 2.0f, clampedPos - left, 4.0f, 2.0f);
-
         g.setColour(acc.withAlpha(0.32f));
         g.fillEllipse(clampedPos - 8.0f, cy - 8.0f, 16.0f, 16.0f);
         g.setColour(juce::Colours::white);
@@ -78,11 +76,8 @@ public:
         juce::Path chev;
         const float cx = static_cast<float>(b.getWidth() - 14);
         const float cy = r.getCentreY();
-        if (expanded) {
-            chev.addTriangle(cx - 4.0f, cy - 2.0f, cx + 4.0f, cy - 2.0f, cx, cy + 3.0f);
-        } else {
-            chev.addTriangle(cx - 2.0f, cy - 4.0f, cx - 2.0f, cy + 4.0f, cx + 3.0f, cy);
-        }
+        if (expanded) chev.addTriangle(cx - 4.0f, cy - 2.0f, cx + 4.0f, cy - 2.0f, cx, cy + 3.0f);
+        else chev.addTriangle(cx - 2.0f, cy - 4.0f, cx - 2.0f, cy + 4.0f, cx + 3.0f, cy);
         g.setColour(theme::live(ThemeToken::SecondaryText));
         g.fillPath(chev);
     }
@@ -103,143 +98,213 @@ public:
 class LabDrawerComponent::CardsContent final : public juce::Component {
 public:
     explicit CardsContent(LabDrawerComponent& o) : owner_(o) {}
-    void paint(juce::Graphics& g) override
-    {
-        g.fillAll(theme::live(ThemeToken::Chrome));
-    }
+    void paint(juce::Graphics& g) override { g.fillAll(theme::live(ThemeToken::Chrome)); }
 
     int layoutAll(int availW)
     {
         const int w = std::max(196, availW);
         int y = 4;
 
-        auto drawHeaderBtn = [&](juce::TextButton& hdr, bool expanded) {
-            hdr.setBounds(6, y, w - 12, 24);
+        auto show = [](juce::Component& c, bool v) { c.setVisible(v); };
+        auto hdr = [&](juce::TextButton& b, bool expanded) {
+            b.setBounds(6, y, w - 12, 24);
             y += 28;
             return expanded;
         };
-
-        auto placeComboRow = [&](juce::Label& l, juce::ComboBox& c) {
-            l.setBounds(8, y, 56, 23);
-            c.setBounds(66, y, std::max(72, w - 74), 23);
-            y += 28;
+        auto comboRow = [&](juce::Label& l, juce::ComboBox& c) {
+            show(l, true); show(c, true);
+            l.setBounds(8, y, 52, 22);
+            c.setBounds(62, y, std::max(72, w - 70), 22);
+            y += 26;
+        };
+        auto pairToggles = [&](juce::ToggleButton& a, juce::ToggleButton& b) {
+            const int half = (w - 20) / 2;
+            show(a, true); show(b, true);
+            a.setBounds(8, y, half, 20);
+            b.setBounds(8 + half + 4, y, std::max(60, w - 16 - half - 4), 20);
+            y += 22;
         };
 
+        const bool isFxOnly = (owner_.mode_ == model::LabMode::FxChain || owner_.mode_ == model::LabMode::Mastering);
+        const bool isVoiceSynth = (owner_.mode_ == model::LabMode::Instrument
+                                   || owner_.mode_ == model::LabMode::Granular
+                                   || owner_.mode_ == model::LabMode::ZdfPhysical);
+
+        // Hide everything first in Card 1 so mode switching leaves zero stale overlapping widgets
+        for (juce::Component* c : std::initializer_list<juce::Component*>{
+                 &owner_.presetLbl_, &owner_.presetCombo_, &owner_.presetNameEdit_, &owner_.savePresetBtn_, &owner_.deletePresetBtn_,
+                 &owner_.archLbl_, &owner_.archCombo_, &owner_.voicingLbl_, &owner_.voicingCombo_,
+                 &owner_.voicesLbl_, &owner_.voicesCombo_, &owner_.glideLbl_, &owner_.glideCombo_,
+                 &owner_.sourceLbl_, &owner_.sourceCombo_, &owner_.layerLbl_, &owner_.layerCombo_,
+                 &owner_.filterLbl_, &owner_.filterCombo_, &owner_.modLbl_, &owner_.modCombo_,
+                 &owner_.velModToggle_, &owner_.keyTrackToggle_, &owner_.driftToggle_, &owner_.autoClockToggle_, &owner_.blendTagsToggle_,
+                 &owner_.tagsLbl_, &owner_.fxStageLbl_, &owner_.fxStageCombo_, &owner_.fxStageAddBtn_, &owner_.fxStageClearBtn_, &owner_.fxStageSummaryLbl_,
+                 &owner_.complexityLbl_, &owner_.complexityValLbl_, &owner_.complexitySlider_})
+            show(*c, false);
+        for (auto& b : owner_.instrTagButtons_) show(*b, false);
+        for (auto& b : owner_.fxTagButtons_) show(*b, false);
+
         // 1. Recipe Card
-        if (drawHeaderBtn(owner_.cardRecipeHdr_, owner_.recipeExpanded_)) {
-            owner_.presetLbl_.setVisible(true);
-            owner_.presetCombo_.setVisible(true);
-            placeComboRow(owner_.presetLbl_, owner_.presetCombo_);
+        if (hdr(owner_.cardRecipeHdr_, owner_.recipeExpanded_)) {
+            comboRow(owner_.presetLbl_, owner_.presetCombo_);
+            const int actW = 36;
+            show(owner_.presetNameEdit_, true); show(owner_.savePresetBtn_, true); show(owner_.deletePresetBtn_, true);
+            owner_.presetNameEdit_.setBounds(8, y, std::max(72, w - 16 - actW * 2 - 8), 22);
+            owner_.savePresetBtn_.setBounds(owner_.presetNameEdit_.getRight() + 4, y, actW, 22);
+            owner_.deletePresetBtn_.setBounds(owner_.savePresetBtn_.getRight() + 4, y, actW, 22);
+            y += 27;
 
-            const bool isInst = (owner_.mode_ == model::LabMode::Instrument);
-            owner_.voicingLbl_.setVisible(isInst); owner_.voicingCombo_.setVisible(isInst);
-            owner_.voicesLbl_.setVisible(isInst);  owner_.voicesCombo_.setVisible(isInst);
-            owner_.glideLbl_.setVisible(isInst);   owner_.glideCombo_.setVisible(isInst);
-            owner_.sourceLbl_.setVisible(isInst);  owner_.sourceCombo_.setVisible(isInst);
-
-            if (isInst) {
-                placeComboRow(owner_.voicingLbl_, owner_.voicingCombo_);
-                placeComboRow(owner_.voicesLbl_, owner_.voicesCombo_);
-                placeComboRow(owner_.glideLbl_, owner_.glideCombo_);
-                placeComboRow(owner_.sourceLbl_, owner_.sourceCombo_);
+            if (owner_.mode_ == model::LabMode::Instrument) {
+                comboRow(owner_.archLbl_, owner_.archCombo_);
+                comboRow(owner_.voicingLbl_, owner_.voicingCombo_);
+                comboRow(owner_.glideLbl_, owner_.glideCombo_);
+                comboRow(owner_.sourceLbl_, owner_.sourceCombo_);
+                comboRow(owner_.layerLbl_, owner_.layerCombo_);
+            }
+            if (isVoiceSynth) {
+                comboRow(owner_.voicesLbl_, owner_.voicesCombo_);
+                comboRow(owner_.filterLbl_, owner_.filterCombo_);
+                comboRow(owner_.modLbl_, owner_.modCombo_);
+                pairToggles(owner_.velModToggle_, owner_.keyTrackToggle_);
+                pairToggles(owner_.driftToggle_, owner_.blendTagsToggle_);
+            }
+            if (!isFxOnly) {
+                show(owner_.autoClockToggle_, true);
+                owner_.autoClockToggle_.setBounds(8, y, w - 16, 20);
+                y += 23;
             }
 
-            owner_.tagsLbl_.setVisible(true);
+            show(owner_.tagsLbl_, true);
             owner_.tagsLbl_.setBounds(8, y, w - 16, 18);
-            y += 20;
+            y += 19;
 
-            auto& activeChips = isInst ? owner_.instrTagButtons_ : owner_.fxTagButtons_;
-            auto& inactiveChips = isInst ? owner_.fxTagButtons_ : owner_.instrTagButtons_;
-            for (auto& b : inactiveChips) b->setVisible(false);
-
+            auto& activeChips = isFxOnly ? owner_.fxTagButtons_ : owner_.instrTagButtons_;
             const int cols = (w < 245) ? 2 : 3;
-            const int chipW = std::max(54, (w - 16 - (cols - 1) * 4) / cols);
+            const int chipW = std::max(52, (w - 16 - (cols - 1) * 4) / cols);
             int col = 0;
             for (size_t i = 0; i < activeChips.size(); ++i) {
                 activeChips[i]->setVisible(true);
-                activeChips[i]->setBounds(8 + col * (chipW + 4), y, chipW, 22);
-                if (++col >= cols) { col = 0; y += 26; }
+                activeChips[i]->setBounds(8 + col * (chipW + 4), y, chipW, 21);
+                if (++col >= cols) { col = 0; y += 24; }
             }
-            if (col > 0) y += 26;
+            if (col > 0) y += 24;
 
-            owner_.complexityLbl_.setVisible(true);
-            owner_.complexityValLbl_.setVisible(true);
-            owner_.complexitySlider_.setVisible(true);
-            owner_.complexityLbl_.setBounds(8, y, (w - 16) / 2, 18);
-            owner_.complexityValLbl_.setBounds(8 + (w - 16) / 2, y, (w - 16) / 2, 18);
-            y += 19;
+            // Ordered FX Slot builder
+            show(owner_.fxStageLbl_, true); show(owner_.fxStageCombo_, true);
+            show(owner_.fxStageAddBtn_, true); show(owner_.fxStageClearBtn_, true); show(owner_.fxStageSummaryLbl_, true);
+            owner_.fxStageLbl_.setBounds(8, y, 44, 22);
+            const int smallBtnW = 28;
+            const int comboW = std::max(60, w - 16 - 46 - smallBtnW * 2 - 8);
+            owner_.fxStageCombo_.setBounds(54, y, comboW, 22);
+            owner_.fxStageAddBtn_.setBounds(owner_.fxStageCombo_.getRight() + 4, y, smallBtnW, 22);
+            owner_.fxStageClearBtn_.setBounds(owner_.fxStageAddBtn_.getRight() + 4, y, smallBtnW, 22);
+            y += 24;
+            owner_.fxStageSummaryLbl_.setBounds(8, y, w - 16, 16);
+            y += 18;
+
+            show(owner_.complexityLbl_, true); show(owner_.complexityValLbl_, true); show(owner_.complexitySlider_, true);
+            owner_.complexityLbl_.setBounds(8, y, (w - 16) / 2, 17);
+            owner_.complexityValLbl_.setBounds(8 + (w - 16) / 2, y, (w - 16) / 2, 17);
+            y += 18;
             owner_.complexitySlider_.setBounds(8, y, w - 16, 22);
-            y += 28;
-        } else {
-            for (juce::Component* c : std::initializer_list<juce::Component*>{
-                     &owner_.presetLbl_, &owner_.presetCombo_,
-                     &owner_.voicingLbl_, &owner_.voicingCombo_,
-                     &owner_.voicesLbl_, &owner_.voicesCombo_,
-                     &owner_.glideLbl_, &owner_.glideCombo_,
-                     &owner_.sourceLbl_, &owner_.sourceCombo_,
-                     &owner_.tagsLbl_, &owner_.complexityLbl_, &owner_.complexityValLbl_, &owner_.complexitySlider_})
-                c->setVisible(false);
-            for (auto& b : owner_.instrTagButtons_) b->setVisible(false);
-            for (auto& b : owner_.fxTagButtons_) b->setVisible(false);
+            y += 26;
         }
 
-        // 2. Build Card (Ring toggles + 2-row non-overlapping Seed strip)
-        if (drawHeaderBtn(owner_.cardBuildHdr_, owner_.buildExpanded_)) {
+        // 2. Section Locks & Re-roll Card
+        const std::array<std::pair<juce::ToggleButton*, juce::TextButton*>, 6> kLockRows = {{
+            {&owner_.lockOscBtn_,   &owner_.rerollOscBtn_},
+            {&owner_.lockFltBtn_,   &owner_.rerollFltBtn_},
+            {&owner_.lockEnvBtn_,   &owner_.rerollEnvBtn_},
+            {&owner_.lockModBtn_,   &owner_.rerollModBtn_},
+            {&owner_.lockFxBtn_,    &owner_.rerollFxBtn_},
+            {&owner_.lockPanelBtn_, &owner_.rerollPanelBtn_},
+        }};
+        if (hdr(owner_.cardLocksHdr_, owner_.locksExpanded_)) {
+            const int lockW = (w - 20) / 2;
+            for (const auto& [lk, rr] : kLockRows) {
+                show(*lk, true); show(*rr, true);
+                lk->setBounds(8, y, lockW, 22);
+                rr->setBounds(8 + lockW + 4, y, std::max(60, w - 16 - lockW - 4), 22);
+                y += 25;
+            }
+            y += 3;
+        } else {
+            for (const auto& [lk, rr] : kLockRows) { show(*lk, false); show(*rr, false); }
+        }
+
+        // 3. Build, History & Breeding Card
+        if (hdr(owner_.cardBuildHdr_, owner_.buildExpanded_)) {
             for (juce::Component* c : std::initializer_list<juce::Component*>{
                      &owner_.createNewToggle_, &owner_.wrapFxToggle_, &owner_.replaceSubToggle_,
                      &owner_.seedLbl_, &owner_.seedEdit_, &owner_.diceBtn_, &owner_.varyBtn_, &owner_.abSeedBtn_,
+                     &owner_.historyLbl_, &owner_.historyCombo_, &owner_.favSeedBtn_, &owner_.breedBtn_,
                      &owner_.sanityBadgeLbl_})
-                c->setVisible(true);
+                show(*c, true);
 
-            owner_.createNewToggle_.setBounds(8, y, w - 16, 22); y += 24;
-            owner_.wrapFxToggle_.setBounds(8, y, w - 16, 22); y += 24;
-            owner_.replaceSubToggle_.setBounds(8, y, w - 16, 22); y += 26;
+            owner_.createNewToggle_.setBounds(8, y, w - 16, 20); y += 22;
+            owner_.wrapFxToggle_.setBounds(8, y, w - 16, 20); y += 22;
+            owner_.replaceSubToggle_.setBounds(8, y, w - 16, 20); y += 24;
 
-            owner_.seedLbl_.setBounds(8, y, 42, 24);
-            owner_.seedEdit_.setBounds(52, y, std::max(60, w - 60), 24);
-            y += 28;
+            owner_.seedLbl_.setBounds(8, y, 42, 22);
+            owner_.seedEdit_.setBounds(52, y, std::max(60, w - 60), 22);
+            y += 26;
 
             const int btnGap = 4;
             const int bw = std::max(46, (w - 16 - btnGap * 2) / 3);
-            owner_.diceBtn_.setBounds(8, y, bw, 24);
-            owner_.varyBtn_.setBounds(8 + bw + btnGap, y, bw, 24);
-            owner_.abSeedBtn_.setBounds(8 + (bw + btnGap) * 2, y, std::max(40, w - 16 - (bw + btnGap) * 2), 24);
-            y += 28;
-
-            owner_.sanityBadgeLbl_.setBounds(8, y, w - 16, 20);
+            owner_.diceBtn_.setBounds(8, y, bw, 22);
+            owner_.varyBtn_.setBounds(8 + bw + btnGap, y, bw, 22);
+            owner_.abSeedBtn_.setBounds(8 + (bw + btnGap) * 2, y, std::max(40, w - 16 - (bw + btnGap) * 2), 22);
             y += 26;
+
+            comboRow(owner_.historyLbl_, owner_.historyCombo_);
+            const int hw = (w - 20) / 2;
+            owner_.favSeedBtn_.setBounds(8, y, hw, 22);
+            owner_.breedBtn_.setBounds(8 + hw + 4, y, std::max(60, w - 16 - hw - 4), 22);
+            y += 26;
+
+            owner_.sanityBadgeLbl_.setBounds(8, y, w - 16, 18);
+            y += 22;
         } else {
             for (juce::Component* c : std::initializer_list<juce::Component*>{
                      &owner_.createNewToggle_, &owner_.wrapFxToggle_, &owner_.replaceSubToggle_,
                      &owner_.seedLbl_, &owner_.seedEdit_, &owner_.diceBtn_, &owner_.varyBtn_, &owner_.abSeedBtn_,
+                     &owner_.historyLbl_, &owner_.historyCombo_, &owner_.favSeedBtn_, &owner_.breedBtn_,
                      &owner_.sanityBadgeLbl_})
-                c->setVisible(false);
+                show(*c, false);
         }
 
-        // 3. Front Panel Card
-        if (drawHeaderBtn(owner_.cardPanelHdr_, owner_.panelExpanded_)) {
+        // 4. Front Panel Card
+        if (hdr(owner_.cardPanelHdr_, owner_.panelExpanded_)) {
             for (juce::Component* c : std::initializer_list<juce::Component*>{
-                     &owner_.generatePanelToggle_,
+                     &owner_.generatePanelToggle_, &owner_.useWebViewToggle_,
                      &owner_.creativityLbl_, &owner_.creativityValLbl_, &owner_.creativitySlider_,
-                     &owner_.panelThemeLbl_, &owner_.themeCombo_, &owner_.regenPanelBtn_})
-                c->setVisible(true);
+                     &owner_.panelThemeLbl_, &owner_.themeCombo_,
+                     &owner_.panelSkinLbl_, &owner_.panelSkinCombo_,
+                     &owner_.panelLayoutLbl_, &owner_.panelLayoutCombo_,
+                     &owner_.regenPanelBtn_})
+                show(*c, true);
 
-            owner_.generatePanelToggle_.setBounds(8, y, w - 16, 22);
-            y += 26;
-            owner_.creativityLbl_.setBounds(8, y, (w - 16) / 2, 18);
-            owner_.creativityValLbl_.setBounds(8 + (w - 16) / 2, y, (w - 16) / 2, 18);
-            y += 19;
+            owner_.generatePanelToggle_.setBounds(8, y, w - 16, 20); y += 22;
+            owner_.useWebViewToggle_.setBounds(8, y, w - 16, 20); y += 24;
+            owner_.creativityLbl_.setBounds(8, y, (w - 16) / 2, 17);
+            owner_.creativityValLbl_.setBounds(8 + (w - 16) / 2, y, (w - 16) / 2, 17);
+            y += 18;
             owner_.creativitySlider_.setBounds(8, y, w - 16, 22);
-            y += 28;
-            placeComboRow(owner_.panelThemeLbl_, owner_.themeCombo_);
+            y += 26;
+            comboRow(owner_.panelThemeLbl_, owner_.themeCombo_);
+            comboRow(owner_.panelSkinLbl_, owner_.panelSkinCombo_);
+            comboRow(owner_.panelLayoutLbl_, owner_.panelLayoutCombo_);
             owner_.regenPanelBtn_.setBounds(8, y, w - 16, 26);
-            y += 34;
+            y += 32;
         } else {
             for (juce::Component* c : std::initializer_list<juce::Component*>{
-                     &owner_.generatePanelToggle_,
+                     &owner_.generatePanelToggle_, &owner_.useWebViewToggle_,
                      &owner_.creativityLbl_, &owner_.creativityValLbl_, &owner_.creativitySlider_,
-                     &owner_.panelThemeLbl_, &owner_.themeCombo_, &owner_.regenPanelBtn_})
-                c->setVisible(false);
+                     &owner_.panelThemeLbl_, &owner_.themeCombo_,
+                     &owner_.panelSkinLbl_, &owner_.panelSkinCombo_,
+                     &owner_.panelLayoutLbl_, &owner_.panelLayoutCombo_,
+                     &owner_.regenPanelBtn_})
+                show(*c, false);
         }
 
         setSize(w, y + 6);
@@ -257,7 +322,7 @@ void LabDrawerComponent::initCardsViewport()
     viewport_.setScrollBarsShown(true, false);
     viewport_.setViewedComponent(cardsContent_.get(), false);
     viewport_.setTitle("Lab Options Cards");
-    viewport_.setDescription("Scrollable synthesis and FX configuration options");
+    viewport_.setDescription("Scrollable synthesis, locks, history and panel options");
     addAndMakeVisible(viewport_);
 }
 
@@ -273,7 +338,6 @@ void LabDrawerComponent::paint(juce::Graphics& g)
     const auto bg = theme::live(ThemeToken::Chrome);
     g.fillAll(bg);
 
-    // MNodes PDF Constellation Node-Mesh Artwork Header
     const juce::Rectangle<float> hero(0.0f, 0.0f, static_cast<float>(getWidth()), 62.0f);
     juce::ColourGradient grad(acc.withAlpha(0.14f), 0.0f, 0.0f, bg, static_cast<float>(getWidth()), 62.0f, false);
     g.setGradientFill(grad);
@@ -291,11 +355,11 @@ void LabDrawerComponent::paint(juce::Graphics& g)
         g.strokePath(p, juce::PathStrokeType(1.3f));
     };
     drawLink(0, 1); drawLink(1, 2); drawLink(0, 3); drawLink(3, 4); drawLink(2, 4);
-    for (size_t i = 0; i < kNodes.size(); ++i) {
+    for (const auto& pt : kNodes) {
         g.setColour(acc.withAlpha(0.24f));
-        g.fillRoundedRectangle(kNodes[i].x - 5.0f, kNodes[i].y - 3.5f, 10.0f, 7.0f, 2.5f);
+        g.fillRoundedRectangle(pt.x - 5.0f, pt.y - 3.5f, 10.0f, 7.0f, 2.5f);
         g.setColour(acc.withAlpha(0.75f));
-        g.drawRoundedRectangle(kNodes[i].x - 5.0f, kNodes[i].y - 3.5f, 10.0f, 7.0f, 2.5f, 1.0f);
+        g.drawRoundedRectangle(pt.x - 5.0f, pt.y - 3.5f, 10.0f, 7.0f, 2.5f, 1.0f);
     }
 
     g.setColour(theme::live(ThemeToken::Borders));
@@ -319,7 +383,7 @@ void LabDrawerComponent::resized()
 
     b.removeFromTop(6);
     auto typeRow = b.removeFromTop(24).reduced(8, 0);
-    patchTypeLbl_.setBounds(typeRow.removeFromLeft(58));
+    patchTypeLbl_.setBounds(typeRow.removeFromLeft(44));
     patchTypeCombo_.setBounds(typeRow);
     b.removeFromTop(6);
 
