@@ -22,6 +22,7 @@ add_library(plugit_core STATIC
     datit/DatitVm.cpp
     datit/DatitFeedWorker.cpp
     datit/DatitCompiler.cpp
+    datit/DatitPreprocessor.cpp
     datit/DatitCppTranspiler.cpp
     datit/DatitCppTranspilerV2.cpp
     scene/MultipassShaderParser.cpp

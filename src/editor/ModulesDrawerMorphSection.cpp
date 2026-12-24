@@ -1,9 +1,11 @@
 #include "plugit/editor/ModulesDrawerComponent.h"
+#include "plugit/editor/ModuleAuthoringDialog.h"
 #include "plugit/editor/StudioAccessibility.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <filesystem>
+#include <random>
 
 namespace plugit::editor {
 
@@ -134,6 +136,8 @@ void ModulesDrawerComponent::layoutMorphFooter(juce::Rectangle<int> area)
         quadPad_->setVisible(show && quadMorphEnabled_);
     morphValLbl_.setVisible(show);
     saveMprstBtn_.setVisible(show);
+    rndPresetBtn_.setVisible(show);
+    breedPresetBtn_.setVisible(show);
     arpToggleBtn_.setVisible(show);
     auditionBtn_.setVisible(show);
     if (!show)
@@ -180,11 +184,21 @@ void ModulesDrawerComponent::layoutMorphFooter(juce::Rectangle<int> area)
 
     area.removeFromTop(4);
     auto rowActions = area.removeFromTop(22);
-    auditionBtn_.setBounds(rowActions.removeFromRight(78));
-    rowActions.removeFromRight(3);
-    arpToggleBtn_.setBounds(rowActions.removeFromRight(34));
-    rowActions.removeFromRight(4);
-    saveMprstBtn_.setBounds(rowActions);
+    const int availW = rowActions.getWidth();
+    const int g = 2;
+    const int wSave = std::max(36, availW * 20 / 100);
+    const int wRnd = std::max(28, availW * 13 / 100);
+    const int wBreed = std::max(36, availW * 18 / 100);
+    const int wArp = std::max(28, availW * 14 / 100);
+    saveMprstBtn_.setBounds(rowActions.removeFromLeft(wSave));
+    rowActions.removeFromLeft(g);
+    rndPresetBtn_.setBounds(rowActions.removeFromLeft(wRnd));
+    rowActions.removeFromLeft(g);
+    breedPresetBtn_.setBounds(rowActions.removeFromLeft(wBreed));
+    rowActions.removeFromLeft(g);
+    arpToggleBtn_.setBounds(rowActions.removeFromLeft(wArp));
+    rowActions.removeFromLeft(g);
+    auditionBtn_.setBounds(rowActions);
 }
 
 void ModulesDrawerComponent::syncMorphSelectionWithCanvasNode(uint64_t selectedNodeId)
@@ -455,6 +469,205 @@ void ModulesDrawerComponent::timerCallback()
         arpLastMidiNote_ = -1;
     }
     auditionBtn_.setButtonText("Audition C3");
+}
+
+bool ModulesDrawerComponent::renderModuleAuditionPcm(
+    const nodes::NodeRegistry& registry,
+    const std::string& factorySpecId,
+    double sampleRateHz,
+    size_t numFrames,
+    std::vector<float>& outL,
+    std::vector<float>& outR)
+{
+    outL.assign(numFrames, 0.0f);
+    outR.assign(numFrames, 0.0f);
+    if (numFrames == 0 || sampleRateHz < 8000.0)
+        return false;
+
+    model::PatchDocument tmpDoc;
+    const auto entry = model::FactoryModuleLibrary6B::buildModuleEntry(factorySpecId, registry);
+    const uint64_t modId = model::ModulePackager::instantiatePackagedModule(
+        tmpDoc, registry, entry, 120.0f, 120.0f, false);
+    const uint64_t outId = tmpDoc.masterAudioOutNodeId() != 0
+        ? tmpDoc.masterAudioOutNodeId()
+        : tmpDoc.addNode(registry, "core.audio_out", 420.0f, 120.0f, false);
+    if (modId == 0 || outId == 0)
+        return false;
+
+    // Wire module audio/MIDI ports cleanly (input & output local port indices counted separately)
+    bool wiredAudio = false;
+    bool wiredMidi = false;
+    bool wiredAudioIn = false;
+    uint64_t midiInId = 0;
+    uint64_t audioInId = 0;
+    if (const auto* mn = tmpDoc.findNode(modId); mn && mn->processor) {
+        uint32_t inIdx = 0;
+        uint32_t outIdx = 0;
+        uint32_t audioOutsWired = 0;
+        uint32_t audioInsWired = 0;
+        for (const auto& p : mn->processor->getPorts()) {
+            if (p.isOutput) {
+                if (p.type == core::SignalType::Audio && audioOutsWired < 2) {
+                    tmpDoc.addCable(core::SignalType::Audio, modId, outIdx, outId, audioOutsWired, false);
+                    wiredAudio = true;
+                    ++audioOutsWired;
+                }
+                ++outIdx;
+            } else {
+                if (p.type == core::SignalType::Midi && !wiredMidi) {
+                    if (midiInId == 0) midiInId = tmpDoc.addNode(registry, "core.midi_in", -140.0f, 80.0f, false);
+                    if (midiInId != 0) {
+                        tmpDoc.addCable(core::SignalType::Midi, midiInId, 0, modId, inIdx, false);
+                        wiredMidi = true;
+                    }
+                } else if (p.type == core::SignalType::Audio && audioInsWired < 2) {
+                    if (audioInId == 0) audioInId = tmpDoc.addNode(registry, "core.audio_in", -140.0f, 180.0f, false);
+                    if (audioInId != 0) {
+                        tmpDoc.addCable(core::SignalType::Audio, audioInId, audioInsWired, modId, inIdx, false);
+                        wiredAudioIn = true;
+                        ++audioInsWired;
+                    }
+                }
+                ++inIdx;
+            }
+        }
+    }
+    (void)wiredAudioIn;
+
+    auto compiled = tmpDoc.compile(sampleRateHz, 64, registry, false);
+    if (!compiled.tape)
+        return false;
+
+    // Trigger MIDI C3 note in case the module is an instrument
+    std::array<core::MidiEvent, 1> noteOn{{{0x90, 60, 108, 0}}};
+    std::array<core::MidiEvent, 32> midiOut{};
+    uint32_t midiOutCount = 0;
+    alignas(16) std::array<float, 64> inL{}, inR{}, blkL{}, blkR{};
+    float peak = 0.0f;
+    for (size_t off = 0; off < numFrames; off += 64) {
+        const size_t n = std::min<size_t>(64, numFrames - off);
+        inL.fill(0.0f); inR.fill(0.0f); blkL.fill(0.0f); blkR.fill(0.0f);
+        for (size_t i = 0; i < n; ++i) {
+            const double t = static_cast<double>(off + i) / sampleRateHz;
+            const float env = static_cast<float>(std::exp(-t * 2.2));
+            const float s = 0.35f * env * std::sin(static_cast<float>(6.2831853 * 261.6256 * t));
+            inL[i] = s;
+            inR[i] = s;
+        }
+        core::ProcessContext ctx{};
+        ctx.sampleRate = sampleRateHz;
+        ctx.numSamples = n;
+        ctx.samplePosition = off;
+        ctx.isPlaying = true;
+        ctx.bpm = 120.0;
+        ctx.hostAudioInLeft = inL.data();
+        ctx.hostAudioInRight = inR.data();
+        ctx.hostAudioIn[0] = inL.data();
+        ctx.hostAudioIn[1] = inR.data();
+        ctx.hostAudioOutLeft = blkL.data();
+        ctx.hostAudioOutRight = blkR.data();
+        ctx.hostAudioOut[0] = blkL.data();
+        ctx.hostAudioOut[1] = blkR.data();
+        ctx.hostNumAudioInChannels = 2;
+        ctx.hostNumAudioOutChannels = 2;
+        midiOutCount = 0;
+        ctx.hostMidiOutBuffer = midiOut.data();
+        ctx.hostMidiOutCount = &midiOutCount;
+        ctx.hostMidiOutCapacity = static_cast<uint32_t>(midiOut.size());
+        if (off == 0) ctx.hostMidiIn = std::span<const core::MidiEvent>(noteOn);
+        compiled.tape->executeSubBlock(ctx);
+        for (size_t i = 0; i < n; ++i) {
+            const float sl = wiredAudio && std::isfinite(blkL[i]) ? std::clamp(blkL[i], -1.0f, 1.0f) : inL[i];
+            const float sr = wiredAudio && std::isfinite(blkR[i]) ? std::clamp(blkR[i], -1.0f, 1.0f) : inR[i];
+            outL[off + i] = sl;
+            outR[off + i] = sr;
+            peak = std::max(peak, std::max(std::abs(sl), std::abs(sr)));
+        }
+    }
+    return peak > 1.0e-5f;
+}
+
+void ModulesDrawerComponent::auditionModuleCard(const ModuleCardEntry& entry)
+{
+    if (!entry.isFactory) {
+        auditionTestNoteC3();
+        return;
+    }
+    std::vector<float> pcmL, pcmR;
+    const double sr = std::max(8000.0, processor_.currentSampleRateHz());
+    const size_t frames = static_cast<size_t>(std::min(sr * 1.2, 16000.0));
+    if (renderModuleAuditionPcm(processor_.registry(), entry.id, sr, frames, pcmL, pcmR)) {
+        processor_.clearPreviewAudio();
+        processor_.pushPreviewAudio(pcmL.data(), pcmR.data(), static_cast<int>(frames));
+        statusLbl_.setText("Auditioned " + juce::String(entry.name), juce::dontSendNotification);
+    } else {
+        auditionTestNoteC3();
+    }
+}
+
+bool ModulesDrawerComponent::randomizeActivePreset(uint32_t seed)
+{
+    if (activeTargetNodeId_ == 0)
+        return false;
+    bool ok = false;
+    {
+        std::lock_guard<std::mutex> lock(processor_.modelMutex());
+        ok = processor_.patchDocument().randomizeNodeParams(activeTargetNodeId_, seed, true);
+    }
+    if (ok && onDocumentMutated)
+        onDocumentMutated();
+    return ok;
+}
+
+bool ModulesDrawerComponent::breedActivePresets(uint32_t seed)
+{
+    if (activePresets_.size() < 2 || activeTargetNodeId_ == 0)
+        return randomizeActivePreset(seed);
+    std::mt19937 rng(seed != 0 ? seed : std::random_device{}());
+    std::uniform_real_distribution<float> dist(0.15f, 0.85f);
+    const float blendT = dist(rng);
+    const size_t iA = std::min(activePresets_.size() - 1u, static_cast<size_t>(std::max(0, presetACombo_.getSelectedId() - 1)));
+    const size_t iB = std::min(activePresets_.size() - 1u, static_cast<size_t>(std::max(0, presetBCombo_.getSelectedId() - 1)));
+    bool ok = false;
+    {
+        std::lock_guard<std::mutex> lock(processor_.modelMutex());
+        ok = model::ModulePackager::morphModulePresets(
+            processor_.patchDocument(), activeTargetNodeId_,
+            activePresets_[iA], activePresets_[iB], blendT, true);
+    }
+    if (ok) {
+        morphValLbl_.setText("Br " + juce::String(static_cast<int>(std::round(blendT * 100.0f))) + "%", juce::dontSendNotification);
+        if (onDocumentMutated) onDocumentMutated();
+    }
+    return ok;
+}
+
+void ModulesDrawerComponent::openAuthoringDialog()
+{
+    if (authoringOverlay_) {
+        removeChildComponent(authoringOverlay_.get());
+        authoringOverlay_.reset();
+    }
+    auto dlg = std::make_unique<ModuleAuthoringDialog>(processor_, prefs_, activeTargetNodeId_);
+    juce::Component::SafePointer<ModulesDrawerComponent> safeThis(this);
+    dlg->onModuleSaved = [safeThis](const std::filesystem::path&) {
+        if (safeThis) {
+            safeThis->refreshCatalog(false);
+            safeThis->statusLbl_.setText("Saved .plugmod", juce::dontSendNotification);
+        }
+    };
+    dlg->onDismiss = [safeThis]() {
+        juce::MessageManager::callAsync([safeThis]() {
+            if (safeThis && safeThis->authoringOverlay_) {
+                safeThis->removeChildComponent(safeThis->authoringOverlay_.get());
+                safeThis->authoringOverlay_.reset();
+            }
+        });
+    };
+    authoringOverlay_ = std::move(dlg);
+    addAndMakeVisible(*authoringOverlay_);
+    authoringOverlay_->setBounds(getLocalBounds());
+    authoringOverlay_->toFront(true);
 }
 
 } // namespace plugit::editor

@@ -430,6 +430,26 @@ void StudioPreferences::load()
                     userNodeTemplates.push_back(std::move(tmpl));
             }
         }
+        presetCustomTags.clear();
+        if (j.contains("presetCustomTags") && j["presetCustomTags"].is_object()) {
+            for (const auto& [k, v] : j["presetCustomTags"].items()) {
+                if (!v.is_array()) continue;
+                std::vector<std::string> tags;
+                for (const auto& t : v) if (t.is_string()) tags.push_back(t.get<std::string>());
+                if (!tags.empty()) presetCustomTags[k] = std::move(tags);
+            }
+        }
+        assistSavedPrompts.clear();
+        if (j.contains("assistSavedPrompts") && j["assistSavedPrompts"].is_array()) {
+            for (const auto& jp : j["assistSavedPrompts"]) {
+                if (jp.is_object()) {
+                    const auto title = jp.value("title", std::string{});
+                    const auto text = jp.value("prompt", std::string{});
+                    if (!title.empty() && !text.empty())
+                        assistSavedPrompts.emplace_back(title, text);
+                }
+            }
+        }
 
         nodePresets.clear();
         if (j.contains("nodePresets") && j["nodePresets"].is_object()) {
@@ -644,6 +664,13 @@ void StudioPreferences::save() const
         {"favoriteNodeTypes", favoriteNodeTypes},
         {"recentNodeTypes", recentNodeTypes},
         {"userNodeTemplates", jNodeTemplates},
+        {"presetCustomTags", presetCustomTags},
+        {"assistSavedPrompts", [&]() {
+            nlohmann::json ja = nlohmann::json::array();
+            for (const auto& [t, p] : assistSavedPrompts)
+                ja.push_back({{"title", t}, {"prompt", p}});
+            return ja;
+        }()},
         {"nodePresets", jNodePresets},
     };
 

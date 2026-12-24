@@ -67,6 +67,14 @@ PresetBrowserComponent::PresetBrowserComponent(runtime::PlugitAudioProcessor& pr
     refreshBtn_.onClick = [this]() { refreshUserPresets(); };
     addAndMakeVisible(refreshBtn_);
 
+    tagsBtn_.setTooltip("Filter presets by multiple tags");
+    tagsBtn_.onClick = [this]() { showTagsFilterMenu(); };
+    addAndMakeVisible(tagsBtn_);
+
+    versionsBtn_.setTooltip("Save or restore named patch version snapshots");
+    versionsBtn_.onClick = [this]() { showVersionsMenu(); };
+    addAndMakeVisible(versionsBtn_);
+
     sortCombo_.addItemList({"Sort: A-Z", "Sort: Z-A", "Sort: Category", "Sort: Recent"}, 1);
     sortCombo_.setSelectedId(1, juce::dontSendNotification);
     sortCombo_.onChange = [this]() {
@@ -264,6 +272,24 @@ void PresetBrowserComponent::refilter()
         return true;
     };
 
+    auto matchesTags = [this](const PresetRow& r) {
+        if (activeTags_.empty()) return true;
+        std::vector<std::string> rowTags = {r.category, r.purpose};
+        if (prefs_) {
+            if (const auto it = prefs_->presetCustomTags.find(r.idOrPath); it != prefs_->presetCustomTags.end())
+                rowTags.insert(rowTags.end(), it->second.begin(), it->second.end());
+        }
+        for (const auto& need : activeTags_) {
+            const auto needLow = juce::String(need).toLowerCase();
+            bool found = false;
+            for (const auto& rt : rowTags) {
+                if (juce::String(rt).toLowerCase() == needLow) { found = true; break; }
+            }
+            if (!found) return false;
+        }
+        return true;
+    };
+
     if (scope_ == ScopeFilter::Recent && prefs_) {
         for (const auto& rec : prefs_->recentPatches) {
             const bool missing = (!rec.isFactory && !juce::File(rec.idOrPath).existsAsFile());
@@ -285,6 +311,7 @@ void PresetBrowserComponent::refilter()
             if (scope_ == ScopeFilter::All && r.isSample) continue;
             if (scope_ == ScopeFilter::Favorites && (!prefs_ || !prefs_->isFavorite(r.idOrPath))) continue;
             if (!matchesPurpose(r)) continue;
+            if (!matchesTags(r)) continue;
             if (q.isNotEmpty()
                 && !juce::String(r.name).toLowerCase().contains(q)
                 && !juce::String(r.category).toLowerCase().contains(q))
@@ -685,10 +712,14 @@ void PresetBrowserComponent::resized()
     area.removeFromTop(5);
 
     auto actions = area.removeFromTop(24);
-    savePresetBtn_.setBounds(actions.removeFromLeft(66));
+    savePresetBtn_.setBounds(actions.removeFromLeft(52));
+    actions.removeFromLeft(3);
+    bundleBtn_.setBounds(actions.removeFromLeft(52));
+    actions.removeFromLeft(3);
+    tagsBtn_.setBounds(actions.removeFromLeft(46));
+    actions.removeFromLeft(3);
+    versionsBtn_.setBounds(actions.removeFromLeft(34));
     actions.removeFromLeft(4);
-    bundleBtn_.setBounds(actions.removeFromLeft(62));
-    actions.removeFromLeft(6);
     sizeSlider_.setBounds(actions);
     area.removeFromTop(4);
 

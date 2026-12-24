@@ -211,6 +211,8 @@ nlohmann::json PatchDocument::toJson() const
                 {"anchorRight", w.anchorRight},
                 {"anchorTop", w.anchorTop},
                 {"anchorBottom", w.anchorBottom},
+                {"bgGradientEndColor", w.bgGradientEndColor},
+                {"audioReactiveTarget", w.audioReactiveTarget},
             }},
             {"scopeNodeId", w.scopeNodeId},
             {"appearanceNodeId", w.appearanceNodeId},
@@ -350,6 +352,7 @@ nlohmann::json PatchDocument::toJson() const
             {"author", meta_.author},
             {"category", meta_.category},
             {"pluginRole", meta_.pluginRole},
+            {"tags", meta_.tags},
         }},
         {"exportConfig", std::move(jExportCfg)},
         {"exportFactoryBank", [&]() -> nlohmann::json {
@@ -422,6 +425,7 @@ nlohmann::json PatchDocument::toJson() const
             {"cornerScrews", scene_.cornerScrews},
             {"bevelChrome", scene_.bevelChrome},
             {"responsiveLayout", scene_.responsiveLayout},
+            {"showPerformUtilityBar", scene_.showPerformUtilityBar},
             {"useWebViewUi", scene_.useWebViewUi},
             {"webUiHtml", scene_.webUiHtml},
             {"webUiCss", scene_.webUiCss},
@@ -558,6 +562,12 @@ bool PatchDocument::fromJson(const nlohmann::json& j, const nodes::NodeRegistry&
         meta_.author = m.value("author", "User");
         meta_.category = m.value("category", "Init");
         meta_.pluginRole = m.value("pluginRole", "instrument");
+        meta_.tags.clear();
+        if (m.contains("tags") && m["tags"].is_array()) {
+            for (const auto& t : m["tags"]) {
+                if (t.is_string()) meta_.tags.push_back(t.get<std::string>());
+            }
+        }
     }
 
     if (j.contains("exportConfig") && j["exportConfig"].is_object()) {
@@ -899,6 +909,7 @@ bool PatchDocument::fromJson(const nlohmann::json& j, const nodes::NodeRegistry&
         scene_.cornerScrews = js.value("cornerScrews", false);
         scene_.bevelChrome = js.value("bevelChrome", false);
         scene_.responsiveLayout = js.value("responsiveLayout", false);
+        scene_.showPerformUtilityBar = js.value("showPerformUtilityBar", false);
         scene_.useWebViewUi = js.value("useWebViewUi", false);
         scene_.webUiHtml = js.value("webUiHtml", "");
         scene_.webUiCss = js.value("webUiCss", "");
@@ -981,6 +992,8 @@ bool PatchDocument::fromJson(const nlohmann::json& j, const nodes::NodeRegistry&
                         w.anchorRight = jw["style"].value("anchorRight", false);
                         w.anchorTop = jw["style"].value("anchorTop", true);
                         w.anchorBottom = jw["style"].value("anchorBottom", false);
+                        w.bgGradientEndColor = jw["style"].value("bgGradientEndColor", uint32_t{0});
+                        w.audioReactiveTarget = jw["style"].value("audioReactiveTarget", "");
                     }
                     if (jw.contains("binding") && jw["binding"].is_object())
                         w.binding = bindingFromJson(jw["binding"], w.id, w.label);

@@ -145,6 +145,17 @@ public:
 
     void saveSelectedNodePresetInteractive();
     void auditionTestNoteC3();
+    void auditionModuleCard(const ModuleCardEntry& entry);
+    bool breedActivePresets(uint32_t seed = 0);
+    bool randomizeActivePreset(uint32_t seed = 0);
+    void openAuthoringDialog();
+    static bool renderModuleAuditionPcm(
+        const nodes::NodeRegistry& registry,
+        const std::string& factorySpecId,
+        double sampleRateHz,
+        size_t numFrames,
+        std::vector<float>& outL,
+        std::vector<float>& outR);
 
 private:
     class CardsCanvas;
@@ -200,6 +211,9 @@ private:
     juce::TextButton saveMprstBtn_{"Save .plugmprst"};
     juce::TextButton arpToggleBtn_{"Arp"};
     juce::TextButton auditionBtn_{"Audition C3"};
+    juce::TextButton rndPresetBtn_{"Rnd"};
+    juce::TextButton breedPresetBtn_{"Breed"};
+    std::unique_ptr<juce::Component> authoringOverlay_;
     bool morphExpanded_ = true;
     bool quadMorphEnabled_ = false;
     bool arpAuditionMode_ = false;

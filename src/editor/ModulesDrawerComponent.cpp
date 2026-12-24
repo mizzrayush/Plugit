@@ -1,5 +1,6 @@
 #include "plugit/editor/ModulesDrawerComponent.h"
 #include "plugit/editor/LayoutMetrics.h"
+#include "plugit/editor/ModuleAuthoringDialog.h"
 #include "plugit/editor/StudioAccessibility.h"
 #include <algorithm>
 #include <cctype>
@@ -172,11 +173,16 @@ ModulesDrawerComponent::ModulesDrawerComponent(runtime::PlugitAudioProcessor& pr
         juce::PopupMenu m;
         m.addItem(1, "Install .plugmod / .plugmodpack Archive...");
         m.addItem(2, "Install / Sync 8 Factory Packs (64 Modules + Covers)");
+        m.addItem(4, "Author New Module (.plugmod Wizard)...");
         if (onOpenPackager)
             m.addItem(3, "Open Module Packager Dialog...");
         juce::Component::SafePointer<ModulesDrawerComponent> safeThis(this);
         m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&installPackBtn_), [safeThis](int r) {
             if (!safeThis || r <= 0) return;
+            if (r == 4) {
+                safeThis->openAuthoringDialog();
+                return;
+            }
             if (r == 2) {
                 (void)safeThis->installFactoryLibrary(true);
                 return;
@@ -345,11 +351,19 @@ ModulesDrawerComponent::ModulesDrawerComponent(runtime::PlugitAudioProcessor& pr
 
     applyABtn_.onClick = [this]() { morphSlider_.setValue(0.0, juce::sendNotificationSync); };
     applyBBtn_.onClick = [this]() { morphSlider_.setValue(1.0, juce::sendNotificationSync); };
+    saveMprstBtn_.setButtonText("Save");
+    saveMprstBtn_.setTooltip("Save current node/module snapshot as .plugmprst");
     saveMprstBtn_.onClick = [this]() { saveSelectedNodePresetInteractive(); };
+    rndPresetBtn_.setTooltip("Randomize active module preset parameters");
+    rndPresetBtn_.onClick = [this]() { (void)randomizeActivePreset(0); };
+    breedPresetBtn_.setTooltip("Breed Preset A and B with controlled mutation");
+    breedPresetBtn_.onClick = [this]() { (void)breedActivePresets(0); };
     auditionBtn_.onClick = [this]() { auditionTestNoteC3(); };
     addAndMakeVisible(applyABtn_);
     addAndMakeVisible(applyBBtn_);
     addAndMakeVisible(saveMprstBtn_);
+    addAndMakeVisible(rndPresetBtn_);
+    addAndMakeVisible(breedPresetBtn_);
     addAndMakeVisible(auditionBtn_);
 
     sizeLbl_.setFont(10.5f);
@@ -626,6 +640,8 @@ void ModulesDrawerComponent::resized()
         area.removeFromBottom(4);
     }
 
+    if (authoringOverlay_)
+        authoringOverlay_->setBounds(getLocalBounds());
     viewport_->setBounds(area);
     rebuildVisibleDisplayRows();
 }

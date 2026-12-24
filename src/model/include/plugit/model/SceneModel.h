@@ -223,6 +223,8 @@ struct SceneWidgetModel {
     std::string stepperFormat{"< {val} >"}; // Used by Stepper widget
     uint64_t pickParamNodeId = 0;     // 3D ray-pick DSP target node ID (Viewport3D / Scene3D)
     std::string pickParamName;        // 3D ray-pick DSP target param ID
+    uint32_t bgGradientEndColor = 0;  // 0 = flat bgColor fill; non-zero = smooth vertical linear gradient
+    std::string audioReactiveTarget;  // "" | "glow" | "accent" | "scale" (driven by live RMS in Perform)
     RackCanvasState rackState{};
 };
 
@@ -281,6 +283,7 @@ struct SceneModel {
     bool cornerScrews = false;
     bool bevelChrome = false;
     bool responsiveLayout = false;
+    bool showPerformUtilityBar = false; // Opt-in 26px top A/B/Undo/ModDrag/Scope strip (default OFF preserves exact viewport coords)
     bool useWebViewUi = false;
     std::string webUiHtml;
     std::string webUiCss;

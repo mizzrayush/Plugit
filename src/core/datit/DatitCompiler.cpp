@@ -1,11 +1,15 @@
 #include "plugit/core/datit/DatitCompiler.h"
+#include "plugit/core/datit/DatitPreprocessor.h"
 
 namespace plugit::core::datit {
 
 CompileProgramResult DatitCompiler::compile(std::string_view source, bool enableOptimizer)
 {
     CompileProgramResult res;
-    auto front = DatitCompilerFrontend::compileSource(source);
+    const std::string expanded = DatitPreprocessor::expand(source, {}, res.diagnostics);
+    if (res.diagnostics.hasErrors())
+        return res;
+    auto front = DatitCompilerFrontend::compileSource(expanded);
     res.diagnostics = std::move(front.diagnostics);
     if (!front.success)
         return res;

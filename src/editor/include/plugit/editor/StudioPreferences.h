@@ -222,6 +222,8 @@ public:
     std::vector<std::string> favoriteNodeTypes;
     std::vector<std::string> recentNodeTypes;
     std::vector<UserNodeTemplate> userNodeTemplates;
+    std::unordered_map<std::string, std::vector<std::string>> presetCustomTags;
+    std::vector<std::pair<std::string, std::string>> assistSavedPrompts;
 
     void recordRecentPatch(bool isFactory, const std::string& idOrPath, const std::string& name, const std::string& category);
     void clearRecentPatches();

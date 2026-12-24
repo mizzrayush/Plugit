@@ -25,6 +25,7 @@ struct PatchMetadata {
     std::string author{"User"};
     std::string category{"Init"};
     std::string pluginRole{"instrument"};
+    std::vector<std::string> tags;
 };
 
 struct AssistHistoryItem {

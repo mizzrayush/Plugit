@@ -219,6 +219,8 @@ DatitIdeComponent::DatitIdeComponent(runtime::PlugitAudioProcessor& processor)
         m.addItem(1, "+ New Datit VM Node");
         m.addItem(2, "Save Current Code to Library...");
         m.addItem(3, "Feed Audio File (.wav/.aiff/.flac/.mp3)...");
+        m.addItem(5, "Find & Replace... (Ctrl+F)");
+        m.addItem(6, "Export as Custom C++ SDK Node...");
         m.addSeparator();
         m.addItem(4, "Edit in External Editor", true, watchingExternalFile_);
         juce::Component::SafePointer<DatitIdeComponent> safeThis(this);
@@ -228,6 +230,8 @@ DatitIdeComponent::DatitIdeComponent(runtime::PlugitAudioProcessor& processor)
             else if (r == 2) safeThis->saveCurrentToLibrary();
             else if (r == 3) safeThis->triggerFeedWavDialog();
             else if (r == 4) safeThis->toggleEditOutside();
+            else if (r == 5) safeThis->setFindBarVisible(true);
+            else if (r == 6) safeThis->exportAsCustomCppSdkNode();
         });
     };
 
@@ -265,6 +269,7 @@ DatitIdeComponent::DatitIdeComponent(runtime::PlugitAudioProcessor& processor)
     };
     styleBtn(tabAsmBtn_);
     styleBtn(tabCppBtn_);
+    styleBtn(tabAnalyzerBtn_);
     styleBtn(modeCodeBtn_);
     styleBtn(modePatchBtn_);
     styleBtn(modeSplitBtn_);
@@ -298,6 +303,36 @@ DatitIdeComponent::DatitIdeComponent(runtime::PlugitAudioProcessor& processor)
     tabDiagBtn_.onClick = [this]() { setOutputTab(OutputTab::Diagnostics); };
     tabAsmBtn_.onClick  = [this]() { setOutputTab(OutputTab::Bytecode); };
     tabCppBtn_.onClick  = [this]() { setOutputTab(OutputTab::CppTranspile); };
+    tabAnalyzerBtn_.onClick = [this]() { setOutputTab(OutputTab::DspAnalyzer); };
+
+    findInput_.setTextToShowWhenEmpty("Find...", juce::Colour(0xff6e7681));
+    replaceInput_.setTextToShowWhenEmpty("Replace with...", juce::Colour(0xff6e7681));
+    findNextBtn_.onClick = [this]() {
+        const auto needle = findInput_.getText();
+        if (needle.isEmpty()) return;
+        const auto full = codeDoc_.getAllContent();
+        const int cur = codeEditor_.getCaretPos().getPosition();
+        int idx = full.indexOfIgnoreCase(cur + 1, needle);
+        if (idx < 0) idx = full.indexOfIgnoreCase(0, needle);
+        if (idx >= 0) {
+            codeEditor_.setHighlightedRegion(juce::Range<int>(idx, idx + needle.length()));
+            codeEditor_.scrollToLine(juce::CodeDocument::Position(codeDoc_, idx).getLineNumber());
+        }
+    };
+    replaceAllBtn_.onClick = [this]() {
+        const auto needle = findInput_.getText();
+        if (needle.isEmpty()) return;
+        const auto updated = codeDoc_.getAllContent().replace(needle, replaceInput_.getText());
+        codeDoc_.replaceAllContent(updated);
+        compileAndApply(true);
+    };
+    findCloseBtn_.onClick = [this]() { setFindBarVisible(false); };
+    addChildComponent(findInput_);
+    addChildComponent(replaceInput_);
+    addChildComponent(findNextBtn_);
+    addChildComponent(replaceAllBtn_);
+    addChildComponent(findCloseBtn_);
+    addChildComponent(analyzerPanel_);
 
     autocompleteLabel_.setColour(juce::Label::textColourId, juce::Colour(0xff79c0ff));
     autocompleteLabel_.setFont(juce::FontOptions(12.0f));
@@ -395,6 +430,10 @@ bool DatitIdeComponent::keyPressed(const juce::KeyPress& key, juce::Component*)
                 return true;
             }
         }
+    }
+    if (key.getModifiers().isCommandDown() && (key.getKeyCode() == 'F' || key.getKeyCode() == 'f' || key.getKeyCode() == 'H' || key.getKeyCode() == 'h')) {
+        setFindBarVisible(!findBarVisible_);
+        return true;
     }
     return false;
 }
@@ -528,6 +567,8 @@ void DatitIdeComponent::compileAndApply(bool applyToProcessor, bool resetNodeSta
                + std::to_string(reportedPdc) + " spl)\n");
         cachedAsm_ = compiled.disassembly;
         cachedCpp_ = tx.success ? tx.cppCode : "// Transpile failed";
+        lastCompiledProgram_ = compiled.bytecode;
+        analyzerPanel_.analyzeProgram(lastCompiledProgram_, src, processor_.currentSampleRateHz());
 
         if (applyToProcessor && selectedNodeId_ != 0) {
             std::lock_guard<std::mutex> lock(processor_.modelMutex());
@@ -879,6 +920,31 @@ void DatitIdeComponent::resized()
         topOverflowBtn_.setBounds(solvedTop.overflowButtonBounds);
 
     area.removeFromTop(6);
+    if (findBarVisible_) {
+        auto fBar = area.removeFromTop(26);
+        findCloseBtn_.setVisible(true);
+        findCloseBtn_.setBounds(fBar.removeFromRight(26));
+        fBar.removeFromRight(4);
+        replaceAllBtn_.setVisible(true);
+        replaceAllBtn_.setBounds(fBar.removeFromRight(78));
+        fBar.removeFromRight(4);
+        findNextBtn_.setVisible(true);
+        findNextBtn_.setBounds(fBar.removeFromRight(52));
+        fBar.removeFromRight(6);
+        const int halfF = std::max(60, (fBar.getWidth() - 6) / 2);
+        findInput_.setVisible(true);
+        findInput_.setBounds(fBar.removeFromLeft(halfF));
+        fBar.removeFromLeft(6);
+        replaceInput_.setVisible(true);
+        replaceInput_.setBounds(fBar);
+        area.removeFromTop(6);
+    } else {
+        findInput_.setVisible(false);
+        replaceInput_.setVisible(false);
+        findNextBtn_.setVisible(false);
+        replaceAllBtn_.setVisible(false);
+        findCloseBtn_.setVisible(false);
+    }
     auto bottomBar = area.removeFromBottom(20);
     telemetryLabel_.setBounds(bottomBar.removeFromRight(std::min(340, bottomBar.getWidth() / 2)));
     autocompleteLabel_.setBounds(bottomBar);
@@ -895,15 +961,18 @@ void DatitIdeComponent::resized()
     diagDivider_.setBounds(area.removeFromBottom(kDiagDividerH));
     diagDivider_.setVisible(true);
     auto tabRow = diagPane.removeFromTop(26);
-    constexpr int kTabGap = 8;
-    const int tw = std::min(148, std::max(40, (tabRow.getWidth() - kTabGap * 2) / 3));
+    constexpr int kTabGap = 6;
+    const int tw = std::min(136, std::max(40, (tabRow.getWidth() - kTabGap * 3) / 4));
     tabDiagBtn_.setBounds(tabRow.removeFromLeft(tw));
     tabRow.removeFromLeft(kTabGap);
     tabAsmBtn_.setBounds(tabRow.removeFromLeft(tw));
     tabRow.removeFromLeft(kTabGap);
     tabCppBtn_.setBounds(tabRow.removeFromLeft(tw));
+    tabRow.removeFromLeft(kTabGap);
+    tabAnalyzerBtn_.setBounds(tabRow.removeFromLeft(std::min(tw, tabRow.getWidth())));
     diagPane.removeFromTop(5);
     outputBox_.setBounds(diagPane);
+    analyzerPanel_.setBounds(diagPane);
 
     if (showReference_) {
         referenceDrawer_.setBounds(area.removeFromRight(std::min(300, area.getWidth() / 3)));

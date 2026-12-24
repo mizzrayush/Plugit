@@ -39,6 +39,15 @@ public:
     [[nodiscard]] size_t filteredRowCount() const noexcept { return filteredRows_.size(); }
     void selectRowForInspection(int row);
     [[nodiscard]] int selectedRowIndex() const noexcept { return listBox_.getSelectedRow(); }
+    void setActiveTagFilters(std::vector<std::string> tags);
+    [[nodiscard]] const std::vector<std::string>& activeTagFilters() const noexcept { return activeTags_; }
+    void showTagsFilterMenu();
+    void showVersionsMenu();
+    static bool renderPresetPreviewWav(
+        const nodes::NodeRegistry& registry,
+        const model::PatchDocument& doc,
+        const juce::File& outWavFile,
+        double sampleRateHz = 48000.0);
 
     std::function<void()> onPresetLoaded;
 
@@ -100,8 +109,11 @@ private:
     juce::TextButton savePresetBtn_{"+ Save"};
     juce::TextButton bundleBtn_{"Bundle"};
     juce::TextButton refreshBtn_{"Sync"};
+    juce::TextButton tagsBtn_{"Tags"};
+    juce::TextButton versionsBtn_{"Ver"};
     juce::ComboBox sortCombo_;
     juce::ComboBox purposeCombo_;
+    std::vector<std::string> activeTags_;
     juce::ListBox listBox_;
 
     // Non-blocking sample audition footer

@@ -3,6 +3,7 @@
 #include "plugit/core/datit/DatitCompiler.h"
 #include "plugit/core/datit/DatitCppTranspiler.h"
 #include "plugit/editor/DatitIdeCompletion.h"
+#include "plugit/editor/DatitDspAnalyzerPanel.h"
 #include "plugit/editor/DatitReferenceDrawer.h"
 #include "plugit/editor/DatitVisualGraphView.h"
 #include "plugit/model/DatitAstSync.h"
@@ -75,6 +76,9 @@ public:
     void refreshNodeList();
     void focusNode(uint64_t nodeId);
     void jumpToSourceLine(int line1Based);
+    void setFindBarVisible(bool visible);
+    void exportAsCustomCppSdkNode();
+    [[nodiscard]] const DatitDspAnalyzerPanel& analyzerPanel() const noexcept { return analyzerPanel_; }
 
     std::function<void()> onPatchMutated;
 
@@ -86,7 +90,7 @@ public:
     void mouseExit(const juce::MouseEvent& e) override;
 
 private:
-    enum class OutputTab { Diagnostics = 0, Bytecode = 1, CppTranspile = 2 };
+    enum class OutputTab { Diagnostics = 0, Bytecode = 1, CppTranspile = 2, DspAnalyzer = 3 };
     enum class IdeViewMode { CodeOnly = 0, PatchOnly = 1, Split = 2 };
 
     void codeDocumentTextInserted(const juce::String&, int) override;
@@ -135,6 +139,15 @@ private:
     DatitReferenceDrawer referenceDrawer_;
     DatitCompletionPopup completionPopup_;
     DatitHoverTooltip hoverTooltip_;
+    DatitDspAnalyzerPanel analyzerPanel_;
+    std::shared_ptr<const core::datit::DatitBytecodeProgram> lastCompiledProgram_;
+
+    bool findBarVisible_ = false;
+    juce::TextEditor findInput_;
+    juce::TextEditor replaceInput_;
+    juce::TextButton findNextBtn_{"Next"};
+    juce::TextButton replaceAllBtn_{"Replace All"};
+    juce::TextButton findCloseBtn_{"x"};
 
     float splitRatio_ = 0.50f;
     float diagHeightRatio_ = 0.24f;
@@ -166,6 +179,7 @@ private:
     juce::TextButton tabDiagBtn_{"Diagnostics"};
     juce::TextButton tabAsmBtn_{"Bytecode ASM"};
     juce::TextButton tabCppBtn_{"Transpiled C++"};
+    juce::TextButton tabAnalyzerBtn_{"DSP Analyzer"};
     juce::TextEditor outputBox_;
 
     std::string cachedDiagnostics_;

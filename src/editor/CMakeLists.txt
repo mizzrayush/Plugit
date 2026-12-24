@@ -56,12 +56,14 @@ add_library(plugit_editor STATIC
     NodeHelpWindow.cpp
     UndoHistoryDrawerComponent.cpp
     PresetBrowserComponent.cpp
+    PresetBrowserVersionsAndTags.cpp
     ExportDialogComponent.cpp
     FactoryPresetBankDialog.cpp
     FactoryPresetBankDialogActions.cpp
     DatitIdeComponent.cpp
     DatitIdeComponentV2.cpp
     DatitIdeCompletion.cpp
+    DatitDspAnalyzerPanel.cpp
     DatitVisualGraphView.cpp
     DatitVisualGraphEditor.cpp
     DatitReferenceDrawer.cpp
@@ -75,6 +77,7 @@ add_library(plugit_editor STATIC
     AraTimelineDialog.cpp
     ModulePackDialog.cpp
     ModulePackBrowserPanel.cpp
+    ModuleAuthoringDialog.cpp
     BusMonitorDrawer.cpp
     NodeCatalogSearchFilter.cpp
     NodeInspectorPolyMatrix.cpp
