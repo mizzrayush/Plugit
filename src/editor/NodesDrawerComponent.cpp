@@ -3,6 +3,7 @@
 #include "plugit/editor/NodeCatalogSearchFilter.h"
 #include "plugit/editor/NodePaletteComponent.h"
 #include "plugit/editor/PlugitLookAndFeel.h"
+#include "plugit/editor/StudioPreferences.h"
 #include <algorithm>
 #include <map>
 #include <set>
@@ -111,6 +112,15 @@ NodesDrawerComponent::NodesDrawerComponent(const nodes::NodeRegistry& registry)
     searchBox_.onTextChange = [this]() { refilter(); };
     addAndMakeVisible(searchBox_);
 
+    static constexpr std::array<const char*, 4> kQuickNames = {"All", "Fav", "Rec", "Tmpl"};
+    for (size_t i = 0; i < kQuickNames.size(); ++i) {
+        auto btn = std::make_unique<juce::TextButton>(kQuickNames[i]);
+        const auto qs = static_cast<QuickScope>(i);
+        btn->onClick = [this, qs]() { setQuickScope(qs); };
+        addAndMakeVisible(*btn);
+        quickScopePills_[i] = std::move(btn);
+    }
+
     static constexpr std::array<const char*, 6> kSigNames = {"All", "Audio", "CV", "MIDI", "Data", "Panel"};
     for (size_t i = 0; i < kSigNames.size(); ++i) {
         auto btn = std::make_unique<juce::TextButton>(kSigNames[i]);
@@ -158,8 +168,23 @@ NodesDrawerComponent::NodesDrawerComponent(const nodes::NodeRegistry& registry)
     };
     addAndMakeVisible(sizeSlider_);
 
+    setQuickScope(QuickScope::All);
     setSignalFilter(SignalFilter::All);
     setCategoryFilter("All");
+}
+
+void NodesDrawerComponent::setQuickScope(QuickScope qs)
+{
+    quickScope_ = qs;
+    for (size_t i = 0; i < quickScopePills_.size(); ++i) {
+        const bool on = (static_cast<size_t>(qs) == i);
+        quickScopePills_[i]->setToggleState(on, juce::dontSendNotification);
+        quickScopePills_[i]->setColour(juce::TextButton::buttonColourId,
+                                       on ? theme::live(ThemeToken::MainAccent).withAlpha(0.28f) : theme::live(ThemeToken::Background));
+        quickScopePills_[i]->setColour(juce::TextButton::textColourOffId,
+                                       on ? theme::live(ThemeToken::MainAccent) : theme::live(ThemeToken::SecondaryText));
+    }
+    refilter();
 }
 
 void NodesDrawerComponent::focusSearch()
@@ -275,7 +300,46 @@ void NodesDrawerComponent::refilter()
 void NodesDrawerComponent::rebuildDisplayRows()
 {
     displayRows_.clear();
-    const bool qActive = !searchBox_.getText().trim().isEmpty();
+    const auto q = searchBox_.getText().trim().toLowerCase().toStdString();
+    const bool qActive = !q.empty();
+
+    if (quickScope_ == QuickScope::Templates) {
+        if (prefs_) {
+            for (size_t i = 0; i < prefs_->userNodeTemplates.size(); ++i) {
+                const auto& tmpl = prefs_->userNodeTemplates[i];
+                if (qActive && juce::String(tmpl.name).toLowerCase().toStdString().find(q) == std::string::npos
+                    && juce::String(tmpl.typeId).toLowerCase().toStdString().find(q) == std::string::npos)
+                    continue;
+                DisplayRow r;
+                r.isTemplate = true;
+                r.tmplIdx = i;
+                displayRows_.push_back(std::move(r));
+            }
+        }
+        listBox_.updateContent();
+        repaint();
+        return;
+    }
+
+    if (quickScope_ == QuickScope::Favorites || quickScope_ == QuickScope::Recents) {
+        if (prefs_) {
+            const auto& list = (quickScope_ == QuickScope::Favorites) ? prefs_->favoriteNodeTypes : prefs_->recentNodeTypes;
+            for (const auto& tid : list) {
+                for (const auto* m : filtered_) {
+                    if (m && m->typeId == tid) {
+                        DisplayRow r;
+                        r.meta = m;
+                        displayRows_.push_back(std::move(r));
+                        break;
+                    }
+                }
+            }
+        }
+        listBox_.updateContent();
+        repaint();
+        return;
+    }
+
     if (!accordionMode_ || qActive || activeCategory_ != "All") {
         for (const auto* meta : filtered_) {
             DisplayRow r;
@@ -354,6 +418,24 @@ void NodesDrawerComponent::paintListBoxItem(int row, juce::Graphics& g, int w, i
         g.setColour(theme::live(ThemeToken::SecondaryText));
         g.setFont(10.0f);
         g.drawText(juce::String(dr.headerCount), w - 40, 0, 32, h, juce::Justification::centredRight, false);
+        return;
+    }
+
+    if (dr.isTemplate) {
+        if (!prefs_ || dr.tmplIdx >= prefs_->userNodeTemplates.size()) return;
+        const auto& tmpl = prefs_->userNodeTemplates[dr.tmplIdx];
+        if (selected) {
+            g.setColour(theme::live(ThemeToken::Hover));
+            g.fillRoundedRectangle(2.0f, 1.0f, static_cast<float>(w) - 4.0f, static_cast<float>(h) - 2.0f, 4.0f);
+        }
+        g.setColour(tmpl.accentColor != 0 ? juce::Colour(tmpl.accentColor) : theme::live(ThemeToken::MainAccent));
+        g.fillEllipse(8.0f, static_cast<float>(h) * 0.5f - 3.5f, 7.0f, 7.0f);
+        g.setColour(theme::live(ThemeToken::InterfaceText));
+        g.setFont(12.0f);
+        g.drawText(tmpl.name, 20, 2, std::max(40, w - 104), h - 4, juce::Justification::centredLeft, true);
+        g.setColour(theme::live(ThemeToken::SecondaryText));
+        g.setFont(10.0f);
+        g.drawText("TMPL", w - 76, 2, 70, h - 4, juce::Justification::centredRight, true);
         return;
     }
 
@@ -456,6 +538,32 @@ void NodesDrawerComponent::listBoxItemClicked(int row, const juce::MouseEvent& e
         rebuildDisplayRows();
         return;
     }
+    if (dr.isTemplate) {
+        if (!prefs_ || dr.tmplIdx >= prefs_->userNodeTemplates.size()) return;
+        const auto tmpl = prefs_->userNodeTemplates[dr.tmplIdx];
+        if (e.mods.isPopupMenu()) {
+            juce::PopupMenu menu;
+            menu.addItem(1, "Insert Template '" + juce::String(tmpl.name) + "'");
+            menu.addItem(2, "Delete Template");
+            juce::Component::SafePointer<NodesDrawerComponent> safeThis(this);
+            menu.showMenuAsync(juce::PopupMenu::Options(), [safeThis, tmpl](int res) {
+                if (!safeThis) return;
+                if (res == 1) {
+                    if (safeThis->onSpawnNodeTemplate) safeThis->onSpawnNodeTemplate(tmpl.typeId, tmpl.params, tmpl.accentColor);
+                    else if (safeThis->onSpawnNode) safeThis->onSpawnNode(tmpl.typeId);
+                } else if (res == 2 && safeThis->prefs_) {
+                    safeThis->prefs_->deleteUserNodeTemplate(tmpl.id);
+                    safeThis->refilter();
+                }
+            });
+            return;
+        }
+        if (e.getNumberOfClicks() >= 2) {
+            if (onSpawnNodeTemplate) onSpawnNodeTemplate(tmpl.typeId, tmpl.params, tmpl.accentColor);
+            else if (onSpawnNode) onSpawnNode(tmpl.typeId);
+        }
+        return;
+    }
     if (dr.isVst3) {
         if (dr.vst3Idx < filteredVst3_.size() && e.getNumberOfClicks() >= 2 && onSpawnVst3Plugin)
             onSpawnVst3Plugin(filteredVst3_[dr.vst3Idx]);
@@ -473,6 +581,10 @@ void NodesDrawerComponent::listBoxItemClicked(int row, const juce::MouseEvent& e
     if (e.mods.isPopupMenu()) {
         juce::PopupMenu menu;
         menu.addItem(1, "Insert " + juce::String(meta->displayName) + " onto Canvas");
+        if (prefs_) {
+            const bool isFav = prefs_->isFavoriteNodeType(meta->typeId);
+            menu.addItem(3, isFav ? "Unpin from Favorites" : "Pin to Favorites");
+        }
         menu.addItem(2, "Open Interactive Help (F1)...");
         juce::Component::SafePointer<NodesDrawerComponent> safeThis(this);
         const std::string tid = meta->typeId;
@@ -480,6 +592,10 @@ void NodesDrawerComponent::listBoxItemClicked(int row, const juce::MouseEvent& e
             if (!safeThis || res <= 0) return;
             if (res == 1 && safeThis->onSpawnNode) safeThis->onSpawnNode(tid);
             else if (res == 2 && safeThis->onOpenNodeHelp) safeThis->onOpenNodeHelp(tid);
+            else if (res == 3 && safeThis->prefs_) {
+                safeThis->prefs_->toggleFavoriteNodeType(tid);
+                safeThis->refilter();
+            }
         });
         return;
     }
@@ -504,6 +620,14 @@ void NodesDrawerComponent::listBoxItemDoubleClicked(int row, const juce::MouseEv
     if (row < 0 || static_cast<size_t>(row) >= displayRows_.size()) return;
     const auto& dr = displayRows_[static_cast<size_t>(row)];
     if (dr.isHeader) return;
+    if (dr.isTemplate) {
+        if (prefs_ && dr.tmplIdx < prefs_->userNodeTemplates.size()) {
+            const auto& tmpl = prefs_->userNodeTemplates[dr.tmplIdx];
+            if (onSpawnNodeTemplate) onSpawnNodeTemplate(tmpl.typeId, tmpl.params, tmpl.accentColor);
+            else if (onSpawnNode) onSpawnNode(tmpl.typeId);
+        }
+        return;
+    }
     if (dr.isVst3) {
         if (dr.vst3Idx < filteredVst3_.size() && onSpawnVst3Plugin)
             onSpawnVst3Plugin(filteredVst3_[dr.vst3Idx]);
@@ -521,6 +645,14 @@ void NodesDrawerComponent::returnKeyPressed(int row)
         if (unfoldedCategories_.count(dr.headerTitle) > 0) unfoldedCategories_.erase(dr.headerTitle);
         else unfoldedCategories_.insert(dr.headerTitle);
         rebuildDisplayRows();
+        return;
+    }
+    if (dr.isTemplate) {
+        if (prefs_ && dr.tmplIdx < prefs_->userNodeTemplates.size()) {
+            const auto& tmpl = prefs_->userNodeTemplates[dr.tmplIdx];
+            if (onSpawnNodeTemplate) onSpawnNodeTemplate(tmpl.typeId, tmpl.params, tmpl.accentColor);
+            else if (onSpawnNode) onSpawnNode(tmpl.typeId);
+        }
         return;
     }
     if (dr.isVst3) {
@@ -567,13 +699,25 @@ void NodesDrawerComponent::resized()
     titleLabel_.setBounds(hdr);
     area.removeFromTop(4);
     searchBox_.setBounds(area.removeFromTop(24));
-    area.removeFromTop(5);
+    area.removeFromTop(4);
+
+    auto qRow = area.removeFromTop(20);
+    const int qGap = 2;
+    const int qw = std::max(32, (qRow.getWidth() - qGap * 3) / 4);
+    for (size_t i = 0; i < quickScopePills_.size(); ++i) {
+        const int w = (i + 1 == quickScopePills_.size()) ? std::max(0, qRow.getWidth()) : std::min(qw, qRow.getWidth());
+        quickScopePills_[i]->setBounds(qRow.removeFromLeft(w));
+        if (i + 1 < quickScopePills_.size()) qRow.removeFromLeft(qGap);
+    }
+    area.removeFromTop(4);
 
     auto sigRow = area.removeFromTop(20);
-    const int sw = std::max(28, (sigRow.getWidth() - 10) / 6);
+    const int sGap = 2;
+    const int sw = std::max(28, (sigRow.getWidth() - sGap * 5) / 6);
     for (size_t i = 0; i < signalPills_.size(); ++i) {
-        signalPills_[i]->setBounds(sigRow.removeFromLeft(sw));
-        sigRow.removeFromLeft(2);
+        const int w = (i + 1 == signalPills_.size()) ? std::max(0, sigRow.getWidth()) : std::min(sw, sigRow.getWidth());
+        signalPills_[i]->setBounds(sigRow.removeFromLeft(w));
+        if (i + 1 < signalPills_.size()) sigRow.removeFromLeft(sGap);
     }
     area.removeFromTop(5);
 

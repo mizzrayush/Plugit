@@ -470,6 +470,24 @@ nlohmann::json PatchDocument::toJson() const
             {"modulesFold", modulesDrawerFoldState_},
         }},
     };
+    {
+        bool anyBookmark = false;
+        for (const auto& bm : canvasBookmarks_)
+            if (bm.valid) { anyBookmark = true; break; }
+        if (anyBookmark) {
+            nlohmann::json jBm = nlohmann::json::array();
+            for (const auto& bm : canvasBookmarks_) {
+                jBm.push_back({
+                    {"name", bm.name},
+                    {"panX", bm.panX},
+                    {"panY", bm.panY},
+                    {"zoom", bm.zoom},
+                    {"valid", bm.valid},
+                });
+            }
+            root["canvasBookmarks"] = std::move(jBm);
+        }
+    }
     if (!customCppNodes_.empty()) {
         nlohmann::json jCustom = nlohmann::json::array();
         for (const auto& cn : customCppNodes_) {
@@ -515,6 +533,21 @@ bool PatchDocument::fromJson(const nlohmann::json& j, const nodes::NodeRegistry&
     modulesDrawerFoldState_.clear();
     customCppNodes_.clear();
     araState_.clear();
+    canvasBookmarks_.fill(CanvasBookmark{});
+    if (j.contains("canvasBookmarks") && j["canvasBookmarks"].is_array()) {
+        const auto& jBm = j["canvasBookmarks"];
+        const size_t n = std::min(canvasBookmarks_.size(), jBm.size());
+        for (size_t i = 0; i < n; ++i) {
+            if (!jBm[i].is_object()) continue;
+            CanvasBookmark bm;
+            bm.name = jBm[i].value("name", "");
+            bm.panX = jBm[i].value("panX", 0.0f);
+            bm.panY = jBm[i].value("panY", 0.0f);
+            bm.zoom = std::clamp(jBm[i].value("zoom", 0.85f), 0.2f, 3.0f);
+            bm.valid = jBm[i].value("valid", false);
+            canvasBookmarks_[i] = std::move(bm);
+        }
+    }
     if (j.contains("araState") && j["araState"].is_object())
         araState_.fromJson(j["araState"]);
 

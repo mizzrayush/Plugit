@@ -18,8 +18,12 @@ class NodesDrawerComponent final : public juce::Component,
                                    private juce::ListBoxModel {
 public:
     enum class SignalFilter { All = 0, Audio = 1, CV = 2, Midi = 3, Data = 4, Panel = 5 };
+    enum class QuickScope { All = 0, Favorites = 1, Recents = 2, Templates = 3 };
 
     explicit NodesDrawerComponent(const nodes::NodeRegistry& registry);
+    void setPreferences(class StudioPreferences* prefs) { prefs_ = prefs; refilter(); }
+    void setQuickScope(QuickScope qs);
+    [[nodiscard]] QuickScope quickScope() const noexcept { return quickScope_; }
 
     void paint(juce::Graphics& g) override;
     void resized() override;
@@ -40,6 +44,7 @@ public:
 
     std::function<void(const std::string& typeId)> onSpawnNode;
     std::function<void(const std::string& typeId, bool stereo)> onSpawnNodeWithTopology;
+    std::function<void(const std::string& typeId, const std::unordered_map<std::string, float>& params, uint32_t accentColor)> onSpawnNodeTemplate;
     std::function<void(const core::host::ScannedVst3Plugin& plugin)> onSpawnVst3Plugin;
     std::function<void(const std::string& typeId)> onOpenNodeHelp;
 
@@ -47,10 +52,12 @@ private:
     struct DisplayRow {
         bool isHeader = false;
         bool isVst3 = false;
+        bool isTemplate = false;
         std::string headerTitle;
         int headerCount = 0;
         const nodes::NodeMetadata* meta = nullptr;
         size_t vst3Idx = 0;
+        size_t tmplIdx = 0;
     };
 
     struct NodeSignalSummary {
@@ -72,8 +79,10 @@ private:
     [[nodiscard]] bool matchesSignalFilter(const nodes::NodeMetadata& meta) const noexcept;
 
     const nodes::NodeRegistry& registry_;
+    class StudioPreferences* prefs_ = nullptr;
     std::string activeCategory_{"All"};
     SignalFilter signalFilter_ = SignalFilter::All;
+    QuickScope quickScope_ = QuickScope::All;
     bool accordionMode_ = false;
     std::unordered_set<std::string> unfoldedCategories_;
     std::unordered_map<std::string, NodeSignalSummary> signalCache_;
@@ -85,6 +94,7 @@ private:
     juce::Label titleLabel_;
     juce::TextButton foldAllBtn_{"Group"};
     juce::TextEditor searchBox_;
+    std::array<std::unique_ptr<juce::TextButton>, 4> quickScopePills_;
     std::array<std::unique_ptr<juce::TextButton>, 6> signalPills_;
     std::vector<std::unique_ptr<juce::TextButton>> categoryPills_;
     juce::ListBox listBox_;

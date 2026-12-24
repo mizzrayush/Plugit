@@ -66,6 +66,7 @@ private:
     juce::TextButton panelBtn_{"Panel"};
     juce::TextButton inspBtn_{"Insp"};
     juce::TextButton mapBtn_{"Map"};
+    juce::TextButton viewsBtn_{"Views"};
     juce::TextButton overflowBtn_{"..."};
 };
 

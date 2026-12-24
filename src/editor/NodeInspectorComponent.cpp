@@ -180,7 +180,7 @@ public:
         };
         addAndMakeVisible(rowRandBtn_);
 
-        bindBtn_.setTooltip("Create Front Panel Knob");
+        bindBtn_.setTooltip("Create Front Panel Knob (Right-click to remap min/max/skew)");
         bindBtn_.setColour(juce::TextButton::buttonColourId, juce::Colour(theme::kBgCard));
         bindBtn_.setColour(juce::TextButton::textColourOffId, juce::Colour(theme::kAccentCyan));
         bindBtn_.onClick = [this]() {
@@ -191,6 +191,11 @@ public:
         nameLbl_.setText(desc_.displayName, juce::dontSendNotification);
         nameLbl_.setFont(11.0f);
         nameLbl_.setColour(juce::Label::textColourId, juce::Colour(theme::kTextSecondary));
+        const bool isBound = processor_.patchDocument().findBindingForParam(nodeId_, desc_.id) != nullptr;
+        if (isBound) {
+            nameLbl_.setText(juce::String(desc_.displayName) + " [MAP]", juce::dontSendNotification);
+            nameLbl_.setColour(juce::Label::textColourId, theme::live(ThemeToken::MainAccent));
+        }
         addAndMakeVisible(nameLbl_);
     }
 
@@ -281,8 +286,9 @@ public:
             y += 48;
         }
         for (const auto& sr : subRows) {
-            sr->setBounds(2, y, std::max(80, width - 4), 28);
-            y += 32;
+            const int sh = (rows.empty() && feeds.empty()) ? 40 : 28;
+            sr->setBounds(2, y, std::max(80, width - 4), sh);
+            y += sh + 4;
         }
         setSize(width, std::max(36, y + 4));
     }
@@ -463,10 +469,15 @@ NodeInspectorComponent::NodeInspectorComponent(runtime::PlugitAudioProcessor& pr
         m.addItem(4, "Rename '" + cur + "'...", hasSel);
         m.addItem(3, "Delete '" + cur + "'", hasSel);
         m.addSeparator();
+        m.addItem(6, "Save Node as Reusable Template...");
         m.addItem(5, "Reveal .plugpreset Folder in Explorer");
         juce::Component::SafePointer<NodeInspectorComponent> safeThis(this);
         m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&presetMenuBtn_), [safeThis, typeId, params, cur](int r) {
             if (!safeThis || !safeThis->prefs_) return;
+            if (r == 6 && safeThis->onSaveNodeTemplateRequested && safeThis->inspectedNodeId_ != 0) {
+                safeThis->onSaveNodeTemplateRequested(safeThis->inspectedNodeId_);
+                return;
+            }
             if (r == 1) safeThis->prefs_->saveNodePreset(typeId, cur.toStdString(), params, false);
             else if (r == 2) safeThis->prefs_->setNodePresetAsDefault(typeId, cur.toStdString());
             else if (r == 3) safeThis->prefs_->deleteNodePreset(typeId, cur.toStdString());
@@ -581,9 +592,17 @@ NodeInspectorComponent::NodeInspectorComponent(runtime::PlugitAudioProcessor& pr
 
     bypassToggle_.onClick = [this]() {
         if (inspectedNodeId_ == 0) return;
+        const bool nextByp = bypassToggle_.getToggleState();
         {
             std::lock_guard<std::mutex> lock(processor_.modelMutex());
-            processor_.patchDocument().setNodeBypassed(inspectedNodeId_, bypassToggle_.getToggleState(), true);
+            auto& doc = processor_.patchDocument();
+            if (batchNodeIds_.size() > 1) {
+                doc.commitHistoryCheckpoint(nextByp ? "Batch Bypass Nodes" : "Batch Unbypass Nodes");
+                for (uint64_t nid : batchNodeIds_)
+                    doc.setNodeBypassed(nid, nextByp, false);
+            } else {
+                doc.setNodeBypassed(inspectedNodeId_, nextByp, true);
+            }
         }
         processor_.recompileGraph();
         if (onMutated) onMutated();
@@ -633,8 +652,16 @@ NodeInspectorComponent::NodeInspectorComponent(runtime::PlugitAudioProcessor& pr
             if (inspectedNodeId_ == 0) return;
             {
                 std::lock_guard<std::mutex> lock(processor_.modelMutex());
-                if (auto* nm = processor_.patchDocument().findNodeRecursive(inspectedNodeId_))
+                auto& doc = processor_.patchDocument();
+                if (batchNodeIds_.size() > 1) {
+                    doc.commitHistoryCheckpoint("Batch Set Node Color");
+                    for (uint64_t nid : batchNodeIds_) {
+                        if (auto* nm = doc.findNodeRecursive(nid))
+                            nm->customAccentColor = col;
+                    }
+                } else if (auto* nm = doc.findNodeRecursive(inspectedNodeId_)) {
                     nm->customAccentColor = col;
+                }
             }
             if (onMutated) onMutated();
         };
@@ -689,6 +716,7 @@ void NodeInspectorComponent::inspectNode(uint64_t nodeId)
 {
     if (pinned_ && inspectedNodeId_ != 0 && nodeId != 0 && inspectedNodeId_ != nodeId)
         return;
+    batchNodeIds_.clear();
     if (inspectedNodeId_ == nodeId && nodeId != 0)
         return;
     inspectedNodeId_ = nodeId;
@@ -799,6 +827,11 @@ void NodeInspectorComponent::rebuildFields()
     feedRows_.clear();
     subgraphRows_.clear();
     paramsContent_->removeAllChildren();
+
+    if (batchNodeIds_.size() > 1) {
+        rebuildBatchFields();
+        return;
+    }
 
     bool hasDescs = false;
     {

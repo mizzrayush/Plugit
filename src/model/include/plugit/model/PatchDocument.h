@@ -215,6 +215,14 @@ struct CableTieModel {
     std::vector<uint64_t> cableIds;
 };
 
+struct CanvasBookmark {
+    std::string name;
+    float panX = 0.0f;
+    float panY = 0.0f;
+    float zoom = 0.85f;
+    bool valid = false;
+};
+
 struct FactoryPresetEntry {
     std::string id;
     std::string name;
@@ -272,6 +280,11 @@ public:
     bool resetNodeParams(uint64_t nodeId, bool respectLocks = true, bool recordUndo = true);
     bool randomizeNodeParams(uint64_t nodeId, uint32_t seed = 0, bool recordUndo = true);
     bool swapNodePreserveCables(uint64_t oldNodeId, const nodes::NodeRegistry& registry, const std::string& newTypeId, bool recordUndo = true);
+    size_t batchSwapNodesByType(const std::string& fromTypeId, const std::string& toTypeId, const nodes::NodeRegistry& registry, bool recordUndo = true);
+    size_t batchSetParameter(const std::vector<uint64_t>& nodeIds, const std::string& paramName, float plainValue, bool recordUndo = true);
+    [[nodiscard]] const std::array<CanvasBookmark, 4>& canvasBookmarks() const noexcept { return canvasBookmarks_; }
+    void setCanvasBookmark(int slot, CanvasBookmark bookmark);
+    [[nodiscard]] const CanvasBookmark* canvasBookmark(int slot) const noexcept;
     void commitHistoryCheckpoint(std::string description = "Edit Patch");
 
     [[nodiscard]] nlohmann::json exportSelectionJson(std::span<const uint64_t> nodeIds) const;
@@ -452,6 +465,7 @@ private:
     std::vector<GraphGroupFrame> frames_;
     std::vector<ParameterBindingModel> bindings_;
     std::vector<AssistHistoryItem> assistHistory_;
+    std::array<CanvasBookmark, 4> canvasBookmarks_{};
     std::unordered_map<uint64_t, bool> prevCompiledBypass_;
     std::unordered_map<std::string, bool> modulesDrawerFoldState_;
     std::vector<std::unique_ptr<core::NodeProcessor>> pendingRetiredNodes_;

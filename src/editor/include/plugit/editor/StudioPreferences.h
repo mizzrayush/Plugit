@@ -39,6 +39,14 @@ struct UserLabPreset {
     std::string recipeJson;
 };
 
+struct UserNodeTemplate {
+    std::string id;
+    std::string name;
+    std::string typeId;
+    std::unordered_map<std::string, float> params;
+    uint32_t accentColor = 0;
+};
+
 // ADR-013 / Phase 7: shipped Phase 7 features default ON; unbuilt sections
 // remain gated OFF behind their opt-in flags until their owning task closes.
 struct Phase7FeatureFlags {
@@ -91,6 +99,7 @@ public:
     bool highlightSelectedCables = false;
     float fadedCableOpacity = 0.22f;
     float cableTension = 0.0f; // 0 = Bezier curve, 1 = straight
+    int cableRoutingMode = 0;  // 0 = Bezier, 1 = Straight, 2 = Orthogonal Bus
     bool scrollbarsOnCanvas = true;
     bool gridLinesMode = false;
     int gridStep = 24;
@@ -210,11 +219,20 @@ public:
     std::vector<RecentPatchItem> recentPatches;
     std::unordered_set<std::string> favoriteIds;
     std::unordered_map<std::string, std::vector<UserNodePreset>> nodePresets;
+    std::vector<std::string> favoriteNodeTypes;
+    std::vector<std::string> recentNodeTypes;
+    std::vector<UserNodeTemplate> userNodeTemplates;
 
     void recordRecentPatch(bool isFactory, const std::string& idOrPath, const std::string& name, const std::string& category);
     void clearRecentPatches();
     [[nodiscard]] bool isFavorite(const std::string& idOrPath) const;
     void toggleFavorite(const std::string& idOrPath);
+
+    void recordRecentNodeType(const std::string& typeId);
+    [[nodiscard]] bool isFavoriteNodeType(const std::string& typeId) const;
+    void toggleFavoriteNodeType(const std::string& typeId);
+    void saveUserNodeTemplate(UserNodeTemplate tmpl);
+    bool deleteUserNodeTemplate(const std::string& idOrName);
 
     void saveNodePreset(const std::string& typeId, const std::string& presetName,
                         std::unordered_map<std::string, float> params, bool setAsDefault = false);

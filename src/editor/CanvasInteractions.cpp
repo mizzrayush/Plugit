@@ -116,27 +116,65 @@ void NodeCanvasComponent::paintDragDropPreview(juce::Graphics& g) const
 void NodeCanvasComponent::paintLiveSignalProbe(juce::Graphics& g) const
 {
     const auto readout = processor_.getProbeReadout();
-    if (!readout.active) return;
+    if (!readout.active && hoveredCableId_ == 0) return;
 
-    juce::String text;
-    if (readout.type == core::SignalType::Audio || readout.type == core::SignalType::CV) {
+    const auto sigType = readout.active ? readout.type : core::SignalType::Audio;
+    core::VisualTelemetryFrame tele{};
+    processor_.readVisualTelemetry(tele);
+
+    juce::String header;
+    if (readout.active && (readout.type == core::SignalType::Audio || readout.type == core::SignalType::CV)) {
         const float db = (readout.rmsValue > 1.0e-5f) ? (20.0f * std::log10(readout.rmsValue)) : -100.0f;
-        text = juce::String(readout.type == core::SignalType::Audio ? "Audio  " : "CV  ")
-             + juce::String(readout.instantValue, 3) + "  (" + juce::String(db, 1) + " dBFS)";
-    } else if (readout.type == core::SignalType::Midi) {
-        text = "MIDI  " + juce::String(readout.eventCount) + " ev/blk";
+        header = juce::String(readout.type == core::SignalType::Audio ? "Audio  " : "CV  ")
+               + juce::String(readout.instantValue, 3) + "  (" + juce::String(db, 1) + " dBFS)";
+    } else if (readout.active && readout.type == core::SignalType::Midi) {
+        header = "MIDI  " + juce::String(readout.eventCount) + " ev/blk";
+    } else if (readout.active) {
+        header = "Data  " + juce::String(readout.eventCount) + " atom/blk";
     } else {
-        text = "Data  " + juce::String(readout.eventCount) + " atom/blk";
+        header = "Wire Probe";
     }
 
-    const juce::Rectangle<float> pill(probeAnchorWorld_.x + 12.0f, probeAnchorWorld_.y - 26.0f, 196.0f, 22.0f);
-    g.setColour(juce::Colour(0xf00a1017));
-    g.fillRoundedRectangle(pill, 5.0f);
-    g.setColour(colourForSignal(readout.type));
-    g.drawRoundedRectangle(pill, 5.0f, 1.0f);
+    const bool showWave = readout.active && readout.type == core::SignalType::Audio;
+    const bool showCvBar = readout.active && readout.type == core::SignalType::CV;
+    const float cardW = 204.0f;
+    const float cardH = (showWave ? 54.0f : (showCvBar ? 40.0f : 26.0f));
+    const juce::Rectangle<float> pill(probeAnchorWorld_.x + 12.0f, probeAnchorWorld_.y - cardH - 6.0f, cardW, cardH);
+
+    g.setColour(juce::Colour(0xf20a1017));
+    g.fillRoundedRectangle(pill, 6.0f);
+    g.setColour(colourForSignal(sigType));
+    g.drawRoundedRectangle(pill, 6.0f, 1.1f);
     g.setColour(juce::Colours::white);
-    g.setFont(10.8f);
-    g.drawText(text, pill.reduced(6.0f, 0.0f), juce::Justification::centredLeft);
+    g.setFont(juce::FontOptions(10.5f, juce::Font::bold));
+    g.drawText(header, pill.reduced(7.0f, 3.0f).withHeight(16.0f), juce::Justification::centredLeft, true);
+
+    if (showWave) {
+        const auto wr = pill.reduced(7.0f, 4.0f).withTrimmedTop(19.0f);
+        g.setColour(juce::Colour(0xff111923));
+        g.fillRoundedRectangle(wr, 3.0f);
+        juce::Path wave;
+        for (size_t i = 0; i < tele.waveformSamples.size(); ++i) {
+            const float px = wr.getX() + (static_cast<float>(i) / static_cast<float>(tele.waveformSamples.size() - 1)) * wr.getWidth();
+            const float py = wr.getCentreY() - std::clamp(tele.waveformSamples[i], -1.0f, 1.0f) * (wr.getHeight() * 0.44f);
+            if (i == 0) wave.startNewSubPath(px, py);
+            else wave.lineTo(px, py);
+        }
+        g.setColour(colourForSignal(sigType));
+        g.strokePath(wave, juce::PathStrokeType(1.3f));
+    } else if (showCvBar) {
+        const auto br = pill.reduced(7.0f, 5.0f).withTrimmedTop(20.0f);
+        g.setColour(juce::Colour(0xff111923));
+        g.fillRoundedRectangle(br, 3.0f);
+        const float midX = br.getCentreX();
+        const float norm = std::clamp(readout.instantValue, -1.0f, 1.0f);
+        const float fillX = norm >= 0.0f ? midX : midX + norm * br.getWidth() * 0.5f;
+        const float fillW = std::abs(norm) * br.getWidth() * 0.5f;
+        g.setColour(colourForSignal(sigType));
+        g.fillRoundedRectangle(fillX, br.getY(), std::max(2.0f, fillW), br.getHeight(), 2.0f);
+        g.setColour(juce::Colours::white.withAlpha(0.5f));
+        g.drawVerticalLine(static_cast<int>(midX), br.getY(), br.getBottom());
+    }
 }
 
 void NodeCanvasComponent::paintPinHoverCallout(juce::Graphics& g) const
@@ -691,6 +729,7 @@ void NodeCanvasComponent::showContextMenuAt(juce::Point<float> worldPos, juce::P
         m.addItem(38, "Set Current As Default");
         m.addItem(39, "Reset Node");
         m.addItem(48, "Randomize Params");
+        m.addItem(51, "Batch Swap All of Type...");
         if (hitIsSceneNode) {
             auto& live = processor_.liveSceneRuntime();
             m.addSeparator();
@@ -821,6 +860,8 @@ void NodeCanvasComponent::showContextMenuAt(juce::Point<float> worldPos, juce::P
             safeThis->onOpenVst3Editor(hitNodeId);
         } else if (res == 50 && safeThis->onReloadVst3Worker) {
             safeThis->onReloadVst3Worker(hitNodeId);
+        } else if (res == 51 && !hitTypeId.empty()) {
+            safeThis->promptBatchSwapNodesOfType(hitTypeId);
         } else if (res == 32) {
             std::string curLabel;
             {

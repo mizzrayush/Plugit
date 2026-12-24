@@ -619,7 +619,7 @@ juce::Path NodeCanvasComponent::makeBezierCable(juce::Point<float> a, juce::Poin
     return path;
 }
 
-juce::Path NodeCanvasComponent::makeRoutedCable(const std::vector<juce::Point<float>>& pts, float tension)
+juce::Path NodeCanvasComponent::makeRoutedCable(const std::vector<juce::Point<float>>& pts, float tension, int routingMode)
 {
     juce::Path path;
     if (pts.size() < 2) return path;
@@ -628,7 +628,24 @@ juce::Path NodeCanvasComponent::makeRoutedCable(const std::vector<juce::Point<fl
     for (size_t i = 0; i + 1 < pts.size(); ++i) {
         const auto a = pts[i];
         const auto b = pts[i + 1];
-        if (bend <= 0.05f) {
+        if (routingMode == 2) {
+            // Orthogonal Bus (Manhattan 90-degree rounded routing)
+            const float midX = 0.5f * (a.x + b.x);
+            const float r = std::min({10.0f, std::abs(midX - a.x), std::abs(b.y - a.y) * 0.5f});
+            if (r > 1.5f) {
+                const float dirX = (midX >= a.x) ? 1.0f : -1.0f;
+                const float dirY = (b.y >= a.y) ? 1.0f : -1.0f;
+                path.lineTo(midX - dirX * r, a.y);
+                path.quadraticTo(midX, a.y, midX, a.y + dirY * r);
+                path.lineTo(midX, b.y - dirY * r);
+                path.quadraticTo(midX, b.y, midX + dirX * r, b.y);
+                path.lineTo(b);
+            } else {
+                path.lineTo(midX, a.y);
+                path.lineTo(midX, b.y);
+                path.lineTo(b);
+            }
+        } else if (routingMode == 1 || bend <= 0.05f) {
             path.lineTo(b);
         } else {
             const float dx = std::max(18.0f, std::abs(b.x - a.x) * 0.46f) * bend;
@@ -636,6 +653,106 @@ juce::Path NodeCanvasComponent::makeRoutedCable(const std::vector<juce::Point<fl
         }
     }
     return path;
+}
+
+void NodeCanvasComponent::saveCanvasBookmark(int slot, const std::string& label)
+{
+    if (slot < 0 || slot >= 4) return;
+    model::CanvasBookmark bm;
+    bm.name = label.empty() ? ("View " + std::to_string(slot + 1)) : label;
+    bm.panX = targetPanOffset_.x;
+    bm.panY = targetPanOffset_.y;
+    bm.zoom = targetZoom_;
+    bm.valid = true;
+    std::lock_guard<std::mutex> lock(processor_.modelMutex());
+    activeDocument().setCanvasBookmark(slot, std::move(bm));
+}
+
+bool NodeCanvasComponent::jumpToCanvasBookmark(int slot)
+{
+    model::CanvasBookmark copy;
+    {
+        std::lock_guard<std::mutex> lock(processor_.modelMutex());
+        const auto* bm = activeDocument().canvasBookmark(slot);
+        if (!bm || !bm->valid) return false;
+        copy = *bm;
+    }
+    targetPanOffset_ = {copy.panX, copy.panY};
+    targetZoom_ = std::clamp(copy.zoom, 0.35f, 2.20f);
+    cameraAnimating_ = true;
+    repaint();
+    return true;
+}
+
+std::vector<uint64_t> NodeCanvasComponent::selectedNodeIdsVector() const
+{
+    return std::vector<uint64_t>(selectedNodeIds_.begin(), selectedNodeIds_.end());
+}
+
+void NodeCanvasComponent::paintWirelessBusLinks(juce::Graphics& g, const model::PatchDocument& doc) const
+{
+    auto isBusType = [](const std::string& tid) {
+        return tid == "util.bus_send" || tid == "util.bus_receive"
+            || tid == "data.send" || tid == "data.receive"
+            || tid == "route.send" || tid == "route.receive";
+    };
+    const uint64_t focusId = hoveredNodeId_ != 0 ? hoveredNodeId_ : primarySelectedNodeId();
+    if (focusId == 0) return;
+    const auto* focusNode = doc.findNode(focusId);
+    if (!focusNode || !isBusType(focusNode->typeId)) return;
+
+    const auto busChanOf = [](const model::NodeModel& n) -> int {
+        for (const char* k : {"channel", "bus", "index", "id"}) {
+            if (const auto it = n.params.find(k); it != n.params.end())
+                return static_cast<int>(std::round(it->second));
+        }
+        return 0;
+    };
+    const int targetCh = busChanOf(*focusNode);
+    const auto fCenter = computeVisualNodeLayout(*focusNode, &doc, false).bounds.getCentre();
+    for (const auto& other : doc.nodes()) {
+        if (other.id == focusNode->id || !isBusType(other.typeId)) continue;
+        if (busChanOf(other) != targetCh) continue;
+        const auto oCenter = computeVisualNodeLayout(other, &doc, false).bounds.getCentre();
+        juce::Path arc;
+        arc.startNewSubPath(fCenter);
+        arc.quadraticTo(0.5f * (fCenter.x + oCenter.x), std::min(fCenter.y, oCenter.y) - 42.0f, oCenter.x, oCenter.y);
+        const float dashes[] = {6.0f, 5.0f};
+        juce::Path dashed;
+        juce::PathStrokeType(1.8f).createDashedStroke(dashed, arc, dashes, 2);
+        g.setColour(theme::live(ThemeToken::MainAccent).withAlpha(0.65f));
+        g.fillPath(dashed);
+    }
+}
+
+void NodeCanvasComponent::promptBatchSwapNodesOfType(const std::string& fromTypeId)
+{
+    auto* aw = new juce::AlertWindow(
+        "Batch Swap All Nodes",
+        "Replace every '" + juce::String(fromTypeId) + "' node with typeId:",
+        juce::AlertWindow::NoIcon, this);
+    aw->addTextEditor("toType", fromTypeId, "Target Type ID:");
+    aw->addButton("Swap All", 1, juce::KeyPress(juce::KeyPress::returnKey));
+    aw->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
+    juce::Component::SafePointer<NodeCanvasComponent> safeThis(this);
+    aw->enterModalState(true, juce::ModalCallbackFunction::create([safeThis, aw, fromTypeId](int res) {
+        std::unique_ptr<juce::AlertWindow> holder(aw);
+        if (!safeThis || res != 1) return;
+        const auto target = aw->getTextEditorContents("toType").trim().toStdString();
+        if (target.empty() || target == fromTypeId) return;
+        size_t count = 0;
+        {
+            std::lock_guard<std::mutex> lock(safeThis->processor_.modelMutex());
+            count = safeThis->activeDocument().batchSwapNodesByType(fromTypeId, target, safeThis->processor_.registry(), true);
+        }
+        if (count > 0) {
+            safeThis->selectedNodeIds_.clear();
+            safeThis->processor_.recompileGraph();
+            safeThis->notifySelectionChanged();
+            if (safeThis->onGraphChanged) safeThis->onGraphChanged();
+            safeThis->repaint();
+        }
+    }), false);
 }
 
 std::vector<juce::Point<float>> NodeCanvasComponent::cablePolylinePoints(
@@ -721,7 +838,7 @@ uint64_t NodeCanvasComponent::hitTestCable(juce::Point<float> worldPos) const
         const auto pts = cablePolylinePoints(doc, cable);
         if (pts.size() < 2) continue;
         juce::Point<float> nearest;
-        makeRoutedCable(pts, cableTension_).getNearestPoint(worldPos, nearest);
+        makeRoutedCable(pts, cableTension_, cableRoutingMode_).getNearestPoint(worldPos, nearest);
         if (nearest.getDistanceFrom(worldPos) <= 9.0f)
             return cable.id;
     }
@@ -839,7 +956,7 @@ void NodeCanvasComponent::resized()
     if (minimap_)
         minimap_->setBounds(getWidth() - 188, getHeight() - 114, 174, 100);
     if (bottomDock_) {
-        const int dw = bottomDock_->isCollapsed() ? 92 : 596;
+        const int dw = bottomDock_->isCollapsed() ? 92 : 656;
         bottomDock_->setBounds(std::max(12, (getWidth() - dw) / 2), getHeight() - 42, std::min(dw, getWidth() - 24), 32);
     }
     syncInlineNodeComponents();
@@ -860,7 +977,7 @@ void NodeCanvasComponent::paintCablesAndTies(juce::Graphics& g, const model::Pat
             alpha = fadedCableOpacity_;
 
         const auto col = spliceTarget ? theme::live(ThemeToken::WireCv) : colourForSignal(cable.signalType);
-        const auto path = makeRoutedCable(pts, cableTension_);
+        const auto path = makeRoutedCable(pts, cableTension_, cableRoutingMode_);
         g.setColour(col.withAlpha((spliceTarget || hoveredCable) ? 0.34f : 0.14f * alpha));
         g.strokePath(path, juce::PathStrokeType(spliceTarget ? 8.0f : 5.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
         g.setColour(col.withAlpha(alpha));
@@ -939,6 +1056,7 @@ void NodeCanvasComponent::paint(juce::Graphics& g)
     const auto& doc = activeDocument();
 
     paintGroupFrames(g, doc);
+    paintWirelessBusLinks(g, doc);
     if (!cablesOnTop_)
         paintCablesAndTies(g, doc);
 

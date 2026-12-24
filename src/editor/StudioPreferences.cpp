@@ -137,6 +137,7 @@ void StudioPreferences::resetToDefaults()
     highlightSelectedCables = false;
     fadedCableOpacity = 0.22f;
     cableTension = 0.0f;
+    cableRoutingMode = 0;
     scrollbarsOnCanvas = true;
     gridLinesMode = false;
     gridStep = 24;
@@ -206,6 +207,7 @@ void StudioPreferences::load()
         highlightSelectedCables = j.value("highlightSelectedCables", false);
         fadedCableOpacity = std::clamp(j.value("fadedCableOpacity", 0.22f), 0.05f, 1.0f);
         cableTension = std::clamp(j.value("cableTension", 0.0f), 0.0f, 1.0f);
+        cableRoutingMode = std::clamp(j.value("cableRoutingMode", 0), 0, 2);
         scrollbarsOnCanvas = j.value("scrollbarsOnCanvas", true);
         gridLinesMode = j.value("gridLinesMode", false);
         gridStep = std::clamp(j.value("gridStep", 24), 8, 64);
@@ -400,6 +402,35 @@ void StudioPreferences::load()
                 if (fid.is_string()) favoriteIds.insert(fid.get<std::string>());
         }
 
+        favoriteNodeTypes.clear();
+        if (j.contains("favoriteNodeTypes") && j["favoriteNodeTypes"].is_array()) {
+            for (const auto& ft : j["favoriteNodeTypes"])
+                if (ft.is_string()) favoriteNodeTypes.push_back(ft.get<std::string>());
+        }
+        recentNodeTypes.clear();
+        if (j.contains("recentNodeTypes") && j["recentNodeTypes"].is_array()) {
+            for (const auto& rt : j["recentNodeTypes"])
+                if (rt.is_string()) recentNodeTypes.push_back(rt.get<std::string>());
+        }
+        userNodeTemplates.clear();
+        if (j.contains("userNodeTemplates") && j["userNodeTemplates"].is_array()) {
+            for (const auto& jt : j["userNodeTemplates"]) {
+                if (!jt.is_object()) continue;
+                UserNodeTemplate tmpl;
+                tmpl.id = jt.value("id", std::string{});
+                tmpl.name = jt.value("name", std::string{});
+                tmpl.typeId = jt.value("typeId", std::string{});
+                tmpl.accentColor = jt.value("accentColor", uint32_t{0});
+                if (jt.contains("params") && jt["params"].is_object()) {
+                    for (const auto& [pk, pv] : jt["params"].items()) {
+                        if (pv.is_number()) tmpl.params[pk] = pv.get<float>();
+                    }
+                }
+                if (!tmpl.typeId.empty() && !tmpl.name.empty())
+                    userNodeTemplates.push_back(std::move(tmpl));
+            }
+        }
+
         nodePresets.clear();
         if (j.contains("nodePresets") && j["nodePresets"].is_object()) {
             for (const auto& [typeId, arr] : j["nodePresets"].items()) {
@@ -438,6 +469,19 @@ void StudioPreferences::save() const
 
     nlohmann::json jFavs = nlohmann::json::array();
     for (const auto& fId : favoriteIds) jFavs.push_back(fId);
+
+    nlohmann::json jNodeTemplates = nlohmann::json::array();
+    for (const auto& tmpl : userNodeTemplates) {
+        nlohmann::json pm = nlohmann::json::object();
+        for (const auto& [pk, pv] : tmpl.params) pm[pk] = pv;
+        jNodeTemplates.push_back({
+            {"id", tmpl.id},
+            {"name", tmpl.name},
+            {"typeId", tmpl.typeId},
+            {"accentColor", tmpl.accentColor},
+            {"params", std::move(pm)},
+        });
+    }
 
     nlohmann::json jNodePresets = nlohmann::json::object();
     for (const auto& [typeId, vec] : nodePresets) {
@@ -486,6 +530,7 @@ void StudioPreferences::save() const
         {"highlightSelectedCables", highlightSelectedCables},
         {"fadedCableOpacity", fadedCableOpacity},
         {"cableTension", cableTension},
+        {"cableRoutingMode", cableRoutingMode},
         {"scrollbarsOnCanvas", scrollbarsOnCanvas},
         {"gridLinesMode", gridLinesMode},
         {"gridStep", gridStep},
@@ -596,6 +641,9 @@ void StudioPreferences::save() const
         {"customShortcuts", customShortcuts},
         {"recentPatches", jRecent},
         {"favoriteIds", jFavs},
+        {"favoriteNodeTypes", favoriteNodeTypes},
+        {"recentNodeTypes", recentNodeTypes},
+        {"userNodeTemplates", jNodeTemplates},
         {"nodePresets", jNodePresets},
     };
 
@@ -640,6 +688,65 @@ void StudioPreferences::toggleFavorite(const std::string& idOrPath)
     if (favoriteIds.contains(idOrPath)) favoriteIds.erase(idOrPath);
     else favoriteIds.insert(idOrPath);
     save();
+}
+
+void StudioPreferences::recordRecentNodeType(const std::string& typeId)
+{
+    if (typeId.empty()) return;
+    recentNodeTypes.erase(
+        std::remove(recentNodeTypes.begin(), recentNodeTypes.end(), typeId),
+        recentNodeTypes.end());
+    recentNodeTypes.insert(recentNodeTypes.begin(), typeId);
+    if (recentNodeTypes.size() > 12)
+        recentNodeTypes.resize(12);
+    save();
+}
+
+bool StudioPreferences::isFavoriteNodeType(const std::string& typeId) const
+{
+    return std::find(favoriteNodeTypes.begin(), favoriteNodeTypes.end(), typeId) != favoriteNodeTypes.end();
+}
+
+void StudioPreferences::toggleFavoriteNodeType(const std::string& typeId)
+{
+    if (typeId.empty()) return;
+    auto it = std::find(favoriteNodeTypes.begin(), favoriteNodeTypes.end(), typeId);
+    if (it != favoriteNodeTypes.end())
+        favoriteNodeTypes.erase(it);
+    else
+        favoriteNodeTypes.push_back(typeId);
+    save();
+}
+
+void StudioPreferences::saveUserNodeTemplate(UserNodeTemplate tmpl)
+{
+    if (tmpl.typeId.empty() || tmpl.name.empty()) return;
+    if (tmpl.id.empty()) {
+        const auto nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::system_clock::now().time_since_epoch()).count();
+        tmpl.id = "tmpl_" + std::to_string(nowMs);
+    }
+    auto it = std::find_if(userNodeTemplates.begin(), userNodeTemplates.end(),
+        [&](const UserNodeTemplate& existing) { return existing.id == tmpl.id || existing.name == tmpl.name; });
+    if (it != userNodeTemplates.end())
+        *it = std::move(tmpl);
+    else
+        userNodeTemplates.push_back(std::move(tmpl));
+    save();
+}
+
+bool StudioPreferences::deleteUserNodeTemplate(const std::string& idOrName)
+{
+    const auto oldSize = userNodeTemplates.size();
+    userNodeTemplates.erase(
+        std::remove_if(userNodeTemplates.begin(), userNodeTemplates.end(),
+            [&](const UserNodeTemplate& t) { return t.id == idOrName || t.name == idOrName; }),
+        userNodeTemplates.end());
+    if (userNodeTemplates.size() != oldSize) {
+        save();
+        return true;
+    }
+    return false;
 }
 
 } // namespace plugit::editor

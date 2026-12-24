@@ -178,6 +178,7 @@ add_executable(plugit_runtime_tests
     test_onnx_runtime_ui.cpp
     test_commercial_wave6_runtime_ui.cpp
     test_lab_endless_ui.cpp
+    test_tabs_wave1_patch_nodes_inspector.cpp
     ${CMAKE_SOURCE_DIR}/sdk/examples/CustomSaturatorNode.cpp
     ${CMAKE_SOURCE_DIR}/sdk/examples/CustomSaturatorUi.cpp
     ${CMAKE_SOURCE_DIR}/sdk/examples/CustomFilterNode.cpp

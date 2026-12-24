@@ -477,7 +477,28 @@ StudioEditor::StudioEditor(runtime::PlugitAudioProcessor& processor)
     leftRail_.onOpenExport = [this]() { openExportDialog(); };
     leftRail_.onOpenSettings = [this]() { showSettingsModal(); };
 
+    nodesDrawer_.setPreferences(&prefs_);
     nodesDrawer_.onSpawnNode = [this](const std::string& typeId) { spawnNodeAtCanvasCenter(typeId); };
+    nodesDrawer_.onSpawnNodeTemplate = [this](const std::string& typeId, const std::unordered_map<std::string, float>& params, uint32_t accentColor) {
+        if (mode_ != WorkspaceMode::Patch) setWorkspaceMode(WorkspaceMode::Patch);
+        const auto center = canvas_.viewportCenterWorld();
+        uint64_t id = 0;
+        {
+            std::lock_guard<std::mutex> lock(processor_.modelMutex());
+            auto& doc = canvas_.activeDocument();
+            id = doc.addNode(processor_.registry(), typeId, center.x - 98.0f, center.y - 48.0f, true);
+            if (auto* n = doc.findNode(id)) {
+                n->customAccentColor = accentColor;
+                for (const auto& [pk, pv] : params)
+                    doc.setNodeParam(id, pk, pv, false);
+            }
+        }
+        if (id != 0) {
+            prefs_.recordRecentNodeType(typeId);
+            processor_.recompileGraph();
+            refreshFromDocument();
+        }
+    };
     nodesDrawer_.onOpenNodeHelp = [this](const std::string& typeId) {
         nodeHelpWin_.reset();
         juce::Component::SafePointer<StudioEditor> safeThis(this);
@@ -561,7 +582,7 @@ StudioEditor::StudioEditor(runtime::PlugitAudioProcessor& processor)
         if (showUndoDrawer_) undoDrawer_.refreshHistory();
     };
     canvas_.onSelectionChanged = [this]() {
-        inspector_.inspectNode(canvas_.primarySelectedNodeId());
+        inspector_.inspectNodes(canvas_.selectedNodeIdsVector());
         if (modulesDrawer_) modulesDrawer_->syncMorphSelectionWithCanvasNode(canvas_.primarySelectedNodeId());
     };
     canvas_.onSubgraphChanged = [this]() {
@@ -685,6 +706,39 @@ StudioEditor::StudioEditor(runtime::PlugitAudioProcessor& processor)
         showRightInspector_ = true;
         inspector_.inspectNode(nodeId);
         resized();
+    };
+    inspector_.onSaveNodeTemplateRequested = [this](uint64_t nodeId) {
+        std::string typeId, defaultName;
+        std::unordered_map<std::string, float> params;
+        uint32_t accent = 0;
+        {
+            std::lock_guard<std::mutex> lock(processor_.modelMutex());
+            if (const auto* n = processor_.patchDocument().findNodeRecursive(nodeId)) {
+                typeId = n->typeId;
+                defaultName = n->label + " Template";
+                params = n->params;
+                accent = n->customAccentColor;
+            }
+        }
+        if (typeId.empty()) return;
+        juce::Component::SafePointer<StudioEditor> safeThis(this);
+        auto* aw = new juce::AlertWindow("Save Node Template", "Template name for " + juce::String(typeId) + ":", juce::MessageBoxIconType::NoIcon, this);
+        aw->addTextEditor("name", defaultName, "Template:");
+        aw->addButton("Save", 1, juce::KeyPress(juce::KeyPress::returnKey));
+        aw->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
+        aw->enterModalState(true, juce::ModalCallbackFunction::create([safeThis, aw, typeId, params, accent](int btn) {
+            std::unique_ptr<juce::AlertWindow> holder(aw);
+            if (!safeThis || btn != 1) return;
+            const auto tName = aw->getTextEditorContents("name").trim().toStdString();
+            if (tName.empty()) return;
+            UserNodeTemplate tmpl;
+            tmpl.name = tName;
+            tmpl.typeId = typeId;
+            tmpl.params = params;
+            tmpl.accentColor = accent;
+            safeThis->prefs_.saveUserNodeTemplate(std::move(tmpl));
+            safeThis->nodesDrawer_.setPreferences(&safeThis->prefs_);
+        }), false);
     };
     canvas_.onSaveNodePresetRequested = [this](uint64_t nodeId) {
         std::string typeId, defaultName;
@@ -1102,6 +1156,7 @@ void StudioEditor::applyPreferences()
     canvas_.setHighlightSelectedCables(prefs_.highlightSelectedCables);
     canvas_.setFadedCableOpacity(prefs_.fadedCableOpacity);
     canvas_.setCableTension(prefs_.cableTension);
+    canvas_.setCableRoutingMode(prefs_.cableRoutingMode);
     canvas_.setShowNodeCpu(prefs_.showNodeCpu);
     canvas_.setShowNodeLatency(prefs_.showNodeLatency);
     canvas_.setShowCableTooltips(prefs_.showCableTooltips);
@@ -1149,6 +1204,7 @@ void StudioEditor::persistLayoutPreferences()
     prefs_.gridStep = static_cast<int>(canvas_.gridStep());
     prefs_.showMinimap = canvas_.showMinimap();
     prefs_.showGraphStats = canvas_.showGraphStats();
+    prefs_.cableRoutingMode = canvas_.cableRoutingMode();
     prefs_.save();
 }
 
@@ -1345,7 +1401,7 @@ void StudioEditor::spawnNodeAtCanvasCenter(const std::string& typeId)
             }
         }
     }
-    if (id != 0) { processor_.recompileGraph(); refreshFromDocument(); }
+    if (id != 0) { prefs_.recordRecentNodeType(typeId); processor_.recompileGraph(); refreshFromDocument(); }
 }
 
 void StudioEditor::openPatchDialog()
@@ -1609,6 +1665,9 @@ void StudioEditor::showPaletteAt(juce::Point<float> worldPos, juce::Point<int> l
     hidePalette();
     pendingSpawnWorld_ = worldPos;
     palette_ = std::make_unique<NodePaletteComponent>(processor_.registry());
+    if (pendingCableLink_.active) {
+        palette_->setCompatiblePortFilter(pendingCableLink_.signalType, pendingCableLink_.fromOutput);
+    }
     if (auto* sc = processor_.vst3Scanner()) {
         palette_->setVst3Catalog(sc->catalogSnapshot().plugins);
     }
@@ -2233,6 +2292,17 @@ bool StudioEditor::keyPressed(const juce::KeyPress& key)
     }
 
     const auto mods = key.getModifiers();
+    if (mode_ == WorkspaceMode::Patch && key.getKeyCode() >= '1' && key.getKeyCode() <= '4') {
+        const int slot = key.getKeyCode() - '1';
+        if (mods.isCtrlDown() && !mods.isAltDown()) {
+            canvas_.saveCanvasBookmark(slot);
+            return true;
+        }
+        if (mods.isAltDown() && !mods.isCtrlDown()) {
+            (void)canvas_.jumpToCanvasBookmark(slot);
+            return true;
+        }
+    }
     if (key == juce::KeyPress::F2Key && mode_ == WorkspaceMode::Patch) {
         canvas_.promptRenameSelectedNode();
         return true;

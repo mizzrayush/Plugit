@@ -222,6 +222,49 @@ public:
         }
         return false;
     }
+
+    struct ChildOverlapReport {
+        bool hasOverlap = false;
+        std::string firstPair;
+        juce::Rectangle<int> intersection;
+    };
+
+    /**
+     * @brief Audits all direct visible children of parent for any positive-area bounding-box intersection.
+     */
+    [[nodiscard]] static ChildOverlapReport checkVisibleChildOverlaps(
+        const juce::Component& parent,
+        const std::vector<const juce::Component*>& ignoredChildren = {}) noexcept
+    {
+        ChildOverlapReport report;
+        const int count = parent.getNumChildComponents();
+        for (int i = 0; i < count; ++i) {
+            const auto* a = parent.getChildComponent(i);
+            if (!a || !a->isVisible()) continue;
+            if (std::find(ignoredChildren.begin(), ignoredChildren.end(), a) != ignoredChildren.end())
+                continue;
+            const auto ba = a->getBounds();
+            if (ba.getWidth() <= 0 || ba.getHeight() <= 0) continue;
+            for (int j = i + 1; j < count; ++j) {
+                const auto* b = parent.getChildComponent(j);
+                if (!b || !b->isVisible()) continue;
+                if (std::find(ignoredChildren.begin(), ignoredChildren.end(), b) != ignoredChildren.end())
+                    continue;
+                const auto bb = b->getBounds();
+                if (bb.getWidth() <= 0 || bb.getHeight() <= 0) continue;
+                const auto inter = ba.getIntersection(bb);
+                if (inter.getWidth() > 0 && inter.getHeight() > 0) {
+                    report.hasOverlap = true;
+                    report.intersection = inter;
+                    const juce::String na = a->getName().isNotEmpty() ? a->getName() : ("child#" + juce::String(i));
+                    const juce::String nb = b->getName().isNotEmpty() ? b->getName() : ("child#" + juce::String(j));
+                    report.firstPair = (na + " [" + ba.toString() + "] <-> " + nb + " [" + bb.toString() + "]").toStdString();
+                    return report;
+                }
+            }
+        }
+        return report;
+    }
 };
 
 } // namespace plugit::editor

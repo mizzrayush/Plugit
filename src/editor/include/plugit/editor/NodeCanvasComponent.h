@@ -92,6 +92,11 @@ public:
     void setHighlightSelectedCables(bool v) { highlightSelectedCables_ = v; repaint(); }
     void setFadedCableOpacity(float v) { fadedCableOpacity_ = std::clamp(v, 0.05f, 1.0f); repaint(); }
     void setCableTension(float v) { cableTension_ = std::clamp(v, 0.0f, 1.0f); repaint(); }
+    void setCableRoutingMode(int mode) { cableRoutingMode_ = std::clamp(mode, 0, 2); repaint(); }
+    [[nodiscard]] int cableRoutingMode() const noexcept { return cableRoutingMode_; }
+    void saveCanvasBookmark(int slot, const std::string& label = {});
+    bool jumpToCanvasBookmark(int slot);
+    [[nodiscard]] std::vector<uint64_t> selectedNodeIdsVector() const;
     void setShowNodeCpu(bool v) { showNodeCpu_ = v; repaint(); }
     void setShowNodeLatency(bool v) { showNodeLatency_ = v; repaint(); }
     void setShowCableTooltips(bool v) { showCableTooltips_ = v; repaint(); }
@@ -190,7 +195,9 @@ private:
     [[nodiscard]] std::optional<TieHit> hitTestCableTie(juce::Point<float> worldPos) const;
     [[nodiscard]] std::vector<juce::Point<float>> cablePolylinePoints(const model::PatchDocument& doc, const model::CableModel& cable) const;
     static juce::Path makeBezierCable(juce::Point<float> a, juce::Point<float> b, float tension = 0.0f);
-    static juce::Path makeRoutedCable(const std::vector<juce::Point<float>>& pts, float tension = 0.0f);
+    static juce::Path makeRoutedCable(const std::vector<juce::Point<float>>& pts, float tension = 0.0f, int routingMode = 0);
+    void paintWirelessBusLinks(juce::Graphics& g, const model::PatchDocument& doc) const;
+    void promptBatchSwapNodesOfType(const std::string& fromTypeId);
     void notifySelectionChanged();
     void paintGroupFrames(juce::Graphics& g, const model::PatchDocument& doc) const;
     void paintCablesAndTies(juce::Graphics& g, const model::PatchDocument& doc) const;
@@ -224,6 +231,7 @@ private:
     bool highlightSelectedCables_ = false;
     float fadedCableOpacity_ = 0.22f;
     float cableTension_ = 0.0f;
+    int cableRoutingMode_ = 0; // 0 = Bezier, 1 = Straight, 2 = Orthogonal Bus
     bool showNodeCpu_ = false;
     bool showNodeLatency_ = false;
     bool showCableTooltips_ = true;

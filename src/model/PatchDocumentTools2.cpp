@@ -1214,4 +1214,60 @@ bool PatchDocument::undoTo(size_t historyIndex, const nodes::NodeRegistry& regis
     return true;
 }
 
+size_t PatchDocument::batchSwapNodesByType(
+    const std::string& fromTypeId, const std::string& toTypeId,
+    const nodes::NodeRegistry& registry, bool recordUndo)
+{
+    if (fromTypeId.empty() || toTypeId.empty() || fromTypeId == toTypeId)
+        return 0;
+    if (!registry.create(toTypeId))
+        return 0;
+    std::vector<uint64_t> matches;
+    for (const auto& n : nodes_) {
+        if (n.typeId == fromTypeId && n.id != masterOutNodeId_)
+            matches.push_back(n.id);
+    }
+    if (matches.empty())
+        return 0;
+    if (recordUndo)
+        pushUndoSnapshot("Batch Swap " + fromTypeId + " -> " + toTypeId);
+    size_t swapped = 0;
+    for (uint64_t id : matches) {
+        if (swapNodePreserveCables(id, registry, toTypeId, false))
+            ++swapped;
+    }
+    return swapped;
+}
+
+size_t PatchDocument::batchSetParameter(
+    const std::vector<uint64_t>& nodeIds, const std::string& paramName,
+    float plainValue, bool recordUndo)
+{
+    if (nodeIds.empty() || paramName.empty())
+        return 0;
+    if (recordUndo)
+        pushUndoSnapshot("Batch Edit " + paramName);
+    size_t updated = 0;
+    for (uint64_t nid : nodeIds) {
+        if (setNodeParam(nid, paramName, plainValue, false))
+            ++updated;
+    }
+    return updated;
+}
+
+void PatchDocument::setCanvasBookmark(int slot, CanvasBookmark bookmark)
+{
+    if (slot < 0 || slot >= static_cast<int>(canvasBookmarks_.size()))
+        return;
+    canvasBookmarks_[static_cast<size_t>(slot)] = std::move(bookmark);
+    ++changeRevision_;
+}
+
+const CanvasBookmark* PatchDocument::canvasBookmark(int slot) const noexcept
+{
+    if (slot < 0 || slot >= static_cast<int>(canvasBookmarks_.size()))
+        return nullptr;
+    return &canvasBookmarks_[static_cast<size_t>(slot)];
+}
+
 } // namespace plugit::model

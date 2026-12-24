@@ -32,6 +32,8 @@ public:
     void setSourceMode(SourceMode mode);
     void setSearchText(const juce::String& q);
     void setCategoryFilter(const std::string& cat);
+    void setCompatiblePortFilter(core::SignalType sigType, bool requireInputPort);
+    void clearCompatiblePortFilter();
     void setVst3Catalog(std::vector<core::host::ScannedVst3Plugin> plugins);
     void setModuleCatalog(std::vector<PaletteModuleEntry> modules);
 
@@ -61,6 +63,9 @@ private:
     const nodes::NodeRegistry& registry_;
     SourceMode mode_ = SourceMode::Nodes;
     std::string activeCategory_{"All"};
+    bool hasCompatFilter_ = false;
+    core::SignalType compatSignalType_ = core::SignalType::Audio;
+    bool compatRequireInput_ = true;
     std::vector<const nodes::NodeMetadata*> filtered_;
     std::vector<PaletteModuleEntry> moduleCatalog_;
     std::vector<PaletteModuleEntry> filteredModules_;

@@ -13,6 +13,7 @@ add_library(plugit_editor STATIC
     LeftRailComponent.cpp
     NodesDrawerComponent.cpp
     NodeInspectorComponent.cpp
+    NodeInspectorBatch.cpp
     NodeInspectorMorphAndPresets.cpp
     NodeInspectorFeedRows.cpp
     NodeInspectorSubgraph.cpp

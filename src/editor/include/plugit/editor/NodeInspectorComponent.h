@@ -21,18 +21,22 @@ public:
     std::unique_ptr<juce::AccessibilityHandler> createAccessibilityHandler() override;
 
     void inspectNode(uint64_t nodeId);
+    void inspectNodes(const std::vector<uint64_t>& nodeIds);
     [[nodiscard]] uint64_t inspectedNodeId() const noexcept { return inspectedNodeId_; }
+    [[nodiscard]] size_t batchSelectedCount() const noexcept { return batchNodeIds_.size(); }
 
     std::function<void()> onMutated;
     std::function<void()> onCloseRequested;
     std::function<void(uint64_t nodeId)> onOpenVst3Editor;
     std::function<void(uint64_t nodeId)> onShowPanelPopoutRequested;
+    std::function<void(uint64_t nodeId)> onSaveNodeTemplateRequested;
 
 private:
     class ParamRowComponent;
     class ParamsContent;
 
     void rebuildFields();
+    void rebuildBatchFields();
     void appendFeedRowForNode(uint64_t nodeId, uint32_t feedIndex, const std::string& feedName);
     void appendAudioPlayerFileRow(uint64_t nodeId);
     void appendSubgraphPortSection(const model::NodeModel& groupNode);
@@ -47,6 +51,7 @@ private:
     runtime::PlugitAudioProcessor& processor_;
     StudioPreferences* prefs_ = nullptr;
     uint64_t inspectedNodeId_ = 0;
+    std::vector<uint64_t> batchNodeIds_;
 
     juce::Label headerTitle_;
     juce::Label headerType_;

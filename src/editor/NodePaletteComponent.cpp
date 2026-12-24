@@ -164,6 +164,21 @@ void NodePaletteComponent::setVst3Catalog(std::vector<core::host::ScannedVst3Plu
     if (mode_ == SourceMode::Vst3) refilter();
 }
 
+void NodePaletteComponent::setCompatiblePortFilter(core::SignalType sigType, bool requireInputPort)
+{
+    hasCompatFilter_ = true;
+    compatSignalType_ = sigType;
+    compatRequireInput_ = requireInputPort;
+    refilter();
+}
+
+void NodePaletteComponent::clearCompatiblePortFilter()
+{
+    if (!hasCompatFilter_) return;
+    hasCompatFilter_ = false;
+    refilter();
+}
+
 void NodePaletteComponent::setModuleCatalog(std::vector<PaletteModuleEntry> modules)
 {
     moduleCatalog_ = std::move(modules);
@@ -232,6 +247,18 @@ void NodePaletteComponent::refilter()
             const auto mCat = toLowerCopy(meta->category);
             if (mCat.find(catLow) == std::string::npos && catLow.find(mCat) == std::string::npos)
                 return false;
+        }
+        if (hasCompatFilter_) {
+            bool hasMatch = false;
+            if (auto probe = registry_.create(meta->typeId)) {
+                for (const auto& p : probe->getPorts()) {
+                    if (p.isOutput != compatRequireInput_ && p.type == compatSignalType_) {
+                        hasMatch = true;
+                        break;
+                    }
+                }
+            }
+            if (!hasMatch) return false;
         }
         return true;
     };

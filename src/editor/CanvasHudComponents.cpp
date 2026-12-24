@@ -248,6 +248,33 @@ CanvasBottomDockComponent::CanvasBottomDockComponent(NodeCanvasComponent& canvas
     mapBtn_.onClick = [this]() { if (onToggleMinimap) onToggleMinimap(); };
     addAndMakeVisible(mapBtn_);
 
+    viewsBtn_.setTooltip("Canvas camera bookmarks & cable routing mode");
+    viewsBtn_.onClick = [this]() {
+        juce::PopupMenu m;
+        m.addSectionHeader("Camera Bookmarks");
+        for (int i = 0; i < 4; ++i) {
+            m.addItem(10 + i, "Jump to View " + juce::String(i + 1) + " (Alt+" + juce::String(i + 1) + ")");
+            m.addItem(20 + i, "Save Current as View " + juce::String(i + 1) + " (Ctrl+" + juce::String(i + 1) + ")");
+        }
+        m.addSeparator();
+        m.addSectionHeader("Cable Routing");
+        const int rm = canvas_.cableRoutingMode();
+        m.addItem(30, "Bezier Curves", true, rm == 0);
+        m.addItem(31, "Straight Lines", true, rm == 1);
+        m.addItem(32, "Orthogonal Bus", true, rm == 2);
+        juce::Component::SafePointer<CanvasBottomDockComponent> safeThis(this);
+        m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&viewsBtn_), [safeThis](int r) {
+            if (!safeThis) return;
+            if (r >= 10 && r < 14) safeThis->canvas_.jumpToCanvasBookmark(r - 10);
+            else if (r >= 20 && r < 24) safeThis->canvas_.saveCanvasBookmark(r - 20);
+            else if (r >= 30 && r <= 32) {
+                safeThis->canvas_.setCableRoutingMode(r - 30);
+                if (safeThis->onPrefsChanged) safeThis->onPrefsChanged();
+            }
+        });
+    };
+    addAndMakeVisible(viewsBtn_);
+
     overflowBtn_.setTooltip("More canvas options (Grid step, Tidy, Frame)");
     overflowBtn_.onClick = [this]() {
         juce::PopupMenu m;
@@ -325,6 +352,7 @@ void CanvasBottomDockComponent::resized()
         panelBtn_.setVisible(false);
         inspBtn_.setVisible(false);
         mapBtn_.setVisible(false);
+        viewsBtn_.setVisible(false);
         overflowBtn_.setVisible(false);
         addBtn(collapseBtn_, 24);
         addBtn(zoomPctLbl_, 42);
@@ -339,6 +367,7 @@ void CanvasBottomDockComponent::resized()
         gridStepLbl_.setVisible(false);
         inspBtn_.setVisible(false);
         mapBtn_.setVisible(false);
+        viewsBtn_.setVisible(false);
 
         addBtn(gridBtn_, 38);
         addBtn(snapBtn_, 48);
@@ -360,6 +389,7 @@ void CanvasBottomDockComponent::resized()
         addBtn(panelBtn_, 46);
         addBtn(inspBtn_, 42);
         addBtn(mapBtn_, 38);
+        addBtn(viewsBtn_, 48);
     }
 }
 
