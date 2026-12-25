@@ -1,11 +1,14 @@
 #include <catch2/catch_test_macros.hpp>
 #include "plugit/editor/NodeInspectorComponent.h"
 #include "plugit/editor/SceneEditComponent.h"
+#include "plugit/runtime/LicenseOverlayComponent.h"
 #include "plugit/runtime/PlugitAudioProcessor.h"
+#include "plugit/runtime/PlugitExportedProcessor.h"
 #include "plugit/runtime/ScenePerformComponent.h"
 #include "plugit/runtime/WidgetRenderer.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <cmath>
+#include <filesystem>
 #include <mutex>
 
 using namespace plugit;
@@ -105,4 +108,71 @@ TEST_CASE("v1.0.0 Hardening: SceneEditComponent refreshes inspector without mode
     editor::SceneEditComponent sceneEdit(proc);
     sceneEdit.setSize(960, 600);
     REQUIRE_NOTHROW(sceneEdit.refreshInspector());
+}
+
+namespace {
+bool g_periodicTestAuthorized = true;
+int g_periodicTestCalls = 0;
+
+bool testPeriodicLicenseHook(const char*, const char*, const char*, const char*) noexcept
+{
+    ++g_periodicTestCalls;
+    return g_periodicTestAuthorized;
+}
+} // namespace
+
+TEST_CASE("v1.0.0 Hardening: async licensing HTTPS and periodic hook timer", "[v100][licensing]")
+{
+    const auto tmpState = std::filesystem::temp_directory_path() / "plugit_v100_async_lic.json";
+    std::error_code ec;
+    std::filesystem::remove(tmpState, ec);
+
+    runtime::RuntimeConfig cfg;
+    cfg.pluginName = "AsyncSynth";
+    cfg.companyName = "PlugitTest";
+    cfg.enableNetworking = true;
+    cfg.licensingUi.enabled = true;
+    cfg.licensingUi.activationEndpointUrl = "https://api.example.com/license";
+    runtime::PlugitAudioProcessor proc(cfg);
+    runtime::LicenseOverlayComponent ov(proc);
+    ov.setStateFilePathOverrideForTests(tmpState);
+
+    int calls = 0;
+    ov.setHttpPostFnForTests([&](const std::string&, const std::string& body, std::string& resp, std::string&) {
+        ++calls;
+        if (body.find("\"deactivate\"") != std::string::npos) {
+            resp = R"({"ok":true})";
+            return true;
+        }
+        resp = R"({"authorized":true,"message":"OK"})";
+        return true;
+    });
+
+    ov.attemptActivateAsync("VALID-KEY-1234", "a@b.com");
+    REQUIRE_FALSE(ov.isNetworkRequestBusy());
+    REQUIRE(ov.isAuthorized());
+    ov.deactivateLicenseAsync();
+    REQUIRE_FALSE(ov.isNetworkRequestBusy());
+    REQUIRE_FALSE(ov.isAuthorized());
+    REQUIRE(calls == 2);
+    std::filesystem::remove(tmpState, ec);
+
+    g_periodicTestCalls = 0;
+    g_periodicTestAuthorized = true;
+    runtime::ExportedPluginSpec spec;
+    spec.pluginName = "PeriodicLicTest";
+    spec.companyName = "PlugitTest";
+    spec.onLicensePeriodicCheckFn = &testPeriodicLicenseHook;
+    runtime::PlugitExportedProcessor expProc(spec);
+    REQUIRE(expProc.isLicenseAuthorized());
+
+    g_periodicTestAuthorized = false;
+    expProc.runPeriodicLicenseCheck();
+    REQUIRE(g_periodicTestCalls == 1);
+    REQUIRE_FALSE(expProc.isLicenseAuthorized());
+
+    g_periodicTestAuthorized = true;
+    expProc.runPeriodicLicenseCheck();
+    REQUIRE(g_periodicTestCalls == 2);
+    REQUIRE(expProc.isLicenseAuthorized());
 }

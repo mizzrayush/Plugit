@@ -49,6 +49,15 @@ private:
     bool polyModulatable_ = false;
 };
 
+class PeriodicLicenseTimer final : public juce::Timer {
+public:
+    explicit PeriodicLicenseTimer(PlugitExportedProcessor& owner) : owner_(owner) {}
+    void timerCallback() override { owner_.runPeriodicLicenseCheck(); }
+
+private:
+    PlugitExportedProcessor& owner_;
+};
+
 } // namespace
 
 PlugitExportedProcessor::PlugitExportedProcessor(ExportedPluginSpec spec)
@@ -129,11 +138,11 @@ PlugitExportedProcessor::PlugitExportedProcessor(ExportedPluginSpec spec)
     recompileGraph();
 
     if (spec_.onLicenseLoadFn != nullptr) {
-        licenseAuthorized_ = spec_.onLicenseLoadFn(
+        licenseAuthorized_.store(spec_.onLicenseLoadFn(
             spec_.pluginName ? spec_.pluginName : "",
             spec_.companyName ? spec_.companyName : "",
             spec_.bundleId ? spec_.bundleId : "",
-            spec_.version ? spec_.version : "1.0.0");
+            spec_.version ? spec_.version : "1.0.0"), std::memory_order_release);
     }
 #if defined(PLUGIT_CUSTOM_LICENSING) && PLUGIT_CUSTOM_LICENSING
     else {
@@ -144,8 +153,50 @@ PlugitExportedProcessor::PlugitExportedProcessor(ExportedPluginSpec spec)
             spec_.version ? spec_.version : "1.0.0"
         };
         licensing::LicenseState licState{};
-        licenseAuthorized_ = licensing::invokeOnLoad(licCtx, licState) && licState.authorized;
+        licenseAuthorized_.store(licensing::invokeOnLoad(licCtx, licState) && licState.authorized,
+                                 std::memory_order_release);
     }
+#endif
+
+    const bool hasPeriodicHook = (spec_.onLicensePeriodicCheckFn != nullptr)
+#if defined(PLUGIT_CUSTOM_LICENSING) && PLUGIT_CUSTOM_LICENSING
+        || (spec_.onLicenseLoadFn == nullptr)
+#endif
+        ;
+    if (hasPeriodicHook && juce::MessageManager::getInstanceWithoutCreating() != nullptr) {
+        periodicLicenseTimer_ = std::make_unique<PeriodicLicenseTimer>(*this);
+        periodicLicenseTimer_->startTimer(60000);
+    }
+}
+
+PlugitExportedProcessor::~PlugitExportedProcessor()
+{
+    if (periodicLicenseTimer_)
+        periodicLicenseTimer_->stopTimer();
+    periodicLicenseTimer_.reset();
+}
+
+void PlugitExportedProcessor::runPeriodicLicenseCheck() noexcept
+{
+    if (spec_.onLicensePeriodicCheckFn != nullptr) {
+        const bool ok = spec_.onLicensePeriodicCheckFn(
+            spec_.pluginName ? spec_.pluginName : "",
+            spec_.companyName ? spec_.companyName : "",
+            spec_.bundleId ? spec_.bundleId : "",
+            spec_.version ? spec_.version : "1.0.0");
+        licenseAuthorized_.store(ok, std::memory_order_release);
+        return;
+    }
+#if defined(PLUGIT_CUSTOM_LICENSING) && PLUGIT_CUSTOM_LICENSING
+    const licensing::LicenseContext licCtx{
+        spec_.pluginName ? spec_.pluginName : "",
+        spec_.companyName ? spec_.companyName : "",
+        spec_.bundleId ? spec_.bundleId : "",
+        spec_.version ? spec_.version : "1.0.0"
+    };
+    licensing::LicenseState licState{};
+    const bool ok = licensing::invokeOnPeriodicCheck(licCtx, licState) && licState.authorized;
+    licenseAuthorized_.store(ok, std::memory_order_release);
 #endif
 }
 

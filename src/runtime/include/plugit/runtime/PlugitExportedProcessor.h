@@ -65,6 +65,10 @@ struct ExportedPluginSpec {
                             const char* companyName,
                             const char* bundleId,
                             const char* version) noexcept = nullptr;
+    bool (*onLicensePeriodicCheckFn)(const char* pluginName,
+                                     const char* companyName,
+                                     const char* bundleId,
+                                     const char* version) noexcept = nullptr;
     int auxOutputBusCount = 0;
     bool auxOutputStereoFallback = true;
     bool supportsMidi2 = false;
@@ -81,7 +85,7 @@ struct ExportedPluginSpec {
 class PlugitExportedProcessor : public PlugitAudioProcessor {
 public:
     explicit PlugitExportedProcessor(ExportedPluginSpec spec);
-    ~PlugitExportedProcessor() override = default;
+    ~PlugitExportedProcessor() override;
 
     [[nodiscard]] int32_t resolveSlotForBinding(const model::ParameterBindingModel& binding) const noexcept override;
 
@@ -93,7 +97,8 @@ public:
     void setCurrentProgram(int index) override;
     const juce::String getProgramName(int index) override;
 
-    [[nodiscard]] bool isLicenseAuthorized() const noexcept { return licenseAuthorized_; }
+    [[nodiscard]] bool isLicenseAuthorized() const noexcept { return licenseAuthorized_.load(std::memory_order_acquire); }
+    void runPeriodicLicenseCheck() noexcept;
 
     [[nodiscard]] std::vector<RuntimeFactoryPreset> runtimeFactoryPresets() const override;
     [[nodiscard]] std::string activeFactoryPresetName() const override;
@@ -111,8 +116,9 @@ private:
     ExportedPluginSpec spec_;
     bool hostStateRestored_ = false;
     bool defaultPresetApplied_ = false;
-    bool licenseAuthorized_ = true;
+    std::atomic<bool> licenseAuthorized_{true};
     std::atomic<int> activePresetIndex_{-1};
+    std::unique_ptr<juce::Timer> periodicLicenseTimer_;
 };
 
 } // namespace plugit::runtime

@@ -1,7 +1,9 @@
 #pragma once
 #include <juce_gui_basics/juce_gui_basics.h>
+#include <atomic>
 #include <filesystem>
 #include <functional>
+#include <memory>
 #include <string>
 
 namespace plugit::runtime {
@@ -18,6 +20,7 @@ public:
                                           std::string& errOut)>;
 
     explicit LicenseOverlayComponent(PlugitAudioProcessor& processor);
+    ~LicenseOverlayComponent() override;
 
     void paint(juce::Graphics& g) override;
     void resized() override;
@@ -31,7 +34,10 @@ public:
 
     // Generic HTTPS JSON activation / deactivation & local trial hooks
     bool attemptActivate(const juce::String& serialKey, const juce::String& email);
+    void attemptActivateAsync(const juce::String& serialKey, const juce::String& email);
     bool deactivateLicense();
+    void deactivateLicenseAsync();
+    [[nodiscard]] bool isNetworkRequestBusy() const noexcept { return networkBusy_; }
     bool continueTrial();
     bool importKeyFile(const std::filesystem::path& filePath);
     [[nodiscard]] bool canOpenPurchaseUrl() const noexcept;
@@ -47,12 +53,21 @@ private:
                            const std::string& jsonBody,
                            std::string& responseOut,
                            std::string& errOut) const;
+    void setNetworkBusy(bool busy);
+    void applyActivationJsonResult(const juce::String& trimmedKey,
+                                   const juce::String& email,
+                                   bool postOk,
+                                   const std::string& respBody,
+                                   const std::string& err);
+    void finishDeactivationUi();
     void loadLocalState();
     void saveLocalState() const;
 
     PlugitAudioProcessor& processor_;
     std::filesystem::path statePathOverride_;
     HttpPostFn httpPostOverride_;
+    bool networkBusy_ = false;
+    std::shared_ptr<std::atomic<bool>> cancelFlag_ = std::make_shared<std::atomic<bool>>(false);
     bool authorized_ = false;
     bool trialActive_ = false;
     int trialDaysRemaining_ = 0;

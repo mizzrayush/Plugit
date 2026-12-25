@@ -7,6 +7,7 @@
 #include <chrono>
 #include <fstream>
 #include <sstream>
+#include <thread>
 
 namespace plugit::runtime {
 
@@ -105,10 +106,10 @@ LicenseOverlayComponent::LicenseOverlayComponent(PlugitAudioProcessor& processor
     purchaseBtn_.setVisible(canOpenPurchaseUrl());
 
     activateBtn_.onClick = [this]() {
-        (void)attemptActivate(serialEditor_.getText().trim(), emailEditor_.getText().trim());
+        attemptActivateAsync(serialEditor_.getText().trim(), emailEditor_.getText().trim());
     };
     deactivateBtn_.onClick = [this]() {
-        (void)deactivateLicense();
+        deactivateLicenseAsync();
     };
     importKeyBtn_.onClick = [this]() {
         juce::Component::SafePointer<LicenseOverlayComponent> safeThis(this);
@@ -140,6 +141,23 @@ LicenseOverlayComponent::LicenseOverlayComponent(PlugitAudioProcessor& processor
     addAndMakeVisible(statusLabel_);
 
     refreshState();
+}
+
+LicenseOverlayComponent::~LicenseOverlayComponent()
+{
+    if (cancelFlag_)
+        cancelFlag_->store(true, std::memory_order_release);
+}
+
+void LicenseOverlayComponent::setNetworkBusy(bool busy)
+{
+    networkBusy_ = busy;
+    const bool enabled = !busy;
+    activateBtn_.setEnabled(enabled);
+    deactivateBtn_.setEnabled(enabled);
+    importKeyBtn_.setEnabled(enabled);
+    serialEditor_.setEnabled(enabled);
+    emailEditor_.setEnabled(enabled);
 }
 
 void LicenseOverlayComponent::setStateFilePathOverrideForTests(std::filesystem::path p)
@@ -289,6 +307,119 @@ juce::String LicenseOverlayComponent::badgeText() const
     return "Unlock";
 }
 
+void LicenseOverlayComponent::applyActivationJsonResult(const juce::String& trimmedKey,
+                                                        const juce::String& email,
+                                                        bool postOk,
+                                                        const std::string& respBody,
+                                                        const std::string& err)
+{
+    if (!postOk) {
+        statusLabel_.setText(err, juce::dontSendNotification);
+        statusLabel_.setColour(juce::Label::textColourId, juce::Colour(0xfff87171u));
+        return;
+    }
+    try {
+        const auto rj = nlohmann::json::parse(respBody);
+        const bool ok = rj.is_object() && rj.value("authorized", false);
+        if (!ok) {
+            const std::string msg = rj.is_object()
+                ? rj.value("message", std::string("License key rejected by server."))
+                : std::string("Invalid activation server response.");
+            statusLabel_.setText(msg, juce::dontSendNotification);
+            statusLabel_.setColour(juce::Label::textColourId, juce::Colour(0xfff87171u));
+            return;
+        }
+    } catch (...) {
+        statusLabel_.setText("Invalid JSON response from activation server.", juce::dontSendNotification);
+        statusLabel_.setColour(juce::Label::textColourId, juce::Colour(0xfff87171u));
+        return;
+    }
+
+    authorized_ = true;
+    storedEmail_ = email;
+    storedKeyRaw_ = trimmedKey;
+    storedKeyMasked_ = maskKey(trimmedKey);
+    saveLocalState();
+    const juce::String keepRaw = storedKeyRaw_;
+    refreshState();
+    if (authorized_)
+        storedKeyRaw_ = keepRaw;
+}
+
+void LicenseOverlayComponent::finishDeactivationUi()
+{
+    authorized_ = false;
+    storedEmail_.clear();
+    storedKeyRaw_.clear();
+    storedKeyMasked_.clear();
+    saveLocalState();
+    refreshState();
+    statusLabel_.setText("License deactivated.", juce::dontSendNotification);
+    statusLabel_.setColour(juce::Label::textColourId, juce::Colour(0xfffbbf24u));
+}
+
+void LicenseOverlayComponent::attemptActivateAsync(const juce::String& serialKey, const juce::String& email)
+{
+    if (networkBusy_)
+        return;
+    const auto trimmed = serialKey.trim();
+    if (trimmed.length() < 8) {
+        statusLabel_.setText("Please enter a valid license key (at least 8 characters).", juce::dontSendNotification);
+        statusLabel_.setColour(juce::Label::textColourId, juce::Colour(0xfff87171u));
+        return;
+    }
+
+    const auto& cfg = processor_.runtimeConfig();
+    const std::string apiUrl = cfg.licensingUi.activationEndpointUrl;
+    if (!httpPostOverride_ && !apiUrl.empty() && cfg.enableNetworking) {
+        std::string versionStr = "1.0.0";
+        {
+            std::lock_guard<std::mutex> lock(processor_.modelMutex());
+            if (!processor_.patchDocument().exportConfig().version.empty())
+                versionStr = processor_.patchDocument().exportConfig().version;
+        }
+        const nlohmann::json reqBody = {
+            {"action", "activate"},
+            {"key", trimmed.toStdString()},
+            {"email", email.toStdString()},
+            {"plugin", cfg.pluginName.toStdString()},
+            {"company", cfg.companyName.toStdString()},
+            {"version", versionStr}
+        };
+        const std::string bodyStr = reqBody.dump();
+        setNetworkBusy(true);
+        statusLabel_.setText("Contacting activation server...", juce::dontSendNotification);
+        statusLabel_.setColour(juce::Label::textColourId, juce::Colour(0xff38bdf8u));
+
+        juce::Component::SafePointer<LicenseOverlayComponent> safeThis(this);
+        auto cancel = cancelFlag_;
+        std::thread([safeThis, cancel, apiUrl, bodyStr, trimmed, email]() {
+            std::string respBody;
+            std::string err;
+            bool postOk = false;
+            try {
+                postOk = defaultHttpsPostJson(apiUrl, bodyStr, respBody, err);
+            } catch (...) {
+                postOk = false;
+                err = "Unexpected networking error.";
+            }
+            if (cancel->load(std::memory_order_acquire))
+                return;
+            if (juce::MessageManager::getInstanceWithoutCreating() != nullptr) {
+                juce::MessageManager::callAsync([safeThis, cancel, trimmed, email, postOk, respBody = std::move(respBody), err = std::move(err)]() {
+                    if (!safeThis || cancel->load(std::memory_order_acquire))
+                        return;
+                    safeThis->setNetworkBusy(false);
+                    safeThis->applyActivationJsonResult(trimmed, email, postOk, respBody, err);
+                });
+            }
+        }).detach();
+        return;
+    }
+
+    (void)attemptActivate(trimmed, email);
+}
+
 bool LicenseOverlayComponent::attemptActivate(const juce::String& serialKey, const juce::String& email)
 {
     const auto trimmed = serialKey.trim();
@@ -301,36 +432,24 @@ bool LicenseOverlayComponent::attemptActivate(const juce::String& serialKey, con
     const auto& cfg = processor_.runtimeConfig();
     const std::string& apiUrl = cfg.licensingUi.activationEndpointUrl;
     if (!apiUrl.empty() && (cfg.enableNetworking || httpPostOverride_)) {
+        std::string versionStr = "1.0.0";
+        {
+            std::lock_guard<std::mutex> lock(processor_.modelMutex());
+            if (!processor_.patchDocument().exportConfig().version.empty())
+                versionStr = processor_.patchDocument().exportConfig().version;
+        }
         const nlohmann::json reqBody = {
             {"action", "activate"},
             {"key", trimmed.toStdString()},
             {"email", email.toStdString()},
             {"plugin", cfg.pluginName.toStdString()},
             {"company", cfg.companyName.toStdString()},
-            {"version", "1.0.0"}
+            {"version", versionStr}
         };
         std::string respBody, err;
-        if (!postLicensingJson(apiUrl, reqBody.dump(), respBody, err)) {
-            statusLabel_.setText(err, juce::dontSendNotification);
-            statusLabel_.setColour(juce::Label::textColourId, juce::Colour(0xfff87171u));
-            return false;
-        }
-        try {
-            const auto rj = nlohmann::json::parse(respBody);
-            const bool ok = rj.is_object() && rj.value("authorized", false);
-            if (!ok) {
-                const std::string msg = rj.is_object()
-                    ? rj.value("message", std::string("License key rejected by server."))
-                    : std::string("Invalid activation server response.");
-                statusLabel_.setText(msg, juce::dontSendNotification);
-                statusLabel_.setColour(juce::Label::textColourId, juce::Colour(0xfff87171u));
-                return false;
-            }
-        } catch (...) {
-            statusLabel_.setText("Invalid JSON response from activation server.", juce::dontSendNotification);
-            statusLabel_.setColour(juce::Label::textColourId, juce::Colour(0xfff87171u));
-            return false;
-        }
+        const bool postOk = postLicensingJson(apiUrl, reqBody.dump(), respBody, err);
+        applyActivationJsonResult(trimmed, email, postOk, respBody, err);
+        return authorized_;
     } else {
         std::string bundleIdStr;
         std::string versionStr = "1.0.0";
@@ -370,6 +489,59 @@ bool LicenseOverlayComponent::attemptActivate(const juce::String& serialKey, con
     return true;
 }
 
+void LicenseOverlayComponent::deactivateLicenseAsync()
+{
+    if (networkBusy_ || !authorized_)
+        return;
+
+    const auto& cfg = processor_.runtimeConfig();
+    const std::string apiUrl = cfg.licensingUi.activationEndpointUrl;
+    if (!httpPostOverride_ && !apiUrl.empty() && cfg.enableNetworking && isHttpsUrl(apiUrl)) {
+        std::string versionStr = "1.0.0";
+        {
+            std::lock_guard<std::mutex> lock(processor_.modelMutex());
+            if (!processor_.patchDocument().exportConfig().version.empty())
+                versionStr = processor_.patchDocument().exportConfig().version;
+        }
+        const nlohmann::json reqBody = {
+            {"action", "deactivate"},
+            {"key", storedKeyRaw_.toStdString()},
+            {"email", storedEmail_.toStdString()},
+            {"plugin", cfg.pluginName.toStdString()},
+            {"company", cfg.companyName.toStdString()},
+            {"version", versionStr}
+        };
+        const std::string bodyStr = reqBody.dump();
+        setNetworkBusy(true);
+        statusLabel_.setText("Deactivating license...", juce::dontSendNotification);
+        statusLabel_.setColour(juce::Label::textColourId, juce::Colour(0xff38bdf8u));
+
+        juce::Component::SafePointer<LicenseOverlayComponent> safeThis(this);
+        auto cancel = cancelFlag_;
+        std::thread([safeThis, cancel, apiUrl, bodyStr]() {
+            std::string respBody;
+            std::string err;
+            try {
+                (void)defaultHttpsPostJson(apiUrl, bodyStr, respBody, err);
+            } catch (...) {
+            }
+            if (cancel->load(std::memory_order_acquire))
+                return;
+            if (juce::MessageManager::getInstanceWithoutCreating() != nullptr) {
+                juce::MessageManager::callAsync([safeThis, cancel]() {
+                    if (!safeThis || cancel->load(std::memory_order_acquire))
+                        return;
+                    safeThis->setNetworkBusy(false);
+                    safeThis->finishDeactivationUi();
+                });
+            }
+        }).detach();
+        return;
+    }
+
+    (void)deactivateLicense();
+}
+
 bool LicenseOverlayComponent::deactivateLicense()
 {
     if (!authorized_)
@@ -396,14 +568,7 @@ bool LicenseOverlayComponent::deactivateLicense()
         (void)postLicensingJson(apiUrl, reqBody.dump(), respBody, err);
     }
 
-    authorized_ = false;
-    storedEmail_.clear();
-    storedKeyRaw_.clear();
-    storedKeyMasked_.clear();
-    saveLocalState();
-    refreshState();
-    statusLabel_.setText("License deactivated.", juce::dontSendNotification);
-    statusLabel_.setColour(juce::Label::textColourId, juce::Colour(0xfffbbf24u));
+    finishDeactivationUi();
     return true;
 }
 
