@@ -448,9 +448,30 @@ std::string ManifestCodegen::renderCMakeLists(const ExportValidationReport& repo
     if (wantStandalone) juceFormats += " Standalone";
     if (wantVst3)       juceFormats += " VST3";
 
+    auto escapeCmake = [](std::string_view s) {
+        std::string out;
+        out.reserve(s.size());
+        for (char c : s) {
+            if (c == '\\' || c == '"' || c == '$') out.push_back('\\');
+            if (c == '\r' || c == '\n') out.push_back(' ');
+            else out.push_back(c);
+        }
+        return out;
+    };
+    auto sanitizeCmakeVersion = [](const std::string& v) -> std::string {
+        std::string out;
+        for (char c : v) {
+            if ((c >= '0' && c <= '9') || c == '.') out.push_back(c);
+            else break;
+        }
+        if (out.empty() || out.front() == '.' || out.back() == '.') return "1.0.0";
+        return out;
+    };
+    const std::string safeVer = sanitizeCmakeVersion(cfg.version);
+
     std::ostringstream os;
     os << "cmake_minimum_required(VERSION 3.22)\n"
-       << "project(" << slug << " VERSION " << cfg.version << " LANGUAGES C CXX)\n\n"
+       << "project(" << slug << " VERSION " << safeVer << " LANGUAGES C CXX)\n\n"
        << "set(CMAKE_CXX_STANDARD 20)\n"
        << "set(CMAKE_CXX_STANDARD_REQUIRED ON)\n"
        << "set(CMAKE_CXX_EXTENSIONS OFF)\n\n"
@@ -495,15 +516,17 @@ std::string ManifestCodegen::renderCMakeLists(const ExportValidationReport& repo
     os << "set(PLUGIT_ENABLE_WEBVIEW2 " << (report.useWebViewUi ? "ON" : "OFF") << " CACHE BOOL \"\" FORCE)\n"
        << "set(PLUGIT_ENABLE_ARA2 " << (report.enableAra2 ? "ON" : "OFF") << " CACHE BOOL \"\" FORCE)\n"
        << "set(PLUGIT_ENABLE_ONNX " << (report.usesOnnxRuntime ? "ON" : "OFF") << " CACHE BOOL \"\" FORCE)\n"
+       << "set(PLUGIT_EXPORT_NETWORKING " << (cfg.enableNetworking ? "ON" : "OFF") << " CACHE BOOL \"\" FORCE)\n"
+       << "option(PLUGIT_CUSTOM_LICENSING \"Enable custom maker licensing hooks\" " << (cfg.licensingUi.enabled ? "ON" : "OFF") << ")\n"
        << "set(PLUGIT_SDK_DIR \"" << sdkPath << "\" CACHE PATH \"Path to Plugit SDK root\")\n"
        << "add_subdirectory(\"${PLUGIT_SDK_DIR}\" plugit_sdk EXCLUDE_FROM_ALL)\n\n"
        << "set(TARGET_FORMATS" << targetFormats << ")\n"
        << "set(JUCE_FORMATS" << juceFormats << ")\n\n"
        << "juce_add_plugin(" << slug << "\n"
-       << "    COMPANY_NAME             \"" << cfg.companyName << "\"\n"
-       << "    BUNDLE_ID                \"" << cfg.bundleId << "\"\n"
-       << "    PLUGIN_NAME              \"" << cfg.pluginName << "\"\n"
-       << "    PRODUCT_NAME             \"" << cfg.pluginName << "\"\n"
+       << "    COMPANY_NAME             \"" << escapeCmake(cfg.companyName) << "\"\n"
+       << "    BUNDLE_ID                \"" << escapeCmake(cfg.bundleId) << "\"\n"
+       << "    PLUGIN_NAME              \"" << escapeCmake(cfg.pluginName) << "\"\n"
+       << "    PRODUCT_NAME             \"" << escapeCmake(cfg.pluginName) << "\"\n"
        << "    PLUGIN_MANUFACTURER_CODE " << cfg.manufacturerCode << "\n"
        << "    PLUGIN_CODE              " << cfg.pluginCode << "\n"
        << "    IS_SYNTH                 " << (cfg.isSynth ? "TRUE" : "FALSE") << "\n"
@@ -581,7 +604,6 @@ std::string ManifestCodegen::renderCMakeLists(const ExportValidationReport& repo
        << "    juce::juce_recommended_config_flags\n"
        << "    juce::juce_recommended_warning_flags\n"
        << ")\n\n"
-       << "option(PLUGIT_CUSTOM_LICENSING \"Enable custom maker licensing hooks\" " << (cfg.licensingUi.enabled ? "ON" : "OFF") << ")\n"
        << "if(PLUGIT_CUSTOM_LICENSING)\n"
        << "    target_compile_definitions(" << slug << " PRIVATE PLUGIT_CUSTOM_LICENSING=1" << (cfg.licensingUi.enabled ? " PLUGIT_ENABLE_LICENSING_UI=1" : "") << ")\n"
        << "endif()\n";
@@ -599,10 +621,14 @@ std::string ManifestCodegen::renderCiWorkflow(const ExportValidationReport& repo
        << "    runs-on: windows-latest\n"
        << "    steps:\n"
        << "      - uses: actions/checkout@v4\n"
+       << "      - name: Setup MSVC (x64)\n"
+       << "        uses: ilammy/msvc-dev-cmd@v1\n"
+       << "        with:\n"
+       << "          arch: amd64\n"
        << "      - name: Configure (Windows)\n"
-       << "        run: cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release\n"
+       << "        run: cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DPLUGIT_SDK_DIR=\"${{ env.PLUGIT_SDK_DIR }}\"\n"
        << "      - name: Build\n"
-       << "        run: cmake --build build --parallel\n"
+       << "        run: cmake --build build --parallel 2\n"
        << "      - name: Upload Artifacts\n"
        << "        uses: actions/upload-artifact@v4\n"
        << "        with:\n"

@@ -511,7 +511,15 @@ nlohmann::json PatchDocument::toJson() const
 
 bool PatchDocument::fromJson(const nlohmann::json& j, const nodes::NodeRegistry& registry, std::string* errOut)
 {
-    const uint32_t ver = (j.is_object() && j.contains("schemaVersion")) ? j["schemaVersion"].get<uint32_t>() : 0;
+    if (!j.is_object()) {
+        if (errOut) *errOut = "Root patch JSON must be an object";
+        return false;
+    }
+    uint32_t ver = 0;
+    if (j.contains("schemaVersion") && j["schemaVersion"].is_number_unsigned())
+        ver = j["schemaVersion"].get<uint32_t>();
+    else if (j.contains("schemaVersion") && j["schemaVersion"].is_number_integer() && j["schemaVersion"].get<int64_t>() >= 0)
+        ver = static_cast<uint32_t>(j["schemaVersion"].get<int64_t>());
     if (ver != 1 && ver != 2) {
         if (errOut) *errOut = "Unsupported or missing schemaVersion";
         return false;
@@ -521,6 +529,7 @@ bool PatchDocument::fromJson(const nlohmann::json& j, const nodes::NodeRegistry&
         return false;
     }
 
+    try {
     std::unordered_map<uint64_t, NodeModel> oldById;
     for (auto& oldNode : nodes_)
         oldById.emplace(oldNode.id, std::move(oldNode));
@@ -1058,12 +1067,16 @@ bool PatchDocument::fromJson(const nlohmann::json& j, const nodes::NodeRegistry&
                 StatesSnapshot st;
                 st.name = jst.value("name", "State");
                 if (jst.contains("widgetValues") && jst["widgetValues"].is_object()) {
-                    for (const auto& [k, v] : jst["widgetValues"].items())
-                        st.widgetValues[std::stoull(k)] = v.get<float>();
+                    for (const auto& [k, v] : jst["widgetValues"].items()) {
+                        if (!v.is_number()) continue;
+                        try { st.widgetValues[std::stoull(k)] = v.get<float>(); } catch (...) {}
+                    }
                 }
                 if (jst.contains("layerVisibility") && jst["layerVisibility"].is_object()) {
-                    for (const auto& [k, v] : jst["layerVisibility"].items())
-                        st.layerVisibility[std::stoull(k)] = v.get<bool>();
+                    for (const auto& [k, v] : jst["layerVisibility"].items()) {
+                        if (!v.is_boolean()) continue;
+                        try { st.layerVisibility[std::stoull(k)] = v.get<bool>(); } catch (...) {}
+                    }
                 }
                 if (jst.contains("panelWires") && jst["panelWires"].is_array()) {
                     for (const auto& jpw : jst["panelWires"])
@@ -1115,6 +1128,13 @@ bool PatchDocument::fromJson(const nlohmann::json& j, const nodes::NodeRegistry&
     nextId_ = maxId + 1;
     markSaved();
     return true;
+    } catch (const std::exception& e) {
+        if (errOut) *errOut = std::string("Patch JSON parse error: ") + e.what();
+        return false;
+    } catch (...) {
+        if (errOut) *errOut = "Patch JSON parse error";
+        return false;
+    }
 }
 
 nlohmann::json PatchDocument::exportSelectionJson(std::span<const uint64_t> nodeIds) const

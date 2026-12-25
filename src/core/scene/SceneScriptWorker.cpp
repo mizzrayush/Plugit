@@ -7,7 +7,7 @@ SceneScriptWorker::SceneScriptWorker(uint32_t defaultWatchdogMs)
 {
     for (auto& a : atomicOutputs_)
         a.store(0.0f, std::memory_order_relaxed);
-    thread_ = std::thread([this]() { workerMain(); });
+    thread_ = std::thread([this]() { try { workerMain(); } catch (...) {} });
 }
 
 SceneScriptWorker::~SceneScriptWorker()

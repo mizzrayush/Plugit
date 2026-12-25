@@ -338,8 +338,9 @@ public:
             }
         }
 
+        const LinearPhaseFirSnapshot* curFir = activeFir_.load(std::memory_order_acquire);
         const size_t dryLat = (m == static_cast<int>(EqPhaseMode::LinearPhase))
-            ? (activeFir_.load(std::memory_order_acquire) ? activeFir_.load(std::memory_order_acquire)->centerTap : static_cast<size_t>(getLatencySamples()))
+            ? (curFir ? curFir->centerTap : static_cast<size_t>(getLatencySamples()))
             : static_cast<size_t>(getLatencySamples());
         const size_t clampedDelay = std::min(dryLat, kDryDelayCap - 1u);
 
@@ -458,7 +459,7 @@ private:
         std::lock_guard<std::mutex> lock(workerMutex_);
         if (worker_.joinable()) return;
         quitWorker_ = false;
-        worker_ = std::thread([this]() { workerLoop(); });
+        worker_ = std::thread([this]() { try { workerLoop(); } catch (...) {} });
     }
 
     void shutdownWorker()

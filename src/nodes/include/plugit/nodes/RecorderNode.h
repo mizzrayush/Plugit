@@ -384,7 +384,7 @@ private:
             return;
         idle_.store(false, std::memory_order_release);
         quit_.store(false, std::memory_order_release);
-        worker_ = std::thread([this]() { workerLoop(); });
+        worker_ = std::thread([this]() { try { workerLoop(); } catch (...) {} });
     }
 
     void shutdownWorker()

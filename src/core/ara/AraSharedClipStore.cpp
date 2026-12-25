@@ -69,8 +69,19 @@ void AraSharedClipStore::clearAll()
     std::lock_guard<std::mutex> lock(lifecycleMutex_);
     activeClip_.store(nullptr, std::memory_order_seq_cst);
     clipNumSamples_.store(0, std::memory_order_release);
-    ownedActive_.reset();
-    retired_.clear();
+    if (ownedActive_) {
+        const uint64_t retireEpoch = audioEpoch_.load(std::memory_order_seq_cst);
+        retired_.push_back(RetiredClipEntry{std::move(ownedActive_), retireEpoch});
+    }
+    const uint64_t nowEpoch = audioEpoch_.load(std::memory_order_seq_cst);
+    for (auto it = retired_.begin(); it != retired_.end();) {
+        const bool wasIdle = (it->retireEpoch & 1ULL) == 0ULL;
+        const bool advanced = nowEpoch > it->retireEpoch;
+        if (wasIdle || advanced)
+            it = retired_.erase(it);
+        else
+            ++it;
+    }
 }
 
 bool AraSharedClipStore::copySnapshotClip(AraRenderedClip& outCopy) const
@@ -114,14 +125,19 @@ void AraSharedClipStore::readStereoBlock(
     const int64_t lEnd = (loopEndSample > lStart + 16 && loopEndSample <= len) ? loopEndSample : len;
     const double loopSpan = static_cast<double>(std::max<int64_t>(1, lEnd - lStart));
 
-    double pos = fractionalStartSample;
+    auto wrapLoop = [lStart, lEnd, loopSpan](double p) noexcept -> double {
+        if (!std::isfinite(p))
+            return static_cast<double>(lStart);
+        double rel = std::fmod(p - static_cast<double>(lStart), loopSpan);
+        if (rel < 0.0) rel += loopSpan;
+        return static_cast<double>(lStart) + rel;
+    };
+    const double safeStart = std::isfinite(fractionalStartSample) ? fractionalStartSample : 0.0;
+    const double safeInc = std::isfinite(increment) ? increment : 0.0;
+    double pos = safeStart;
     for (size_t i = 0; i < numSamples; ++i) {
-        if (loopEnabled && loopSpan > 1.0) {
-            while (pos >= static_cast<double>(lEnd))
-                pos -= loopSpan;
-            while (pos < static_cast<double>(lStart))
-                pos += loopSpan;
-        }
+        if (loopEnabled && loopSpan > 1.0 && (pos >= static_cast<double>(lEnd) || pos < static_cast<double>(lStart)))
+            pos = wrapLoop(pos);
         if (pos >= 0.0 && pos < static_cast<double>(len)) {
             outLeft[i] = dsp::sanitizeAudio(hermiteSample(clip->left.data(), len, pos));
             outRight[i] = dsp::sanitizeAudio(hermiteSample(clip->right.data(), len, pos));
@@ -129,16 +145,12 @@ void AraSharedClipStore::readStereoBlock(
             outLeft[i] = 0.0f;
             outRight[i] = 0.0f;
         }
-        pos += increment;
+        pos += safeInc;
     }
 
-    double wrappedStart = fractionalStartSample;
-    if (loopEnabled && loopSpan > 1.0) {
-        while (wrappedStart >= static_cast<double>(lEnd))
-            wrappedStart -= loopSpan;
-        while (wrappedStart < static_cast<double>(lStart))
-            wrappedStart += loopSpan;
-    }
+    double wrappedStart = safeStart;
+    if (loopEnabled && loopSpan > 1.0)
+        wrappedStart = wrapLoop(wrappedStart);
     const int64_t centerSample = std::clamp<int64_t>(static_cast<int64_t>(std::llround(wrappedStart)), 0, len);
     for (const auto& note : clip->notes) {
         const int64_t nStart = note.startSample + note.timeOffsetSamples;
@@ -223,6 +235,7 @@ void AraAnalysisWorker::threadMain()
             progress_.store(0.05f, std::memory_order_release);
         }
 
+        try {
         if (job.runAnalysis && !job.source.empty()) {
             const int64_t n = job.source.numSamples();
             std::vector<float> mono(static_cast<size_t>(n), 0.0f);
@@ -268,6 +281,9 @@ void AraAnalysisWorker::threadMain()
         }
         progress_.store(1.0f, std::memory_order_release);
         busy_.store(false, std::memory_order_release);
+        } catch (...) {
+            busy_.store(false, std::memory_order_release);
+        }
     }
 }
 

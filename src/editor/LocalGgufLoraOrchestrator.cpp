@@ -185,8 +185,10 @@ std::filesystem::path LocalGgufClient::resolveGrammarPath(const StudioPreference
         candidates.push_back(defDir / "plugit_json.gbnf");
 
 #ifdef PLUGIT_REPO_ROOT
-    candidates.push_back(utf8Path(PLUGIT_REPO_ROOT) / "assets" / "models" / "plugit_json.gbnf");
-    candidates.push_back(utf8Path(PLUGIT_REPO_ROOT) / "model_training" / "grammars" / "plugit_json.gbnf");
+    if constexpr (sizeof(PLUGIT_REPO_ROOT) > 1) {
+        candidates.push_back(utf8Path(PLUGIT_REPO_ROOT) / "assets" / "models" / "plugit_json.gbnf");
+        candidates.push_back(utf8Path(PLUGIT_REPO_ROOT) / "model_training" / "grammars" / "plugit_json.gbnf");
+    }
 #endif
 
     std::error_code ec;

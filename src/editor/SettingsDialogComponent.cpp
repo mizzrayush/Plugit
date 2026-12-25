@@ -189,7 +189,7 @@ void SettingsDialogComponent::buildGeneralAndGraphTabs()
 #ifdef PLUGIT_APP_VERSION
         cfg.currentVersion = PLUGIT_APP_VERSION;
 #else
-        cfg.currentVersion = "0.1.0";
+        cfg.currentVersion = "1.0.0";
 #endif
         checkUpdatesBtn_.setEnabled(false);
         checkUpdatesBtn_.setButtonText("Checking...");
@@ -271,7 +271,11 @@ void SettingsDialogComponent::buildAudioMidiAndLibraryTabs()
         if (auto* dm = externalDeviceManager_ != nullptr ? externalDeviceManager_ : fallbackDeviceManager_.get())
             dm->playTestSound();
         processor_.pushEditorMidi(0x90u, 69u, 100u); // A4 = 440 Hz ping
-        juce::Timer::callAfterDelay(260, [proc = &processor_]() { proc->pushEditorMidi(0x80u, 69u, 0u); });
+        juce::Component::SafePointer<SettingsDialogComponent> safeThis(this);
+        juce::Timer::callAfterDelay(260, [safeThis]() {
+            if (safeThis)
+                safeThis->processor_.pushEditorMidi(0x80u, 69u, 0u);
+        });
     };
     addChildComponent(audioTestBtn_);
 

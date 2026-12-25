@@ -35,9 +35,14 @@ uint32_t resolvePortIndex(const core::NodeProcessor* proc, const std::string& ja
 
 uint8_t signalTypeFromJsonField(const nlohmann::json& jj) noexcept
 {
+    if (!jj.is_object()) return 0u;
     if (jj.contains("signalType") && jj["signalType"].is_number_integer())
         return static_cast<uint8_t>(std::clamp(jj["signalType"].get<int>(), 0, 3));
-    const std::string s = jj.value("type", jj.value("signal", ""));
+    std::string s;
+    if (jj.contains("type") && jj["type"].is_string())
+        s = jj["type"].get<std::string>();
+    else if (jj.contains("signal") && jj["signal"].is_string())
+        s = jj["signal"].get<std::string>();
     if (s == "CV" || s == "cv") return 1u;
     if (s == "Midi" || s == "MIDI" || s == "midi") return 2u;
     if (s == "Data" || s == "data") return 3u;

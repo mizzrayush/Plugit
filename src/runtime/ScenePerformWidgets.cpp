@@ -183,13 +183,15 @@ void ScenePerformComponent::handlePresetManagerClick(const model::SceneWidgetMod
                 refreshUiNow();
             return;
         }
+        std::function<void()> onReload;
         {
             std::lock_guard<std::mutex> lock(processor_.modelMutex());
             processor_.patchDocument().loadFactoryPreset(fp.id, processor_.registry());
+            onReload = processor_.onPatchReloaded;
         }
         processor_.recompileGraph();
-        if (processor_.onPatchReloaded)
-            processor_.onPatchReloaded();
+        if (onReload)
+            onReload();
         notifyPatchReloaded();
     };
 
@@ -219,13 +221,15 @@ void ScenePerformComponent::handlePresetManagerClick(const model::SceneWidgetMod
                         safeThis->refreshUiNow();
                     return;
                 }
+                std::function<void()> onReload;
                 {
                     std::lock_guard<std::mutex> lock(safeThis->processor_.modelMutex());
                     safeThis->processor_.patchDocument().loadFactoryPreset(fp.id, safeThis->processor_.registry());
+                    onReload = safeThis->processor_.onPatchReloaded;
                 }
                 safeThis->processor_.recompileGraph();
-                if (safeThis->processor_.onPatchReloaded)
-                    safeThis->processor_.onPatchReloaded();
+                if (onReload)
+                    onReload();
                 safeThis->notifyPatchReloaded();
             }
         });

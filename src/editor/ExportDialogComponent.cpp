@@ -1271,7 +1271,11 @@ void ExportDialogComponent::setControlsEnabled(bool enabled)
     factoryPresetsIncludeToggle_.setEnabled(enabled);
     addCustomNodeBtn_.setEnabled(enabled);
     scaffoldCustomNodeBtn_.setEnabled(enabled);
-    const bool hasCustomNodes = !processor_.patchDocument().customCppNodes().empty();
+    bool hasCustomNodes = false;
+    {
+        std::lock_guard<std::mutex> lock(processor_.modelMutex());
+        hasCustomNodes = !processor_.patchDocument().customCppNodes().empty();
+    }
     placeCustomNodeBtn_.setEnabled(enabled && hasCustomNodes);
     clearCustomNodesBtn_.setEnabled(enabled && hasCustomNodes);
     packagingExpandBtn_.setEnabled(enabled);
@@ -1288,6 +1292,8 @@ void ExportDialogComponent::setControlsEnabled(bool enabled)
     generateBtn_.setEnabled(enabled);
     buildBtn_.setEnabled(enabled);
     closeBtn_.setEnabled(enabled);
+    if (enabled)
+        updatePlatformUiState();
 }
 
 void ExportDialogComponent::paintProgressBanner(juce::Graphics& g, juce::Rectangle<float> area) const
@@ -1597,12 +1603,17 @@ void ExportDialogComponent::runBatchSuiteExportDialog()
             std::vector<std::filesystem::path> patches;
             for (const auto& f : dir.findChildFiles(juce::File::findFiles, false, "*.plugit"))
                 patches.emplace_back(f.getFullPathName().toStdString());
-            const auto outRoot = std::filesystem::path(safeThis->outputDirEdit_.getText().trim().toStdString()) / "SuiteExport";
+            const auto baseOut = std::filesystem::path(safeThis->outputDirEdit_.getText().trim().toStdString());
+            const auto outRoot = (baseOut.filename() == "SuiteExport") ? baseOut : (baseOut / "SuiteExport");
+            const auto sdkRoot = exporter::ExportBuilder::detectSdkRoot();
+            const auto depsRoot = exporter::ExportBuilder::detectDepsCache(sdkRoot);
             const auto res = exporter::BatchSuiteExporter::exportSuite(
                 patches, outRoot,
                 safeThis->pluginNameEdit_.getText().trim().toStdString() + "_Suite",
                 safeThis->companyEdit_.getText().trim().toStdString(),
-                safeThis->processor_.registry());
+                safeThis->processor_.registry(),
+                sdkRoot,
+                depsRoot);
             std::ostringstream oss;
             oss << "=== Batch Suite Export ===\n"
                 << "Patches found: " << patches.size()

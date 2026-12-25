@@ -657,7 +657,8 @@ bool handleMouseDown(
     }
 
     // 2. Check floating bottom band-inspector bar
-    if (!isRightClick && state.widgetId == widget.id && state.selectedBand >= 0) {
+    if (!isRightClick && state.widgetId == widget.id && state.selectedBand >= 0
+        && state.selectedBand < static_cast<int>(kDynamicEqMaxBands)) {
         const auto ir = inspectorRects(bounds);
         if (ir.bar.contains(scenePt)) {
             DynEqBandParams cur{};
@@ -768,8 +769,10 @@ bool handleMouseDown(
     const uint64_t nodeId = widget.scopeNodeId;
     const size_t bandIdx = static_cast<size_t>(hit);
     const bool wasSolo = cur.solo;
+    juce::Component::SafePointer<juce::Component> safeOwner(&owner);
     menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&owner),
-                       [&proc, nodeId, bandIdx, wasSolo](int choice) {
+                       [safeOwner, &proc, nodeId, bandIdx, wasSolo](int choice) {
+        if (!safeOwner) return;
         if (choice >= 100 && choice < 108)
             writeBandParam(proc, nodeId, bandIdx, 1, static_cast<float>(choice - 100), true);
         else if (choice >= 150 && choice < 156)
@@ -852,7 +855,7 @@ bool handleMouseWheel(
         target = hitTestBand(bounds, scenePt, proc.patchDocument(), widget.scopeNodeId);
         if (target < 0 && state.widgetId == widget.id)
             target = state.selectedBand;
-        if (target >= 0) {
+        if (target >= 0 && target < static_cast<int>(kDynamicEqMaxBands)) {
             if (auto* eqNode = findEqNode(proc.patchDocument(), widget.scopeNodeId)) {
                 std::array<DynEqBandSnapshot, kDynamicEqMaxBands> snaps{};
                 eqNode->readBandSnapshot(snaps);

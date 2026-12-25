@@ -147,12 +147,14 @@ bool AraMultiClipBank::alignClipToGuide(
             return false;
     }
 
-    std::vector<float> guideMono(guideSrc.left.size(), 0.0f);
-    for (size_t i = 0; i < guideMono.size(); ++i)
+    const size_t guideLen = std::min(guideSrc.left.size(), guideSrc.right.size());
+    std::vector<float> guideMono(guideLen, 0.0f);
+    for (size_t i = 0; i < guideLen; ++i)
         guideMono[i] = 0.5f * (guideSrc.left[i] + guideSrc.right[i]);
 
-    std::vector<float> dubMono(dubSrc.left.size(), 0.0f);
-    for (size_t i = 0; i < dubMono.size(); ++i)
+    const size_t dubLen = std::min(dubSrc.left.size(), dubSrc.right.size());
+    std::vector<float> dubMono(dubLen, 0.0f);
+    for (size_t i = 0; i < dubLen; ++i)
         dubMono[i] = 0.5f * (dubSrc.left[i] + dubSrc.right[i]);
 
     auto aligned = AraTransientDetector::alignDubToGuide(

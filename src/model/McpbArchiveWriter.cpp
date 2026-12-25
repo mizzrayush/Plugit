@@ -327,13 +327,14 @@ bool McpbArchiveWriter::buildPlugitDocsMcpb(
         return nlohmann::json{{"type", "object"}, {"properties", p}, {"required", r}};
     };
 
+    const std::string nodeCountStr = std::to_string(registry.count());
     const nlohmann::json manifest = {
         {"dxt_version", "0.2"},
         {"manifest_version", "0.2"},
         {"name", "plugit-docs"},
         {"display_name", "Plugit Studio Local Docs & Patch Builder"},
         {"version", "1.0.0"},
-        {"description", "Zero-key offline MCP documentation (599 nodes, 73 runnable Datit programs, 74 Learn tutorials) and local Plugit Patch Builder/Validator."},
+        {"description", "Zero-key offline MCP documentation (" + nodeCountStr + " nodes, 73 runnable Datit programs, 74 Learn tutorials) and local Plugit Patch Builder/Validator."},
         {"author", {{"name", "Plugit"}}},
         {"server", {
             {"type", "binary"},
@@ -344,7 +345,7 @@ bool McpbArchiveWriter::buildPlugitDocsMcpb(
             }}
         }},
         {"tools", nlohmann::json::array({
-            {{"name", "plugit_search_docs"}, {"description", "Search 599 Plugit nodes, 73 Datit programs, and 74 Learn tutorials"},
+            {{"name", "plugit_search_docs"}, {"description", "Search " + nodeCountStr + " Plugit nodes, 73 Datit programs, and 74 Learn tutorials"},
              {"inputSchema", objSchema({"query", "kind", "limit"}, {"query"})}},
             {{"name", "plugit_get_node_spec"}, {"description", "Get exact port names, signal types, and parameter ranges for a Plugit node"},
              {"inputSchema", objSchema({"typeId"}, {"typeId"})}},
@@ -370,7 +371,7 @@ bool McpbArchiveWriter::buildPlugitDocsMcpb(
              {"inputSchema", objSchema({"pathA", "pathB"}, {"pathA", "pathB"})}},
             {{"name", "plugit_reveal_file"}, {"description", "Reveal generated patch or binary in OS file browser"},
              {"inputSchema", objSchema({"path", "dryRun"}, {"path"})}},
-            {{"name", "plugit_export_plugin"}, {"description", "Export .plugit to native Standalone/VST3/CLAP/AU via plugit-cli"},
+            {{"name", "plugit_export_plugin"}, {"description", "Export .plugit to native Windows Standalone/VST3/CLAP (or portable macOS/Linux source) via plugit-cli"},
              {"inputSchema", objSchema({"path", "outDir", "name", "formats", "codegenOnly"}, {"path", "outDir"})}},
             {{"name", "plugit_write_patch_json"}, {"description", "Write & validate a raw PatchDocument JSON object or string directly to .plugit"},
              {"inputSchema", objSchema({"patchJson", "name", "autoRepair", "syncToStudio"}, {"patchJson"})}}
@@ -456,7 +457,7 @@ bool McpbArchiveWriter::buildPlugitDocsMcpb(
             {"docs/cookbooks.json", cookbooksArr.dump(2, ' ', false, nlohmann::json::error_handler_t::replace)},
             {"docs/modules_factory.json", modulesArr.dump(2, ' ', false, nlohmann::json::error_handler_t::replace)},
             {"docs/pitfalls.json", pitfallsArr.dump(2, ' ', false, nlohmann::json::error_handler_t::replace)},
-            {"README.md", "# Plugit Offline Docs & MCP Server\n\nZero Node.js or cloud API key required. Bundles 599 nodes, 73 runnable Datit programs, 10 Modular Cookbooks, schema_v2, and 74 Learn lessons.\n"}
+            {"README.md", "# Plugit Offline Docs & MCP Server\n\nZero Node.js or cloud API key required. Bundles " + nodeCountStr + " nodes, 73 runnable Datit programs, 10 Modular Cookbooks, schema_v2, and 74 Learn lessons.\n"}
         };
         if (hasRealBinary) {
             std::ifstream binIn(exeFsPath, std::ios::binary);

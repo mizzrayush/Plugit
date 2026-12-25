@@ -230,8 +230,8 @@ std::string PortableExportGen::renderPortableCMakeLists(
                 os << "    custom_nodes/" << std::to_string(ci) << "_" << fname << "\n";
         }
         os << ")\n"
-           << "target_include_directories(" << slug << "_custom_nodes PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} \"${PLUGIT_SDK_DIR}/sdk/include\")\n"
-           << "target_link_libraries(" << slug << "_custom_nodes PRIVATE plugit_nodes plugit_core)\n"
+           << "target_include_directories(" << slug << "_custom_nodes PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} \"${PLUGIT_SDK_DIR}/sdk/include\" \"${PLUGIT_SDK_DIR}/src/runtime/include\")\n"
+           << "target_link_libraries(" << slug << "_custom_nodes PRIVATE plugit_nodes plugit_core juce::juce_gui_basics)\n"
            << "foreach(_fmt_target " << slug << "_Standalone " << slug << "_VST3 " << slug << "_CLAP "
            << slug << "_AU " << slug << "_AUv3 " << slug << "_LV2)\n"
            << "    if(TARGET ${_fmt_target})\n"
@@ -246,7 +246,7 @@ std::string PortableExportGen::renderPortableCMakeLists(
     os << ")\n"
        << "target_compile_definitions(" << slug << " PRIVATE\n"
        << "    JUCE_WEB_BROWSER=0\n"
-       << "    JUCE_USE_CURL=0\n"
+       << (cfg.enableNetworking ? "    PLUGIT_EXPORT_NETWORKING=1\n" : "    JUCE_USE_CURL=0\n")
        << "    JUCE_VST3_CAN_REPLACE_VST2=0\n"
        << "    JUCE_DISPLAY_SPLASH_SCREEN=0\n"
        << ")\n\n"
@@ -255,9 +255,9 @@ std::string PortableExportGen::renderPortableCMakeLists(
        << "    juce::juce_recommended_config_flags\n"
        << "    juce::juce_recommended_warning_flags\n"
        << ")\n\n"
-       << "option(PLUGIT_CUSTOM_LICENSING \"Enable custom maker licensing hooks\" OFF)\n"
        << "if(PLUGIT_CUSTOM_LICENSING)\n"
-       << "    target_compile_definitions(" << slug << " PRIVATE PLUGIT_CUSTOM_LICENSING=1)\n"
+       << "    target_compile_definitions(" << slug << " PRIVATE PLUGIT_CUSTOM_LICENSING=1"
+       << (cfg.licensingUi.enabled ? " PLUGIT_ENABLE_LICENSING_UI=1" : "") << ")\n"
        << "endif()\n";
 
     return os.str();

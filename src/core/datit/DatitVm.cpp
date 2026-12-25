@@ -108,7 +108,10 @@ void DatitVmInstance::prepare(
     maxProfiledLine_ = 1;
     for (const auto& sp : program_->pcToSpan)
         maxProfiledLine_ = std::max(maxProfiledLine_, sp.begin.line);
-    lineAccumNs_.assign(maxProfiledLine_ + 1u, 0);
+    lineAccumSize_ = static_cast<size_t>(maxProfiledLine_) + 1u;
+    lineAccumNs_ = std::make_unique<std::atomic<uint64_t>[]>(lineAccumSize_);
+    for (size_t i = 0; i < lineAccumSize_; ++i)
+        lineAccumNs_[i].store(0, std::memory_order_relaxed);
     profiledSampleCount_.store(0, std::memory_order_relaxed);
 
     reset();
@@ -207,32 +210,34 @@ void DatitVmInstance::reset() noexcept
 
 void DatitVmInstance::setSampleRate(double sampleRate) noexcept
 {
-    baseSampleRate_ = std::max(8000.0, sampleRate);
-    activeSampleRate_ = baseSampleRate_ * static_cast<double>(oversampleFactor_);
-    if (program_) {
-        for (size_t i = 0; i < buffers_.size() && i < program_->buffers.size(); ++i) {
-            const auto& desc = program_->buffers[i];
-            if (!desc.scalesWithSampleRate)
-                continue;
-            const int64_t scaled = static_cast<int64_t>(std::llround(desc.capacityPerHz * activeSampleRate_ + desc.capacityBaseOffset));
-            const uint32_t newCap = static_cast<uint32_t>(std::clamp<int64_t>(scaled, 1, 16777216));
-            if (desc.isShared && sharedTableSlots_[i]) {
-                sharedTableSlots_[i]->ensureAllocated(newCap);
-            } else if (!desc.isShared && buffers_[i].samples.size() != newCap) {
-                buffers_[i].prepare(newCap);
-                if (!desc.initialData.empty()) {
-                    const size_t n = std::min(desc.initialData.size(), buffers_[i].samples.size());
-                    std::copy_n(desc.initialData.begin(), n, buffers_[i].samples.begin());
+    try {
+        baseSampleRate_ = std::max(8000.0, sampleRate);
+        activeSampleRate_ = baseSampleRate_ * static_cast<double>(oversampleFactor_);
+        if (program_) {
+            for (size_t i = 0; i < buffers_.size() && i < program_->buffers.size(); ++i) {
+                const auto& desc = program_->buffers[i];
+                if (!desc.scalesWithSampleRate)
+                    continue;
+                const int64_t scaled = static_cast<int64_t>(std::llround(desc.capacityPerHz * activeSampleRate_ + desc.capacityBaseOffset));
+                const uint32_t newCap = static_cast<uint32_t>(std::clamp<int64_t>(scaled, 1, 16777216));
+                if (desc.isShared && sharedTableSlots_[i]) {
+                    sharedTableSlots_[i]->ensureAllocated(newCap);
+                } else if (!desc.isShared && buffers_[i].samples.size() != newCap) {
+                    buffers_[i].prepare(newCap);
+                    if (!desc.initialData.empty()) {
+                        const size_t n = std::min(desc.initialData.size(), buffers_[i].samples.size());
+                        std::copy_n(desc.initialData.begin(), n, buffers_[i].samples.begin());
+                    }
                 }
             }
         }
-    }
-    for (size_t i = 0; i < spectralRunners_.size() && program_ && i < program_->spectralInstances.size(); ++i) {
-        const auto& si = program_->spectralInstances[i];
-        spectralRunners_[i].prepare(activeSampleRate_, si.frameSize, si.overlap);
-    }
-    runInitInternal();
-    evaluateLatencyInternal();
+        for (size_t i = 0; i < spectralRunners_.size() && program_ && i < program_->spectralInstances.size(); ++i) {
+            const auto& si = program_->spectralInstances[i];
+            spectralRunners_[i].prepare(activeSampleRate_, si.frameSize, si.overlap);
+        }
+        runInitInternal();
+        evaluateLatencyInternal();
+    } catch (...) {}
 }
 
 void DatitVmInstance::setParam(uint32_t slot, float plainValue) noexcept
@@ -276,7 +281,10 @@ void DatitVmInstance::evaluateLatencyInternal() noexcept
 void DatitVmInstance::setProfilingEnabled(bool enabled) noexcept
 {
     if (enabled && !profilingEnabled_.load(std::memory_order_relaxed)) {
-        std::fill(lineAccumNs_.begin(), lineAccumNs_.end(), 0);
+        if (lineAccumNs_) {
+            for (size_t i = 0; i < lineAccumSize_; ++i)
+                lineAccumNs_[i].store(0, std::memory_order_relaxed);
+        }
         profiledSampleCount_.store(0, std::memory_order_relaxed);
     }
     profilingEnabled_.store(enabled, std::memory_order_relaxed);
@@ -285,11 +293,12 @@ void DatitVmInstance::setProfilingEnabled(bool enabled) noexcept
 void DatitVmInstance::readLineProfile(std::vector<std::pair<uint32_t, double>>& outNsPerSample) const
 {
     outNsPerSample.clear();
+    if (!lineAccumNs_) return;
     const uint64_t n = std::max<uint64_t>(1, profiledSampleCount_.load(std::memory_order_relaxed));
-    for (uint32_t line = 1; line < static_cast<uint32_t>(lineAccumNs_.size()); ++line) {
-        if (lineAccumNs_[line] > 0) {
-            outNsPerSample.emplace_back(line, static_cast<double>(lineAccumNs_[line]) / static_cast<double>(n));
-        }
+    for (uint32_t line = 1; line < static_cast<uint32_t>(lineAccumSize_); ++line) {
+        const uint64_t v = lineAccumNs_[line].load(std::memory_order_relaxed);
+        if (v > 0)
+            outNsPerSample.emplace_back(line, static_cast<double>(v) / static_cast<double>(n));
     }
 }
 
@@ -477,9 +486,9 @@ DatitVmInstance::ExecResult DatitVmInstance::executeRange(
             const uint32_t ln = program_->pcToSpan[curPc].begin.line;
             if (ln != 0 && ln != lastProfLine) {
                 const auto now = std::chrono::steady_clock::now();
-                if (lastProfLine > 0 && lastProfLine < lineAccumNs_.size()) {
+                if (lineAccumNs_ && lastProfLine > 0 && lastProfLine < lineAccumSize_) {
                     const auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(now - lineStart).count();
-                    if (ns > 0) lineAccumNs_[lastProfLine] += static_cast<uint64_t>(ns);
+                    if (ns > 0) lineAccumNs_[lastProfLine].fetch_add(static_cast<uint64_t>(ns), std::memory_order_relaxed);
                 }
                 lastProfLine = ln;
                 lineStart = now;
@@ -529,8 +538,16 @@ DatitVmInstance::ExecResult DatitVmInstance::executeRange(
         case OpCode::AddI:   rI(ins.dst) = rI(ins.a) + rI(ins.b); break;
         case OpCode::SubI:   rI(ins.dst) = rI(ins.a) - rI(ins.b); break;
         case OpCode::MulI:   rI(ins.dst) = rI(ins.a) * rI(ins.b); break;
-        case OpCode::DivI:   rI(ins.dst) = (rI(ins.b) != 0) ? (rI(ins.a) / rI(ins.b)) : 0; break;
-        case OpCode::ModI:   rI(ins.dst) = (rI(ins.b) != 0) ? (rI(ins.a) % rI(ins.b)) : 0; break;
+        case OpCode::DivI: {
+            const int64_t a = rI(ins.a), b = rI(ins.b);
+            rI(ins.dst) = (b == 0) ? 0 : ((a == std::numeric_limits<int64_t>::min() && b == -1) ? a : (a / b));
+            break;
+        }
+        case OpCode::ModI: {
+            const int64_t a = rI(ins.a), b = rI(ins.b);
+            rI(ins.dst) = (b == 0 || (a == std::numeric_limits<int64_t>::min() && b == -1)) ? 0 : (a % b);
+            break;
+        }
         case OpCode::NegI:   rI(ins.dst) = -rI(ins.a); break;
         case OpCode::BitAnd: rI(ins.dst) = rI(ins.a) & rI(ins.b); break;
         case OpCode::BitOr:  rI(ins.dst) = rI(ins.a) | rI(ins.b); break;

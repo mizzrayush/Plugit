@@ -106,6 +106,10 @@ AudioReferenceFeatures ReferenceAudioAnalyzer::analyzeWavFile(const std::filesys
 
     if (channels == 0 || dataLen == 0 || (audioFmt != 1 && audioFmt != 3))
         return {};
+    if (audioFmt == 3 && bits != 32)
+        return {};
+    if (audioFmt == 1 && bits != 8 && bits != 16 && bits != 24)
+        return {};
     const size_t bytesPerSample = std::max<size_t>(1, bits / 8);
     const size_t frameBytes = bytesPerSample * channels;
     const size_t frames = std::min<size_t>(dataLen / frameBytes, static_cast<size_t>(sampleRate) * 10);
@@ -119,9 +123,20 @@ AudioReferenceFeatures ReferenceAudioAnalyzer::analyzeWavFile(const std::filesys
                 std::memcpy(&v, p, 4);
                 return std::isfinite(v) ? v : 0.0f;
             }
+            if (bits == 8) {
+                return (static_cast<float>(p[0]) - 128.0f) / 128.0f;
+            }
             if (bits == 16) {
                 const int16_t s = static_cast<int16_t>(readU16(p));
                 return static_cast<float>(s) / 32768.0f;
+            }
+            if (bits == 24) {
+                int32_t s = static_cast<int32_t>(p[0])
+                    | (static_cast<int32_t>(p[1]) << 8)
+                    | (static_cast<int32_t>(p[2]) << 16);
+                if (s & 0x00800000)
+                    s |= static_cast<int32_t>(0xFF000000);
+                return static_cast<float>(s) / 8388608.0f;
             }
             return 0.0f;
         };

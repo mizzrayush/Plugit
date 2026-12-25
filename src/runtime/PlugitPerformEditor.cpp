@@ -246,6 +246,10 @@ void PlugitPerformEditor::showLicenseOverlay(bool visible)
 void PlugitPerformEditor::timerCallback()
 {
     syncToolbarLabels();
+    if (uiStateDirty_) {
+        uiStateDirty_ = false;
+        saveUiState();
+    }
 }
 
 void PlugitPerformEditor::syncToolbarLabels()
@@ -315,7 +319,7 @@ void PlugitPerformEditor::resized()
         licenseOverlay_->setBounds(getLocalBounds());
 
     if (uiStateLoaded_)
-        saveUiState();
+        uiStateDirty_ = true;
 }
 
 void PlugitPerformEditor::visibilityChanged()

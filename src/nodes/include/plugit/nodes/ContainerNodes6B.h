@@ -67,6 +67,8 @@ private:
     std::atomic<int> oversampleParam_{0}; // 0=1x, 1=2x, 2=4x
     std::atomic<int> showPanelParam_{0};
     std::atomic<uint32_t> cachedLatencySamples_{0};
+    std::atomic<uint32_t> innerBaseLatency_{0};
+    std::atomic<bool> hasDynamicPorts_{false};
     double sampleRate_ = 48000.0;
     float smoothEnable_ = 1.0f;
 
@@ -163,6 +165,7 @@ private:
     std::atomic<bool> panicRequested_{false};
     std::atomic<size_t> lastActiveVoices_{0};
     std::atomic<uint32_t> cachedLatencySamples_{0};
+    std::atomic<uint32_t> innerBaseLatency_{0};
 
     std::atomic<PolyVoiceSnapshot6B*> activeSnapshot_{nullptr};
     std::unique_ptr<PolyVoiceSnapshot6B> ownedSnapshot_;
@@ -225,6 +228,7 @@ private:
     std::atomic<int> oversampleParam_{0};
     std::atomic<int> showPanelParam_{0};
     std::atomic<uint32_t> cachedLatencySamples_{0};
+    std::atomic<uint32_t> innerBaseLatency_{0};
     double sampleRate_ = 48000.0;
     float smoothEnable_ = 1.0f;
 
@@ -275,6 +279,8 @@ private:
     std::atomic<int> oversampleParam_{0};
     std::atomic<bool> dcBlockParam_{false};
     std::atomic<uint32_t> cachedLatencySamples_{0};
+    std::atomic<uint32_t> innerBaseLatency_{0};
+    std::atomic<bool> hasDynamicPorts_{false};
     double sampleRate_ = 48000.0;
     float smoothEnable_ = 1.0f;
     float dcPrevInL_ = 0.0f, dcPrevOutL_ = 0.0f;

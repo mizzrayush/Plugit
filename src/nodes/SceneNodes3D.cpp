@@ -230,15 +230,23 @@ public:
         if (!loaded_.valid && errOut) *errOut = loaded_.diagnostic;
         return loaded_.valid;
     }
-    [[nodiscard]] std::string_view getProgramSource() const noexcept override { return assetPath_; }
-    [[nodiscard]] const core::scene::MeshData* asLoadedMesh() const noexcept override { return loaded_.valid ? &loaded_ : nullptr; }
+    [[nodiscard]] std::string_view getProgramSource() const noexcept override
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return assetPath_;
+    }
+    [[nodiscard]] const core::scene::MeshData* asLoadedMesh() const noexcept override
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return loaded_.valid ? &loaded_ : nullptr;
+    }
     void processSubBlock(const core::ProcessContext&, std::span<const core::PortView>, std::span<core::PortView> outputs) noexcept override
     {
         emit3dToken(outputs[0], 3004.0);
     }
 
 private:
-    std::mutex mutex_;
+    mutable std::mutex mutex_;
     std::string assetPath_;
     core::scene::MeshData loaded_;
     uint32_t clipIndex_ = 0;

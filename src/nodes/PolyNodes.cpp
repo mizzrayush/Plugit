@@ -76,13 +76,7 @@ void PolyContainerNode::setParameter(uint32_t idx, float value) noexcept
 
 void PolyContainerNode::updateLatencyCache() noexcept
 {
-    uint32_t innerMax = 0u;
-    if (ownedSnapshot_) {
-        for (size_t v = 0; v < ownedSnapshot_->voiceCount && v < ownedSnapshot_->voiceTapes.size(); ++v) {
-            if (ownedSnapshot_->voiceTapes[v])
-                innerMax = std::max(innerMax, ownedSnapshot_->voiceTapes[v]->totalLatencySamples);
-        }
-    }
+    uint32_t innerMax = innerBaseLatency_.load(std::memory_order_relaxed);
     const int ch = oversampleParam_.load(std::memory_order_relaxed);
     const int f = (ch >= 3) ? 8 : (ch == 2 ? 4 : (ch == 1 ? 2 : 1));
     if (f > 1) {
@@ -94,6 +88,14 @@ void PolyContainerNode::updateLatencyCache() noexcept
 
 std::unique_ptr<RetiredResource> PolyContainerNode::swapSnapshot(std::unique_ptr<PolyVoiceSnapshot> next)
 {
+    uint32_t innerMax = 0u;
+    if (next) {
+        for (size_t v = 0; v < next->voiceCount && v < next->voiceTapes.size(); ++v) {
+            if (next->voiceTapes[v])
+                innerMax = std::max(innerMax, next->voiceTapes[v]->totalLatencySamples);
+        }
+    }
+    innerBaseLatency_.store(innerMax, std::memory_order_release);
     activeSnapshot_.store(next.get(), std::memory_order_seq_cst);
     auto old = std::move(ownedSnapshot_);
     ownedSnapshot_ = std::move(next);
@@ -267,12 +269,16 @@ void MacroGroupNode::setDynamicPorts(std::vector<PortDescriptor> ports, std::vec
     dynamicPorts_ = std::move(ports);
     for (size_t i = 0; i < dynamicPorts_.size() && i < dynamicPortNames_.size(); ++i)
         dynamicPorts_[i].name = dynamicPortNames_[i].c_str();
+    hasDynamicPorts_.store(!dynamicPorts_.empty(), std::memory_order_release);
+    updateLatencyCache();
 }
 
 void MacroGroupNode::clearDynamicPorts()
 {
     dynamicPorts_.clear();
     dynamicPortNames_.clear();
+    hasDynamicPorts_.store(false, std::memory_order_release);
+    updateLatencyCache();
 }
 
 std::span<const ParameterDescriptor> MacroGroupNode::getParameters() const noexcept
@@ -306,8 +312,8 @@ void MacroGroupNode::setParameter(uint32_t idx, float value) noexcept
 
 void MacroGroupNode::updateLatencyCache() noexcept
 {
-    uint32_t lat = (ownedSnapshot_ && ownedSnapshot_->tape) ? ownedSnapshot_->tape->totalLatencySamples : 0u;
-    if (dynamicPorts_.empty()) {
+    uint32_t lat = innerBaseLatency_.load(std::memory_order_relaxed);
+    if (!hasDynamicPorts_.load(std::memory_order_acquire)) {
         const int ch = oversampleParam_.load(std::memory_order_relaxed);
         const int f = (ch >= 3) ? 8 : (ch == 2 ? 4 : (ch == 1 ? 2 : 1));
         if (f > 1) {
@@ -320,6 +326,8 @@ void MacroGroupNode::updateLatencyCache() noexcept
 
 std::unique_ptr<RetiredResource> MacroGroupNode::swapSnapshot(std::unique_ptr<MacroSnapshot> next)
 {
+    const uint32_t baseLat = (next && next->tape) ? next->tape->totalLatencySamples : 0u;
+    innerBaseLatency_.store(baseLat, std::memory_order_release);
     activeSnapshot_.store(next.get(), std::memory_order_seq_cst);
     auto old = std::move(ownedSnapshot_);
     ownedSnapshot_ = std::move(next);
@@ -354,30 +362,47 @@ void MacroGroupNode::processSubBlock(
         mCtx.hostAudioOutRight = outR_.data();
         mCtx.subgraphBridge = &bridge;
         const int osFactor = std::max(1, snap->bakedOsFactor);
-    if (osFactor == 1) {
-        snap->tape->executeSubBlock(mCtx);
-    } else {
-        oversampler_.processStereo(osFactor, n, inputs[1].audioOrCv.data(), inputs[2].audioOrCv.data(),
-                                   outL_.data(), outR_.data(),
-                                   [&](size_t totalOs, float* bL, float* bR) noexcept {
-            for (size_t off = 0; off < totalOs; off += kSubBlockSize) {
-                const size_t chunk = std::min(kSubBlockSize, totalOs - off);
-                std::array<float, kSubBlockSize> subOutL{};
-                std::array<float, kSubBlockSize> subOutR{};
-                ProcessContext oCtx = mCtx;
-                oCtx.sampleRate = ctx.sampleRate * static_cast<double>(osFactor);
-                oCtx.numSamples = chunk;
-                oCtx.hostAudioInLeft = bL + off;
-                oCtx.hostAudioInRight = bR + off;
-                oCtx.hostAudioOutLeft = subOutL.data();
-                oCtx.hostAudioOutRight = subOutR.data();
-                oCtx.hostMidiIn = (off == 0) ? mCtx.hostMidiIn : std::span<const MidiEvent>{};
-                snap->tape->executeSubBlock(oCtx);
-                std::memcpy(bL + off, subOutL.data(), chunk * sizeof(float));
-                std::memcpy(bR + off, subOutR.data(), chunk * sizeof(float));
+        int audIn0 = -1, audIn1 = -1, audOut0 = -1, audOut1 = -1;
+        for (size_t i = 0; i < inputs.size(); ++i) {
+            if (inputs[i].type == SignalType::Audio && inputs[i].audioOrCv.size() >= n && inputs[i].audioOrCv.data() != nullptr) {
+                if (audIn0 < 0) audIn0 = static_cast<int>(i);
+                else if (audIn1 < 0) { audIn1 = static_cast<int>(i); break; }
             }
-        });
-    }
+        }
+        for (size_t i = 0; i < outputs.size(); ++i) {
+            if (outputs[i].type == SignalType::Audio && outputs[i].audioOrCv.size() >= n && outputs[i].audioOrCv.data() != nullptr) {
+                if (audOut0 < 0) audOut0 = static_cast<int>(i);
+                else if (audOut1 < 0) { audOut1 = static_cast<int>(i); break; }
+            }
+        }
+        if (osFactor > 1 && audIn0 >= 0 && audIn1 >= 0 && audOut0 >= 0 && audOut1 >= 0) {
+            oversampler_.processStereo(osFactor, n,
+                                       inputs[static_cast<size_t>(audIn0)].audioOrCv.data(),
+                                       inputs[static_cast<size_t>(audIn1)].audioOrCv.data(),
+                                       outL_.data(), outR_.data(),
+                                       [&](size_t totalOs, float* bL, float* bR) noexcept {
+                for (size_t off = 0; off < totalOs; off += kSubBlockSize) {
+                    const size_t chunk = std::min(kSubBlockSize, totalOs - off);
+                    std::array<float, kSubBlockSize> subOutL{};
+                    std::array<float, kSubBlockSize> subOutR{};
+                    ProcessContext oCtx = mCtx;
+                    oCtx.sampleRate = ctx.sampleRate * static_cast<double>(osFactor);
+                    oCtx.numSamples = chunk;
+                    oCtx.hostAudioInLeft = bL + off;
+                    oCtx.hostAudioInRight = bR + off;
+                    oCtx.hostAudioOutLeft = subOutL.data();
+                    oCtx.hostAudioOutRight = subOutR.data();
+                    oCtx.hostMidiIn = (off == 0) ? mCtx.hostMidiIn : std::span<const MidiEvent>{};
+                    snap->tape->executeSubBlock(oCtx);
+                    std::memcpy(bL + off, subOutL.data(), chunk * sizeof(float));
+                    std::memcpy(bR + off, subOutR.data(), chunk * sizeof(float));
+                }
+            });
+            std::memcpy(outputs[static_cast<size_t>(audOut0)].audioOrCv.data(), outL_.data(), n * sizeof(float));
+            std::memcpy(outputs[static_cast<size_t>(audOut1)].audioOrCv.data(), outR_.data(), n * sizeof(float));
+        } else {
+            snap->tape->executeSubBlock(mCtx);
+        }
 
         const float g = gainParam_.load(std::memory_order_relaxed);
         for (auto& ov : outputs) {

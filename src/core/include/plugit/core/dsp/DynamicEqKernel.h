@@ -368,6 +368,8 @@ struct DynEqBandDsp {
             currentDynGainDb = 0.0f;
             return;
         }
+        if (lastSr <= 0.0)
+            updateCoeffsIfNeeded(p, p.gainDb, sampleRate);
 
         float dynOffsetDb = 0.0f;
         if (std::abs(p.dynRangeDb) > 0.05f) {

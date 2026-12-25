@@ -508,16 +508,17 @@ void DatitIdeComponent::triggerFeedWavDialog()
         return;
     }
 
-    auto launchPicker = [this](uint32_t feedIdx, const std::string& fname) {
-        feedChooser_ = std::make_unique<juce::FileChooser>(
+    juce::Component::SafePointer<DatitIdeComponent> safeMenuThis(this);
+    auto launchPicker = [safeMenuThis](uint32_t feedIdx, const std::string& fname) {
+        if (!safeMenuThis) return;
+        safeMenuThis->feedChooser_ = std::make_unique<juce::FileChooser>(
             "Select Audio File for Feed \"" + juce::String(fname.empty() ? "source" : fname) + "\"",
             juce::File::getSpecialLocation(juce::File::userDocumentsDirectory),
             "*.wav;*.aiff;*.aif;*.flac;*.ogg;*.mp3");
-        juce::Component::SafePointer<DatitIdeComponent> safeThis(this);
-        const uint64_t nid = selectedNodeId_;
-        feedChooser_->launchAsync(
+        const uint64_t nid = safeMenuThis->selectedNodeId_;
+        safeMenuThis->feedChooser_->launchAsync(
             juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
-            [safeThis, nid, feedIdx](const juce::FileChooser& fc) {
+            [safeThis = safeMenuThis, nid, feedIdx](const juce::FileChooser& fc) {
                 if (safeThis == nullptr) return;
                 const auto f = fc.getResult();
                 if (!f.existsAsFile()) return;

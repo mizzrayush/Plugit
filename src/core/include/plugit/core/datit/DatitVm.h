@@ -137,7 +137,8 @@ private:
     // Opt-in per-line profiler accumulators (zero audio allocations)
     std::atomic<bool> profilingEnabled_{false};
     uint32_t maxProfiledLine_ = 0;
-    std::vector<uint64_t> lineAccumNs_;
+    std::unique_ptr<std::atomic<uint64_t>[]> lineAccumNs_;
+    size_t lineAccumSize_ = 0;
     std::atomic<uint64_t> profiledSampleCount_{0};
 
     // Oversampling halfband states per channel (up to 4x -> 2 halfband stages each)

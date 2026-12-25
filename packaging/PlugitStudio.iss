@@ -1,6 +1,6 @@
 ; Plugit Studio Windows Commercial Installer (Inno Setup 6)
 #define MyAppName "Plugit Studio"
-#define MyAppVersion "6.5.0"
+#define MyAppVersion "1.0.0"
 #define MyAppPublisher "Plugit Audio"
 #define MyAppURL "https://plugit.audio"
 #define MyAppExeName "PlugitStudio.exe"
@@ -9,7 +9,7 @@
 #endif
 
 [Setup]
-AppId={{8D63A9F2-4D8E-4E91-9A2B-774C1B6E2026}
+AppId={{7E8B6C91-3C4A-4B08-9C1E-5D9F8B772A10}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppPublisher={#MyAppPublisher}

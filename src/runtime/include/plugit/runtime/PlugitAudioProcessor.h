@@ -443,7 +443,7 @@ private:
     std::array<core::UmpPacket, 256> subBlockUmpScratch_{};
     uint32_t subBlockUmpCount_ = 0;
     std::array<core::UmpPacket, 512> blockUmpScratch_{};
-    size_t blockUmpCount_ = 0;
+    std::atomic<size_t> blockUmpCount_{0};
     juce::MidiBuffer midiOutSwap_;
     struct OversampleAuxScratch {
         std::array<core::dsp::StereoOversampler, core::kMaxAuxOutputBuses> decimators;
@@ -484,7 +484,7 @@ private:
     MidiLearnTable midiLearn_;
     int32_t midiLearnTargetSlot_ = -1;
 
-    double currentSampleRate_ = 48000.0;
+    std::atomic<double> currentSampleRate_{48000.0};
     double fallbackBeatAccum_ = 0.0;
     uint64_t totalSamplesProcessed_ = 0;
     std::atomic<double> liveBpm_{120.0};

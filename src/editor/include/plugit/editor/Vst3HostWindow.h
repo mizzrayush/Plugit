@@ -24,7 +24,6 @@ public:
     void resized() override;
     void parentHierarchyChanged() override;
 
-    std::function<void()> onRequestClose;
     std::function<void()> onMutated;
 
 private:

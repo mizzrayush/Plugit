@@ -466,6 +466,7 @@ void ScenePerformComponent::paintOverlayLocked(
     const model::SceneModel& scene,
     bool gpuBackdropActive)
 {
+    showPerformUtilityBarCached_.store(scene.showPerformUtilityBar, std::memory_order_relaxed);
     auto nodeTreeHasTransport = [](const auto& self, const model::PatchDocument& d) -> bool {
         for (const auto& n : d.nodes()) {
             if (n.typeId.rfind("seq.", 0) == 0
@@ -829,6 +830,11 @@ void ScenePerformComponent::notifyPatchReloaded()
     cachedBgImagePath_.clear();
     cachedBgImage_ = {};
     overlayRepaintNeeded_ = true;
+    {
+        std::lock_guard<std::mutex> lock(processor_.modelMutex());
+        showPerformUtilityBarCached_.store(processor_.patchDocument().scene().showPerformUtilityBar,
+                                           std::memory_order_relaxed);
+    }
     if (hasOverlayModal()) {
         if (rackBrowserOverlay_)
             rackBrowserOverlay_.reset();
@@ -904,8 +910,16 @@ void ScenePerformComponent::mouseMove(const juce::MouseEvent& e)
     const bool nextHdr = (onRequestExitPerform != nullptr && e.position.y <= 36.0f);
     const auto sp = toSceneCoords(e.position);
     juce::String tip;
-    if (handleUtilityBarMouseDown(e.position))
+    if (utilityBarHeight() > 0 && e.position.y < static_cast<float>(utilityBarHeight())) {
+        tip = "Perform Utility Bar: A/B compare, copy, Undo/Redo, Mod routing, live Scope";
+        if (nextHdr != hoverPerformHeader_ || tip != hoveredTooltip_ || hoveredWidgetId_ != 0) {
+            hoverPerformHeader_ = nextHdr;
+            hoveredTooltip_ = tip;
+            hoveredWidgetId_ = 0;
+            refreshUiNow();
+        }
         return;
+    }
 
     if (patchHasTransportCached_ && getWidth() >= 300
         && juce::Rectangle<float>(static_cast<float>(getWidth()) - 122.0f, 8.0f, 110.0f, 26.0f).contains(e.position))

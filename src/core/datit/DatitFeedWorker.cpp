@@ -43,7 +43,7 @@ DatitFeedWorker& DatitFeedWorker::instance()
 
 DatitFeedWorker::DatitFeedWorker()
 {
-    thread_ = std::thread([this]() { workerLoop(); });
+    thread_ = std::thread([this]() { try { workerLoop(); } catch (...) {} });
 }
 
 DatitFeedWorker::~DatitFeedWorker()

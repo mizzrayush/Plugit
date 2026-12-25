@@ -10,3 +10,8 @@ Plugit incorporates the following open-source third-party libraries (all pinned 
 6. **Signalsmith Stretch** (`v1.4.0`) & **Signalsmith Linear** (`v0.6.4`) — Copyright (c) 2023–2024 Geraint Luff / Signalsmith Audio Ltd., licensed under the MIT License (`https://github.com/Signalsmith-Audio/signalsmith-stretch`, `https://github.com/Signalsmith-Audio/linear`).
 7. **RTNeural** (`main @ c74c295`) — Copyright (c) 2021–2024 Jatin Chowdhury, licensed under the BSD-3-Clause License (`https://github.com/jatinchowdhury18/RTNeural`), using bundled **xsimd** (BSD-3-Clause).
 8. **Catch2** (`v3.16.1`, BSL-1.0) — Unit testing framework (`https://github.com/catchorg/Catch2`).
+9. **llama.cpp** (MIT License) — Local GGUF/LoRA inference engine (`https://github.com/ggml-org/llama.cpp`).
+10. **ONNX Runtime** (`v1.20.1`, MIT License) — Cross-platform ML inference runtime with optional DirectML GPU execution (`https://github.com/microsoft/onnxruntime`).
+11. **Roboto** (Apache License 2.0) — Bundled UI typography (`https://fonts.google.com/specimen/Roboto`).
+12. **Celemony ARA SDK** — Audio Random Access 2 integration SDK (subject to Celemony ARA SDK license terms; `https://www.celemony.com/en/service1/about-celemony/technologies`).
+13. **Microsoft Edge WebView2 Loader** — Windows WebView2 runtime loader (`https://developer.microsoft.com/en-us/microsoft-edge/webview2/`).

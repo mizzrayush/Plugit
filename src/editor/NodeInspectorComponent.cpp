@@ -834,6 +834,9 @@ void NodeInspectorComponent::rebuildFields()
     }
 
     bool hasDescs = false;
+    uint64_t deferredMediaNodeId = 0;
+    uint64_t deferredVst3NodeId = 0;
+    bool hasVst3Node = false;
     {
         std::lock_guard<std::mutex> lock(processor_.modelMutex());
         const auto* nm = (inspectedNodeId_ != 0) ? processor_.patchDocument().findNodeRecursive(inspectedNodeId_) : nullptr;
@@ -974,7 +977,7 @@ void NodeInspectorComponent::rebuildFields()
             || nm->typeId == "fx.neural_amp"
             || nm->typeId == "ml.onnx_runtime"
             || nm->typeId == "gen.multisampler")
-            appendAudioPlayerFileRow(nm->id);
+            deferredMediaNodeId = nm->id;
 
         if ((nm->typeId == "core.macro_group" || nm->typeId == "mod.module") && nm->subgraph != nullptr)
             appendSubgraphPortSection(*nm);
@@ -988,14 +991,8 @@ void NodeInspectorComponent::rebuildFields()
         }
 
         if (vst3Section_) {
-            const bool isVst3 = (nm->typeId == "host.vst3");
-            vst3Section_->setVisible(isVst3);
-            if (isVst3) {
-                vst3Section_->setNodeId(nm->id);
-                vst3Section_->rebuild();
-            } else {
-                vst3Section_->setNodeId(0);
-            }
+            hasVst3Node = (nm->typeId == "host.vst3");
+            deferredVst3NodeId = hasVst3Node ? nm->id : 0;
         }
 
         int inCount = 0, outCount = 0;
@@ -1007,6 +1004,19 @@ void NodeInspectorComponent::rebuildFields()
             "ID #" + juce::String(nm->id) + "  |  Ports: " + juce::String(inCount) + " in / " + juce::String(outCount) + " out"
             + (nm->subgraph ? "  |  [Double-Click Subgraph]" : ""),
             juce::dontSendNotification);
+    }
+
+    // Call child builders OUTSIDE modelMutex_ (they lock modelMutex_ internally)
+    if (deferredMediaNodeId != 0)
+        appendAudioPlayerFileRow(deferredMediaNodeId);
+    if (vst3Section_) {
+        vst3Section_->setVisible(hasVst3Node);
+        if (hasVst3Node) {
+            vst3Section_->setNodeId(deferredVst3NodeId);
+            vst3Section_->rebuild();
+        } else {
+            vst3Section_->setNodeId(0);
+        }
     }
 
     resized();

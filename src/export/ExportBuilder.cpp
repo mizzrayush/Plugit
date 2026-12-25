@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <sstream>
+#include <thread>
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -40,7 +41,10 @@ std::filesystem::path findVsVars64()
     if (pf86) {
         const auto vswhere = std::filesystem::path(pf86) / "Microsoft Visual Studio" / "Installer" / "vswhere.exe";
         if (std::filesystem::exists(vswhere, ec)) {
-            const auto tmpOut = std::filesystem::temp_directory_path() / "plugit_vs_path.txt";
+            static std::atomic<uint64_t> tmpSeq{0};
+            const auto tmpOut = std::filesystem::temp_directory_path()
+                / ("plugit_vs_path_" + std::to_string(std::hash<std::thread::id>{}(std::this_thread::get_id()))
+                   + "_" + std::to_string(tmpSeq.fetch_add(1, std::memory_order_relaxed)) + ".txt");
             const std::string cmd = "\"\"" + vswhere.string()
                                   + "\" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath > \""
                                   + tmpOut.string() + "\"\"";

@@ -277,15 +277,27 @@ BundleImportResult PatchBundle::importBundle(
     if (bundle.contains("embeddedAssets") && bundle["embeddedAssets"].is_array()) {
         std::error_code ec;
         std::filesystem::create_directories(extractAssetDir, ec);
+        const auto canonRoot = std::filesystem::weakly_canonical(extractAssetDir, ec);
         for (const auto& entry : bundle["embeddedAssets"]) {
             if (!entry.is_object()) continue;
-            const std::string id = entry.value("id", "");
-            const std::string fname = sanitizeFileName(entry.value("fileName", "asset.bin"));
-            const std::string b64 = entry.value("base64", "");
-            if (id.empty() || b64.empty()) continue;
+            const std::string rawId = (entry.contains("id") && entry["id"].is_string()) ? entry["id"].get<std::string>() : "";
+            const std::string rawFname = (entry.contains("fileName") && entry["fileName"].is_string()) ? entry["fileName"].get<std::string>() : "asset.bin";
+            const std::string id = sanitizeFileName(rawId);
+            const std::string fname = sanitizeFileName(rawFname);
+            const std::string b64 = (entry.contains("base64") && entry["base64"].is_string()) ? entry["base64"].get<std::string>() : "";
+            if (rawId.empty() || id.empty() || b64.empty()) continue;
 
             const auto decoded = base64Decode(b64);
             const auto outAsset = extractAssetDir / (id + "_" + fname);
+            const auto canonOut = std::filesystem::weakly_canonical(outAsset, ec);
+            if (!canonRoot.empty() && !canonOut.empty()) {
+                const auto rootStr = canonRoot.generic_string();
+                const auto outStr = canonOut.generic_string();
+                if (outStr.size() < rootStr.size() || outStr.compare(0, rootStr.size(), rootStr) != 0) {
+                    res.error = "Rejected unsafe bundled asset path: " + rawId;
+                    return res;
+                }
+            }
             std::ofstream aofs(outAsset, std::ios::binary | std::ios::trunc);
             if (!aofs.is_open()) {
                 res.error = "Failed to extract bundled asset: " + fname;
@@ -295,7 +307,7 @@ BundleImportResult PatchBundle::importBundle(
                 aofs.write(reinterpret_cast<const char*>(decoded.data()), static_cast<std::streamsize>(decoded.size()));
             aofs.close();
 
-            const std::string uri = std::string(kBundleSchemePrefix) + id + "/" + fname;
+            const std::string uri = std::string(kBundleSchemePrefix) + rawId + "/" + fname;
             uriToDisk[uri] = outAsset.string();
             ++res.assetsExtracted;
         }
@@ -305,8 +317,13 @@ BundleImportResult PatchBundle::importBundle(
     if (!uriToDisk.empty())
         rewriteBundleUrisInJsonTree(patchJson, uriToDisk);
 
-    if (!outDoc.fromJson(patchJson, registry)) {
-        res.error = "Failed to load patch document from bundle.";
+    try {
+        if (!outDoc.fromJson(patchJson, registry)) {
+            res.error = "Failed to load patch document from bundle.";
+            return res;
+        }
+    } catch (const std::exception& e) {
+        res.error = std::string("Failed to parse patch document from bundle: ") + e.what();
         return res;
     }
 

@@ -128,9 +128,9 @@ int runExportDocsCommand(const std::string& outDir)
             << "<div class=\"card\"><span class=\"badge\">Nodes</span><h2>" << reg.count()
             << " Built-in Nodes</h2><p>Pure C++20 zero-allocation DSP, MIDI, CV, 2D/3D Scenes, Datit VM &amp; VST3 Hosting.</p></div>"
             << "<div class=\"card\"><span class=\"badge\">Showcases</span><h2>" << showcases.size()
-            << " Flagship Showcases</h2><p>Boutique instruments, effects, MIDI FX (AU aumi), 3D/2D game worlds &amp; Eurorack skiffs.</p></div>"
-            << "<div class=\"card\"><span class=\"badge\">Direct Export</span><h2>VST3 / CLAP / AU / Standalone</h2>"
-            << "<p>Selective node linking, 128-slot Studio or exact Exported DAW parameter routing, and CI/macOS Universal packaging.</p></div>"
+            << " Flagship Showcases</h2><p>Boutique instruments, effects, MIDI FX, 3D/2D game worlds &amp; Eurorack skiffs.</p></div>"
+            << "<div class=\"card\"><span class=\"badge\">Direct Export</span><h2>VST3 / CLAP / Standalone</h2>"
+            << "<p>Selective node linking, 128-slot Studio or exact Exported DAW parameter routing, and portable CMake/CI packaging.</p></div>"
             << "</div></main></body></html>\n";
     }
 

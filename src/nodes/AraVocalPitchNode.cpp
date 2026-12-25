@@ -57,7 +57,10 @@ public:
 
     void reset() noexcept override { stretch_.reset(); }
 
-    uint32_t getLatencySamples() const noexcept override { return stretch_.latencySamples(); }
+    uint32_t getLatencySamples() const noexcept override
+    {
+        return lastUsedLiveStretch_.load(std::memory_order_relaxed) ? stretch_.latencySamples() : 0u;
+    }
 
     void setParameter(uint32_t idx, float value) noexcept override
     {
@@ -125,6 +128,7 @@ public:
         const bool needLiveStretch = p.autoTune
             || std::abs(p.semitones) > 0.01f
             || std::abs(p.formantShift) > 0.01f;
+        lastUsedLiveStretch_.store(needLiveStretch, std::memory_order_relaxed);
 
         if (needLiveStretch) {
             stretch_.processBlock(n, p, inL.data(), inR.data(), wetL.data(), wetR.data());
@@ -166,6 +170,7 @@ public:
 private:
     dsp::StretchPitchEngine stretch_;
     std::atomic<core::ara::AraSharedClipStore*> clipStore_{nullptr};
+    std::atomic<bool> lastUsedLiveStretch_{false};
     std::string clipId_{"default"};
     std::atomic<float> snapAmount_{0.75f};
     std::atomic<float> driftFlatten_{0.45f};

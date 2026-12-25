@@ -324,7 +324,7 @@ DfdStreamEngine::DfdStreamEngine()
     : voicesStorage_(std::make_unique<std::array<VoiceSlot, kMaxVoices>>())
     , voices_(*voicesStorage_)
 {
-    worker_ = std::thread([this]() { workerLoop(); });
+    worker_ = std::thread([this]() { try { workerLoop(); } catch (...) {} });
 }
 
 DfdStreamEngine::~DfdStreamEngine()

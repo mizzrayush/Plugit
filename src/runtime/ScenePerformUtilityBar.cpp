@@ -47,9 +47,7 @@ UtilBarRects computeUtilBarRects(int width, bool modActive) noexcept
 
 int ScenePerformComponent::utilityBarHeight() const noexcept
 {
-    if (studioUtilityBarEnabled_)
-        return 26;
-    if (processor_.patchDocument().scene().showPerformUtilityBar)
+    if (studioUtilityBarEnabled_ || showPerformUtilityBarCached_.load(std::memory_order_relaxed))
         return 26;
     return 0;
 }
@@ -69,6 +67,7 @@ bool ScenePerformComponent::applyPerformModDrop(const std::string& sourceName, u
     if (targetWidgetId == 0 || sourceName.empty())
         return false;
     bool applied = false;
+    bool recompile = false;
     {
         std::lock_guard<std::mutex> lock(processor_.modelMutex());
         auto& doc = processor_.patchDocument();
@@ -80,10 +79,56 @@ bool ScenePerformComponent::applyPerformModDrop(const std::string& sourceName, u
                 doc.commitHistoryCheckpoint("Mod Route: " + sourceName + " -> " + w->label);
                 w->modulationDisplay = true;
                 w->knobModAmount = 0.55f;
+                const uint64_t dstNodeId = w->binding.targetNodeId;
+                if (dstNodeId != 0) {
+                    const auto* dstNode = doc.findNode(dstNodeId);
+                    const auto* dstMeta = dstNode ? processor_.registry().find(dstNode->typeId) : nullptr;
+                    if (dstMeta != nullptr) {
+                        uint32_t cvInPort = UINT32_MAX;
+                        uint32_t inIdx = 0;
+                        for (const auto& pd : dstMeta->ports) {
+                            if (pd.isOutput) continue;
+                            if (pd.type == core::SignalType::CV) {
+                                bool occupied = false;
+                                for (const auto& c : doc.cables()) {
+                                    if (c.dstNodeId == dstNodeId && c.dstPort == inIdx) {
+                                        occupied = true;
+                                        break;
+                                    }
+                                }
+                                if (!occupied) {
+                                    cvInPort = inIdx;
+                                    break;
+                                }
+                            }
+                            ++inIdx;
+                        }
+                        if (cvInPort != UINT32_MAX) {
+                            const std::string wantedType =
+                                (sourceName == "LFO 1") ? "mod.lfo"
+                                : ((sourceName == "Env 1") ? "mod.adsr"
+                                   : ((sourceName == "Vel" || sourceName == "ModWhl") ? "midi.cc_to_cv" : "mod.lfo"));
+                            uint64_t srcNodeId = 0;
+                            for (const auto& n : doc.nodes()) {
+                                if (n.typeId == wantedType) { srcNodeId = n.id; break; }
+                            }
+                            if (srcNodeId == 0 && processor_.registry().find(wantedType) != nullptr) {
+                                srcNodeId = doc.addNode(processor_.registry(), wantedType,
+                                                        dstNode->x - 190.0f, dstNode->y + 90.0f, false);
+                            }
+                            if (srcNodeId != 0) {
+                                (void)doc.addCable(core::SignalType::CV, srcNodeId, 0, dstNodeId, cvInPort, false);
+                                recompile = true;
+                            }
+                        }
+                    }
+                }
                 applied = true;
             }
         }
     }
+    if (recompile)
+        processor_.recompileGraph();
     if (applied) {
         overlayRepaintNeeded_ = true;
         refreshUiNow();

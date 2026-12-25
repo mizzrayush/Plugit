@@ -386,17 +386,17 @@ void PlugitExportedProcessor::appendCustomTapeBindings(core::CompiledExecutionTa
 
 void PlugitExportedProcessor::syncRegisteredParametersFromPatch()
 {
+    // Caller may hold modelMutex_; collect normalized values without calling host notifier under lock.
     for (size_t i = 0; i < spec_.parameters.size() && i < registeredParams_.size(); ++i) {
         const auto& ep = spec_.parameters[i];
         if (const auto* nm = patchDoc_.findNodeRecursive(ep.targetNodeId)) {
             if (const auto it = nm->params.find(ep.targetParamName); it != nm->params.end()) {
-                if (auto* p = registeredParams_[i]) {
-                    p->setValueNotifyingHost(p->convertTo0to1(it->second));
-                    lastAppliedSlotValues_[i] = -1.0f;
-                }
+                if (auto* p = registeredParams_[i])
+                    static_cast<juce::AudioProcessorParameter*>(p)->setValue(p->convertTo0to1(it->second));
             }
         }
     }
+    triggerParamResync();
 }
 
 void PlugitExportedProcessor::flushRegisteredParametersToPatch()

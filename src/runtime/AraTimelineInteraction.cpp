@@ -7,12 +7,6 @@ namespace plugit::runtime {
 
 namespace {
 
-std::unique_ptr<juce::FileChooser>& sharedTimelineChooser()
-{
-    static std::unique_ptr<juce::FileChooser> fc;
-    return fc;
-}
-
 int64_t sceneXToSample(const PlugitAudioProcessor& processor, juce::Rectangle<float> bounds, float sceneX, int64_t totalSamples)
 {
     const auto grid = AraInspectorOverlay::computeGridArea(bounds);
@@ -23,17 +17,19 @@ int64_t sceneXToSample(const PlugitAudioProcessor& processor, juce::Rectangle<fl
     return std::clamp<int64_t>(static_cast<int64_t>(std::llround(start + norm * winLen)), 0, std::max<int64_t>(0, totalSamples - 1));
 }
 
-void launchAudioFilePicker(PlugitAudioProcessor& processor)
+void launchAudioFilePicker(juce::Component& owner, PlugitAudioProcessor& processor)
 {
-    sharedTimelineChooser() = std::make_unique<juce::FileChooser>(
+    auto chooser = std::make_shared<juce::FileChooser>(
         "Select Audio File for ARA2 Analysis",
         juce::File::getSpecialLocation(juce::File::userDocumentsDirectory),
         "*.wav;*.aiff;*.aif;*.flac;*.ogg;*.mp3");
+    juce::Component::SafePointer<juce::Component> safeOwner(&owner);
     auto* procPtr = &processor;
-    sharedTimelineChooser()->launchAsync(
+    chooser->launchAsync(
         juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
-        [procPtr](const juce::FileChooser& chooser) {
-            const auto f = chooser.getResult();
+        [safeOwner, procPtr, chooser](const juce::FileChooser& c) {
+            if (!safeOwner) return;
+            const auto f = c.getResult();
             if (f.existsAsFile()) {
                 (void)procPtr->araSession().loadAudioFile(f, nullptr);
                 procPtr->araSession().clipStore().setPlayheadSample(0);
@@ -41,17 +37,19 @@ void launchAudioFilePicker(PlugitAudioProcessor& processor)
         });
 }
 
-void launchMidiExportPicker(PlugitAudioProcessor& processor)
+void launchMidiExportPicker(juce::Component& owner, PlugitAudioProcessor& processor)
 {
-    sharedTimelineChooser() = std::make_unique<juce::FileChooser>(
+    auto chooser = std::make_shared<juce::FileChooser>(
         "Export ARA2 Notes to Standard MIDI (.mid)",
         juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("melodya_ara2.mid"),
         "*.mid");
+    juce::Component::SafePointer<juce::Component> safeOwner(&owner);
     auto* procPtr = &processor;
-    sharedTimelineChooser()->launchAsync(
+    chooser->launchAsync(
         juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles,
-        [procPtr](const juce::FileChooser& chooser) {
-            auto f = chooser.getResult();
+        [safeOwner, procPtr, chooser](const juce::FileChooser& c) {
+            if (!safeOwner) return;
+            auto f = c.getResult();
             if (f != juce::File{}) {
                 if (!f.hasFileExtension(".mid"))
                     f = f.withFileExtension("mid");
@@ -60,17 +58,19 @@ void launchMidiExportPicker(PlugitAudioProcessor& processor)
         });
 }
 
-void launchWavExportPicker(PlugitAudioProcessor& processor)
+void launchWavExportPicker(juce::Component& owner, PlugitAudioProcessor& processor)
 {
-    sharedTimelineChooser() = std::make_unique<juce::FileChooser>(
+    auto chooser = std::make_shared<juce::FileChooser>(
         "Export Tuned & Harmonized Clip (.wav)",
         juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("melodya_render.wav"),
         "*.wav");
+    juce::Component::SafePointer<juce::Component> safeOwner(&owner);
     auto* procPtr = &processor;
-    sharedTimelineChooser()->launchAsync(
+    chooser->launchAsync(
         juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles,
-        [procPtr](const juce::FileChooser& chooser) {
-            auto f = chooser.getResult();
+        [safeOwner, procPtr, chooser](const juce::FileChooser& c) {
+            if (!safeOwner) return;
+            auto f = c.getResult();
             if (f != juce::File{}) {
                 if (!f.hasFileExtension(".wav"))
                     f = f.withFileExtension("wav");
@@ -87,8 +87,9 @@ void scrubAtSceneX(PlugitAudioProcessor& processor, juce::Rectangle<float> bound
     processor.araSession().clipStore().setPlayheadSample(sceneXToSample(processor, bounds, sceneX, clip.numSamples()));
 }
 
-void openTimelineContextMenu(PlugitAudioProcessor& processor, juce::Rectangle<float> bounds, juce::Point<float> sp, juce::Point<int> screenPt)
+void openTimelineContextMenu(juce::Component& owner, PlugitAudioProcessor& processor, juce::Rectangle<float> bounds, juce::Point<float> sp, juce::Point<int> screenPt)
 {
+    juce::Component::SafePointer<juce::Component> safeOwner(&owner);
     auto* procPtr = &processor;
     auto& ara = procPtr->araSession();
     const uint64_t selId = ara.selectedNoteId();
@@ -122,9 +123,10 @@ void openTimelineContextMenu(PlugitAudioProcessor& processor, juce::Rectangle<fl
     m.addItem(19, ara.clipStore().isAuditionPlaying() ? "Stop Clip Audition" : "Play Clip Audition");
 
     m.showMenuAsync(juce::PopupMenu::Options().withTargetScreenArea({screenPt.x, screenPt.y, 1, 1}),
-        [procPtr, selId, clickSample](int choice) {
+        [safeOwner, procPtr, selId, clickSample](int choice) {
+            if (!safeOwner) return;
             auto& s = procPtr->araSession();
-            if (choice == 1) launchAudioFilePicker(*procPtr);
+            if (choice == 1) launchAudioFilePicker(*safeOwner, *procPtr);
             else if (choice == 2) s.loadDemoVocalClip(48000.0);
             else if (choice == 3) s.snapAllNotesToScale();
             else if (choice == 4) s.flattenPitchDrift();
@@ -138,8 +140,8 @@ void openTimelineContextMenu(PlugitAudioProcessor& processor, juce::Rectangle<fl
             else if (choice == 12) (void)s.addWarpMarkerAtSample(clickSample);
             else if (choice == 13) (void)s.undo();
             else if (choice == 14) (void)s.redo();
-            else if (choice == 15) launchMidiExportPicker(*procPtr);
-            else if (choice == 16) launchWavExportPicker(*procPtr);
+            else if (choice == 15) launchMidiExportPicker(*safeOwner, *procPtr);
+            else if (choice == 16) launchWavExportPicker(*safeOwner, *procPtr);
             else if (choice == 17) s.resetAllEdits();
             else if (choice == 18) s.setPitchViewMode(!s.pitchViewMode());
             else if (choice == 19) s.clipStore().setAuditionPlaying(!s.clipStore().isAuditionPlaying());
@@ -149,7 +151,7 @@ void openTimelineContextMenu(PlugitAudioProcessor& processor, juce::Rectangle<fl
 } // namespace
 
 bool AraTimelinePainter::handleMouseDown(
-    juce::Component&,
+    juce::Component& owner,
     PlugitAudioProcessor& processor,
     const model::SceneWidgetModel&,
     juce::Rectangle<float> bounds,
@@ -157,7 +159,7 @@ bool AraTimelinePainter::handleMouseDown(
     juce::Point<float> sp)
 {
     if (e.mods.isRightButtonDown()) {
-        openTimelineContextMenu(processor, bounds, sp, e.getScreenPosition());
+        openTimelineContextMenu(owner, processor, bounds, sp, e.getScreenPosition());
         return true;
     }
 
@@ -173,7 +175,7 @@ bool AraTimelinePainter::handleMouseDown(
         ara.clipStore().setAuditionPlaying(!ara.clipStore().isAuditionPlaying());
         return true;
     case AraTimelineHitResult::Zone::ToolbarDemoClip: ara.loadDemoVocalClip(48000.0); return true;
-    case AraTimelineHitResult::Zone::ToolbarLoadFile: launchAudioFilePicker(processor); return true;
+    case AraTimelineHitResult::Zone::ToolbarLoadFile: launchAudioFilePicker(owner, processor); return true;
     case AraTimelineHitResult::Zone::ToolSelectPitch:   ara.setActiveTool(core::ara::AraTimelineTool::Pitch); return true;
     case AraTimelineHitResult::Zone::ToolSelectVibrato: ara.setActiveTool(core::ara::AraTimelineTool::DriftVibrato); return true;
     case AraTimelineHitResult::Zone::ToolSelectFormant: ara.setActiveTool(core::ara::AraTimelineTool::Formant); return true;
@@ -183,8 +185,8 @@ bool AraTimelinePainter::handleMouseDown(
     case AraTimelineHitResult::Zone::ToolUndo:          return ara.undo();
     case AraTimelineHitResult::Zone::ToolRedo:          return ara.redo();
     case AraTimelineHitResult::Zone::ToolHarmonyPreset: ara.cycleHarmonyVoicingPreset(); return true;
-    case AraTimelineHitResult::Zone::ToolExportMidi:    launchMidiExportPicker(processor); return true;
-    case AraTimelineHitResult::Zone::ToolExportWav:     launchWavExportPicker(processor); return true;
+    case AraTimelineHitResult::Zone::ToolExportMidi:    launchMidiExportPicker(owner, processor); return true;
+    case AraTimelineHitResult::Zone::ToolExportWav:     launchWavExportPicker(owner, processor); return true;
     case AraTimelineHitResult::Zone::PianoGutter:
         ara.selectNote(0);
         ara.selectWarpMarker(0);

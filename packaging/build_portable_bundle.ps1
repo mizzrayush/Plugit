@@ -9,7 +9,7 @@ if ([string]::IsNullOrWhiteSpace($BuildDir)) {
     $BuildDir = Join-Path $RepoRoot "build\win-release"
 }
 if ([string]::IsNullOrWhiteSpace($OutZip)) {
-    $OutZip = Join-Path $RepoRoot "dist\PlugitStudio-6.5.0-win64-portable.zip"
+    $OutZip = Join-Path $RepoRoot "dist\PlugitStudio-1.0.0-win64-portable.zip"
 }
 
 $stage = Join-Path ([System.IO.Path]::GetDirectoryName($OutZip)) "_portable_stage"

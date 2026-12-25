@@ -72,7 +72,7 @@ else()
             JUCE_VST3_CAN_REPLACE_VST2=0
     )
 endif()
-if(PLUGIT_BUILD_STUDIO AND UNIX AND NOT APPLE)
+if((PLUGIT_BUILD_STUDIO AND UNIX AND NOT APPLE) OR PLUGIT_EXPORT_NETWORKING)
     target_compile_definitions(plugit_runtime PUBLIC JUCE_USE_CURL=1)
 else()
     target_compile_definitions(plugit_runtime PUBLIC JUCE_USE_CURL=0)

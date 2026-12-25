@@ -267,7 +267,7 @@ private:
         std::lock_guard<std::mutex> lock(workerMutex_);
         if (worker_.joinable()) return;
         quitWorker_ = false;
-        worker_ = std::thread([this]() { workerLoop(); });
+        worker_ = std::thread([this]() { try { workerLoop(); } catch (...) {} });
     }
 
     void shutdownWorker()

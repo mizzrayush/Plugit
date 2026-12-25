@@ -111,6 +111,11 @@ public:
     {
         for (auto& v : voices_)
             v.prepare(sampleRate, maxSubBlock);
+        const size_t lat = std::max<size_t>(1, voices_[0].latencySamples());
+        dryDelayLen_ = lat;
+        dryDelayL_.assign(lat, 0.0f);
+        dryDelayR_.assign(lat, 0.0f);
+        dryDelayPos_ = 0;
         reset();
     }
 
@@ -118,6 +123,9 @@ public:
     {
         for (auto& v : voices_)
             v.reset();
+        std::fill(dryDelayL_.begin(), dryDelayL_.end(), 0.0f);
+        std::fill(dryDelayR_.begin(), dryDelayR_.end(), 0.0f);
+        dryDelayPos_ = 0;
     }
 
     uint32_t getLatencySamples() const noexcept override
@@ -258,8 +266,17 @@ public:
             baseMidi, clipRoot, clipScale, chordMask, useChord, specs[0].steps, specs[0].oct) / 12.0f;
 
         for (size_t i = 0; i < n; ++i) {
-            const float oL = dsp::fastTanh(inL[i] + sumL[i] * mix);
-            const float oR = dsp::fastTanh(inR[i] + sumR[i] * mix);
+            float dL = inL[i];
+            float dR = inR[i];
+            if (dryDelayLen_ > 0 && !dryDelayL_.empty()) {
+                dL = dryDelayL_[dryDelayPos_];
+                dR = dryDelayR_[dryDelayPos_];
+                dryDelayL_[dryDelayPos_] = inL[i];
+                dryDelayR_[dryDelayPos_] = inR[i];
+                dryDelayPos_ = (dryDelayPos_ + 1) % dryDelayLen_;
+            }
+            const float oL = dsp::fastTanh(dL + sumL[i] * mix);
+            const float oR = dsp::fastTanh(dR + sumR[i] * mix);
             if (outputs.size() > 0 && i < outputs[0].audioOrCv.size()) outputs[0].audioOrCv[i] = dsp::sanitizeAudio(oL);
             if (outputs.size() > 1 && i < outputs[1].audioOrCv.size()) outputs[1].audioOrCv[i] = dsp::sanitizeAudio(oR);
             if (outputs.size() > 2 && i < outputs[2].audioOrCv.size()) outputs[2].audioOrCv[i] = firstIntervalVo;
@@ -268,6 +285,10 @@ public:
 
 private:
     std::array<dsp::StretchPitchEngine, 3> voices_{};
+    std::vector<float> dryDelayL_{};
+    std::vector<float> dryDelayR_{};
+    size_t dryDelayLen_ = 0;
+    size_t dryDelayPos_ = 0;
     std::atomic<core::ara::AraSharedClipStore*> clipStore_{nullptr};
     std::string clipId_{"default"};
     std::atomic<int> voicing_{0};

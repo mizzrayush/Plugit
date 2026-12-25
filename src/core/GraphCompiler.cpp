@@ -592,6 +592,7 @@ CompileResult GraphCompiler::compile(
             if (tid == "core.midi_out" || tid == "host.vst3")
                 tape->hasMidiOutput = true;
             const bool isContainerMod = (tid == "mod.module" || tid == "mod.subgraph"
+                || tid == "mod.zdf_subgraph"
                 || tid == "mod.poly_module" || tid == "mod.parallel_module" || tid == "mod.rack_canvas");
             const bool silenceAudioAndCv = tid.starts_with("ana.")
                 || tid.starts_with("analysis.")

@@ -158,6 +158,7 @@ private:
     std::vector<std::string> paramNameStorage_;
     std::vector<std::string> paramUnitStorage_;
     std::vector<plugit::core::ParameterDescriptor> params_;
+    std::atomic<size_t> paramCount_{1};
 
     std::array<std::atomic<float>, kMaxExposedParams> paramValues_{};
     std::array<std::atomic<float>, plugit::core::host::kVst3MaxPairedParams> lastReadbackValues_{};

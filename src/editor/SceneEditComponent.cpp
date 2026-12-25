@@ -426,9 +426,11 @@ SceneEditComponent::SceneEditComponent(runtime::PlugitAudioProcessor& processor)
 
     stateCaptureBtn_.setTooltip("Capture Front Panel State Snapshot");
     stateCaptureBtn_.onClick = [this]() {
-        std::lock_guard<std::mutex> lock(processor_.modelMutex());
-        auto& doc = processor_.patchDocument();
-        doc.captureStatesSnapshot("State " + std::to_string(doc.scene().states.size() + 1), true);
+        {
+            std::lock_guard<std::mutex> lock(processor_.modelMutex());
+            auto& doc = processor_.patchDocument();
+            doc.captureStatesSnapshot("State " + std::to_string(doc.scene().states.size() + 1), true);
+        }
         if (onSceneChanged) onSceneChanged();
     };
     addAndMakeVisible(stateCaptureBtn_);
@@ -691,10 +693,12 @@ SceneEditComponent::SceneEditComponent(runtime::PlugitAudioProcessor& processor)
     editGlslBtn_.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff103d52));
     editGlslBtn_.setColour(juce::TextButton::textColourOffId, juce::Colour(0xff22d3ee));
     editGlslBtn_.onClick = [this]() {
-        SceneShaderEditorDialog::launch(processor_, this, [this]() {
-            refreshInspector();
-            canvasArea_.repaint();
-            if (onSceneChanged) onSceneChanged();
+        juce::Component::SafePointer<SceneEditComponent> safeThis(this);
+        SceneShaderEditorDialog::launch(processor_, this, [safeThis]() {
+            if (!safeThis) return;
+            safeThis->refreshInspector();
+            safeThis->canvasArea_.repaint();
+            if (safeThis->onSceneChanged) safeThis->onSceneChanged();
         });
     };
     addAndMakeVisible(editGlslBtn_);
@@ -995,17 +999,20 @@ void SceneEditComponent::refreshInspector(bool syncLookStudio)
     skinCombo_.setSelectedId(static_cast<int>(sc.skin) + 1, juce::dontSendNotification);
     gpuToggle_.setToggleState(sc.gpuShaderEnabled, juce::dontSendNotification);
     gridInFrontToggle_.setToggleState(sc.gridInFront, juce::dontSendNotification);
-    panelLockBtn_.setToggleState(sc.panelLocked, juce::dontSendNotification);
+    const bool isPanelLocked = sc.panelLocked;
+    panelLockBtn_.setToggleState(isPanelLocked, juce::dontSendNotification);
     panelLockBtn_.setColour(juce::TextButton::buttonColourId,
-        juce::Colour(sc.panelLocked ? 0xff78350fu : 0xff21262du));
-    if (sc.panelLocked && !lockedPerformView_) {
-        lockedPerformView_ = std::make_unique<runtime::ScenePerformComponent>(processor_);
-        addChildComponent(*lockedPerformView_);
-    }
-    if (lockedPerformView_) {
-        lockedPerformView_->setBounds(canvasArea_.getBounds());
-        lockedPerformView_->setVisible(sc.panelLocked);
-    }
+        juce::Colour(isPanelLocked ? 0xff78350fu : 0xff21262du));
+    auto syncLockedPerform = [this, isPanelLocked]() {
+        if (isPanelLocked && !lockedPerformView_) {
+            lockedPerformView_ = std::make_unique<runtime::ScenePerformComponent>(processor_);
+            addChildComponent(*lockedPerformView_);
+        }
+        if (lockedPerformView_) {
+            lockedPerformView_->setBounds(canvasArea_.getBounds());
+            lockedPerformView_->setVisible(isPanelLocked);
+        }
+    };
     cableAlphaSlider_.setValue(sc.cableAlpha, juce::dontSendNotification);
     bgModeCombo_.setSelectedId(std::clamp(sc.backgroundImageMode, 0, 3) + 1, juce::dontSendNotification);
     loadCachedBgImage(sc.backgroundImagePath, sc.backgroundImageDataBase64);
@@ -1053,6 +1060,7 @@ void SceneEditComponent::refreshInspector(bool syncLookStudio)
         rackInspector_.setVisible(false);
         updatingInspector_ = false;
         lock.unlock();
+        syncLockedPerform();
         if (syncLookStudio && lookStudioMode_ && lookStudioPanel_) lookStudioPanel_->refreshFromScene();
         resized();
         return;
@@ -1142,6 +1150,7 @@ void SceneEditComponent::refreshInspector(bool syncLookStudio)
     }
     updatingInspector_ = false;
     lock.unlock();
+    syncLockedPerform();
     if (syncLookStudio && lookStudioMode_ && lookStudioPanel_) lookStudioPanel_->refreshFromScene();
     resized();
 }
@@ -1501,6 +1510,8 @@ void SceneEditComponent::mouseDown(const juce::MouseEvent& e)
         return;
     }
 
+    bool togglePanelLockNow = false;
+    bool nextLockedState = false;
     uint64_t hitId = 0;
     {
         std::lock_guard<std::mutex> lock(processor_.modelMutex());
@@ -1508,20 +1519,9 @@ void SceneEditComponent::mouseDown(const juce::MouseEvent& e)
         if (e.mods.isCtrlDown() && e.mods.isShiftDown() && e.mods.isLeftButtonDown()) {
             // Ctrl+Shift+Click toggles Panel Lock cleanly (Ctrl+Click is multi-select)
             scene.panelLocked = !scene.panelLocked;
-            const bool locked = scene.panelLocked;
-            panelLockBtn_.setToggleState(locked, juce::dontSendNotification);
-            panelLockBtn_.setColour(juce::TextButton::buttonColourId,
-                juce::Colour(locked ? 0xff78350fu : 0xff21262du));
-            if (locked && !lockedPerformView_) {
-                lockedPerformView_ = std::make_unique<runtime::ScenePerformComponent>(processor_);
-                addChildComponent(*lockedPerformView_);
-            }
-            if (lockedPerformView_) {
-                lockedPerformView_->setBounds(canvasArea_.getBounds());
-                lockedPerformView_->setVisible(locked);
-            }
-            return;
-        }
+            nextLockedState = scene.panelLocked;
+            togglePanelLockNow = true;
+        } else {
 
         if (selectedWidgetId_ != 0) {
             if (const auto* selW = scene.findWidget(selectedWidgetId_);
@@ -1563,6 +1563,22 @@ void SceneEditComponent::mouseDown(const juce::MouseEvent& e)
                 }
             }
         }
+        }
+    }
+
+    if (togglePanelLockNow) {
+        panelLockBtn_.setToggleState(nextLockedState, juce::dontSendNotification);
+        panelLockBtn_.setColour(juce::TextButton::buttonColourId,
+            juce::Colour(nextLockedState ? 0xff78350fu : 0xff21262du));
+        if (nextLockedState && !lockedPerformView_) {
+            lockedPerformView_ = std::make_unique<runtime::ScenePerformComponent>(processor_);
+            addChildComponent(*lockedPerformView_);
+        }
+        if (lockedPerformView_) {
+            lockedPerformView_->setBounds(canvasArea_.getBounds());
+            lockedPerformView_->setVisible(nextLockedState);
+        }
+        return;
     }
 
     if (e.mods.isRightButtonDown() && hitId != 0) {

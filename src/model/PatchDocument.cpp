@@ -53,7 +53,7 @@ const NodeModel* PatchDocument::findNodeRecursive(uint64_t nodeId) const noexcep
     return nullptr;
 }
 
-void PatchDocument::collectTargetProcessors(uint64_t nodeId, std::vector<core::NodeProcessor*>& out) noexcept
+void PatchDocument::collectTargetProcessors(uint64_t nodeId, std::vector<core::NodeProcessor*>& out)
 {
     auto collectFromPoolEntry = [&](SubgraphVoiceEntry& entry, auto& selfFn) -> void {
         if (entry.nestedPools) {

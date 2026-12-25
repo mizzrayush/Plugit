@@ -441,8 +441,13 @@ bool DevicePresetBrowserOverlay::loadSelected()
         if (!model::ModulePackager::applyDevicePresetToScene(processor_.patchDocument(), arc, true))
             return false;
     }
-    if (processor_.onPatchReloaded)
-        processor_.onPatchReloaded();
+    std::function<void()> onReload;
+    {
+        std::lock_guard<std::mutex> lock(processor_.modelMutex());
+        onReload = processor_.onPatchReloaded;
+    }
+    if (onReload)
+        onReload();
     if (onPresetApplied)
         onPresetApplied();
     return true;

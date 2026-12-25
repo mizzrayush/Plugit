@@ -240,13 +240,15 @@ MaterialBrowserDialog::MaterialBrowserDialog(
     addAndMakeVisible(envPresetBox_);
 
     loadHdrBtn_.onClick = [this]() {
+        juce::Component::SafePointer<MaterialBrowserDialog> safeThis(this);
         fileChooser_ = std::make_unique<juce::FileChooser>("Select Radiance .hdr Environment Map", juce::File(), "*.hdr");
         auto flags = juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles;
-        fileChooser_->launchAsync(flags, [this](const juce::FileChooser& fc) {
+        fileChooser_->launchAsync(flags, [safeThis](const juce::FileChooser& fc) {
+            if (!safeThis) return;
             const auto f = fc.getResult();
             if (f.existsAsFile()) {
-                customHdrPath_ = f.getFullPathName().toStdString();
-                spherePane_->repaint();
+                safeThis->customHdrPath_ = f.getFullPathName().toStdString();
+                safeThis->spherePane_->repaint();
             }
         });
     };
@@ -289,12 +291,14 @@ MaterialBrowserDialog::MaterialBrowserDialog(
     addAndMakeVisible(applyBtn_);
 
     savePresetBtn_.onClick = [this]() {
+        juce::Component::SafePointer<MaterialBrowserDialog> safeThis(this);
         fileChooser_ = std::make_unique<juce::FileChooser>("Save Custom Material Preset", juce::File(), "*.plugmat");
         auto flags = juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::warnAboutOverwriting;
-        fileChooser_->launchAsync(flags, [this](const juce::FileChooser& fc) {
+        fileChooser_->launchAsync(flags, [safeThis](const juce::FileChooser& fc) {
+            if (!safeThis) return;
             const auto f = fc.getResult();
             if (f != juce::File())
-                (void)saveCustomPresetToFile(f.hasFileExtension(".plugmat") ? f : f.withFileExtension("plugmat"));
+                (void)safeThis->saveCustomPresetToFile(f.hasFileExtension(".plugmat") ? f : f.withFileExtension("plugmat"));
         });
     };
     addAndMakeVisible(savePresetBtn_);

@@ -265,7 +265,7 @@ public:
     [[nodiscard]] const NodeModel* findNode(uint64_t nodeId) const noexcept;
     [[nodiscard]] NodeModel* findNodeRecursive(uint64_t nodeId) noexcept;
     [[nodiscard]] const NodeModel* findNodeRecursive(uint64_t nodeId) const noexcept;
-    void collectTargetProcessors(uint64_t nodeId, std::vector<core::NodeProcessor*>& out) noexcept;
+    void collectTargetProcessors(uint64_t nodeId, std::vector<core::NodeProcessor*>& out);
     [[nodiscard]] std::vector<PatchSearchHit> findNodesDeep(const std::string& query) const;
 
     // Graph mutations (Message Thread only)

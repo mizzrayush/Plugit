@@ -65,7 +65,6 @@ public:
     [[nodiscard]] juce::String lastSwatchActionText() const { return lastSwatchNote_; }
 
     std::function<void()> onPatchMutated;
-    std::function<void()> onUndoRequested;
     std::function<void(const std::string&, const model::AssistExecutionOptions&)> onOpenDiffDialog;
     std::function<void(const std::filesystem::path&)> onOpenStyleEditor;
 

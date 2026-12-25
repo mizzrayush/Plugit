@@ -92,7 +92,7 @@ add_library(plugit_nodes STATIC
 target_include_directories(plugit_nodes
     PUBLIC
         ${CMAKE_CURRENT_SOURCE_DIR}/include
-        ${CMAKE_SOURCE_DIR}/sdk/include
+        ${CMAKE_CURRENT_SOURCE_DIR}/../../sdk/include
 )
 
 target_link_libraries(plugit_nodes

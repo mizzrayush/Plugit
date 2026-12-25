@@ -80,12 +80,16 @@ void ModuleContainerNode::setDynamicPorts(std::vector<PortDescriptor> ports, std
     dynamicPorts_ = std::move(ports);
     for (size_t i = 0; i < dynamicPorts_.size() && i < dynamicPortNames_.size(); ++i)
         dynamicPorts_[i].name = dynamicPortNames_[i].c_str();
+    hasDynamicPorts_.store(!dynamicPorts_.empty(), std::memory_order_release);
+    updateLatencyCache();
 }
 
 void ModuleContainerNode::clearDynamicPorts()
 {
     dynamicPorts_.clear();
     dynamicPortNames_.clear();
+    hasDynamicPorts_.store(false, std::memory_order_release);
+    updateLatencyCache();
 }
 
 void ModuleContainerNode::prepare(double sr, size_t)
@@ -119,8 +123,8 @@ void ModuleContainerNode::setParameter(uint32_t idx, float value) noexcept
 
 void ModuleContainerNode::updateLatencyCache() noexcept
 {
-    uint32_t lat = ownedSnapshot_ && ownedSnapshot_->tape ? ownedSnapshot_->tape->totalLatencySamples : 0u;
-    if (dynamicPorts_.empty()) {
+    uint32_t lat = innerBaseLatency_.load(std::memory_order_relaxed);
+    if (!hasDynamicPorts_.load(std::memory_order_acquire)) {
         const int osFactor = oversampleChoiceToFactor(oversampleParam_.load(std::memory_order_relaxed));
         if (osFactor > 1) {
             const uint32_t f = static_cast<uint32_t>(osFactor);
@@ -132,6 +136,8 @@ void ModuleContainerNode::updateLatencyCache() noexcept
 
 std::unique_ptr<RetiredResource> ModuleContainerNode::swapSnapshot(std::unique_ptr<MacroSnapshot6B> next)
 {
+    const uint32_t baseLat = (next && next->tape) ? next->tape->totalLatencySamples : 0u;
+    innerBaseLatency_.store(baseLat, std::memory_order_release);
     activeSnapshot_.store(next.get(), std::memory_order_seq_cst);
     auto old = std::move(ownedSnapshot_);
     ownedSnapshot_ = std::move(next);
@@ -472,13 +478,7 @@ void PolyModuleNode::setParameter(uint32_t idx, float value) noexcept
 
 void PolyModuleNode::updateLatencyCache() noexcept
 {
-    uint32_t innerMax = 0u;
-    if (ownedSnapshot_) {
-        for (size_t v = 0; v < ownedSnapshot_->voiceCount && v < ownedSnapshot_->voiceTapes.size(); ++v) {
-            if (ownedSnapshot_->voiceTapes[v])
-                innerMax = std::max(innerMax, ownedSnapshot_->voiceTapes[v]->totalLatencySamples);
-        }
-    }
+    uint32_t innerMax = innerBaseLatency_.load(std::memory_order_relaxed);
     const int osFactor = oversampleChoiceToFactor(oversampleParam_.load(std::memory_order_relaxed));
     if (osFactor > 1) {
         const uint32_t f = static_cast<uint32_t>(osFactor);
@@ -489,6 +489,14 @@ void PolyModuleNode::updateLatencyCache() noexcept
 
 std::unique_ptr<RetiredResource> PolyModuleNode::swapSnapshot(std::unique_ptr<PolyVoiceSnapshot6B> next)
 {
+    uint32_t innerMax = 0u;
+    if (next) {
+        for (size_t v = 0; v < next->voiceCount && v < next->voiceTapes.size(); ++v) {
+            if (next->voiceTapes[v])
+                innerMax = std::max(innerMax, next->voiceTapes[v]->totalLatencySamples);
+        }
+    }
+    innerBaseLatency_.store(innerMax, std::memory_order_release);
     activeSnapshot_.store(next.get(), std::memory_order_seq_cst);
     auto old = std::move(ownedSnapshot_);
     ownedSnapshot_ = std::move(next);
@@ -737,13 +745,7 @@ void ParallelModuleNode::setParameter(uint32_t idx, float value) noexcept
 
 void ParallelModuleNode::updateLatencyCache() noexcept
 {
-    uint32_t innerMax = 0u;
-    if (ownedSnapshot_) {
-        for (size_t c = 0; c < ownedSnapshot_->voiceCount && c < ownedSnapshot_->voiceTapes.size(); ++c) {
-            if (ownedSnapshot_->voiceTapes[c])
-                innerMax = std::max(innerMax, ownedSnapshot_->voiceTapes[c]->totalLatencySamples);
-        }
-    }
+    uint32_t innerMax = innerBaseLatency_.load(std::memory_order_relaxed);
     const int osFactor = oversampleChoiceToFactor(oversampleParam_.load(std::memory_order_relaxed));
     if (osFactor > 1) {
         const uint32_t f = static_cast<uint32_t>(osFactor);
@@ -754,6 +756,14 @@ void ParallelModuleNode::updateLatencyCache() noexcept
 
 std::unique_ptr<RetiredResource> ParallelModuleNode::swapSnapshot(std::unique_ptr<PolyVoiceSnapshot6B> next)
 {
+    uint32_t innerMax = 0u;
+    if (next) {
+        for (size_t c = 0; c < next->voiceCount && c < next->voiceTapes.size(); ++c) {
+            if (next->voiceTapes[c])
+                innerMax = std::max(innerMax, next->voiceTapes[c]->totalLatencySamples);
+        }
+    }
+    innerBaseLatency_.store(innerMax, std::memory_order_release);
     activeSnapshot_.store(next.get(), std::memory_order_seq_cst);
     auto old = std::move(ownedSnapshot_);
     ownedSnapshot_ = std::move(next);
@@ -1118,6 +1128,8 @@ void ZdfSubgraphNode::setDynamicPorts(std::vector<PortDescriptor> ports, std::ve
     dynSampleBuf_.assign(std::max<size_t>(1, inCnt + outCnt), 0.0f);
     dynInViews_.resize(inCnt);
     dynOutViews_.resize(outCnt);
+    hasDynamicPorts_.store(!dynamicPorts_.empty(), std::memory_order_release);
+    updateLatencyCache();
 }
 
 void ZdfSubgraphNode::clearDynamicPorts()
@@ -1127,6 +1139,8 @@ void ZdfSubgraphNode::clearDynamicPorts()
     dynSampleBuf_.clear();
     dynInViews_.clear();
     dynOutViews_.clear();
+    hasDynamicPorts_.store(false, std::memory_order_release);
+    updateLatencyCache();
 }
 
 void ZdfSubgraphNode::prepare(double sr, size_t)
@@ -1164,19 +1178,15 @@ void ZdfSubgraphNode::setParameter(uint32_t idx, float value) noexcept
 
 void ZdfSubgraphNode::updateLatencyCache() noexcept
 {
-    uint32_t lat = ownedSnapshot_ && ownedSnapshot_->tape ? ownedSnapshot_->tape->totalLatencySamples : 0u;
-    if (dynamicPorts_.empty()) {
-        const int osFactor = oversampleChoiceToFactor(oversampleParam_.load(std::memory_order_relaxed));
-        if (osFactor > 1) {
-            const uint32_t f = static_cast<uint32_t>(osFactor);
-            lat = ((lat + f - 1u) / f) + static_cast<uint32_t>(dsp::StereoOversampler::latencySamples(osFactor));
-        }
-    }
+    // ZdfSubgraphNode ticks its inner tape per-sample at 1x (no stereo oversampler path).
+    const uint32_t lat = innerBaseLatency_.load(std::memory_order_relaxed);
     cachedLatencySamples_.store(lat, std::memory_order_relaxed);
 }
 
 std::unique_ptr<RetiredResource> ZdfSubgraphNode::swapSnapshot(std::unique_ptr<MacroSnapshot6B> next)
 {
+    const uint32_t baseLat = (next && next->tape) ? next->tape->totalLatencySamples : 0u;
+    innerBaseLatency_.store(baseLat, std::memory_order_release);
     activeSnapshot_.store(next.get(), std::memory_order_seq_cst);
     auto old = std::move(ownedSnapshot_);
     ownedSnapshot_ = std::move(next);
@@ -1196,27 +1206,22 @@ void ZdfSubgraphNode::processSubBlock(
     const float smoothCoeff = std::exp(-1.0f / std::max(1.0f, static_cast<float>(sampleRate_) * 0.005f));
     const float dcR = std::clamp(1.0f - static_cast<float>(2.0 * 3.14159265358979323846 * 10.0 / sampleRate_), 0.9f, 0.9999f);
 
-    if (outputs.size() < 2)
-        return;
-
-    const float* inL = (!dynamicPorts_.empty() || inputs.size() < 2) ? nullptr : inputs[1].audioOrCv.data();
-    const float* inR = (!dynamicPorts_.empty() || inputs.size() < 3) ? nullptr : inputs[2].audioOrCv.data();
-    float* outL = outputs[0].audioOrCv.data();
-    float* outR = outputs[1].audioOrCv.data();
-
-    if (!snap || !snap->tape) {
-        for (size_t s = 0; s < n; ++s) {
-            outL[s] = inL ? inL[s] : 0.0f;
-            outR[s] = inR ? inR[s] : 0.0f;
-        }
-        return;
-    }
-
-    if (!dynamicPorts_.empty()) {
-        // Zero-alloc per-sample bridge for dynamic subgraph ports
+    if (hasDynamicPorts_.load(std::memory_order_acquire) && !dynamicPorts_.empty()) {
+        // Zero-alloc per-sample bridge for dynamic subgraph ports (supports 1+ outputs)
         const size_t inN = std::min(inputs.size(), dynInViews_.size());
         const size_t outN = std::min(outputs.size(), dynOutViews_.size());
+        if (!snap || !snap->tape) {
+            for (size_t o = 0; o < outN; ++o) {
+                if ((outputs[o].type == SignalType::Audio || outputs[o].type == SignalType::CV)
+                    && outputs[o].audioOrCv.size() >= n) {
+                    std::fill_n(outputs[o].audioOrCv.data(), n, 0.0f);
+                }
+            }
+            return;
+        }
         for (size_t s = 0; s < n; ++s) {
+            if (localBusBank_)
+                localBusBank_->beginSubBlock();
             for (size_t i = 0; i < inN; ++i) {
                 dynSampleBuf_[i] = (inputs[i].audioOrCv.size() > s) ? inputs[i].audioOrCv[s] : 0.0f;
                 dynInViews_[i] = inputs[i];
@@ -1252,12 +1257,30 @@ void ZdfSubgraphNode::processSubBlock(
         return;
     }
 
+    if (outputs.size() < 2)
+        return;
+
+    const float* inL = (inputs.size() < 2) ? nullptr : inputs[1].audioOrCv.data();
+    const float* inR = (inputs.size() < 3) ? nullptr : inputs[2].audioOrCv.data();
+    float* outL = outputs[0].audioOrCv.data();
+    float* outR = outputs[1].audioOrCv.data();
+
+    if (!snap || !snap->tape) {
+        for (size_t s = 0; s < n; ++s) {
+            outL[s] = inL ? inL[s] : 0.0f;
+            outR[s] = inR ? inR[s] : 0.0f;
+        }
+        return;
+    }
+
     const size_t inMidiCnt = (!inputs.empty() && inputs[0].midiCount != nullptr) ? *inputs[0].midiCount : 0;
     const MidiEvent* inMidiData = !inputs.empty() ? inputs[0].midiEvents.data() : nullptr;
     const float* cv1 = (inputs.size() > 3 && inputs[3].audioOrCv.size() >= n) ? inputs[3].audioOrCv.data() : nullptr;
     const float* cv2 = (inputs.size() > 4 && inputs[4].audioOrCv.size() >= n) ? inputs[4].audioOrCv.data() : nullptr;
 
     for (size_t s = 0; s < n; ++s) {
+        if (localBusBank_)
+            localBusBank_->beginSubBlock();
         const float dL = inL ? inL[s] : 0.0f;
         const float dR = inR ? inR[s] : 0.0f;
         float wL = 0.0f;

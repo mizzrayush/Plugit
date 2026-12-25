@@ -177,8 +177,12 @@ TEST_CASE("Phase 7 G: NaN detector catches unstable node, showcase batch renders
     }
 
     // 7.133: Invoke built plugit-cli binary for --help, unknown flag rejection, and live render
+#ifdef PLUGIT_CLI_EXE_PATH
+    const std::filesystem::path cliExe(PLUGIT_CLI_EXE_PATH);
+#else
     const std::filesystem::path cliExe = std::filesystem::path(PLUGIT_REPO_ROOT)
         / "build/win-release/src/cli/plugit-cli.exe";
+#endif
     if (std::filesystem::exists(cliExe)) {
         auto runCli = [&](const juce::StringArray& extraArgs) -> uint32_t {
             juce::StringArray cmd;

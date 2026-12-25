@@ -345,9 +345,14 @@ void ScenePerformComponent::itemDropped(const SourceDetails& d)
         }
     }
     if (updated) {
+        std::function<void()> onReload;
+        {
+            std::lock_guard<std::mutex> lock(processor_.modelMutex());
+            onReload = processor_.onPatchReloaded;
+        }
         processor_.recompileGraph();
-        if (processor_.onPatchReloaded)
-            processor_.onPatchReloaded();
+        if (onReload)
+            onReload();
     }
     refreshUiNow();
 }

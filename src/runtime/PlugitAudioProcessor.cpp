@@ -213,7 +213,7 @@ PlugitAudioProcessor::~PlugitAudioProcessor()
 
 void PlugitAudioProcessor::prepareToPlay(double sampleRate, int)
 {
-    currentSampleRate_ = std::max(8000.0, sampleRate);
+    currentSampleRate_.store(std::max(8000.0, sampleRate), std::memory_order_relaxed);
     totalSamplesProcessed_ = 0;
     midiOutSwap_.ensureSize(4096);
     graphOversampler_.setFilterMode(osFilterMode_.load(std::memory_order_acquire));
@@ -227,8 +227,9 @@ void PlugitAudioProcessor::prepareToPlay(double sampleRate, int)
     }
     if (globalBusBank_)
         globalBusBank_->reset();
-    visualTelemetry_.prepare(currentSampleRate_);
-    spatialAudioEngine_.setSampleRate(currentSampleRate_);
+    const double srNow = currentSampleRate_.load(std::memory_order_relaxed);
+    visualTelemetry_.prepare(srNow);
+    spatialAudioEngine_.setSampleRate(srNow);
     recompileGraph();
 }
 
@@ -249,11 +250,7 @@ void PlugitAudioProcessor::setOfflineOversampling(int factor)
 void PlugitAudioProcessor::setOversampleFilterMode(core::dsp::OversampleFilterMode mode)
 {
     if (osFilterMode_.exchange(mode, std::memory_order_release) != mode) {
-        graphOversampler_.setFilterMode(mode);
-        if (auxOversampleScratch_) {
-            for (auto& d : auxOversampleScratch_->decimators)
-                d.setFilterMode(mode);
-        }
+        // Audio thread safely polls osFilterMode_ and updates oversamplers on the RT thread.
         recompileGraph();
     }
 }
@@ -350,11 +347,11 @@ void PlugitAudioProcessor::recompileGraph()
         bindNodes(bindNodes, patchDoc_);
         if (hasAraNode) {
             araSession_.syncFromPatchDocument(patchDoc_);
-            araSession_.ensureDemoLoadedIfEmpty(currentSampleRate_);
+            araSession_.ensureDemoLoadedIfEmpty(currentSampleRate_.load(std::memory_order_relaxed));
         }
 
         const int osFactor = effectiveOversamplingFactor();
-        const double compileSr = currentSampleRate_ * static_cast<double>(osFactor);
+        const double compileSr = currentSampleRate_.load(std::memory_order_relaxed) * static_cast<double>(osFactor);
         if (vst3Supervisor_) {
             vst3Supervisor_->syncWithPatchDocument(patchDoc_, compileSr, static_cast<int>(core::kSubBlockSize));
         }
@@ -551,7 +548,7 @@ void PlugitAudioProcessor::timerCallback()
     if (vst3Supervisor_) {
         {
             std::lock_guard<std::mutex> lock(modelMutex_);
-            vst3Supervisor_->tick30Hz(patchDoc_, currentSampleRate_, static_cast<int>(core::kSubBlockSize));
+            vst3Supervisor_->tick30Hz(patchDoc_, currentSampleRate_.load(std::memory_order_relaxed), static_cast<int>(core::kSubBlockSize));
         }
         if (pendingVst3Recompile_.exchange(false, std::memory_order_acq_rel))
             needRecompile = true;
@@ -675,7 +672,7 @@ void PlugitAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
     if (hasHostPpq) {
         fallbackBeatAccum_ = hostPpq;
     } else if (numSamples > 0) {
-        fallbackBeatAccum_ += (static_cast<double>(numSamples) / std::max(8000.0, currentSampleRate_)) * (bpm / 60.0);
+        fallbackBeatAccum_ += (static_cast<double>(numSamples) / std::max(8000.0, currentSampleRate_.load(std::memory_order_relaxed))) * (bpm / 60.0);
     }
     liveBpm_.store(bpm, std::memory_order_relaxed);
     liveBeat_.store(fallbackBeatAccum_, std::memory_order_relaxed);
@@ -734,7 +731,7 @@ void PlugitAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
     float blockPeakL = 0.0f;
     float blockPeakR = 0.0f;
     blockMidiOutCount_ = 0;
-    blockUmpCount_ = 0;
+    blockUmpCount_.store(0, std::memory_order_relaxed);
 
     while (offset < numSamples) {
         const size_t sliceLen = std::min(core::kSubBlockSize, static_cast<size_t>(numSamples - offset));
@@ -825,13 +822,13 @@ void PlugitAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
             globalBusBank_->beginSubBlock();
 
         core::ProcessContext ctx{};
-        ctx.sampleRate = currentSampleRate_;
+        ctx.sampleRate = currentSampleRate_.load(std::memory_order_relaxed);
         ctx.numSamples = sliceLen;
         ctx.samplePosition = totalSamplesProcessed_;
         ctx.isPlaying = subPlaying;
         ctx.bpm = bpm;
         ctx.ppqPosition = blockStartPpq
-                        + (static_cast<double>(offset) / std::max(8000.0, currentSampleRate_)) * (bpm / 60.0);
+                        + (static_cast<double>(offset) / std::max(8000.0, currentSampleRate_.load(std::memory_order_relaxed))) * (bpm / 60.0);
         ctx.hasHostPpq = hasHostPpq;
         ctx.globalBusBank = globalBusBank_.get();
         ctx.hostAudioInLeft = hostInL ? (hostInL + offset) : nullptr;
@@ -916,7 +913,7 @@ void PlugitAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
                 }
             }
 
-            const double osSr = currentSampleRate_ * static_cast<double>(tapeOs);
+            const double osSr = currentSampleRate_.load(std::memory_order_relaxed) * static_cast<double>(tapeOs);
             graphOversampler_.processStereo(
                 static_cast<int>(tapeOs), sliceLen, osInL_.data(), osInR_.data(),
                 subBlockAudioOutL_.data(), subBlockAudioOutR_.data(),
@@ -940,7 +937,7 @@ void PlugitAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
                         const size_t baseOff = osOff / tapeOs;
                         oCtx.samplePosition = ctx.samplePosition + baseOff;
                         oCtx.ppqPosition = ctx.ppqPosition
-                            + (static_cast<double>(baseOff) / std::max(8000.0, currentSampleRate_)) * (bpm / 60.0);
+                            + (static_cast<double>(baseOff) / std::max(8000.0, currentSampleRate_.load(std::memory_order_relaxed))) * (bpm / 60.0);
                         oCtx.hostAudioInLeft = bL + osOff;
                         oCtx.hostAudioInRight = bR + osOff;
                         oCtx.hostAudioIn[0] = bL + osOff;
@@ -1014,11 +1011,13 @@ void PlugitAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
         }
         if (config_.producesMidi && config_.supportsMidi2 && subBlockUmpCount_ > 0) {
             const uint32_t emitUmpN = std::min<uint32_t>(subBlockUmpCount_, static_cast<uint32_t>(subBlockUmpScratch_.size()));
-            for (uint32_t i = 0; i < emitUmpN && blockUmpCount_ < blockUmpScratch_.size(); ++i) {
+            size_t bCount = blockUmpCount_.load(std::memory_order_relaxed);
+            for (uint32_t i = 0; i < emitUmpN && bCount < blockUmpScratch_.size(); ++i) {
                 auto pkt = subBlockUmpScratch_[i];
                 pkt.sampleOffset += static_cast<uint32_t>(offset);
-                blockUmpScratch_[blockUmpCount_++] = pkt;
+                blockUmpScratch_[bCount++] = pkt;
             }
+            blockUmpCount_.store(bCount, std::memory_order_relaxed);
         }
 
         const float masterGain = masterVolume_.load(std::memory_order_relaxed);
@@ -1147,7 +1146,7 @@ void PlugitAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
     masterPeakR_.store(std::max(blockPeakR, prevR * 0.85f), std::memory_order_relaxed);
 
     const auto elapsedUs = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - blockStart).count();
-    const double budgetUs = (static_cast<double>(numSamples) / std::max(8000.0, currentSampleRate_)) * 1.0e6;
+    const double budgetUs = (static_cast<double>(numSamples) / std::max(8000.0, currentSampleRate_.load(std::memory_order_relaxed))) * 1.0e6;
     const float instantPct = static_cast<float>(std::clamp((elapsedUs / std::max(1.0, budgetUs)) * 100.0, 0.0, 200.0));
     const float prevCpu = audioCpuPercent_.load(std::memory_order_relaxed);
     audioCpuPercent_.store(prevCpu * 0.88f + instantPct * 0.12f, std::memory_order_relaxed);
@@ -1396,7 +1395,10 @@ bool PlugitAudioProcessor::applyRuntimeFactoryPreset(const std::string& presetId
     }
     for (const auto& [b, val] : updates)
         setWidgetParamValueDuringGesture(b, val);
-    syncRegisteredParametersFromPatch();
+    {
+        std::lock_guard<std::mutex> lock(modelMutex_);
+        syncRegisteredParametersFromPatch();
+    }
     triggerParamResync();
     return true;
 }
@@ -1431,8 +1433,13 @@ bool PlugitAudioProcessor::applyUnifiedPreset(const UnifiedPresetRef& ref)
                 return false;
         }
         recompileGraph();
-        if (onPatchReloaded)
-            onPatchReloaded();
+        std::function<void()> cb;
+        {
+            std::lock_guard<std::mutex> lock(modelMutex_);
+            cb = onPatchReloaded;
+        }
+        if (cb)
+            cb();
         return true;
     }
 
@@ -1703,8 +1710,9 @@ void PlugitAudioProcessor::addOutboundEventsToQueue(const clap_output_events* ou
         out_events->try_push(out_events, reinterpret_cast<const clap_event_header_t*>(&noteEnd));
     }
 
-    if (config_.producesMidi && config_.supportsMidi2 && blockUmpCount_ > 0) {
-        for (size_t ui = 0; ui < blockUmpCount_; ++ui) {
+    const size_t umpCount = blockUmpCount_.load(std::memory_order_relaxed);
+    if (config_.producesMidi && config_.supportsMidi2 && umpCount > 0) {
+        for (size_t ui = 0; ui < umpCount; ++ui) {
             const auto& pkt = blockUmpScratch_[ui];
             clap_event_midi2_t midi2Evt{};
             midi2Evt.header.size = sizeof(clap_event_midi2_t);

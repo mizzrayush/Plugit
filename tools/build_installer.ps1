@@ -122,15 +122,19 @@ $ModelsStage = Join-Path $AppStage "assets\models"
 if (Test-Path $ModelsStage) { Remove-Item -Recurse -Force $ModelsStage }
 Copy-Item -Recurse -Force (Join-Path $RepoRoot "assets") (Join-Path $AppStage "assets")
 if (Test-Path $ModelsStage) {
-    $KeepGgufs = @("model.gguf", "lora_dsp.gguf", "lora_ui.gguf", "lora_edit.gguf", "lora_game.gguf")
-    Get-ChildItem -Path $ModelsStage -Filter "*.gguf" | Where-Object { $_.Name -notin $KeepGgufs } | Remove-Item -Force
+    if ($ExcludeAiModel) {
+        Get-ChildItem -Path $ModelsStage -Filter "*.gguf" | Remove-Item -Force
+    } else {
+        $KeepGgufs = @("model.gguf", "lora_dsp.gguf", "lora_ui.gguf", "lora_edit.gguf", "lora_game.gguf")
+        Get-ChildItem -Path $ModelsStage -Filter "*.gguf" | Where-Object { $_.Name -notin $KeepGgufs } | Remove-Item -Force
+    }
 }
 Copy-Item (Join-Path $RepoRoot "tools\installer\EULA.txt") (Join-Path $StageDir "EULA.txt")
 Copy-Item (Join-Path $RepoRoot "tools\installer\EULA.txt") (Join-Path $AppStage "LICENSE.txt")
 
 $DocsOut = Join-Path $AppStage "docs"
 New-Item -ItemType Directory -Force -Path $DocsOut | Out-Null
-foreach ($docName in @("06_CUSTOM_CPP_NODE_SDK.md", "04_NODE_TAXONOMY_AND_SPEC.md")) {
+foreach ($docName in @("06_CUSTOM_CPP_NODE_SDK.md", "04_NODE_TAXONOMY_AND_SPEC.md", "THIRD_PARTY_NOTICES.md")) {
     $dp = Join-Path $RepoRoot "docs\$docName"
     if (Test-Path $dp) { Copy-Item $dp (Join-Path $DocsOut $docName) }
 }
@@ -147,10 +151,11 @@ if (-not $ExcludeSdk) {
     Write-Banner "Staging Direct Export C++20 SDK"
     New-Item -ItemType Directory -Force -Path $SdkStage | Out-Null
     Copy-Item (Join-Path $RepoRoot "CMakeLists.txt") (Join-Path $SdkStage "CMakeLists.txt")
-    Copy-CleanTree (Join-Path $RepoRoot "src") (Join-Path $SdkStage "src")
+    # Ship only the exportable runtime layers (core/nodes/model/runtime) + public SDK headers/examples.
+    foreach ($layer in @("core", "nodes", "model", "runtime")) {
+        Copy-CleanTree (Join-Path $RepoRoot "src\$layer") (Join-Path $SdkStage "src\$layer")
+    }
     Copy-CleanTree (Join-Path $RepoRoot "sdk") (Join-Path $SdkStage "sdk")
-    $SdkMcp = Join-Path $SdkStage "tools\plugit_mcp"
-    Copy-CleanTree (Join-Path $RepoRoot "tools\plugit_mcp") $SdkMcp
 
     $DepsSrc = Join-Path $BinBuildDir "_deps"
     if (-not $ExcludeDepsCache -and (Test-Path $DepsSrc)) {
@@ -159,7 +164,7 @@ if (-not $ExcludeSdk) {
         New-Item -ItemType Directory -Force -Path $DepsDst | Out-Null
         $NeededDeps = @(
             "ara_sdk-src", "clap_juce_extensions-src", "joltphysics-src", "juce-src",
-            "nlohmann_json-src", "quickjs-src", "rtneural-src",
+            "nlohmann_json-src", "onnxruntime-src", "quickjs-src", "rtneural-src",
             "signalsmith_linear-src", "signalsmith_stretch-src"
         )
         foreach ($depName in $NeededDeps) {
@@ -258,6 +263,7 @@ $IssLines.Add("Source: ""$AppStage\assets\fonts\*""; DestDir: ""{app}\assets\fon
 $IssLines.Add("Source: ""$AppStage\assets\icons\*""; DestDir: ""{app}\assets\icons""; Components: core; Flags: ignoreversion recursesubdirs createallsubdirs")
 $IssLines.Add("Source: ""$AppStage\assets\help\*""; DestDir: ""{app}\assets\help""; Components: assets; Flags: ignoreversion recursesubdirs createallsubdirs")
 $IssLines.Add("Source: ""$AppStage\assets\audio\*""; DestDir: ""{app}\assets\audio""; Components: assets; Flags: ignoreversion recursesubdirs createallsubdirs")
+$IssLines.Add("Source: ""$AppStage\assets\onnx\*""; DestDir: ""{app}\assets\onnx""; Components: assets; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist")
 $IssLines.Add("Source: ""$AppStage\assets\showcase\*""; DestDir: ""{app}\assets\showcase""; Components: assets; Flags: ignoreversion recursesubdirs createallsubdirs")
 if (-not $ExcludeAiModel) {
     $IssLines.Add("Source: ""$AppStage\assets\models\*""; DestDir: ""{app}\assets\models""; Components: aimodel; Flags: ignoreversion nocompression recursesubdirs createallsubdirs skipifsourcedoesntexist")
@@ -286,6 +292,7 @@ $IssLines.Add("Root: HKA; Subkey: ""Software\Classes\PlugitStudio.Patch\shell\op
 $IssLines.Add("Root: HKA; Subkey: ""Software\Classes\.plugmodpack""; ValueType: string; ValueName: """"; ValueData: ""PlugitStudio.ModulePack""; Flags: uninsdeletevalue; Tasks: assocplugit")
 $IssLines.Add("Root: HKA; Subkey: ""Software\Classes\PlugitStudio.ModulePack""; ValueType: string; ValueName: """"; ValueData: ""Plugit Module Pack""; Flags: uninsdeletekey; Tasks: assocplugit")
 $IssLines.Add("Root: HKA; Subkey: ""Software\Classes\PlugitStudio.ModulePack\DefaultIcon""; ValueType: string; ValueName: """"; ValueData: ""{app}\assets\icons\plugit_app_icon.ico""; Tasks: assocplugit")
+$IssLines.Add("Root: HKA; Subkey: ""Software\Classes\PlugitStudio.ModulePack\shell\open\command""; ValueType: string; ValueName: """"; ValueData: """"""{app}\{#AppExeName}"""" """"%1""""""; Tasks: assocplugit")
 $IssLines.Add("; Set PLUGIT_SDK_DIR when SDK component installed")
 if (-not $ExcludeSdk) {
     $IssLines.Add("Root: HKA; Subkey: ""Environment""; ValueType: string; ValueName: ""PLUGIT_SDK_DIR""; ValueData: ""{app}\plugit_sdk""; Flags: uninsdeletevalue; Components: sdk; Check: not IsAdminInstallMode")
@@ -314,7 +321,33 @@ $IssLines.Add("  if not RegQueryStringValue(RootKey, SubKey, 'Path', Paths) then
 $IssLines.Add("  if Pos(';' + UpperCase(Path) + ';', ';' + UpperCase(Paths) + ';') = 0 then begin")
 $IssLines.Add("    if (Paths <> '') and (Paths[Length(Paths)] <> ';') then Paths := Paths + ';';")
 $IssLines.Add("    Paths := Paths + Path;")
-$IssLines.Add("    RegWriteStringValue(RootKey, SubKey, 'Path', Paths);")
+$IssLines.Add("    RegWriteExpandStringValue(RootKey, SubKey, 'Path', Paths);")
+$IssLines.Add("  end;")
+$IssLines.Add("end;")
+$IssLines.Add("")
+$IssLines.Add("procedure EnvRemovePath(Path: string);")
+$IssLines.Add("var")
+$IssLines.Add("  Paths, UpperPaths, Target: string;")
+$IssLines.Add("  RootKey, P, L: Integer;")
+$IssLines.Add("  SubKey: string;")
+$IssLines.Add("begin")
+$IssLines.Add("  if IsAdminInstallMode then begin")
+$IssLines.Add("    RootKey := HKLM; SubKey := 'SYSTEM\CurrentControlSet\Control\Session Manager\Environment';")
+$IssLines.Add("  end else begin")
+$IssLines.Add("    RootKey := HKCU; SubKey := 'Environment';")
+$IssLines.Add("  end;")
+$IssLines.Add("  if not RegQueryStringValue(RootKey, SubKey, 'Path', Paths) then Exit;")
+$IssLines.Add("  Target := ';' + UpperCase(Path) + ';';")
+$IssLines.Add("  UpperPaths := ';' + UpperCase(Paths) + ';';")
+$IssLines.Add("  P := Pos(Target, UpperPaths);")
+$IssLines.Add("  if P > 0 then begin")
+$IssLines.Add("    L := Length(Path);")
+$IssLines.Add("    if P = 1 then begin")
+$IssLines.Add("      if Length(Paths) > L then Delete(Paths, 1, L + 1) else Paths := '';")
+$IssLines.Add("    end else begin")
+$IssLines.Add("      Delete(Paths, P - 1, L + 1);")
+$IssLines.Add("    end;")
+$IssLines.Add("    RegWriteExpandStringValue(RootKey, SubKey, 'Path', Paths);")
 $IssLines.Add("  end;")
 $IssLines.Add("end;")
 $IssLines.Add("")
@@ -322,6 +355,12 @@ $IssLines.Add("procedure CurStepChanged(CurStep: TSetupStep);")
 $IssLines.Add("begin")
 $IssLines.Add("  if (CurStep = ssPostInstall) and WizardIsTaskSelected('addtopath') then")
 $IssLines.Add("    EnvAddPath(ExpandConstant('{app}'));")
+$IssLines.Add("end;")
+$IssLines.Add("")
+$IssLines.Add("procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);")
+$IssLines.Add("begin")
+$IssLines.Add("  if CurUninstallStep = usPostUninstall then")
+$IssLines.Add("    EnvRemovePath(ExpandConstant('{app}'));")
 $IssLines.Add("end;")
 
 [System.IO.File]::WriteAllLines($IssPath, $IssLines, [System.Text.UTF8Encoding]::new($false))

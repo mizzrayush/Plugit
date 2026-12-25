@@ -359,16 +359,30 @@ private:
             juce::ColourSelector::showColourAtTop | juce::ColourSelector::showSliders | juce::ColourSelector::showColourspace);
         selector->setSize(280, 260);
         selector->setCurrentColour(juce::Colour(prefs_.themeColors[selectedToken_]), juce::dontSendNotification);
-        colorListener_.onChanged = [this](juce::Colour col) {
-            prefs_.themeColors[selectedToken_] = col.getARGB();
-            hexEdit_.setText(col.toDisplayString(false), juce::dontSendNotification);
-            refreshSwatchColors();
-            applyLive();
+        juce::Component::SafePointer<AppearanceTabPanel> safeThis(this);
+        colorListener_.onChanged = [safeThis](juce::Colour col) {
+            if (!safeThis) return;
+            safeThis->prefs_.themeColors[safeThis->selectedToken_] = col.getARGB();
+            safeThis->hexEdit_.setText(col.toDisplayString(false), juce::dontSendNotification);
+            safeThis->refreshSwatchColors();
+            safeThis->applyLive();
         };
+        if (activeColorSelector_)
+            activeColorSelector_->removeChangeListener(&colorListener_);
+        activeColorSelector_ = selector.get();
         selector->addChangeListener(&colorListener_);
         juce::CallOutBox::launchAsynchronously(std::move(selector), tokenButtons_[selectedToken_].getScreenBounds(), nullptr);
     }
 
+public:
+    ~AppearanceTabPanel() override
+    {
+        if (activeColorSelector_)
+            activeColorSelector_->removeChangeListener(&colorListener_);
+        colorListener_.onChanged = nullptr;
+    }
+
+private:
     void refreshSwatchColors()
     {
         for (size_t i = 0; i < tokenButtons_.size(); ++i) {
@@ -409,6 +423,7 @@ private:
     juce::TextButton resetBtn_{"Reset"};
     juce::TextEditor hexEdit_;
     juce::TextButton pickerBtn_{"HSV Colour Picker..."};
+    juce::Component::SafePointer<juce::ColourSelector> activeColorSelector_;
     std::array<juce::TextButton, StudioPreferences::kThemeTokenCount> tokenButtons_;
     std::array<juce::TextButton, StudioPreferences::kCustomSwatchCount> customSwatchBtns_;
 };

@@ -64,8 +64,10 @@ struct RingBufferState {
     {
         const uint32_t cap = static_cast<uint32_t>(samples.size());
         if (cap == 0) return 0.0;
-        const double maxD = static_cast<double>(cap - 2);
-        const double d = std::clamp(delaySamples, 0.0, maxD);
+        if (cap == 1) return static_cast<double>(samples[0]);
+        const double maxD = static_cast<double>(cap - 2u);
+        const double safeIn = std::isfinite(delaySamples) ? delaySamples : 0.0;
+        const double d = std::clamp(safeIn, 0.0, std::max(0.0, maxD));
         const uint32_t dInt = static_cast<uint32_t>(d);
         const double frac = d - static_cast<double>(dInt);
         // writePos points to NEXT sample to overwrite, so most recent sample is writePos - 1
@@ -119,8 +121,9 @@ struct RingBufferState {
     {
         const uint32_t cap = static_cast<uint32_t>(samples.size());
         if (cap < 4) return readLinear(delaySamples);
-        const double maxD = static_cast<double>(cap - 3);
-        const double d = std::clamp(delaySamples, 1.0, maxD);
+        const double maxD = static_cast<double>(cap - 3u);
+        const double safeIn = std::isfinite(delaySamples) ? delaySamples : 1.0;
+        const double d = std::clamp(safeIn, 1.0, maxD);
         const uint32_t dInt = static_cast<uint32_t>(d);
         const double t = d - static_cast<double>(dInt);
 
@@ -144,10 +147,14 @@ struct RingBufferState {
 
     [[nodiscard]] double readAtIndex(int64_t index, bool& outOfBounds) const noexcept
     {
+        if (samples.empty()) {
+            outOfBounds = true;
+            return 0.0;
+        }
         if (index < 0 || static_cast<size_t>(index) >= samples.size()) {
             outOfBounds = true;
             const int64_t safeIdx = std::clamp<int64_t>(index, 0, static_cast<int64_t>(samples.size()) - 1);
-            return samples.empty() ? 0.0 : static_cast<double>(samples[static_cast<size_t>(safeIdx)]);
+            return static_cast<double>(samples[static_cast<size_t>(safeIdx)]);
         }
         return static_cast<double>(samples[static_cast<size_t>(index)]);
     }

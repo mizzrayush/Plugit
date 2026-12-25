@@ -176,8 +176,12 @@ void ModulesDrawerComponent::rebuildSectionsCatalog()
         looseSec.isUserPack = true;
         looseSec.accentColorArgb = 0xff10b981u;
 
-        for (const auto& entry : std::filesystem::recursive_directory_iterator(modsRoot, ec)) {
-            if (!entry.is_regular_file())
+        std::filesystem::recursive_directory_iterator it(modsRoot, std::filesystem::directory_options::skip_permission_denied, ec);
+        std::filesystem::recursive_directory_iterator endIt;
+        for (; !ec && it != endIt; it.increment(ec)) {
+            const auto& entry = *it;
+            std::error_code fEc;
+            if (!entry.is_regular_file(fEc))
                 continue;
             const auto ext = toLowerSafe(entry.path().extension().string());
             if (ext == ".plugmodpack") {
@@ -260,8 +264,12 @@ void ModulesDrawerComponent::rebuildSectionsCatalog()
         subSec.subtitle = ".plugsubgraph macros";
         subSec.isSubgraphGroup = true;
         subSec.accentColorArgb = 0xfff59e0bu;
-        for (const auto& entry : std::filesystem::recursive_directory_iterator(subRoot, ec)) {
-            if (!entry.is_regular_file()) continue;
+        std::filesystem::recursive_directory_iterator it(subRoot, std::filesystem::directory_options::skip_permission_denied, ec);
+        std::filesystem::recursive_directory_iterator endIt;
+        for (; !ec && it != endIt; it.increment(ec)) {
+            const auto& entry = *it;
+            std::error_code fEc;
+            if (!entry.is_regular_file(fEc)) continue;
             if (toLowerSafe(entry.path().extension().string()) != ".plugsubgraph") continue;
             ModuleCardEntry card;
             card.isFactory = false;

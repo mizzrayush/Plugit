@@ -42,6 +42,10 @@ int plugit_license_on_periodic_check(const plugit::runtime::licensing::LicenseCo
                                      plugit::runtime::licensing::LicenseState* stateOut) noexcept;
 int plugit_license_on_state_query(const plugit::runtime::licensing::LicenseContext* ctx,
                                   plugit::runtime::licensing::LicenseState* stateOut) noexcept;
+int plugit_license_on_activate(const plugit::runtime::licensing::LicenseContext* ctx,
+                               const char* key,
+                               const char* email,
+                               plugit::runtime::licensing::LicenseState* stateOut) noexcept;
 
 #ifndef PLUGIT_LICENSING_OMIT_WEAK_DEFAULTS
 inline int plugit_license_default_on_load(const plugit::runtime::licensing::LicenseContext*,
@@ -62,15 +66,25 @@ inline int plugit_license_default_on_state_query(const plugit::runtime::licensin
     if (stateOut) *stateOut = {true, 0};
     return 1;
 }
+inline int plugit_license_default_on_activate(const plugit::runtime::licensing::LicenseContext*,
+                                              const char*,
+                                              const char*,
+                                              plugit::runtime::licensing::LicenseState* stateOut) noexcept
+{
+    if (stateOut) *stateOut = {true, 0, 0, "Activated"};
+    return 1;
+}
 #if defined(_MSC_VER)
 #if defined(_M_X64) || defined(_M_ARM64)
 #pragma comment(linker, "/alternatename:plugit_license_on_load=plugit_license_default_on_load")
 #pragma comment(linker, "/alternatename:plugit_license_on_periodic_check=plugit_license_default_on_periodic_check")
 #pragma comment(linker, "/alternatename:plugit_license_on_state_query=plugit_license_default_on_state_query")
+#pragma comment(linker, "/alternatename:plugit_license_on_activate=plugit_license_default_on_activate")
 #else
 #pragma comment(linker, "/alternatename:_plugit_license_on_load=_plugit_license_default_on_load")
 #pragma comment(linker, "/alternatename:_plugit_license_on_periodic_check=_plugit_license_default_on_periodic_check")
 #pragma comment(linker, "/alternatename:_plugit_license_on_state_query=_plugit_license_default_on_state_query")
+#pragma comment(linker, "/alternatename:_plugit_license_on_activate=_plugit_license_default_on_activate")
 #endif
 #elif defined(__GNUC__) || defined(__clang__)
 __attribute__((weak)) int plugit_license_on_load(
@@ -94,6 +108,15 @@ __attribute__((weak)) int plugit_license_on_state_query(
     if (stateOut) *stateOut = {true, 0};
     return 1;
 }
+__attribute__((weak)) int plugit_license_on_activate(
+    const plugit::runtime::licensing::LicenseContext*,
+    const char*,
+    const char*,
+    plugit::runtime::licensing::LicenseState* stateOut) noexcept
+{
+    if (stateOut) *stateOut = {true, 0, 0, "Activated"};
+    return 1;
+}
 #endif
 #endif // PLUGIT_LICENSING_OMIT_WEAK_DEFAULTS
 }
@@ -115,10 +138,9 @@ inline bool invokeOnStateQuery(const LicenseContext& ctx, LicenseState& stateOut
     return plugit_license_on_state_query(&ctx, &stateOut) != 0;
 }
 
-inline bool invokeOnActivate(const LicenseContext&, const char*, const char*, LicenseState& stateOut) noexcept
+inline bool invokeOnActivate(const LicenseContext& ctx, const char* key, const char* email, LicenseState& stateOut) noexcept
 {
-    stateOut = {true, 0, 0, "Activated"};
-    return true;
+    return plugit_license_on_activate(&ctx, key, email, &stateOut) != 0;
 }
 
 } // namespace plugit::runtime::licensing

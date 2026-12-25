@@ -126,16 +126,18 @@ AraTimelineEditorPanel::AraTimelineEditorPanel(runtime::PlugitAudioProcessor& pr
     addAndMakeVisible(statusLbl_);
 
     loadBtn_.onClick = [this]() {
+        juce::Component::SafePointer<AraTimelineEditorPanel> safeThis(this);
         dialogFileChooser() = std::make_unique<juce::FileChooser>(
             "Select Audio File for ARA2 Studio",
             juce::File::getSpecialLocation(juce::File::userDocumentsDirectory),
             "*.wav;*.aiff;*.aif;*.flac;*.mp3");
         dialogFileChooser()->launchAsync(
             juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
-            [this](const juce::FileChooser& chooser) {
+            [safeThis](const juce::FileChooser& chooser) {
+                if (!safeThis) return;
                 const auto f = chooser.getResult();
                 if (f.existsAsFile())
-                    (void)processor_.araSession().loadAudioFile(f, nullptr);
+                    (void)safeThis->processor_.araSession().loadAudioFile(f, nullptr);
             });
     };
     demoBtn_.onClick = [this]() { processor_.araSession().loadDemoVocalClip(48000.0); };
@@ -146,29 +148,33 @@ AraTimelineEditorPanel::AraTimelineEditorPanel(runtime::PlugitAudioProcessor& pr
     undoBtn_.onClick = [this]() { (void)processor_.araSession().undo(); syncUiFromSession(); };
     redoBtn_.onClick = [this]() { (void)processor_.araSession().redo(); syncUiFromSession(); };
     exportMidiBtn_.onClick = [this]() {
+        juce::Component::SafePointer<AraTimelineEditorPanel> safeThis(this);
         dialogFileChooser() = std::make_unique<juce::FileChooser>(
             "Export Extracted ARA2 MIDI (.mid)",
             juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("ara2_melody.mid"),
             "*.mid");
         dialogFileChooser()->launchAsync(
             juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles,
-            [this](const juce::FileChooser& chooser) {
+            [safeThis](const juce::FileChooser& chooser) {
+                if (!safeThis) return;
                 auto f = chooser.getResult();
                 if (f != juce::File{})
-                    (void)processor_.araSession().exportNotesToMidiFile(f.withFileExtension("mid"), false);
+                    (void)safeThis->processor_.araSession().exportNotesToMidiFile(f.withFileExtension("mid"), false);
             });
     };
     exportWavBtn_.onClick = [this]() {
+        juce::Component::SafePointer<AraTimelineEditorPanel> safeThis(this);
         dialogFileChooser() = std::make_unique<juce::FileChooser>(
             "Export Tuned & Harmonized WAV (.wav)",
             juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("ara2_render.wav"),
             "*.wav");
         dialogFileChooser()->launchAsync(
             juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles,
-            [this](const juce::FileChooser& chooser) {
+            [safeThis](const juce::FileChooser& chooser) {
+                if (!safeThis) return;
                 auto f = chooser.getResult();
                 if (f != juce::File{})
-                    (void)processor_.araSession().exportRenderedClipToWav(f.withFileExtension("wav"), true);
+                    (void)safeThis->processor_.araSession().exportRenderedClipToWav(f.withFileExtension("wav"), true);
             });
     };
     playBtn_.onClick = [this]() {

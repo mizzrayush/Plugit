@@ -60,6 +60,7 @@ private:
     std::atomic<float> mpeBendRangeParam_{48.0f};
     std::atomic<int> oversampleParam_{0}; // 0=1x, 1=2x, 2=4x, 3=8x
     std::atomic<uint32_t> cachedLatencySamples_{0};
+    std::atomic<uint32_t> innerBaseLatency_{0};
     std::atomic<size_t> lastActiveVoices_{0};
     core::dsp::StereoOversampler oversampler_;
 
@@ -104,6 +105,8 @@ private:
     std::atomic<float> gainParam_{1.0f};
     std::atomic<int> oversampleParam_{0}; // 0=1x, 1=2x, 2=4x, 3=8x
     std::atomic<uint32_t> cachedLatencySamples_{0};
+    std::atomic<uint32_t> innerBaseLatency_{0};
+    std::atomic<bool> hasDynamicPorts_{false};
     core::dsp::StereoOversampler oversampler_;
     std::array<float, core::kSubBlockSize * 2> parentCvScratch_{};
     std::array<float, core::kSubBlockSize> outL_{};

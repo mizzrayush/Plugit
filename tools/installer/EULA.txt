@@ -7,7 +7,7 @@ Plugit Audio ("Licensor") grants you a non-exclusive license to install and use 
 Audio patches (.plugit), C++ DSP nodes, Standalone applications, VST3, CLAP, LV2, and macOS source bundles exported by you using Plugit Studio may be distributed freely, commercially or non-commercially, with zero royalties owed to Licensor.
 
 3. THIRD-PARTY LIBRARIES
-Plugit Studio incorporates open-source and SDK components including JUCE, CLAP JUCE Extensions, nlohmann/json, JoltPhysics, QuickJS-ng, Signalsmith Stretch & Linear, RTNeural, Celemony ARA SDK (where enabled), and Microsoft WebView2 Loader. All third-party notices and licenses are preserved inside the bundled SDK directory (`plugit_sdk`). Exported plugins remain subject to their respective open-source/SDK terms (such as JUCE and GPL/commercial licensing terms as applicable to your distribution model).
+Plugit Studio incorporates open-source and SDK components including JUCE, CLAP JUCE Extensions, nlohmann/json, JoltPhysics, QuickJS-ng, Signalsmith Stretch & Linear, RTNeural, llama.cpp (MIT), ONNX Runtime v1.20.1 (MIT), Roboto font (Apache-2.0), Celemony ARA SDK (where enabled), and Microsoft WebView2 Loader. All third-party notices and licenses are preserved inside the bundled SDK and docs directories (`plugit_sdk`, `docs\THIRD_PARTY_NOTICES.md`). Exported plugins remain subject to their respective open-source/SDK terms (such as JUCE and GPL/commercial licensing terms as applicable to your distribution model).
 
 4. RESTRICTIONS & WARRANTY DISCLAIMER
 You may not misrepresent the origin of the Plugit Studio installer binaries. THIS SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO WARRANTIES OF MERCHANTABILITY OR FITNESS FOR A PARTICULAR PURPOSE.

@@ -195,22 +195,8 @@ public:
 
     void reset() noexcept override
     {
-        const auto epochDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(50);
-        while ((audioEpoch_.load(std::memory_order_seq_cst) & 1u) != 0u
-               && std::chrono::steady_clock::now() < epochDeadline) {
-            std::this_thread::yield();
-        }
-        inRing_.clear();
-        outRing_.clear();
-        std::fill(dryDelayL_.begin(), dryDelayL_.end(), 0.0f);
-        std::fill(dryDelayR_.begin(), dryDelayR_.end(), 0.0f);
-        dryWritePos_ = 0;
-        if (readyAtom_.load(std::memory_order_acquire)
-            && stageAtom_.load(std::memory_order_acquire) == static_cast<int32_t>(OnnxIoKind::Audio)) {
-            const uint32_t fs = frameSize_.load(std::memory_order_relaxed);
-            const uint32_t ch = channels_.load(std::memory_order_relaxed);
-            outRing_.prefillZeros(static_cast<size_t>(fs) * static_cast<size_t>(ch));
-        }
+        pendingAudioReset_.store(true, std::memory_order_release);
+        pendingWorkerReset_.store(true, std::memory_order_release);
     }
 
     void setParameter(uint32_t idx, float value) noexcept override
@@ -299,8 +285,16 @@ public:
         const bool ready = readyAtom_.load(std::memory_order_acquire)
             && processingEnabled_.load(std::memory_order_acquire);
         const int32_t stage = stageAtom_.load(std::memory_order_acquire);
-        const uint32_t fs = frameSize_.load(std::memory_order_relaxed);
-        const uint32_t ch = channels_.load(std::memory_order_relaxed);
+        const uint32_t fs = activeFrameSize_.load(std::memory_order_acquire);
+        const uint32_t ch = activeChannels_.load(std::memory_order_acquire);
+        if (pendingAudioReset_.exchange(false, std::memory_order_acq_rel)) {
+            std::fill(dryDelayL_.begin(), dryDelayL_.end(), 0.0f);
+            std::fill(dryDelayR_.begin(), dryDelayR_.end(), 0.0f);
+            dryWritePos_ = 0;
+            if (ready && stage == static_cast<int32_t>(OnnxIoKind::Audio)) {
+                outRing_.readIdx.store(outRing_.writeIdx.load(std::memory_order_acquire), std::memory_order_release);
+            }
+        }
         const float inGain = std::pow(10.0f, inputGainDb_.load(std::memory_order_relaxed) / 20.0f);
         const float outGain = std::pow(10.0f, outputGainDb_.load(std::memory_order_relaxed) / 20.0f);
         const float mix = mix_.load(std::memory_order_relaxed);
@@ -512,6 +506,8 @@ private:
         hasError_.store(false, std::memory_order_release);
         stageAtom_.store(static_cast<int32_t>(snap->layout.kind), std::memory_order_release);
         workerSnap_ = std::move(snap);
+        activeFrameSize_.store(static_cast<uint32_t>(job.frameSize), std::memory_order_release);
+        activeChannels_.store(static_cast<uint32_t>(job.channels), std::memory_order_release);
         readyAtom_.store(true, std::memory_order_release);
         loading_.store(false, std::memory_order_release);
     }
@@ -530,38 +526,44 @@ private:
     void workerLoop()
     {
         for (;;) {
-            bool gotJob = false;
-            OnnxJob job;
-            {
-                std::lock_guard<std::mutex> lock(workerMutex_);
-                if (quitWorker_) return;
-                if (hasJob_) {
-                    job = std::move(queuedJob_);
-                    hasJob_ = false;
-                    gotJob = true;
+            try {
+                if (pendingWorkerReset_.exchange(false, std::memory_order_acq_rel)) {
+                    inRing_.readIdx.store(inRing_.writeIdx.load(std::memory_order_acquire), std::memory_order_release);
+                    std::fill(workerInBuf_.begin(), workerInBuf_.end(), 0.0f);
+                    std::fill(workerOutBuf_.begin(), workerOutBuf_.end(), 0.0f);
                 }
-            }
-            if (gotJob) {
-                handleLoadJob(job);
-                continue;
-            }
-            if (rebuildRequested_.exchange(false, std::memory_order_acq_rel)) {
-                std::string curPath;
+                bool gotJob = false;
+                OnnxJob job;
                 {
-                    std::lock_guard<std::mutex> cl(configMutex_);
-                    curPath = configuredPath_;
+                    std::lock_guard<std::mutex> lock(workerMutex_);
+                    if (quitWorker_) return;
+                    if (hasJob_) {
+                        job = std::move(queuedJob_);
+                        hasJob_ = false;
+                        gotJob = true;
+                    }
                 }
-                if (!curPath.empty()) {
-                    handleLoadJob(OnnxJob{
-                        curPath,
-                        frameSize_.load(std::memory_order_relaxed),
-                        channels_.load(std::memory_order_relaxed),
-                        threads_.load(std::memory_order_relaxed),
-                        static_cast<onnx::OnnxDevicePreference>(devicePref_.load(std::memory_order_relaxed))
-                    });
+                if (gotJob) {
+                    handleLoadJob(job);
                     continue;
                 }
-            }
+                if (rebuildRequested_.exchange(false, std::memory_order_acq_rel)) {
+                    std::string curPath;
+                    {
+                        std::lock_guard<std::mutex> cl(configMutex_);
+                        curPath = configuredPath_;
+                    }
+                    if (!curPath.empty()) {
+                        handleLoadJob(OnnxJob{
+                            curPath,
+                            frameSize_.load(std::memory_order_relaxed),
+                            channels_.load(std::memory_order_relaxed),
+                            threads_.load(std::memory_order_relaxed),
+                            static_cast<onnx::OnnxDevicePreference>(devicePref_.load(std::memory_order_relaxed))
+                        });
+                        continue;
+                    }
+                }
 
             if (workerSnap_ && workerSnap_->session && processingEnabled_.load(std::memory_order_acquire)) {
                 const size_t fs = workerSnap_->frameSize;
@@ -615,6 +617,10 @@ private:
             }
 
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            } catch (...) {
+                setLoadError("ONNX worker caught unexpected exception");
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
         }
     }
 
@@ -630,6 +636,10 @@ private:
 
     std::atomic<uint32_t> frameSize_{1024u};
     std::atomic<uint32_t> channels_{1u};
+    std::atomic<uint32_t> activeFrameSize_{1024u};
+    std::atomic<uint32_t> activeChannels_{1u};
+    std::atomic<bool> pendingAudioReset_{false};
+    std::atomic<bool> pendingWorkerReset_{false};
     std::atomic<float> inputGainDb_{0.0f};
     std::atomic<float> outputGainDb_{0.0f};
     std::atomic<float> mix_{1.0f};

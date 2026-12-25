@@ -28,7 +28,7 @@ jobs:
       - name: Build Studio, CLI, MCP & Tests
         run: >
           cmake --build build --parallel 2
-          --target PlugitStudio PlugitHostWorker plugit-cli plugit-mcp plugit_tests plugit_runtime_tests
+          --target PlugitStudio PlugitStudio_Standalone PlugitHostWorker plugit-cli plugit-mcp plugit_tests plugit_runtime_tests
 
       - name: Run Catch2 Unit & Stress Gates
         run: ctest --test-dir build --output-on-failure

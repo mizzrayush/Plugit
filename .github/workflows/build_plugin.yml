@@ -21,11 +21,14 @@ jobs:
 
       - name: Setup MSVC (Windows)
         uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: amd64
 
       - name: Build plugit-cli
         run: >
-          cmake -B build_cli -G Ninja -DCMAKE_BUILD_TYPE=Release &&
-          cmake --build build_cli --target plugit-cli --parallel
+          cmake -B build_cli -G Ninja -DCMAKE_BUILD_TYPE=Release
+          -DPLUGIT_BUILD_TESTS=OFF -DPLUGIT_BUILD_STUDIO=OFF &&
+          cmake --build build_cli --target plugit-cli --parallel 2
 
       - name: Direct Export Showcase
         shell: bash
@@ -35,7 +38,7 @@ jobs:
           BUILD_SRC=$(find ./exported_proj -maxdepth 3 -name CMakeLists.txt -print -quit | xargs -r dirname)
           if [ -z "$BUILD_SRC" ]; then BUILD_SRC="./exported_proj"; fi
           cmake -S "$BUILD_SRC" -B "./exported_build" -G Ninja -DCMAKE_BUILD_TYPE=Release
-          cmake --build "./exported_build" --parallel
+          cmake --build "./exported_build" --parallel 2
 
       - name: Upload Exported Binaries
         uses: actions/upload-artifact@v4

@@ -4,6 +4,7 @@
 #include <juce_gui_extra/juce_gui_extra.h>
 #include <juce_audio_plugin_client/Standalone/juce_StandaloneFilterWindow.h>
 #include "plugit/editor/StandaloneAudioBridge.h"
+#include "plugit/runtime/PlugitAudioProcessor.h"
 
 namespace plugit::app {
 
@@ -65,7 +66,6 @@ public:
     const juce::String getApplicationName() override            { return juce::CharPointer_UTF8(JucePlugin_Name); }
     const juce::String getApplicationVersion() override         { return JucePlugin_VersionString; }
     bool moreThanOneInstanceAllowed() override                  { return true; }
-    void anotherInstanceStarted(const juce::String&) override   {}
 
     PlugitStandaloneWindow* createWindow()
     {
@@ -105,7 +105,46 @@ public:
             autoOpenMidiDevices);
     }
 
-    void initialise(const juce::String&) override
+    juce::StandalonePluginHolder* activePluginHolder() const noexcept
+    {
+        if (mainWindow != nullptr && mainWindow->getPluginHolder() != nullptr)
+            return mainWindow->getPluginHolder();
+        return pluginHolder.get();
+    }
+
+    void openPatchFromCommandLine(const juce::String& commandLine)
+    {
+        juce::String cleaned = commandLine.trim().unquoted();
+        if (cleaned.isEmpty())
+            return;
+        const juce::File f(cleaned);
+        if (!f.existsAsFile() || !f.hasFileExtension(".plugit"))
+            return;
+        auto* holder = activePluginHolder();
+        if (holder == nullptr)
+            return;
+        if (auto* proc = dynamic_cast<plugit::runtime::PlugitAudioProcessor*>(holder->processor.get())) {
+            juce::MessageManager::callAsync([proc, f]() {
+                if (proc == nullptr) return;
+                bool ok = false;
+                {
+                    std::lock_guard<std::mutex> lock(proc->modelMutex());
+                    ok = proc->patchDocument().loadFromFile(f.getFullPathName().toStdString(), proc->registry());
+                }
+                if (ok) {
+                    proc->recompileGraph();
+                    std::function<void()> cb;
+                    {
+                        std::lock_guard<std::mutex> lock(proc->modelMutex());
+                        cb = proc->onPatchReloaded;
+                    }
+                    if (cb) cb();
+                }
+            });
+        }
+    }
+
+    void initialise(const juce::String& commandLine) override
     {
         mainWindow = juce::rawToUniquePtr(createWindow());
         if (mainWindow != nullptr)
@@ -119,6 +158,14 @@ public:
         {
             pluginHolder = createPluginHolder();
         }
+        openPatchFromCommandLine(commandLine);
+    }
+
+    void anotherInstanceStarted(const juce::String& commandLine) override
+    {
+        if (mainWindow != nullptr)
+            mainWindow->toFront(true);
+        openPatchFromCommandLine(commandLine);
     }
 
     void shutdown() override

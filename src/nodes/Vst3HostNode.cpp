@@ -146,7 +146,7 @@ void Vst3HostNode::setParameter(uint32_t paramIndex, float value) noexcept
     }
 
     const uint32_t hostedParamOffset = 1u;
-    if (paramIndex >= hostedParamOffset && paramIndex < params_.size()) {
+    if (paramIndex >= hostedParamOffset && paramIndex < paramCount_.load(std::memory_order_acquire)) {
         const uint32_t pluginParamIdx = paramIndex - hostedParamOffset;
         const float norm = std::clamp(value, 0.0f, 1.0f);
         if (paramIndex < kMaxExposedParams) {
@@ -468,6 +468,7 @@ void Vst3HostNode::rebuildDynamicPortsAndParams()
         const float step = hp.isBoolean ? 1.0f : (hp.isDiscrete && hp.numSteps > 1 ? 1.0f / static_cast<float>(hp.numSteps - 1) : 0.0f);
         pushParam("vst3_p" + std::to_string(hp.index), hp.name, 0.0f, 1.0f, hp.defaultNormalized, hp.label, step);
     }
+    paramCount_.store(params_.size(), std::memory_order_release);
 }
 
 std::string Vst3HostNode::serializeNodeCustomDataJson() const

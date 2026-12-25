@@ -54,6 +54,8 @@ struct ScenePaintContext {
         const float slotPlain = b.minValue + (b.maxValue - b.minValue) * std::pow(slotNorm, 1.0f / safeSkew);
         plain = slotPlain;
     }
+    if (!std::isfinite(plain))
+        plain = std::isfinite(b.defaultValue) ? b.defaultValue : b.minValue;
     const float range = std::max(1.0e-6f, b.maxValue - b.minValue);
     const float prop = std::clamp((plain - b.minValue) / range, 0.0f, 1.0f);
     return std::pow(prop, std::max(0.05f, b.skew));
@@ -488,7 +490,7 @@ inline void paintSceneWidget(juce::Graphics& g, const model::SceneWidgetModel& w
         auto drawSegmented = [&](juce::Rectangle<float> col, float lvl) {
             constexpr int kSegs = 14;
             const float gap = isSegLed ? 2.4f : 2.0f;
-            const float sh = (col.getHeight() - gap * (kSegs - 1)) / static_cast<float>(kSegs);
+            const float sh = std::max(1.0f, (col.getHeight() - gap * (kSegs - 1)) / static_cast<float>(kSegs));
             const int litCount = static_cast<int>(std::round(lvl * kSegs));
             for (int s = 0; s < kSegs; ++s) {
                 const float y = col.getBottom() - static_cast<float>(s + 1) * sh - static_cast<float>(s) * gap;

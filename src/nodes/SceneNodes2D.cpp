@@ -144,7 +144,11 @@ public:
         lastDiag_.clear();
         return true;
     }
-    [[nodiscard]] std::string_view getProgramSource() const noexcept override { return source_; }
+    [[nodiscard]] std::string_view getProgramSource() const noexcept override
+    {
+        std::lock_guard<std::mutex> lock(srcMutex_);
+        return source_;
+    }
     [[nodiscard]] std::string lastCompileDiagnostic() const override
     {
         std::lock_guard<std::mutex> lock(srcMutex_);
@@ -264,12 +268,21 @@ public:
 
     bool setProgramSource(std::string_view source, std::string* errOut = nullptr) override
     {
-        source_ = std::string(source);
-        worker_.submitScript(source_, 0.0, 2000);
+        std::string copy;
+        {
+            std::lock_guard<std::mutex> lock(srcMutex_);
+            source_ = std::string(source);
+            copy = source_;
+        }
+        worker_.submitScript(copy, 0.0, 2000);
         if (errOut) *errOut = worker_.lastError();
         return true;
     }
-    [[nodiscard]] std::string_view getProgramSource() const noexcept override { return source_; }
+    [[nodiscard]] std::string_view getProgramSource() const noexcept override
+    {
+        std::lock_guard<std::mutex> lock(srcMutex_);
+        return source_;
+    }
     [[nodiscard]] std::string lastCompileDiagnostic() const override { return worker_.lastError(); }
     [[nodiscard]] core::scene::SceneScriptWorker* asScriptWorker() noexcept override { return &worker_; }
 
@@ -308,6 +321,7 @@ public:
 
 private:
     core::scene::SceneScriptWorker worker_;
+    mutable std::mutex srcMutex_;
     std::string source_;
 };
 

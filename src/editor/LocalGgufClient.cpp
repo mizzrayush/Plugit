@@ -288,7 +288,8 @@ std::filesystem::path LocalGgufClient::defaultModelPath()
         std::filesystem::current_path() / "assets" / "models" / "model.gguf"
     };
 #ifdef PLUGIT_REPO_ROOT
-    candidates.push_back(utf8ToFsPath(PLUGIT_REPO_ROOT) / "assets" / "models" / "model.gguf");
+    if constexpr (sizeof(PLUGIT_REPO_ROOT) > 1)
+        candidates.push_back(utf8ToFsPath(PLUGIT_REPO_ROOT) / "assets" / "models" / "model.gguf");
 #endif
     std::error_code ec;
     for (const auto& c : candidates) {
@@ -377,7 +378,9 @@ LocalLlmHardwareStatus LocalGgufClient::probeHardwareStatus(const StudioPreferen
 #endif
 
     const bool forceCpu = (prefs.assistLocalGpuMode == "CPU");
-    st.willUseGpu = !forceCpu && st.compiledWithGpuOffload;
+    const bool hasEnoughVram = (st.detectedGpuVramMb == 0 || st.detectedGpuVramMb >= 1536ull);
+    const bool autoGpuOk = (prefs.assistLocalGpuMode != "Auto") || hasEnoughVram;
+    st.willUseGpu = !forceCpu && autoGpuOk && st.compiledWithGpuOffload;
     st.effectiveGpuLayers = st.willUseGpu ? std::clamp(prefs.assistLocalGpuLayers, 0, 999) : 0;
 
     std::ostringstream os;
@@ -723,6 +726,22 @@ SinglePassOutcome runSingleInferenceLocked(
     cparams.n_threads_batch = hw.cpuThreads;
 
     llama_context* ctx = llama_init_from_model(sess.model, cparams);
+    if (ctx == nullptr && sess.loadedGpuLayers > 0) {
+        // Retry once with CPU offload disabled if GPU context creation failed (e.g. VRAM OOM).
+        sess.clearAdaptersLocked();
+        llama_model_free(sess.model);
+        sess.model = nullptr;
+        sess.modelLoaded.store(false, std::memory_order_release);
+        llama_model_params cpuMparams = llama_model_default_params();
+        cpuMparams.n_gpu_layers = 0;
+        sess.model = llama_model_load_from_file(sess.loadedPath.c_str(), cpuMparams);
+        if (sess.model != nullptr) {
+            sess.loadedGpuLayers = 0;
+            sess.modelLoaded.store(true, std::memory_order_release);
+            ctx = llama_init_from_model(sess.model, cparams);
+            vocab = llama_model_get_vocab(sess.model);
+        }
+    }
     if (ctx == nullptr) {
         out.error = "Failed to create llama_context for local model.";
         return out;
@@ -758,6 +777,13 @@ SinglePassOutcome runSingleInferenceLocked(
     }
 
     llama_batch_ext* batch = llama_batch_ext_init(ctx);
+    if (batch == nullptr) {
+        if (grmr != nullptr) llama_sampler_free(grmr);
+        llama_sampler_free(smpl);
+        llama_free(ctx);
+        out.error = "Failed to allocate llama_batch_ext.";
+        return out;
+    }
     auto cleanup = [&]() {
         if (batch != nullptr) { llama_batch_ext_free(batch); batch = nullptr; }
         if (grmr != nullptr) { llama_sampler_free(grmr); grmr = nullptr; }
@@ -1058,6 +1084,17 @@ void LocalGgufClient::requestPatchJsonAsync(
             };
             mparams.progress_callback_user_data = &abortCtx;
             sess.model = llama_model_load_from_file(pathStr.c_str(), mparams);
+            if (sess.model == nullptr && hw.effectiveGpuLayers > 0
+                && !sess.shuttingDown.load(std::memory_order_acquire)
+                && !(cancelFlag && cancelFlag->load(std::memory_order_acquire))) {
+                progress("GPU model load failed — retrying on CPU...");
+                mparams.n_gpu_layers = 0;
+                sess.model = llama_model_load_from_file(pathStr.c_str(), mparams);
+                if (sess.model != nullptr) {
+                    const_cast<LocalLlmHardwareStatus&>(hw).effectiveGpuLayers = 0;
+                    const_cast<LocalLlmHardwareStatus&>(hw).willUseGpu = false;
+                }
+            }
             if (sess.shuttingDown.load(std::memory_order_acquire)
                 || (cancelFlag && cancelFlag->load(std::memory_order_acquire))) {
                 if (sess.model != nullptr) {

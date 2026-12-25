@@ -82,6 +82,7 @@ add_executable(plugit_tests
     test_commercial_wave5_anchors_poly_atmos_dml.cpp
     test_commercial_wave6_eq_zdf.cpp
     test_lab_endless_expansion.cpp
+    test_v100_hardening_core_nodes.cpp
     "${DATIT_EQUIV_DSP_HDR}"
     "${DATIT_EQUIV_SPEC_HDR}"
 )
@@ -182,6 +183,7 @@ add_executable(plugit_runtime_tests
     test_tabs_wave2_datit_modules_files.cpp
     test_tabs_wave3_scene_perform_assist_export.cpp
     test_ui_zero_overlap_audit.cpp
+    test_v100_hardening_runtime_editor_export.cpp
     ${CMAKE_SOURCE_DIR}/sdk/examples/CustomSaturatorNode.cpp
     ${CMAKE_SOURCE_DIR}/sdk/examples/CustomSaturatorUi.cpp
     ${CMAKE_SOURCE_DIR}/sdk/examples/CustomFilterNode.cpp
@@ -215,6 +217,13 @@ target_link_libraries(plugit_runtime_tests
         juce::juce_recommended_config_flags
 )
 plugit_copy_onnxruntime(plugit_runtime_tests)
+
+if(TARGET plugit-cli)
+    target_compile_definitions(plugit_runtime_tests
+        PRIVATE
+            PLUGIT_CLI_EXE_PATH="$<TARGET_FILE:plugit-cli>"
+    )
+endif()
 
 if(TARGET PlugitHostWorker AND TARGET PlugitCrashDummy_VST3)
     add_dependencies(plugit_runtime_tests PlugitHostWorker PlugitCrashDummy_VST3)

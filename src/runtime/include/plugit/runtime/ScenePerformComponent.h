@@ -165,6 +165,7 @@ private:
     int draggingStateDotIdx_ = -1;
     bool reducedMotion_ = false;
     bool studioUtilityBarEnabled_ = false;
+    std::atomic<bool> showPerformUtilityBarCached_{false};
     bool performModDragMode_ = false;
     std::string activePerformModSource_;
     bool rackDragHoverActive_ = false;

@@ -233,11 +233,15 @@ inline void paintExtraSceneWidget(
         std::string shownPath;
         if (const auto* nm = ctx.doc.findNodeRecursive(w.scopeNodeId ? w.scopeNodeId : w.binding.targetNodeId)) {
             if (nm->state.is_object()) {
-                shownPath = nm->state.value("source", std::string{});
+                auto readStr = [&](const char* k) -> std::string {
+                    const auto it = nm->state.find(k);
+                    return (it != nm->state.end() && it->is_string()) ? it->get<std::string>() : std::string{};
+                };
+                shownPath = readStr("source");
                 if (shownPath.empty())
-                    shownPath = nm->state.value("assetPath", std::string{});
+                    shownPath = readStr("assetPath");
                 if (shownPath.empty())
-                    shownPath = nm->state.value("filePath", std::string{});
+                    shownPath = readStr("filePath");
             }
         }
         if (shownPath.empty())

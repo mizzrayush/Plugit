@@ -157,26 +157,28 @@ void ModulePackBrowserPanel::installPackFromChooser()
         "Install Plugit Module Pack (.plugmodpack)",
         prefs_.resolvedModulesDir(),
         "*.plugmodpack");
+    juce::Component::SafePointer<ModulePackBrowserPanel> safeThis(this);
     chooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
-                          [this](const juce::FileChooser& fc) {
+                          [safeThis](const juce::FileChooser& fc) {
+        if (!safeThis) return;
         const auto res = fc.getResult();
         if (!res.existsAsFile()) return;
         model::ModulePackBundle bundle;
         std::string err;
         const auto path = std::filesystem::path(res.getFullPathName().toStdString());
         if (!model::ModulePackager::loadModulePack(path, bundle, &err)) {
-            statusLbl_.setText("Install failed: " + juce::String(err), juce::dontSendNotification);
+            safeThis->statusLbl_.setText("Install failed: " + juce::String(err), juce::dontSendNotification);
             return;
         }
         std::vector<std::filesystem::path> extracted;
-        const auto modsRoot = std::filesystem::path(prefs_.resolvedModulesDir().getFullPathName().toStdString());
+        const auto modsRoot = std::filesystem::path(safeThis->prefs_.resolvedModulesDir().getFullPathName().toStdString());
         if (model::ModulePackager::extractAllToRackModules(bundle, modsRoot, true, extracted, &err)) {
-            statusLbl_.setText("Installed " + juce::String(static_cast<int>(extracted.size())) + " modules cleanly",
-                               juce::dontSendNotification);
-            if (onStatus_) onStatus_(statusLbl_.getText());
-            refreshLibraryScan();
+            safeThis->statusLbl_.setText("Installed " + juce::String(static_cast<int>(extracted.size())) + " modules cleanly",
+                                         juce::dontSendNotification);
+            if (safeThis->onStatus_) safeThis->onStatus_(safeThis->statusLbl_.getText());
+            safeThis->refreshLibraryScan();
         } else {
-            statusLbl_.setText("Extract error: " + juce::String(err), juce::dontSendNotification);
+            safeThis->statusLbl_.setText("Extract error: " + juce::String(err), juce::dontSendNotification);
         }
     });
 }

@@ -254,9 +254,11 @@ SettingsAiAssistTab::SettingsAiAssistTab(StudioPreferences& prefs, runtime::Plug
         statusLbl_.setColour(juce::Label::textColourId, theme::live(ThemeToken::MainAccent));
         statusLbl_.setText("Testing " + juce::String(tmpPrefs.assistByokProvider) + " endpoint...", juce::dontSendNotification);
 
+        cancelTestFlag_->store(true, std::memory_order_release);
+        cancelTestFlag_ = std::make_shared<std::atomic<bool>>(false);
         juce::Component::SafePointer<SettingsAiAssistTab> safeThis(this);
         AssistByokClient::testEndpointAsync(
-            std::move(tmpPrefs), std::move(outline), nullptr,
+            std::move(tmpPrefs), std::move(outline), cancelTestFlag_,
             [safeThis](bool ok, std::string message) {
                 if (!safeThis) return;
                 safeThis->statusLbl_.setColour(
@@ -287,6 +289,12 @@ SettingsAiAssistTab::SettingsAiAssistTab(StudioPreferences& prefs, runtime::Plug
     inboxInfoLbl_.setColour(juce::Label::textColourId, theme::live(ThemeToken::SecondaryText));
     inboxInfoLbl_.setText("MCP Live Inbox: " + inboxDir.getFullPathName(), juce::dontSendNotification);
     addAndMakeVisible(inboxInfoLbl_);
+}
+
+SettingsAiAssistTab::~SettingsAiAssistTab()
+{
+    if (cancelTestFlag_)
+        cancelTestFlag_->store(true, std::memory_order_release);
 }
 
 void SettingsAiAssistTab::applyPreferences()

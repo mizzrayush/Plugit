@@ -17,7 +17,7 @@ using namespace plugit::core::dsp;
 MultisamplerNode::MultisamplerNode()
 {
     engine_.prepare(48000.0);
-    worker_ = std::thread([this]() { workerLoop(); });
+    worker_ = std::thread([this]() { try { workerLoop(); } catch (...) {} });
 }
 
 MultisamplerNode::~MultisamplerNode()

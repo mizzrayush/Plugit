@@ -14,10 +14,31 @@ namespace plugit::editor {
 
 namespace {
 
-juce::ThreadPool& sharedByokPool()
+struct ByokPoolHolder {
+    std::atomic<bool> shuttingDown{false};
+    std::unique_ptr<juce::ThreadPool> pool{std::make_unique<juce::ThreadPool>(2)};
+    ~ByokPoolHolder()
+    {
+        shuttingDown.store(true, std::memory_order_release);
+        if (pool) {
+            if (pool->removeAllJobs(true, 800))
+                pool.reset();
+            else
+                pool.release();
+        }
+    }
+};
+
+ByokPoolHolder& sharedByokPoolHolder()
 {
-    static juce::ThreadPool kPool(2);
-    return kPool;
+    static ByokPoolHolder kHolder;
+    return kHolder;
+}
+
+juce::ThreadPool* sharedByokPool()
+{
+    auto& h = sharedByokPoolHolder();
+    return h.shuttingDown.load(std::memory_order_acquire) ? nullptr : h.pool.get();
 }
 
 std::string stripMarkdownFences(std::string_view s)
@@ -525,7 +546,7 @@ ByokResponse executeByokHttp(
             .withStatusCode(&statusCode));
 
     if (!stream) {
-        resp.diagnostic = "BYOK endpoint unreachable (HTTP " + std::to_string(statusCode) + "); fell back to offline Assist.";
+        resp.diagnostic = "BYOK endpoint unreachable (HTTP " + std::to_string(statusCode) + ").";
         return resp;
     }
 
@@ -536,7 +557,7 @@ ByokResponse executeByokHttp(
     }
     std::string parseErr;
     if (!AssistByokClient::extractCandidatePatchJson(raw, resp.candidatePatchJson, parseErr)) {
-        resp.diagnostic = parseErr + " (HTTP " + std::to_string(statusCode) + "); fell back to offline Assist.";
+        resp.diagnostic = parseErr + " (HTTP " + std::to_string(statusCode) + ").";
         return resp;
     }
 
@@ -759,16 +780,20 @@ void AssistByokClient::requestPatchJsonAsync(
     if (!imgs.empty())
         structured["referenceImages"] = std::move(imgs);
 
-    sharedByokPool().addJob([prefs = std::move(prefs), structured = std::move(structured),
-                             prompt = std::move(prompt), docSnapshotJson = std::move(docSnapshotJson),
-                             options,
-                             cancelFlag = std::move(cancelFlag), onComplete = std::move(onComplete),
-                             onProgress = std::move(onProgress)]() mutable {
+    auto* pool = sharedByokPool();
+    if (!pool) return;
+    pool->addJob([prefs = std::move(prefs), structured = std::move(structured),
+                  prompt = std::move(prompt), docSnapshotJson = std::move(docSnapshotJson),
+                  options,
+                  cancelFlag = std::move(cancelFlag), onComplete = std::move(onComplete),
+                  onProgress = std::move(onProgress)]() mutable {
         if (cancelFlag && cancelFlag->load(std::memory_order_acquire))
             return;
 
         auto postProgress = [&](std::string msg) {
-            if (!onProgress || (cancelFlag && cancelFlag->load(std::memory_order_acquire)))
+            if (!onProgress || sharedByokPoolHolder().shuttingDown.load(std::memory_order_acquire)
+                || (cancelFlag && cancelFlag->load(std::memory_order_acquire))
+                || juce::MessageManager::getInstanceWithoutCreating() == nullptr)
                 return;
             juce::MessageManager::callAsync([m = std::move(msg), cancelFlag, cb = onProgress]() mutable {
                 if (cancelFlag && cancelFlag->load(std::memory_order_acquire)) return;
@@ -809,7 +834,9 @@ void AssistByokClient::requestPatchJsonAsync(
             }
         }
 
-        if (cancelFlag && cancelFlag->load(std::memory_order_acquire))
+        if (sharedByokPoolHolder().shuttingDown.load(std::memory_order_acquire)
+            || (cancelFlag && cancelFlag->load(std::memory_order_acquire))
+            || juce::MessageManager::getInstanceWithoutCreating() == nullptr)
             return;
         juce::MessageManager::callAsync([r = std::move(r), cancelFlag, cb = std::move(onComplete)]() mutable {
             if (cancelFlag && cancelFlag->load(std::memory_order_acquire))
@@ -858,8 +885,10 @@ void AssistByokClient::testEndpointAsync(
         {"patchOutline", std::move(probeOutlineJson)}
     };
 
-    sharedByokPool().addJob([prefs = std::move(prefs), structured, cancelFlag = std::move(cancelFlag),
-                             onComplete = std::move(onComplete)]() mutable {
+    auto* pool = sharedByokPool();
+    if (!pool) return;
+    pool->addJob([prefs = std::move(prefs), structured, cancelFlag = std::move(cancelFlag),
+                  onComplete = std::move(onComplete)]() mutable {
         if (cancelFlag && cancelFlag->load(std::memory_order_acquire))
             return;
         const auto resp = executeByokHttp(prefs, structured, 4500);
@@ -867,7 +896,9 @@ void AssistByokClient::testEndpointAsync(
         const std::string msg = ok
             ? ("Connected to " + prefs.assistByokProvider + ": " + resp.diagnostic)
             : (prefs.assistByokProvider + " probe failed: " + resp.diagnostic);
-        if (cancelFlag && cancelFlag->load(std::memory_order_acquire))
+        if (sharedByokPoolHolder().shuttingDown.load(std::memory_order_acquire)
+            || (cancelFlag && cancelFlag->load(std::memory_order_acquire))
+            || juce::MessageManager::getInstanceWithoutCreating() == nullptr)
             return;
         juce::MessageManager::callAsync([ok, msg, cancelFlag, cb = std::move(onComplete)]() {
             if (cancelFlag && cancelFlag->load(std::memory_order_acquire))

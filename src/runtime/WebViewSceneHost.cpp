@@ -294,14 +294,16 @@ bool WebViewSceneHost::handleBridgeSetParam(
             for (unsigned char c : paramIdOrIndex) {
                 if (c < '0' || c > '9') { allDigits = false; break; }
             }
-            if (allDigits) {
-                const size_t idx = static_cast<size_t>(std::stoul(paramIdOrIndex));
-                if (idx < widgets.size() && widgets[idx].binding.targetNodeId != 0
-                    && !widgets[idx].binding.targetParamName.empty())
-                {
-                    targetBinding = widgets[idx].binding;
-                    found = true;
-                }
+            if (allDigits && !paramIdOrIndex.empty()) {
+                try {
+                    const size_t idx = static_cast<size_t>(std::stoul(paramIdOrIndex));
+                    if (idx < widgets.size() && widgets[idx].binding.targetNodeId != 0
+                        && !widgets[idx].binding.targetParamName.empty())
+                    {
+                        targetBinding = widgets[idx].binding;
+                        found = true;
+                    }
+                } catch (...) {}
             }
         }
     }

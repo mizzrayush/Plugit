@@ -654,16 +654,22 @@ void AiGenerationPolicy::enforceSceneAndWidgetLimits(
                 if (const auto* meta = registry.find(it->second)) {
                     for (const auto& pd : meta->parameters) {
                         if (pName == pd.id) {
-                            float minV = bnd.contains("minValue") && bnd["minValue"].is_number() && std::isfinite(bnd["minValue"].get<double>())
-                                ? bnd["minValue"].get<float>() : pd.minValue;
-                            float maxV = bnd.contains("maxValue") && bnd["maxValue"].is_number() && std::isfinite(bnd["maxValue"].get<double>())
-                                ? bnd["maxValue"].get<float>() : pd.maxValue;
+                            float minV = (bnd.contains("min") && bnd["min"].is_number() && std::isfinite(bnd["min"].get<double>()))
+                                ? bnd["min"].get<float>()
+                                : ((bnd.contains("minValue") && bnd["minValue"].is_number() && std::isfinite(bnd["minValue"].get<double>()))
+                                   ? bnd["minValue"].get<float>() : pd.minValue);
+                            float maxV = (bnd.contains("max") && bnd["max"].is_number() && std::isfinite(bnd["max"].get<double>()))
+                                ? bnd["max"].get<float>()
+                                : ((bnd.contains("maxValue") && bnd["maxValue"].is_number() && std::isfinite(bnd["maxValue"].get<double>()))
+                                   ? bnd["maxValue"].get<float>() : pd.maxValue);
                             if (minV >= maxV) {
                                 minV = pd.minValue;
                                 maxV = pd.maxValue;
                             }
-                            bnd["minValue"] = minV;
-                            bnd["maxValue"] = maxV;
+                            bnd["min"] = minV;
+                            bnd["max"] = maxV;
+                            bnd.erase("minValue");
+                            bnd.erase("maxValue");
                             if (bnd.contains("defaultValue") && bnd["defaultValue"].is_number()) {
                                 const double dv = bnd["defaultValue"].get<double>();
                                 bnd["defaultValue"] = std::isfinite(dv)

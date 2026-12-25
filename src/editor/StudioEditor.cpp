@@ -1168,6 +1168,22 @@ StudioEditor::~StudioEditor()
     popoutScopeWindow_.reset();
     nodeHelpWin_.reset();
     vst3Windows_.clear();
+    // Close any modeless child DialogWindows so none can outlive processor_.
+    for (int i = juce::TopLevelWindow::getNumTopLevelWindows() - 1; i >= 0; --i) {
+        if (auto* dw = dynamic_cast<juce::DialogWindow*>(juce::TopLevelWindow::getTopLevelWindow(i))) {
+            const auto name = dw->getName();
+            if (name.startsWith("MELODYA - ARA2")
+                || name.startsWith("PBR Material")
+                || name.startsWith("Scene GLSL")
+                || name.startsWith("Scene Shader")
+                || name.startsWith("Scene Script")
+                || name.startsWith("Game World"))
+            {
+                dw->exitModalState(0);
+                delete dw;
+            }
+        }
+    }
     {
         std::lock_guard<std::mutex> lock(processor_.modelMutex());
         processor_.onPatchReloaded = nullptr;
@@ -2328,8 +2344,10 @@ bool StudioEditor::keyPressed(const juce::KeyPress& key)
             return true;
         }
         if (cmd == "view.panel_grid") {
-            std::lock_guard<std::mutex> lk(processor_.modelMutex());
-            processor_.patchDocument().scene().snapToGrid = !processor_.patchDocument().scene().snapToGrid;
+            {
+                std::lock_guard<std::mutex> lk(processor_.modelMutex());
+                processor_.patchDocument().scene().snapToGrid = !processor_.patchDocument().scene().snapToGrid;
+            }
             sceneEdit_.refreshInspector();
             return true;
         }

@@ -216,7 +216,7 @@ std::string InstallerCodegen::renderIssScript(const InstallerRenderInput& input)
 
     const std::string vst3Dst = ic.vst3InstallDir.empty() ? "{commoncf64}\\VST3" : ic.vst3InstallDir;
     const std::string clapDst = ic.clapInstallDir.empty() ? "{commoncf64}\\CLAP" : ic.clapInstallDir;
-    const std::string saDst = ic.standaloneInstallDir.empty() ? "{autopf64}\\Plugit" : ic.standaloneInstallDir;
+    const std::string saDst = ic.standaloneInstallDir.empty() ? "{app}" : ic.standaloneInstallDir;
 
     os << "\n[Files]\n";
     if (hasVst3) {
@@ -234,7 +234,7 @@ std::string InstallerCodegen::renderIssScript(const InstallerRenderInput& input)
             const auto srcOnnx = artefactsDir / "CLAP" / "onnxruntime.dll";
             os << "Source: \"" << escapeIssQuoted(normalizeWinPath(srcOnnx)) << "\"; "
                << "DestDir: \"" << escapeIssQuoted(clapDst) << "\"; "
-               << "Components: clap; Flags: ignoreversion skipifsourcedoesntexist\n";
+               << "Components: clap; Flags: onlyifdoesntexist uninsneveruninstall skipifsourcedoesntexist\n";
         }
     }
     if (hasStandalone) {

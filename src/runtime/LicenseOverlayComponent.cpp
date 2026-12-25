@@ -111,12 +111,14 @@ LicenseOverlayComponent::LicenseOverlayComponent(PlugitAudioProcessor& processor
         (void)deactivateLicense();
     };
     importKeyBtn_.onClick = [this]() {
+        juce::Component::SafePointer<LicenseOverlayComponent> safeThis(this);
         auto chooser = std::make_shared<juce::FileChooser>("Import License Key File", juce::File{}, "*.pluglic;*.json;*.txt");
         chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
-                             [this, chooser](const juce::FileChooser& fc) {
+                             [safeThis, chooser](const juce::FileChooser& fc) {
+            if (!safeThis) return;
             const auto f = fc.getResult();
             if (f.existsAsFile())
-                (void)importKeyFile(std::filesystem::path(f.getFullPathName().toWideCharPointer()));
+                (void)safeThis->importKeyFile(std::filesystem::path(f.getFullPathName().toWideCharPointer()));
         });
     };
     trialBtn_.onClick = [this]() {
@@ -330,11 +332,19 @@ bool LicenseOverlayComponent::attemptActivate(const juce::String& serialKey, con
             return false;
         }
     } else {
+        std::string bundleIdStr;
+        std::string versionStr = "1.0.0";
+        {
+            std::lock_guard<std::mutex> lock(processor_.modelMutex());
+            bundleIdStr = processor_.patchDocument().exportConfig().bundleId;
+            if (!processor_.patchDocument().exportConfig().version.empty())
+                versionStr = processor_.patchDocument().exportConfig().version;
+        }
         licensing::LicenseContext ctx{
             cfg.pluginName.toRawUTF8(),
             cfg.companyName.toRawUTF8(),
-            "",
-            "1.0.0"
+            bundleIdStr.c_str(),
+            versionStr.c_str()
         };
         licensing::LicenseState st{};
         const bool ok = licensing::invokeOnActivate(ctx, trimmed.toRawUTF8(), email.toRawUTF8(), st) && st.authorized;
@@ -353,7 +363,10 @@ bool LicenseOverlayComponent::attemptActivate(const juce::String& serialKey, con
     storedKeyRaw_ = trimmed;
     storedKeyMasked_ = maskKey(trimmed);
     saveLocalState();
+    const juce::String keepRaw = storedKeyRaw_;
     refreshState();
+    if (authorized_)
+        storedKeyRaw_ = keepRaw;
     return true;
 }
 
@@ -365,13 +378,19 @@ bool LicenseOverlayComponent::deactivateLicense()
     const auto& cfg = processor_.runtimeConfig();
     const std::string& apiUrl = cfg.licensingUi.activationEndpointUrl;
     if (!apiUrl.empty() && (cfg.enableNetworking || httpPostOverride_) && isHttpsUrl(apiUrl)) {
+        std::string versionStr = "1.0.0";
+        {
+            std::lock_guard<std::mutex> lock(processor_.modelMutex());
+            if (!processor_.patchDocument().exportConfig().version.empty())
+                versionStr = processor_.patchDocument().exportConfig().version;
+        }
         const nlohmann::json reqBody = {
             {"action", "deactivate"},
             {"key", storedKeyRaw_.toStdString()},
             {"email", storedEmail_.toStdString()},
             {"plugin", cfg.pluginName.toStdString()},
             {"company", cfg.companyName.toStdString()},
-            {"version", "1.0.0"}
+            {"version", versionStr}
         };
         std::string respBody, err;
         (void)postLicensingJson(apiUrl, reqBody.dump(), respBody, err);

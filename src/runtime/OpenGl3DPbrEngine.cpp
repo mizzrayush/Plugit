@@ -312,8 +312,13 @@ unsigned int OpenGl3DPbrEngine::ensureMaterialTexture(const std::string& path)
     juce::gl::glTexParameteri(juce::gl::GL_TEXTURE_2D, juce::gl::GL_TEXTURE_WRAP_T, juce::gl::GL_REPEAT);
     juce::gl::glTexImage2D(juce::gl::GL_TEXTURE_2D, 0, juce::gl::GL_RGBA8, w, h, 0,
                            juce::gl::GL_RGBA, juce::gl::GL_UNSIGNED_BYTE, rgba.data());
-    if (materialTexCache_.size() > 64)
+    if (materialTexCache_.size() > 64) {
+        for (const auto& [k, tid] : materialTexCache_) {
+            if (tid != 0)
+                juce::gl::glDeleteTextures(1, &tid);
+        }
         materialTexCache_.clear();
+    }
     materialTexCache_[path] = tex;
     return tex;
 }

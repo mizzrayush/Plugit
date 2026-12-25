@@ -592,15 +592,19 @@ CustomNodeCheckResult ExportValidator::validateCustomNodeSource(
         });
     }
 
+    const bool isUiExtension =
+        src.find("PLUGIT_REGISTER_CUSTOM_NODE_UI") != std::string::npos
+        || src.find("PlugitNodeUiSdk.h") != std::string::npos;
+
     std::string abiArg;
-    if (!extractMacroParenArgs(src, "PLUGIT_NODE_SDK_DECLARE_ABI", abiArg)) {
+    if (!isUiExtension && !extractMacroParenArgs(src, "PLUGIT_NODE_SDK_DECLARE_ABI", abiArg)) {
         res.issues.push_back({
             ExportValidationIssue::Severity::Error,
             "CUSTOM_NODE_ABI_MISMATCH",
             "Missing PLUGIT_NODE_SDK_DECLARE_ABI(1) declaration in '" + candidate.filename().string() + "'.",
             0,
         });
-    } else {
+    } else if (!abiArg.empty()) {
         const std::string trimmed = trimCopy(abiArg);
         bool abiOk = (trimmed == "PLUGIT_NODE_SDK_API_VERSION");
         if (!abiOk) {
@@ -623,14 +627,14 @@ CustomNodeCheckResult ExportValidator::validateCustomNodeSource(
     }
 
     std::string regArgsRaw;
-    if (!extractMacroParenArgs(src, "PLUGIT_REGISTER_CUSTOM_NODE", regArgsRaw)) {
+    if (!extractMacroParenArgs(src, "PLUGIT_REGISTER_CUSTOM_NODE", regArgsRaw) && !isUiExtension) {
         res.issues.push_back({
             ExportValidationIssue::Severity::Error,
             "CUSTOM_NODE_ABI_MISMATCH",
             "Missing PLUGIT_REGISTER_CUSTOM_NODE(Class, TypeId, DisplayName, Category) in '" + candidate.filename().string() + "'.",
             0,
         });
-    } else {
+    } else if (!regArgsRaw.empty()) {
         const auto args = splitMacroArgs(regArgsRaw);
         if (args.size() >= 2)
             res.detectedTypeId = unquoteToken(args[1]);
@@ -659,9 +663,16 @@ CustomNodeCheckResult ExportValidator::validateCustomNodeSource(
                 0,
             });
         }
+    } else if (isUiExtension) {
+        std::string uiArgsRaw;
+        if (extractMacroParenArgs(src, "PLUGIT_REGISTER_CUSTOM_NODE_UI", uiArgsRaw)) {
+            const auto args = splitMacroArgs(uiArgsRaw);
+            if (args.size() >= 2)
+                res.detectedTypeId = unquoteToken(args[1]);
+        }
     }
 
-    if (containsJuceHeaderInclude(src)) {
+    if (containsJuceHeaderInclude(src) && !isUiExtension) {
         res.issues.push_back({
             ExportValidationIssue::Severity::Error,
             "CUSTOM_NODE_ABI_MISMATCH",

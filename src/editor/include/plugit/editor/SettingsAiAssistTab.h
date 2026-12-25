@@ -10,6 +10,7 @@ namespace plugit::editor {
 class SettingsAiAssistTab final : public juce::Component {
 public:
     SettingsAiAssistTab(StudioPreferences& prefs, runtime::PlugitAudioProcessor& processor);
+    ~SettingsAiAssistTab() override;
 
     void applyPreferences();
     void applyPreferencesTo(StudioPreferences& target) const;
@@ -53,6 +54,7 @@ private:
     juce::Label loraStatusLbl_;
     juce::Label inboxInfoLbl_;
     std::unique_ptr<juce::FileChooser> chooser_;
+    std::shared_ptr<std::atomic<bool>> cancelTestFlag_{std::make_shared<std::atomic<bool>>(false)};
 };
 
 } // namespace plugit::editor

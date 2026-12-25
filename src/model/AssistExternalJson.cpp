@@ -1437,14 +1437,27 @@ AssistTurnRecord AssistEngine::applyExternalPatchJson(
     }
 
     std::unordered_map<int64_t, uint64_t> tempIdMap;
-    nlohmann::json resolvedJson = isPartialDelta
-        ? mergeCandidateDeltaIntoPatchJson(targetDoc, candidatePatchJson, options.scope, &tempIdMap, promptLabel)
-        : [&]() {
-              nlohmann::json cp = candidatePatchJson;
-              if (cp.contains("scene") && cp["scene"].is_object())
-                  normalizeColorFields(cp["scene"]);
-              return cp;
-          }();
+    nlohmann::json resolvedJson;
+    try {
+        resolvedJson = isPartialDelta
+            ? mergeCandidateDeltaIntoPatchJson(targetDoc, candidatePatchJson, options.scope, &tempIdMap, promptLabel)
+            : [&]() {
+                  nlohmann::json cp = candidatePatchJson;
+                  if (cp.contains("scene") && cp["scene"].is_object())
+                      normalizeColorFields(cp["scene"]);
+                  return cp;
+              }();
+    } catch (const std::exception& e) {
+        rec.validation.valid = false;
+        rec.validation.diagnostics.push_back({ValidationSeverity::Error, "JSON_MERGE", 0, 0, 0, {}, e.what(), false});
+        rec.summaryMarkdown = std::string("Candidate JSON merge failed safely: ") + e.what();
+        return rec;
+    } catch (...) {
+        rec.validation.valid = false;
+        rec.validation.diagnostics.push_back({ValidationSeverity::Error, "JSON_MERGE", 0, 0, 0, {}, "Unknown merge exception", false});
+        rec.summaryMarkdown = "Candidate JSON merge failed safely due to an unexpected error.";
+        return rec;
+    }
 
     // Double-lock UI preservation in BackendDspOnly mode (even if candidate contained full scene overrides)
     if (options.scope == AssistEditScope::BackendDspOnly && beforeJson.contains("scene")) {
@@ -1635,7 +1648,8 @@ AssistTurnRecord AssistEngine::applyExternalPatchJson(
 
                 if (reassignedByOldId.empty())
                     continue;
-                const std::string sig = jc.value("signalType", "Audio");
+                const std::string sig = (jc.contains("signalType") && jc["signalType"].is_string())
+                    ? jc["signalType"].get<std::string>() : std::string("Audio");
                 if (jc.contains("srcNodeId") && jc["srcNodeId"].is_number_integer()) {
                     const uint64_t oldSrc = static_cast<uint64_t>(std::max<int64_t>(0, jc["srcNodeId"].get<int64_t>()));
                     const uint32_t sp = jc.value("srcPort", uint32_t{0});
@@ -1667,10 +1681,9 @@ AssistTurnRecord AssistEngine::applyExternalPatchJson(
             }
         }
     };
+    sanitizeCandidateSceneAndGraphFields(resolvedJson);
     if (resolvedJson.contains("graph") && resolvedJson["graph"].is_object())
         canonicalizeAndDeduplicateGraph(canonicalizeAndDeduplicateGraph, resolvedJson["graph"]);
-
-    sanitizeCandidateSceneAndGraphFields(resolvedJson);
 
     std::vector<PatchDiagnosticItem> policyDiagnostics;
     if (resolvedJson.contains("graph") && resolvedJson["graph"].is_object())

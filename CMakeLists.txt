@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(Plugit VERSION 0.1.0 LANGUAGES C CXX)
+project(Plugit VERSION 1.0.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -15,6 +15,8 @@ option(PLUGIT_ENABLE_ARA2 "Fetch Celemony ARA_SDK and enable ARA2 support" ON)
 option(PLUGIT_ENABLE_LOCAL_LLM "Enable built-in offline model.gguf LLM runtime in PlugitStudio via llama.cpp" ON)
 option(PLUGIT_LLM_GPU_AUTO "Enable Vulkan/CUDA GPU acceleration for local GGUF LLM when SDKs are available" ON)
 option(PLUGIT_ENABLE_ONNX "Enable generic ml.onnx_runtime node via prebuilt ONNX Runtime on Windows" ON)
+option(PLUGIT_EMBED_REPO_ROOT "Embed source tree root path for dev/tests" ON)
+option(PLUGIT_EXPORT_NETWORKING "Enable JUCE_USE_CURL in exported plugin builds" OFF)
 
 include(FetchContent)
 

@@ -118,9 +118,14 @@ public:
             }
 
             if (!inputs.empty() && inputs.size() > 2 && inputs[2].audioOrCv.size() >= n) {
-                const float seekOffset = inputs[2].audioOrCv[0] * static_cast<float>(sampleRate_);
-                startPos = std::max(0.0, startPos + static_cast<double>(seekOffset));
+                const float rawSeek = inputs[2].audioOrCv[0];
+                if (std::isfinite(rawSeek)) {
+                    const float seekOffset = rawSeek * static_cast<float>(sampleRate_);
+                    startPos = std::max(0.0, startPos + static_cast<double>(seekOffset));
+                }
             }
+            if (!std::isfinite(startPos))
+                startPos = 0.0;
 
             store->readStereoBlock(
                 startPos,
@@ -136,12 +141,14 @@ public:
                 transient);
 
             freeCursorSamples_ = startPos + static_cast<double>(n) * static_cast<double>(speed);
+            if (!std::isfinite(freeCursorSamples_))
+                freeCursorSamples_ = 0.0;
             const int64_t clipLen = store ? store->clipNumSamples() : 0;
             if (loop && clipLen > 0) {
-                while (freeCursorSamples_ >= static_cast<double>(clipLen))
-                    freeCursorSamples_ -= static_cast<double>(clipLen);
-                while (freeCursorSamples_ < 0.0)
-                    freeCursorSamples_ += static_cast<double>(clipLen);
+                const double dLen = static_cast<double>(clipLen);
+                freeCursorSamples_ = std::fmod(freeCursorSamples_, dLen);
+                if (freeCursorSamples_ < 0.0)
+                    freeCursorSamples_ += dLen;
             }
             if (store != nullptr) {
                 if (!hostPlaying || storeAudition) {
